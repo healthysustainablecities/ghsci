@@ -913,16 +913,16 @@ def test_a_scene_found_under_the_same_generation_joins_the_cached_manifest(
     """A repeated data preparation on the same inputs that is stopped keeps the
     published generation, with the composite its imagery loader found this time;
     the next indicator run links it. The manifest cached before it lists it then."""
-    from ghsci.api import workspace
+    from ghsci.api import layers_service
 
     builds: list[None] = []
-    build = workspace.build_layers_manifest
+    build = layers_service.build_layers_manifest
 
     def counted(*args: Any, **kwargs: Any) -> Any:
         builds.append(None)
         return build(*args, **kwargs)
 
-    monkeypatch.setattr(workspace, "build_layers_manifest", counted)
+    monkeypatch.setattr(layers_service, "build_layers_manifest", counted)
     read = _workspace(city, tmp_path)
 
     def layers(**kwargs: Any) -> dict[str, str | None]:

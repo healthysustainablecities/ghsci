@@ -2,15 +2,17 @@
 
 The HTTP layer (``routes/layers.py``) stays thin; this module owns the
 manifest assembly (join live feature counts with the static
-``layer_registry``, resolve per-layer transport) and the GeoJSON
-FeatureCollection shaping.
+``layer_registry``, resolve per-layer transport), the one stored manifest of a
+map generation (``materialized_manifest``) and the GeoJSON FeatureCollection
+shaping.
 """
 
 from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Mapping, Set
+import threading
+from collections.abc import Callable, Mapping, Set
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
@@ -24,6 +26,7 @@ from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS, LAND_SHARE_KEY
 from ghsci.orchestration.rasters import (
     attribute_raster_keys,
     composite_raster_source,
+    published_composites,
     raster_files,
 )
 from ghsci.spatial.layer_registry import (
@@ -37,10 +40,10 @@ from ghsci.spatial.layer_registry import (
     TransportHint,
     ValueUnit,
 )
-from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
+from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS, published_archives
 from ghsci.storage.errors import GridLayerUnavailable
 from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
-from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.storage.scenario_overlay import grid_values
 
 if TYPE_CHECKING:
@@ -299,12 +302,12 @@ def tile_coverage_matches(
 def manifest_cache_miss(
     cached: Mapping[str, Any] | None,
     generation: MapGeneration,
-    published: Mapping[str, str | None] | None,
+    published: Mapping[str, str | None],
 ) -> str | None:
     """Why the materialized manifest ``cached`` cannot serve ``generation``, or
     ``None`` when it can. ``published`` is the generation's archives on disk
-    (``published_archives``); ``None`` skips the coverage check. The value
-    rasters it lists need no check: ``served_manifest`` reads them off the disk.
+    (``published_archives``). The value rasters it lists need no check:
+    ``served_manifest`` reads them off the disk.
 
     The version folds in ``manifest_schema_version``, the primary invalidation;
     re-validating the blob against the current schema is only a cheap backstop for
@@ -322,12 +325,14 @@ def manifest_cache_miss(
         MaterializedLayersManifest.model_validate(cached)
     except ValidationError:
         return "shape_invalid"
-    if published is not None and not tile_coverage_matches(cached, published):
+    if not tile_coverage_matches(cached, published):
         return "tile_coverage_changed"
     return None
 
 
-def composite_unlisted(cached: Mapping[str, Any], composites: Set[str]) -> bool:
+def composite_unlisted(
+    cached: MaterializedLayersManifest, composites: Set[str]
+) -> bool:
     """Whether a composite raster on disk (``published_composites``) is news to the
     materialized manifest ``cached``, which a rebuild may then list.
 
@@ -338,7 +343,7 @@ def composite_unlisted(cached: Mapping[str, Any], composites: Set[str]) -> bool:
     still serves everything else, so a caller that cannot read the project DB keeps
     it. What was on disk at the build is never news, listed or not, so a leftover
     does not rebuild it at every read."""
-    known = {*cached["composites"], *cached["raster_keys"].values()}
+    known = {*cached.composites, *cached.raster_keys.values()}
     return not composites <= known
 
 
@@ -470,8 +475,6 @@ def build_layers_manifest(
     project_id: ProjectId,
     scenario_id: ScenarioId | None = None,
     generation: MapGeneration | None = None,
-    data_state: AnalysisStatus = "current",
-    last_run: LastRun | None = None,
     tile_revisions: Mapping[str, str | None] | None = None,
     composites: Set[str] = frozenset(),
 ) -> MaterializedLayersManifest:
@@ -609,11 +612,78 @@ def build_layers_manifest(
         version=version,
         has_data=has_data,
         layers=layers,
-        data_state=data_state,
-        last_run=last_run,
         raster_keys=raster_keys,
         composites=sorted(composites),
     )
+
+
+_BUILD_LOCKS = tuple(threading.Lock() for _ in range(64))
+"""One manifest build at a time per project (by hash: two may share a lock)."""
+
+
+def materialized_manifest(
+    backend: GlobalBackend,
+    project_id: ProjectId,
+    generation: MapGeneration,
+    *,
+    artifact_root: Path,
+    open_project: Callable[[], ProjectBackend] | None,
+) -> MaterializedLayersManifest | None:
+    """The one manifest of ``generation``: the stored one while it matches the
+    generation and the files on disk, else built, stored and returned.
+
+    It says nothing of a run: each reader adds the run state it serves.
+    ``open_project`` is ``None`` when the project database cannot be read now. Then a
+    stored manifest that only lacks a new composite is served as it is, and
+    ``None`` means there is nothing to serve until the database can be read."""
+
+    def stored(
+        archives: Mapping[str, str | None], composites: Set[str]
+    ) -> tuple[MaterializedLayersManifest | None, str | None]:
+        """The stored manifest where it can be served, and why it has to be built
+        (``None``: it has not)."""
+        cached = backend.project_layers_manifest.get(project_id)
+        miss = manifest_cache_miss(cached, generation, archives)
+        if cached is None or miss is not None:
+            return None, miss
+        manifest = MaterializedLayersManifest.model_validate(cached)
+        unlisted = composite_unlisted(manifest, composites)
+        return manifest, "composite_unlisted" if unlisted else None
+
+    def on_disk() -> tuple[dict[str, str | None], Set[str]]:
+        tiles = artifact_root / "tiles" / generation.data_generation
+        return published_archives(tiles), published_composites(artifact_root)
+
+    manifest, miss = stored(*on_disk())
+    if miss is None or open_project is None:
+        return manifest
+    with _BUILD_LOCKS[hash(project_id) % len(_BUILD_LOCKS)]:
+        # Whoever held the lock may have built it.
+        archives, composites = on_disk()
+        manifest, miss = stored(archives, composites)
+        if miss is None:
+            return manifest
+        # A build takes seconds on a large city: a manifest that misses at every
+        # read has to show in the log.
+        _log.info(
+            "layers manifest cache MISS (%s) for project %s version %s — rebuilding",
+            miss,
+            project_id,
+            generation.version,
+        )
+        manifest = build_layers_manifest(
+            open_project(),
+            project_id=project_id,
+            generation=generation,
+            tile_revisions=archives,
+            composites=composites,
+        )
+        backend.project_layers_manifest.put(
+            project_id=project_id,
+            version=generation.version,
+            manifest_json=manifest.model_dump(mode="json"),
+        )
+        return manifest
 
 
 def feature_collection(
@@ -669,6 +739,7 @@ __all__ = [
     "feature_collection",
     "grid_export_values",
     "manifest_cache_miss",
+    "materialized_manifest",
     "raster_tilejson_url",
     "resolve_transport",
     "served_manifest",

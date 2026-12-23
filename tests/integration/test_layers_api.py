@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from ghsci.api.layers_service import grid_export_values, manifest_schema_version
 from ghsci.api.map_generation import MapGeneration, resolve_current_map_generation
+from ghsci.api.routes import layers
 from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS, LAND_SHARE_KEY
 from ghsci.settings import (
     CountryReference,
@@ -34,6 +35,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.event_loop import record_loop_use
 from tests._support.grid import write_grid, write_layer
 from tests._support.workflow_plane import (
     attach_workflow_plane,
@@ -227,6 +229,64 @@ def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
             f"/api/v1/projects/{pid}/layers", headers={"If-None-Match": etag}
         )
         assert cached.status_code == 304
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("first", ["layers", "workspace"])
+def test_layers_and_workspace_list_the_same_layers(tmp_path: Path, first: str) -> None:
+    """One stored manifest per generation, whichever of the two was asked first."""
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+        pid = ProjectId(uuid4())
+        seed_project(app.state.control_plane.project_config, pid, _config())
+        _seed_features(backend, pid)
+        generation = _build_generation(backend, app.state.control_plane, pid)
+        client = TestClient(app)
+
+        def read(path: str) -> Any:
+            response = client.get(f"/api/v1/projects/{pid}/{path}")
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        read(first)
+        stored = backend.project_layers_manifest.get(pid)
+        manifest, workspace = read("layers"), read("workspace")
+
+        assert manifest["version"] == generation.version
+        assert workspace["prepared_layers"]["generation"] == generation.version
+        assert manifest["layers"] == workspace["prepared_layers"]["items"] != []
+        assert stored is not None
+        assert backend.project_layers_manifest.get(pid) == stored
+
+
+@pytest.mark.integration
+def test_a_layer_s_geojson_is_built_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+        pid = ProjectId(uuid4())
+        seed_project(app.state.control_plane.project_config, pid, _config())
+        _seed_features(backend, pid)
+        seen = record_loop_use(
+            monkeypatch,
+            layers,
+            "ensure_project_readable",
+            "feature_collection",
+            "etagged_json",
+        )
+        response = TestClient(app).get(f"/api/v1/projects/{pid}/layers/region/geojson")
+
+    assert response.status_code == 200, response.text
+    assert seen == {
+        "ensure_project_readable": False,
+        "feature_collection": False,
+        "etagged_json": False,
+    }
 
 
 @pytest.mark.integration

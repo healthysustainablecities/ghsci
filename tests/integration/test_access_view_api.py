@@ -18,6 +18,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -27,6 +28,7 @@ import rasterio
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.api.routes import access as access_route
 from ghsci.indicators import access_views
 from ghsci.indicators._metric_labels import BASIS_NOTES
 from ghsci.indicators.access_views import AccessView, square_values
@@ -331,6 +333,37 @@ def test_a_new_data_preparation_is_read_afresh(tmp_path: Path) -> None:
         after = _region_figure(city)
     assert before < 99
     assert after == pytest.approx(100.0)
+
+
+def test_new_results_are_read_into_a_cache_of_their_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kept reads of a view go with the results they were of: a re-computed
+    analysis under the same data preparation does not add to them."""
+    caches: list[Any] = []
+
+    def recorded(*args: Any, **kwargs: Any) -> Any:
+        caches.append(kwargs["input_cache"])
+        return access_views.region_view(*args, **kwargs)
+
+    monkeypatch.setattr(access_route, "region_view", recorded)
+    with access_city(tmp_path, squares=200, columns=20, areas=2) as city:
+        _region_figure(city)
+        _region_figure(city)
+        plane = city.client.app.state.control_plane  # type: ignore[attr-defined]
+        original = plane.phase_output.get_current
+
+        def recomputed(project_id: str, scenario_key: str, phase_key: str) -> Any:
+            if phase_key == "indicator_computation":
+                return SimpleNamespace(current_output_id="second")
+            return original(project_id, scenario_key, phase_key)
+
+        monkeypatch.setattr(plane.phase_output, "get_current", recomputed)
+        _region_figure(city)
+
+    first, again, second = caches
+    assert first is again
+    assert second is not first
 
 
 def test_the_view_names_its_horizon_and_area_files(city: City) -> None:

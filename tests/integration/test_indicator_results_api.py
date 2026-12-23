@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.api.indicator_service import IndicatorListItem, IndicatorListResponse
+from ghsci.api.routes import indicator_results as results_routes
 from ghsci.api.routes import indicators as indicator_routes
 from ghsci.loaders.builtins.region import (
     REGION_BUFFERED_SOURCE_RECORD_REF,
@@ -42,6 +43,7 @@ from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.testing import make_project_config
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.event_loop import record_loop_use
 from tests._support.indicator_results import SLUG as _SLUG
 from tests._support.indicator_results import seed_grid_result_set
 from tests._support.paging import walk_pages
@@ -294,6 +296,24 @@ def test_values_returns_numeric_map_and_etag(backend: Any, tmp_path: Path) -> No
 
 
 @pytest.mark.integration
+def test_values_are_serialized_off_the_event_loop(
+    backend: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid = ProjectId(uuid4())
+    app = create_app(backend, control_plane=make_control_plane(tmp_path))
+    rsid, _ = _seed_result_set(backend, app.state.control_plane, pid)
+    seen = record_loop_use(
+        monkeypatch, results_routes, "ensure_project_readable", "etagged_json"
+    )
+
+    response = TestClient(app).get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values"
+    )
+
+    assert response.status_code == 200, response.text
+    assert seen == {"ensure_project_readable": False, "etagged_json": False}
+
+
 def test_values_page_in_feature_order(backend: Any, tmp_path: Path) -> None:
     """The one long-format read pages like every other list: ``limit``,
     ``page_token`` and a ``Link`` to the next page, in feature-id order, with

@@ -13,9 +13,7 @@ analysis run can't wedge or starve these reads.
 from __future__ import annotations
 
 import hashlib
-import logging
 import time
-from collections.abc import Mapping
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -45,10 +43,9 @@ from ghsci.api.layers_service import (
     MaterializedLayersManifest,
     build_layers_manifest,
     choropleth_values,
-    composite_unlisted,
     feature_collection,
     grid_export_values,
-    manifest_cache_miss,
+    materialized_manifest,
     served_manifest,
 )
 from ghsci.api.map_generation import (
@@ -67,14 +64,14 @@ from ghsci.api.project_db import (
 )
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
-from ghsci.orchestration.rasters import composite_geotiff, published_composites
+from ghsci.orchestration.rasters import composite_geotiff
 from ghsci.spatial.layer_registry import (
     GRID,
     LAYER_REGISTRY,
     MAX_TILE_ZOOM,
     LayerStyle,
 )
-from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
+from ghsci.spatial.pmtiles import REVISION_RE, archive_name
 from ghsci.storage.errors import (
     NotFoundError,
     PreconditionFailedError,
@@ -85,27 +82,9 @@ from ghsci.storage.interfaces.backend import GlobalBackend
 
 router = APIRouter(prefix="/api/v1/projects", tags=["layers"])
 
-_log = logging.getLogger(__name__)
-
 
 def _last_run_payload(row: Any) -> LastRun:
     return LastRun(run_id=str(row.id), status=row.status, error=row.error)
-
-
-def _published_tile_archives(
-    request: Request, project_id: ProjectId, generation: MapGeneration
-) -> dict[str, str | None]:
-    """Each layer's published PMTiles archive for this generation, as
-    ``{type_slug: revision}`` (``None``: a plain geometry archive).
-
-    Staged temps are hidden files (``.slug-<uuid>.pmtiles``) and are excluded —
-    only a published archive counts.
-    """
-    return published_archives(
-        resolve_paths(request, project_id).artifact_root
-        / "tiles"
-        / generation.data_generation
-    )
 
 
 def _layer_or_404(type_slug: str, project_id: UUID) -> LayerStyle:
@@ -179,188 +158,79 @@ async def get_layers_manifest(
     locale: LocaleDep,
     scenario_id: Annotated[UUID | None, Query()] = None,
 ) -> Response:
-    def respond(payload: dict[str, Any]) -> Response:
-        # Layer names in the reader's language; the cached manifest stays English.
-        payload["layers"] = localized_layer_names(payload["layers"], locale)
-        return etagged_json(
-            payload, request, cache_control=PRIVATE_REVALIDATE, language=locale
-        )
-
-    def served(
-        materialized: Mapping[str, Any] | MaterializedLayersManifest,
-    ) -> dict[str, Any]:
-        """The materialized manifest with its rasters read off the disk."""
-        return served_manifest(
-            MaterializedLayersManifest.model_validate(materialized),
-            artifact_root=resolve_paths(request, ProjectId(project_id)).artifact_root,
-        ).model_dump(mode="json")
-
     def _build() -> Response:
         backend = request.app.state.backend
         plane = get_control_plane(request)
         registry = getattr(request.app.state, "phase_registry", None)
         pid = ProjectId(project_id)
+        artifact_root = resolve_paths(request, pid).artifact_root
         # One that ended and is not settled counts: the live reads refuse until it is.
         executing = executing_phase(request, project_id) or unsettled_preparation(
             plane, pid, resolve_current_map_generation(plane, pid)
         )
-
-        # A data-preparation phase in flight = the map is being rebuilt: don't
-        # open the locked project DB; report "building" + the phase for live
-        # progress. An indicator/report phase also holds the DB but does NOT
-        # rebuild the map — it's handled below as compute_running, NOT building.
-        if executing is not None and executing.phase_key == "data_preparation":
-            built = resolve_current_map_generation(plane, pid)
-            last_run_payload = _last_run_payload(executing)
-            # The PREVIOUS generation is still whole on disk — its tiles and files are
-            # untouched until this phase publishes a new version — so serve it rather
-            # than emptying the map for the length of a rebuild. This is the
-            # materialized manifest from the GLOBAL db, the same lock-free read the
-            # fast path below uses, so it never opens the locked project DB.
-            #
-            # Safe to show mid-replacement precisely because it is keyed by BUILD
-            # VERSION: one coherent snapshot of one generation, replaced atomically.
-            # (Contrast the indicator catalog, a per-slug frontier that would mix two
-            # generations — that one is withheld while it is being replaced.)
-            if scenario_id is None and built is not None:
-                cached = backend.project_layers_manifest.get(pid)
-                miss = manifest_cache_miss(
-                    cached, built, _published_tile_archives(request, pid, built)
-                )
-                if cached is not None and miss is None:
-                    return respond(
-                        {
-                            **served(cached),
-                            "has_data": True,
-                            "pipeline_running": True,
-                            "compute_running": False,
-                            "data_state": "running",
-                            # A raw dict goes straight to JSON here — unlike the model
-                            # construction below, it gets no pydantic serialization.
-                            "last_run": last_run_payload.model_dump(mode="json"),
-                        }
-                    )
-            # No prior build (or no cached manifest for it): nothing to show yet.
-            manifest = LayersManifestResponse(
-                project_id=str(project_id),
-                scenario_id=str(scenario_id) if scenario_id is not None else None,
-                version=built.version if built is not None else None,
-                has_data=False,
-                layers=[],
-                pipeline_running=True,
-                data_state="running",
-                last_run=last_run_payload,
+        # A data preparation rebuilds the map, so its project DB is not opened. The
+        # previous generation is still whole on disk until this one publishes, so the
+        # stored manifest goes on being served: one coherent snapshot, replaced at
+        # once. An indicator or report phase only holds the DB (``compute_running``).
+        rebuilding = executing is not None and executing.phase_key == "data_preparation"
+        data_state: AnalysisStatus
+        last_run: LastRun | None
+        if rebuilding:
+            generation = resolve_current_map_generation(plane, pid)
+            data_state, last_run = "running", _last_run_payload(executing)
+        else:
+            data_state, generation, last_run = _analysis_data_state(
+                backend, plane, registry, pid
             )
-            return respond(manifest.model_dump(mode="json"))
-
-        # No rebuild in flight. An indicator/report phase may still hold the
-        # project DB (compute_running). Freshness is lock-free (control plane).
-        compute_running = executing is not None
-        data_state, generation, last_run = _analysis_data_state(
-            backend, plane, registry, pid
-        )
-        # The exposed + cache version folds the manifest STRUCTURE fingerprint into the
-        # data version, so a manifest-shape change (a field added)
-        # invalidates stale cached rows even when the config — and thus config_hash — is
-        # unchanged. Analysis State owns the data-state verdict.
-        version = generation.version if generation is not None else None
-        last_run_json = (
-            last_run.model_dump(mode="json") if last_run is not None else None
+        open_project = (
+            None
+            if rebuilding or project_db_locked(request, project_id)
+            else lambda: open_project_backend_or_404(request, project_id)
         )
 
-        composites = published_composites(resolve_paths(request, pid).artifact_root)
-        # Fast path — serve the MATERIALIZED manifest from the global DB without
-        # opening the (possibly locked) per-project DB. Only for the baseline
-        # scenario (the cache is keyed by build version, not scenario) and only when
-        # the cached build matches the current one. The run-state fields are recomputed
-        # fresh and overwrite whatever was stored at build time.
-        # Guard on ``generation`` rather than ``version``: the two are the same
-        # condition (``version`` is None exactly when ``generation`` is, and
-        # ``MapGeneration.version`` is a non-optional str), but only this form
-        # narrows ``generation`` for ``manifest_cache_miss`` below, which takes a
-        # non-optional one.
+        manifest: MaterializedLayersManifest | None = None
         if scenario_id is None and generation is not None:
-            cached = backend.project_layers_manifest.get(pid)
-            miss = manifest_cache_miss(
-                cached, generation, _published_tile_archives(request, pid, generation)
-            )
-            if (
-                cached is not None
-                and miss is None
-                and composite_unlisted(cached, composites)
-                and not project_db_locked(request, project_id)
-            ):
-                miss = "composite_unlisted"
-            if cached is not None and miss is None:
-                payload = {
-                    **served(cached),
-                    "data_state": data_state,
-                    "last_run": last_run_json,
-                    "pipeline_running": False,
-                    "compute_running": compute_running,
-                }
-                return respond(payload)
-            # Cache MISS — this forces the slow (~15-25s) per-project rebuild that
-            # holds _GLOBAL_LOCK and slows every concurrent request. Log why, so a
-            # perpetual miss (the manifest should serve from cache after the first
-            # build) is diagnosable in production instead of silently rebuilding.
-            _log.info(
-                "layers manifest cache MISS (%s) for project %s version %s — rebuilding",
-                miss,
+            manifest = materialized_manifest(
+                backend,
                 pid,
-                version,
-                extra={"cached_version": (cached or {}).get("version")},
+                generation,
+                artifact_root=artifact_root,
+                open_project=open_project,
             )
-
-        # Cache miss/stale AND a SUBPROCESS holds the project DB — we can't open it to
-        # rebuild now. Serve a minimal manifest flagged compute_running so the UI waits.
-        # (An in-process compute does NOT lock the file, so it falls through and builds.)
-        if project_db_locked(request, project_id):
-            manifest = LayersManifestResponse(
+        elif open_project is not None:
+            # A scenario's layers, or a project never published: nothing to store.
+            manifest = build_layers_manifest(
+                open_project(),
+                project_id=pid,
+                scenario_id=ScenarioId(scenario_id) if scenario_id else None,
+                generation=generation,
+            )
+        # Without one there is nothing to list until the project DB is free again.
+        served = (
+            served_manifest(manifest, artifact_root=artifact_root)
+            if manifest is not None
+            else LayersManifestResponse(
                 project_id=str(project_id),
                 scenario_id=str(scenario_id) if scenario_id is not None else None,
-                version=version,
-                has_data=version is not None,
+                version=generation.version if generation is not None else None,
+                has_data=generation is not None and not rebuilding,
                 layers=[],
-                pipeline_running=False,
-                compute_running=True,
-                data_state=data_state,
-                last_run=last_run,
             )
-            return respond(manifest.model_dump(mode="json"))
-
-        # DB is readable (idle, or an in-process compute that shares the API connection
-        # via MVCC) and the cache is stale/missing → build on demand, then backfill the
-        # materialized cache for this build version (baseline scenario only) so later
-        # reads serve from the global DB without a per-project open.
-        project_backend = open_project_backend_or_404(request, project_id)
-        manifest = build_layers_manifest(
-            project_backend,
-            project_id=pid,
-            scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
-            generation=generation,
-            data_state=data_state,
-            last_run=last_run,
-            tile_revisions=(
-                _published_tile_archives(request, pid, generation)
-                if generation is not None
-                else None
-            ),
-            composites=composites,
         )
-        if scenario_id is None and version is not None:
-            # Cache the run-state-NEUTRAL manifest (compute_running stays its default
-            # False); the live run-state flag is overlaid per-response below.
-            backend.project_layers_manifest.put(
-                project_id=pid,
-                version=version,
-                manifest_json=manifest.model_dump(mode="json"),
-            )
-        payload = served(manifest)
-        # An in-process compute is readable (so we built here) but still in flight —
-        # surface it so the UI's badge/notice match the cache-hit path.
-        payload["compute_running"] = compute_running
-        return respond(payload)
+        payload = served.model_copy(
+            update={
+                "pipeline_running": rebuilding,
+                "compute_running": not rebuilding
+                and (executing is not None or manifest is None),
+                "data_state": data_state,
+                "last_run": last_run,
+            }
+        ).model_dump(mode="json")
+        # Layer names in the reader's language; the stored manifest stays English.
+        payload["layers"] = localized_layer_names(payload["layers"], locale)
+        return etagged_json(
+            payload, request, cache_control=PRIVATE_REVALIDATE, language=locale
+        )
 
     return await get_db_gate(request).run(_build, label="layers:manifest")
 
@@ -392,15 +262,15 @@ async def get_layer_geojson(
     past ``limit`` it says ``truncated``, and a smaller box or the ``/export``
     download is the way to the rest."""
     style = _layer_or_404(type_slug, project_id)
-    ensure_project_readable(request, project_id)
     requested = _requested_generation(version, project_id, what="layer")
-    if requested is not None and scenario_id is None:
-        await _require_current_generation(request, project_id, requested)
-    # The grid carries its people as a per-feature property (the heat inputs are in
-    # the export); the other feature types carry no value.
+    pinned = requested if scenario_id is None else None
     scenario = ScenarioId(scenario_id) if scenario_id is not None else None
 
-    def _read() -> Any:
+    def _read() -> Response:
+        # Shaping and serializing a city's features takes as long as reading them.
+        ensure_project_readable(request, project_id)
+        if pinned is not None:
+            _check_current_generation(request, project_id, pinned)
         project_backend = open_project_backend_or_404(request, project_id)
         # Fetch cap+1 so the response can flag truncation honestly.
         rows = project_backend.feature.list_current_features_geojson(
@@ -409,27 +279,27 @@ async def get_layer_geojson(
             bbox=bbox,
             limit=limit + 1,
         )
-        return rows, choropleth_values(project_backend, style, scenario)
+        # The grid carries its people as a per-feature property (the heat inputs are
+        # in the export); the other feature types carry no value.
+        values = choropleth_values(project_backend, style, scenario)
+        if pinned is not None:
+            ensure_project_readable(request, project_id)
+            _check_current_generation(request, project_id, pinned)
+        attribute = style.choropleth_attribute
+        payload = feature_collection(
+            rows,
+            cap=limit,
+            values={attribute: values} if attribute and values else {},
+        ).model_dump(mode="json")
+        return etagged_json(
+            payload,
+            request,
+            cache_control=(
+                PRIVATE_IMMUTABLE if pinned is not None else PRIVATE_REVALIDATE
+            ),
+        )
 
-    rows, values = await get_db_gate(request).run(_read, label="layers:geojson")
-    if requested is not None and scenario_id is None:
-        ensure_project_readable(request, project_id)
-        await _require_current_generation(request, project_id, requested)
-    attribute = style.choropleth_attribute
-    payload = feature_collection(
-        rows,
-        cap=limit,
-        values={attribute: values} if attribute and values else {},
-    ).model_dump(mode="json")
-    return etagged_json(
-        payload,
-        request,
-        cache_control=(
-            PRIVATE_IMMUTABLE
-            if requested is not None and scenario_id is None
-            else PRIVATE_REVALIDATE
-        ),
-    )
+    return await get_db_gate(request).run(_read, label="layers:geojson")
 
 
 @router.get(
@@ -598,7 +468,7 @@ async def get_layer_pmtiles(
     return immutable_file(request, archive, "application/vnd.pmtiles")
 
 
-async def _require_current_generation(
+def _check_current_generation(
     request: Request, project_id: UUID, requested: MapGeneration
 ) -> None:
     """Refuse to generate dynamic tile bytes under a version that isn't live.
@@ -618,37 +488,47 @@ async def _require_current_generation(
     plane = get_control_plane(request)
     pid = ProjectId(project_id)
 
-    def _check() -> None:
-        current = resolve_current_map_generation(plane, pid)
-        if current == requested:
-            state = plane.phase_output.get_current(str(pid), "", "data_preparation")
-            if state is not None and state.invalidation_reason in (
-                "partial_apply",
-                "project_reset",  # kept when a run after the reset stops part-way
-            ):
-                raise PreconditionFailedError(
-                    "this layer's data was removed or only partly replaced: run the "
-                    "analysis again",
-                    context={"project_id": str(project_id)},
-                )
-            if unsettled_preparation(plane, pid, current) is not None:
-                raise PipelineRunningError(str(project_id))
-            return
-        if generation_was_built(plane, pid, requested):
-            raise SupersededGenerationError(
-                project_id=str(project_id),
-                requested=requested.version,
-                current=current.version if current is not None else None,
+    current = resolve_current_map_generation(plane, pid)
+    if current == requested:
+        state = plane.phase_output.get_current(str(pid), "", "data_preparation")
+        if state is not None and state.invalidation_reason in (
+            "partial_apply",
+            "project_reset",  # kept when a run after the reset stops part-way
+        ):
+            raise PreconditionFailedError(
+                "this layer's data was removed or only partly replaced: run the "
+                "analysis again",
+                context={"project_id": str(project_id)},
             )
-        raise NotFoundError(
-            "unknown tile generation",
-            context={
-                "project_id": str(project_id),
-                "requested_generation": requested.version,
-            },
+        if unsettled_preparation(plane, pid, current) is not None:
+            raise PipelineRunningError(str(project_id))
+        return
+    if generation_was_built(plane, pid, requested):
+        raise SupersededGenerationError(
+            project_id=str(project_id),
+            requested=requested.version,
+            current=current.version if current is not None else None,
         )
+    raise NotFoundError(
+        "unknown tile generation",
+        context={
+            "project_id": str(project_id),
+            "requested_generation": requested.version,
+        },
+    )
 
-    await get_db_gate(request).run(_check, label="layers:tile-version")
+
+async def _require_current_generation(
+    request: Request, project_id: UUID, requested: MapGeneration
+) -> None:
+    """:func:`_check_current_generation`, off the event loop."""
+    await get_db_gate(request).run(
+        _check_current_generation,
+        request,
+        project_id,
+        requested,
+        label="layers:tile-version",
+    )
 
 
 @router.get(

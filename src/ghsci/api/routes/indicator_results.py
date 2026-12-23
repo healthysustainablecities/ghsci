@@ -308,8 +308,6 @@ async def get_indicator_result_values(
     ``limit`` and ``page_token`` are rejected for ``summary`` and ``classes``,
     which have one bounded answer each.
     """
-    ensure_project_readable(request, project_id)
-
     if fmt != "json" and ("limit" in request.query_params or page_token is not None):
         raise _unprocessable("limit and page_token are supported only for format=json")
     after = _values_cursor(page_token) if page_token is not None else None
@@ -329,6 +327,7 @@ async def get_indicator_result_values(
         | IndicatorValueSummaryResponse
         | IndicatorValueClassesResponse
     ):
+        ensure_project_readable(request, project_id)
         project_backend = open_project_backend_or_404(request, project_id)
         rsid = IndicatorResultSetId(result_set_id)
         rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
@@ -407,18 +406,22 @@ async def get_indicator_result_values(
             ),
         )
 
-    payload = await get_db_gate(request).run(_read, label="indicator-results:values")
-    response = etagged_json(
-        payload.model_dump(mode="json"),
-        request,
-        # The stored result rows are immutable, but this representation also
-        # filters them through the current reporting-region generation. Until
-        # that generation is part of the URL identity, the body must revalidate.
-        cache_control=PRIVATE_REVALIDATE,
-    )
-    if isinstance(payload, IndicatorValuesResponse):
-        link_next(request, response, payload.next_page_token)
-    return response
+    def _respond() -> Response:
+        # Serialized here, off the event loop: a page holds up to 50,000 values.
+        payload = _read()
+        response = etagged_json(
+            payload.model_dump(mode="json"),
+            request,
+            # The stored result rows are immutable, but this representation also
+            # filters them through the current reporting-region generation. Until
+            # that generation is part of the URL identity, the body must revalidate.
+            cache_control=PRIVATE_REVALIDATE,
+        )
+        if isinstance(payload, IndicatorValuesResponse):
+            link_next(request, response, payload.next_page_token)
+        return response
+
+    return await get_db_gate(request).run(_respond, label="indicator-results:values")
 
 
 def _values_cursor(token: str) -> str:
