@@ -870,12 +870,13 @@ recovered. What follows closes that against the pilot objectives in
 | Proof that WAL reaches the store | `pgbackrest check` (`ghsci-pg-archive-check.timer`) | every 15 minutes | — |
 | `auth.sqlite` and `global.sqlite` | Litestream v0.3.13 to the same store, age-encrypted (`ghsci-litestream.service`) | continuously, within 10 s | 14 days of snapshots and WAL |
 | The same two, on the box | `ghsci-auth-backup.timer`, unchanged | hourly | 14 generations |
-| The grid files, `artifacts/<project>/grid/`, and the map's records and masks beside them in `rasters/` | rclone to the same store, encrypted before they leave the box with a passphrase of their own (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
+| The grid files, `artifacts/<project>/grid/`, the map's records and masks beside them in `rasters/`, and the snapshots people saved, `artifacts/city_snapshots/` | rclone to the same store, encrypted before they leave the box with a passphrase of their own (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
 | Proof that a backup restores | `deploy/restore_drill.py` (`ghsci-restore-drill.timer`) | monthly, once a first drill has passed by hand | `/var/lib/ghsci-backup/drills/` |
 
 The values on the grid are in those files, and the database only names them, so a
 restored database needs both. The map draws them by its records and masks, which only a
-run writes, so they are copied too. A file never changes once written, and the copy
+run writes, so they are copied too. A saved snapshot cannot be made again at all, and no
+database lists it. A file never changes once written, and the copy
 replaces and deletes nothing. A file a project dropped is therefore still there when
 the database goes back to a moment of the last 14 days. **Do not give `grid/` a
 lifecycle rule that expires objects by age**: it counts from the day a file was sent, so
@@ -1099,8 +1100,9 @@ sudo /opt/ghsci/deploy/backup-run.sh rclone copy --ignore-existing grid: data:
 
 The next run of each project removes the files it does not name. A deleted project has
 no next run: remove its folder in `data/artifacts/` by hand when the database no longer
-lists it. A file that is in
-neither place is made again by running the project.
+lists it, and in `data/artifacts/city_snapshots/`. A snapshot its owner had deleted is
+back too, and can be deleted again. A grid file that is in neither place is made again by
+running the project; a saved snapshot is not.
 
 **The identity databases**, from Litestream. Stop the API and Litestream, restore
 into the archive directory under a new stamp, and let `ghsci.auth.restore` do the

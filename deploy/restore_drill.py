@@ -793,24 +793,39 @@ class Drill:
         ).stdout.split()
         # Only these: the store keeps every file ever made. One it lacks is skipped
         # without an error, and told below.
-        names = [f"{p}/grid/{d}.tif\n" for p, d in (row.split("|") for row in named)]
-        self.cfg.grid_files.write_text("".join(names), encoding="utf-8")
+        files = {
+            f"{project}/grid/{digest}.tif": f"{project}/{digest}"
+            for project, digest in (row.split("|") for row in named)
+        }
+        live = Path(self.cfg.backup.data_dir) / "artifacts"
+        # A file younger than the recovery point objective may not be copied yet.
+        fresh = self.evidence.started_at - self.cfg.rpo_s
+        # The database does not name what a saved snapshot holds: its own file does. A
+        # kept file can be older than its snapshot, whose age is the one that counts.
+        saved = [
+            path
+            for path in live.glob("city_snapshots/*/[0-9a-f]*.json")
+            if path.stat().st_mtime < fresh
+        ]
+        for path in saved:
+            folder = path.parent.relative_to(live)
+            held = json.loads(path.read_text(encoding="utf-8"))["files"]
+            for name in (path.name, *(f"sha256/{file['sha256']}" for file in held)):
+                files[f"{folder}/{name}"] = f"{folder}/{name}"
+        self.cfg.grid_files.write_text(
+            "".join(f"{file}\n" for file in files), encoding="utf-8"
+        )
         # As root, who alone can read the credentials here.
         self._step(
             "restore-grid", cmds["restore-grid"], user=None, timeout=self.cfg.rto_s
         )
-        live = Path(self.cfg.backup.data_dir) / "artifacts"
-        # A file younger than the recovery point objective may not be copied yet.
-        fresh = self.evidence.started_at - self.cfg.rpo_s
         lost = []
-        for row in named:
-            project, digest = row.split("|")
-            file = Path(project, "grid", f"{digest}.tif")
+        for file, name in files.items():
             if (self.cfg.artifacts / file).is_file():
                 continue
             if not (live / file).is_file() or (live / file).stat().st_mtime < fresh:
-                lost.append(f"{project}/{digest}")
-        return {"named": len(named), "lost": sorted(lost)}
+                lost.append(name)
+        return {"named": len(files), "lost": sorted(lost)}
 
     def _restore_identity(self) -> dict[str, Any]:
         cfg = self.cfg
@@ -1080,8 +1095,8 @@ def assemble(
         ),
         "grid_files_restored": check(
             grid_files.get("lost") == [],
-            f"{grid_files.get('named')} grid files named by the database, not in the "
-            f"store: {', '.join(grid_files.get('lost') or []) or 'none'}",
+            f"{grid_files.get('named')} grid files named by the database or a saved snapshot, "
+            f"not in the store: {', '.join(grid_files.get('lost') or []) or 'none'}",
         ),
         "identity_restored": check(
             bool(present) and all(v.get("restored") for v in present.values()),

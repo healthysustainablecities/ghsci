@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -498,3 +499,29 @@ def test_saving_a_draft_stamps_the_owner_when_given(tmp_path: Path) -> None:
         assert projects.get_project(pid).owner_id == "alice"
     finally:
         plane.close()
+
+
+def test_a_connection_can_be_closed_by_the_garbage_collector_at_any_moment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The collector runs on whatever thread is allocating, so a finalizer that closes
+    one connection may start while that thread is looking up the lock of another."""
+    from ghsci.storage.sqlite import transaction
+
+    dropped = open_in_memory()
+
+    class CollectsDuringLookup(dict[int, threading.RLock]):
+        def get(self, *args: Any) -> Any:
+            monkeypatch.setattr(transaction, "_LOCKS", {})
+            close_connection(dropped)
+            return super().get(*args)
+
+    monkeypatch.setattr(transaction, "_LOCKS", CollectsDuringLookup())
+    con = open_in_memory()
+    looking_up = threading.Thread(
+        target=transaction.serialization_lock, args=(con,), daemon=True
+    )
+    looking_up.start()
+    looking_up.join(timeout=5)
+
+    assert not looking_up.is_alive()

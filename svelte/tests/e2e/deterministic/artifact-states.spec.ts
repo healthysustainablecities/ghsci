@@ -1258,9 +1258,23 @@ test('the Data page lists a satellite dataset as a source, with what was read', 
 			}
 		})
 	);
+	await page.route('**/api/v1/projects/*/city-snapshots', (route) =>
+		route.fulfill({
+			json: [
+				{
+					id: '01a1110f-0000-7000-8000-000000000001',
+					label: 'City in 2026',
+					saved_at: '2026-12-22T10:00:00Z',
+					results_at: '2026-12-20T10:00:00Z',
+					size_bytes: 38_000_000
+				}
+			]
+		})
+	);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/data`);
 
 	await expect(page.getByText('2 of 2 sources')).toBeVisible();
+	await expect(page.getByText('City in 2026', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: /Sentinel-2 L2A/ }).click();
 	await expect(page.getByText('NDVI, year')).toBeVisible();
 	await expect(page.getByText('120 scenes')).toBeVisible();

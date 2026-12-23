@@ -8,8 +8,8 @@ indicator phase, against the current data generation:
    what the map and the results pages show;
 2. the context is built from it (``build.build_context``), the maps' imagery
    frozen once per window (``basemap.freeze``, cached beside the PDFs and
-   linked into each later generation's; a failed fetch draws the maps on
-   white, and the run's other windows don't try the source again), and its
+   linked into each later generation's; a window whose fetch fails is
+   drawn on white, and when the first fails the others don't try), and its
    "About these figures" page from what the results and the generation's
    ingestion runs record (``about``);
 3. one task per language renders a PDF in a subprocess
@@ -36,11 +36,13 @@ import json
 import logging
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
+from contextvars import copy_context
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from ghsci._hashing import sha256_file, tagged_digest
@@ -53,10 +55,15 @@ from ghsci.storage.ids import IndicatorResultSetId, ReportRunId, RunId, TaskId
 from ghsci.storage.interfaces.report_run import ReportRun
 from ghsci.storage.interfaces.task import TaskWrite
 
+if TYPE_CHECKING:
+    from ghsci.reports.build import Window
+
 _log = logging.getLogger("ghsci.reports.phase")
 
 TEMPLATE = "spatial"
 TEMPLATE_NAME = "Spatial indicators for healthy and sustainable cities"
+# how many of a report's windows are fetched at a time, once the first has the day
+_IMAGERY_FETCHES = 4
 _SETTLED = frozenset({"succeeded", "failed", "skipped", "cancelled"})
 
 
@@ -126,10 +133,6 @@ class ReportPhase:
             if TEMPLATE in project.reporting.templates
             else []
         )
-        self._imagery_cache: dict[str, ReportBasemap | None] = {}
-        self._imagery_unavailable = False
-        # the day the report's imagery was taken: every map draws the same one
-        self._imagery_day: str | None = None
 
     # --- planning ---------------------------------------------------------
 
@@ -354,82 +357,112 @@ class ReportPhase:
         return context.model_copy(update={"about": about}), result_sets
 
     def _imagery(
-        self, extent: tuple[float, float, float, float], crs: str, greyscale: bool
-    ) -> ReportBasemap | None:
-        """The window's imagery, frozen once beside the PDFs with its STAC Item
+        self, windows: Sequence[Window], crs: str
+    ) -> list[ReportBasemap | None]:
+        """Each window's imagery, frozen once beside the PDFs with its STAC Item
         (which carries its credit and the day it shows), and linked from there
-        into a later generation that draws the same window."""
+        into a later generation that draws the same window. The first window
+        fetched is fetched alone: it picks the day unless a kept one has, and
+        finds out whether the source answers. The others are fetched together."""
+        source = self._settings.basemap
+        if source is None:
+            return [None] * len(windows)
+        directory = reports_dir(self._artifact_root, self._generation)
+        keys = [
+            tagged_digest("basemap", source.url, list(extent), crs, greyscale)[:16]
+            for extent, greyscale in windows
+        ]
+        frozen: dict[str, ReportBasemap | None] = {}
+        missing: dict[str, Window] = {}
+        day: str | None = None
+        for key, window in zip(keys, windows, strict=True):
+            kept = _kept_imagery(directory, key)
+            if kept is None:
+                missing[key] = window
+            else:
+                frozen[key], day = kept
+        if missing:  # alone, whether or not a kept window gave the day
+            first = next(iter(missing))
+            fetched = self._fetch_imagery(
+                directory, first, missing.pop(first), crs, day
+            )
+            if fetched is None:  # don't wait for the source again, window by window
+                missing.clear()
+            else:
+                frozen[first], day = fetched
+        if missing:
+            with ThreadPoolExecutor(
+                min(_IMAGERY_FETCHES, len(missing)), thread_name_prefix="report-imagery"
+            ) as pool:
+                # each in its own copy of the context, which the log lines carry
+                fetches = {
+                    key: pool.submit(
+                        copy_context().run,
+                        self._fetch_imagery,
+                        directory,
+                        key,
+                        window,
+                        crs,
+                        day,
+                    )
+                    for key, window in missing.items()
+                }
+            for key, fetch in fetches.items():
+                fetched = fetch.result()
+                frozen[key] = fetched[0] if fetched else None
+        return [frozen.get(key) for key in keys]
+
+    def _fetch_imagery(
+        self,
+        directory: Path,
+        key: str,
+        window: Window,
+        crs: str,
+        day: str | None,
+    ) -> tuple[ReportBasemap, str] | None:
+        """The window's imagery fetched and kept in ``directory``, and the day it
+        shows; None when the source does not give it."""
         from ghsci.reports.basemap import BasemapUnavailable, freeze
 
         source = self._settings.basemap
-        if source is None:
-            return None
-        key = tagged_digest("basemap", source.url, list(extent), crs, greyscale)[:16]
-        if key in self._imagery_cache:
-            return self._imagery_cache[key]
-        directory = reports_dir(self._artifact_root, self._generation)
-        image, item = (
-            directory / f"basemap-{key}.jpg",
-            directory / f"basemap-{key}.json",
-        )
-        frozen_before = (
-            None if image.is_file() else published_elsewhere(directory, image.name)
-        )
-        if frozen_before is not None:
-            try:
-                directory.mkdir(parents=True, exist_ok=True)
-                durable_link(frozen_before.with_name(item.name), item)
-                durable_link(frozen_before, image)
-            except OSError:
-                pass  # fetched again below
-        if image.is_file() and item.is_file():
-            stac = json.loads(item.read_bytes())
-            frozen: ReportBasemap | None = ReportBasemap(
-                jpeg=image.read_bytes(), attribution=stac["properties"]["attribution"]
+        assert source is not None
+        extent, greyscale = window
+        started = time.perf_counter()
+        try:
+            frozen, stac = freeze(
+                source,
+                extent,
+                crs,
+                greyscale=greyscale,
+                timeout_s=self._settings.basemap_timeout_s,
+                day=day,
             )
-            self._imagery_day = stac["properties"]["datetime"][:10]
-        elif self._imagery_unavailable:
-            frozen = None  # it failed for another window: don't wait for it again
-        else:
-            started = time.perf_counter()
-            try:
-                frozen, stac = freeze(
-                    source,
-                    extent,
-                    crs,
-                    greyscale=greyscale,
-                    timeout_s=self._settings.basemap_timeout_s,
-                    day=self._imagery_day,
-                )
-            except BasemapUnavailable as exc:
-                _log.warning(
-                    "report imagery unavailable; the maps are drawn on white: %s",
-                    exc,
-                    extra={
-                        "event": "report_basemap_unavailable",
-                        "component": "reports",
-                        "duration_ms": round((time.perf_counter() - started) * 1000),
-                    },
-                )
-                self._imagery_unavailable = True
-                frozen = None
-            else:
-                self._imagery_day = stac["properties"]["datetime"][:10]
-                directory.mkdir(parents=True, exist_ok=True)
-                stac["assets"]["image"]["href"] = image.name
-                _write(image, frozen.jpeg)
-                _write(item, json.dumps(stac, indent=1).encode())
-                _log.info(
-                    "report imagery frozen",
-                    extra={
-                        "event": "report_basemap_frozen",
-                        "component": "reports",
-                        "duration_ms": round((time.perf_counter() - started) * 1000),
-                        "output_bytes": len(frozen.jpeg),
-                    },
-                )
-        self._imagery_cache[key] = frozen
-        return frozen
+        except BasemapUnavailable as exc:
+            _log.warning(
+                "report imagery unavailable; the maps are drawn on white: %s",
+                exc,
+                extra={
+                    "event": "report_basemap_unavailable",
+                    "component": "reports",
+                    "duration_ms": round((time.perf_counter() - started) * 1000),
+                },
+            )
+            return None
+        image, item = _imagery_files(directory, key)
+        directory.mkdir(parents=True, exist_ok=True)
+        stac["assets"]["image"]["href"] = image.name
+        _write(image, frozen.jpeg)
+        _write(item, json.dumps(stac, indent=1).encode())
+        _log.info(
+            "report imagery frozen",
+            extra={
+                "event": "report_basemap_frozen",
+                "component": "reports",
+                "duration_ms": round((time.perf_counter() - started) * 1000),
+                "output_bytes": len(frozen.jpeg),
+            },
+        )
+        return frozen, stac["properties"]["datetime"][:10]
 
     def _render(
         self, context: ReportContext, result_sets: list[str], language: str, tid: TaskId
@@ -550,6 +583,33 @@ class ReportPhase:
             },
         )
         return True
+
+
+def _imagery_files(directory: Path, key: str) -> tuple[Path, Path]:
+    return directory / f"basemap-{key}.jpg", directory / f"basemap-{key}.json"
+
+
+def _kept_imagery(directory: Path, key: str) -> tuple[ReportBasemap, str] | None:
+    """The imagery already frozen for a window, here or in an earlier generation
+    (linked from it), and the day it shows; None when it is to be fetched."""
+    image, item = _imagery_files(directory, key)
+    frozen_before = (
+        None if image.is_file() else published_elsewhere(directory, image.name)
+    )
+    if frozen_before is not None:
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            durable_link(frozen_before.with_name(item.name), item)
+            durable_link(frozen_before, image)
+        except OSError:
+            pass  # fetched again
+    if not (image.is_file() and item.is_file()):
+        return None
+    properties = json.loads(item.read_bytes())["properties"]
+    return (
+        ReportBasemap(jpeg=image.read_bytes(), attribution=properties["attribution"]),
+        properties["datetime"][:10],
+    )
 
 
 def _write(path: Path, data: bytes) -> None:

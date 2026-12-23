@@ -270,6 +270,7 @@ def _project_sizes(deployment: Any, projects: list[Any]) -> dict[str, int | None
     if deployment is None:
         return {str(project.id): None for project in projects}
 
+    from ghsci.api.city_snapshots import snapshots_dir
     from ghsci.api.maintenance_service import dir_size
     from ghsci.storage.project_lifecycle import ProjectLifecycle
 
@@ -277,6 +278,7 @@ def _project_sizes(deployment: Any, projects: list[Any]) -> dict[str, int | None
     return {
         str(project.id): dir_size(lifecycle.project_dir(project.id))
         + dir_size(lifecycle.artifacts_dir(project.id))
+        + dir_size(snapshots_dir(lifecycle.artifacts_dir(project.id)))
         for project in projects
     }
 
