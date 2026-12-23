@@ -1,7 +1,5 @@
 <script lang="ts">
-	import { useQueryClient } from '@tanstack/svelte-query';
 	import { ArrowRight } from '@lucide/svelte';
-	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { accessViewQuery, walkingMap } from '#lib/api/access.js';
 	import type { AddressLookupResponse } from '#lib/api/addressLookup.js';
@@ -9,8 +7,8 @@
 	import { creditHtml, projectAttributionQuery } from '#lib/api/attribution.js';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
 	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
-	import { queryKeys } from '#lib/api/queryKeys.js';
-	import { statusOf } from '#lib/api/submit.js';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
+	import { isHeldByRun } from '#lib/api/queryClient.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { layerGeojsonQuery, layersManifestQuery } from '#lib/api/layers.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
@@ -125,6 +123,9 @@
 		savedDisplay: savedDisplay(projectStore.lastSavedJson),
 		enabled: cityVersion !== null
 	}));
+	const listingFailure = lastFailure(listing);
+	const citySummaryFailure = lastFailure(citySummary);
+	const catalogFailure = lastFailure(catalog);
 	// The published report, offered beside the city's figures.
 	const workspace = projectWorkspaceQuery(projectId);
 	// No figure before the project's display choices are known: a hidden one must not show.
@@ -195,31 +196,15 @@
 	const withheld = $derived(
 		hasResults &&
 			!hasProfile &&
-			!catalog.isError &&
-			(relisting || (running && (listedVersion === null || statusOf(citySummary.error) === 409)))
+			!catalogFailure.current &&
+			(relisting ||
+				(running && (listedVersion === null || isHeldByRun(citySummaryFailure.current))))
 	);
-	const queryClient = useQueryClient();
 	let lastPhase: string | undefined;
-	// Before the page updates, so it never shows the end of a phase with the old listing.
+	// The top bar has the data read again. Before the page updates, so it never shows the end of a phase with the old listing.
 	$effect.pre(() => {
 		const phase = executingPhase?.phase_key;
-		if (lastPhase && phase !== lastPhase) {
-			const id = projectStore.id;
-			releasedAt = Date.now();
-			for (const queryKey of [
-				queryKeys.projectIndicators(id),
-				queryKeys.citySummaries(id),
-				queryKeys.accessViews(id),
-				queryKeys.projectAttributions(id),
-				queryKeys.projectWorkspace(id),
-				queryKeys.layerGeojson(
-					id,
-					'region',
-					untrack(() => manifest.data?.version ?? null)
-				)
-			])
-				void queryClient.invalidateQueries({ queryKey });
-		}
+		if (lastPhase && phase !== lastPhase) releasedAt = Date.now();
 		lastPhase = phase;
 	});
 
@@ -295,8 +280,10 @@
 		profiled &&
 			!hasProfile &&
 			(withheld ||
-				listing.isPending ||
-				(cityVersion !== null && (citySummary.isPending || catalog.isPending)))
+				(listing.isPending && !listingFailure.current) ||
+				(cityVersion !== null &&
+					((citySummary.isPending && !citySummaryFailure.current) ||
+						(catalog.isPending && !catalogFailure.current))))
 	);
 	const showProfile = $derived(profiled && (hasProfile || profilePending));
 	// The area the results were computed over. The settings' own can have changed
@@ -362,6 +349,7 @@
 		() => (source && 'access' in source ? source.access : null),
 		() => (showProfile ? (below?.version ?? null) : null)
 	);
+	const accessFailure = lastFailure(accessView);
 	// The grid results' rasters, with the generation of city results they were published
 	// beside. Kept like the figures: a run can empty the workspace while it lasts.
 	let gridRasters = $state.raw<{ version: string; urls: Map<string, string | null> } | null>(null);
@@ -395,7 +383,8 @@
 			state
 		});
 		if (!source) return known(null);
-		if ('access' in source) return walkingMap(projectStore.id, accessView, unsettled);
+		if ('access' in source)
+			return walkingMap(projectStore.id, accessView, accessFailure.current, unsettled);
 		if ('layer' in source) {
 			if (!layerRasters) return known(null, unsettled ? 'busy' : 'pending');
 			return known(layerRasters.get(source.layer) ?? null);

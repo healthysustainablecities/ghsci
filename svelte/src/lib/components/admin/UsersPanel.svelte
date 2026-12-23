@@ -44,6 +44,7 @@
 		sweepStatusQuery,
 		useAdminActions
 	} from '#lib/admin/usersData.svelte.js';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -104,9 +105,10 @@
 	const summary = $derived<UserSummary | null>(usersQuery.data?.summary ?? null);
 	const projectsPartial = $derived(usersQuery.data?.projectsPartial ?? false);
 	const truncated = $derived(usersQuery.data?.truncated ?? false);
-	const loaded = $derived(usersQuery.isSuccess || usersQuery.isError);
+	const usersFailure = lastFailure(usersQuery);
+	const loaded = $derived(usersQuery.isSuccess || !!usersFailure.current);
 	const loadError = $derived(
-		usersQuery.isError ? problemMessage(usersQuery.error, 'Could not load users.') : null
+		usersFailure.current ? problemMessage(usersFailure.current, 'Could not load users.') : null
 	);
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);

@@ -7,6 +7,7 @@
 	// in the report. The bars count the people of whole squares, as the legend does.
 	import MapControlBar from '#lib/components/map/MapControlBar.svelte';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { resultClassesQuery } from '#lib/api/results.js';
 	import type { ValueSummary } from '#lib/api/valuesTransport.js';
 	import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
@@ -62,6 +63,9 @@
 		() => cityVersion
 	);
 
+	const countsFailure = lastFailure(counts);
+	const cityFailure = lastFailure(city);
+
 	const exact = (value: number) => formatNumber(value, { maximumFractionDigits: 2 });
 
 	interface Shown {
@@ -77,7 +81,8 @@
 		// read so far, so one skipped while the other loads would never be seen.
 		const [tally, figures] = [counts.data, city.data?.figures];
 		// A later read that fails takes nothing away: what is held is still right.
-		const failed = [counts.isError && !tally, city.isError && !figures].includes(true);
+		const failed =
+			(!tally && countsFailure.current !== null) || (!figures && cityFailure.current !== null);
 		if (!limits.length || failed) return null;
 		// For an instant after a switch the counts are still the last metric's.
 		if (!tally || !figures || tally.resultSetId !== summary.resultSetId) return undefined;

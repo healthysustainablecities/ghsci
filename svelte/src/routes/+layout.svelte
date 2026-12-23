@@ -2,12 +2,13 @@
 	import '../app.css';
 	import type { Snippet } from 'svelte';
 	import { onMount } from 'svelte';
-	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
+	import { QueryClientProvider } from '@tanstack/svelte-query';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import AppTopBar from '#lib/components/nav/AppTopBar.svelte';
 	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { createAppQueryClient } from '#lib/api/queryClient.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	// Importing the client here guarantees the global 401 → /login middleware is
 	// registered before any query runs (21_MULTI_USER.md §9.3).
@@ -19,7 +20,6 @@
 	import { reloadsOntoNewDeployment } from '#lib/nav/deployment.js';
 	import { page, updated } from '$app/state';
 	import { beforeNavigate, goto } from '$app/navigation';
-	import { shouldRetryQuery } from '#lib/api/submit.js';
 	import { getLocale, getTextDirection } from '#lib/paraglide/runtime.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -30,16 +30,7 @@
 	// Queries are gated to the browser in lib/api/queries.ts, so nothing fetches
 	// during SSR. Cross-reload persistence is handled server-side by the file
 	// cache, so the client cache stays in-memory by design.
-	const queryClient = new QueryClient({
-		defaultOptions: {
-			queries: {
-				staleTime: 30_000,
-				gcTime: 5 * 60_000,
-				refetchOnWindowFocus: false,
-				retry: shouldRetryQuery
-			}
-		}
-	});
+	const queryClient = createAppQueryClient();
 
 	// When the draft is saved (settings changed), the computed RESULTS don't change
 	// — they just become stale. So refresh ONLY the shared staleness verdict

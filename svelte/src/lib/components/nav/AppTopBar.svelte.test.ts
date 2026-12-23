@@ -315,6 +315,10 @@ test('a phase that ends has the workspace and the analysis state read again', as
 	const client = new QueryClient();
 	const workspace = queryKeys.projectWorkspace('p1');
 	client.setQueryData(workspace, {});
+	const areas = queryKeys.areaSummary('p1', 'rs-area');
+	const region = queryKeys.layerGeojson('p1', 'region', 'h1');
+	client.setQueryData(areas, {});
+	client.setQueryData(region, {});
 	const screen = await render(AppTopBarHarness, { client });
 	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
 	const stateReads = () =>
@@ -331,6 +335,8 @@ test('a phase that ends has the workspace and the analysis state read again', as
 	await client.invalidateQueries({ queryKey: queryKeys.projectWorkflowState('p1') });
 	await expect.poll(() => client.getQueryState(workspace)?.isInvalidated).toBe(true);
 	await expect.poll(stateReads, { timeout: 1000 }).toBeGreaterThan(before);
+	expect(client.getQueryState(areas)?.isInvalidated).toBe(true);
+	expect(client.getQueryState(region)?.isInvalidated).toBe(true);
 });
 
 test('a run that starts while on Data flips the chip to running with no remount', async () => {

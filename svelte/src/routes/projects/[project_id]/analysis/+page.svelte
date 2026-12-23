@@ -72,6 +72,8 @@
 	import { cn, formatHeadline, formatNumber, WIDE_SCREEN } from '#lib/utils.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { useRasterTileJson } from '#lib/api/layers.js';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
+	import { refetchFailedReads } from '#lib/api/queryClient.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
 
 	const projectId = () => projectStore.id;
@@ -91,13 +93,15 @@
 		config: () => projectStore.config,
 		resuming: () => projectStore.resuming,
 		workspace: () => projectWorkspace.data,
-		workspaceUnavailable: () => projectWorkspace.isError,
+		workspaceUnavailable: () => workspaceFailure.current !== null,
 		navigation: {
 			url: () => page.url,
 			navigate: (url, options) => void goto(url, options)
 		}
 	});
 	const analysisState = workflow.analysisState;
+	const workspaceFailure = lastFailure(projectWorkspace);
+	const analysisFailure = lastFailure(analysisState);
 	// The top bar's chip reads this page's controller while it is mounted.
 	$effect(() => {
 		const source = workflow.source;
@@ -278,6 +282,10 @@
 			? { ...results.paintFrame, rasterUrl: shownViewUrl }
 			: results.paintFrame
 	);
+	/** Nothing will paint for the chosen metric: its distribution, or the raster the map
+	 *  is given, could not be read. */
+	const paintedTileJson = useRasterTileJson(() => paintFrame?.rasterUrl ?? null);
+	const mapFailed = $derived(results.failed || paintedTileJson.failed);
 	const stagedFrame = $derived(
 		results.stagedFrame ??
 			(results.paintFrame && viewUrl && viewUrl !== paintFrame?.rasterUrl
@@ -508,9 +516,9 @@
 	<h1 class="sr-only">{msg.analysis_page_heading()}</h1>
 	{#if !projectStore.id}
 		<!-- redirecting to the selector -->
-	{:else if projectWorkspace.isPending || analysisState.isPending}
+	{:else if (projectWorkspace.isPending && !workspaceFailure.current) || (analysisState.isPending && !analysisFailure.current)}
 		<LoadingState message="Loading results…" />
-	{:else if projectWorkspace.isError && !projectWorkspace.data}
+	{:else if !projectWorkspace.data}
 		<!-- Only when there is nothing to show. A poll that fails with results
 			 already on screen keeps them: the chip says it is reconnecting. -->
 		<div class="text-destructive flex h-full items-center justify-center text-sm">
@@ -804,15 +812,22 @@
 						{msg.map_not_yet()}
 					</p>
 				{/if}
-				{#if results.failed && !areaFrame && results.indicatorVisible}
-					<p
+				{#if results.listFailed || (mapFailed && !areaFrame && results.indicatorVisible)}
+					<div
 						role="alert"
 						data-testid="map-failed"
 						class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
 					>
 						<TriangleAlert class="text-destructive size-4" aria-hidden="true" />
-						{msg.map_failed()}
-					</p>
+						{results.listFailed ? msg.indicator_list_failed() : msg.map_failed()}
+						<button
+							type="button"
+							class="pointer-events-auto font-medium underline underline-offset-2"
+							onclick={() => void refetchFailedReads(queryClient)}
+						>
+							{msg.try_again()}
+						</button>
+					</div>
 				{/if}
 				{#if showAccessControl && access?.failed}
 					<p

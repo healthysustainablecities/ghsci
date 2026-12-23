@@ -6,6 +6,7 @@
 	// parameter form on demand.
 	import { SvelteSet } from 'svelte/reactivity';
 	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
 	import { catalogEnumsQuery } from '#lib/api/queries.js';
 	import type { Topic } from '#lib/components/indicators/families.js';
@@ -18,6 +19,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 
 	const listing = projectIndicatorsQuery(() => projectStore.id ?? '');
+	const listingFailure = lastFailure(listing);
 	const enums = catalogEnumsQuery();
 	const topics = $derived((enums.data as { topics?: Topic[] } | undefined)?.topics ?? []);
 
@@ -78,9 +80,9 @@
 		<p class="text-muted-foreground text-sm">{m.indicators_save_first()}</p>
 	{:else}
 		<MetricDisplayList />
-		{#if listing.isLoading || enums.isLoading}
+		{#if (listing.isLoading && !listingFailure.current) || enums.isLoading}
 			<LoadingState size="inline" message={m.indicators_loading()} />
-		{:else if listing.isError}
+		{:else if listingFailure.current}
 			<p class="text-destructive text-sm">
 				{m.indicators_load_failed()}
 			</p>

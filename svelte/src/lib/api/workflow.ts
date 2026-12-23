@@ -6,8 +6,9 @@
 // user wants and the workflow decides which phases that implies.
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
+import { pollInterval } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { problemMessage, throwApiProblem } from '#lib/api/submit.js';
+import { problemMessage, settled, throwApiProblem } from '#lib/api/submit.js';
 import * as m from '#lib/paraglide/messages.js';
 import { toast } from 'svelte-sonner';
 import type { components } from '#lib/api/schema.js';
@@ -38,36 +39,40 @@ export function isWorkflowTerminal(status: string | undefined): boolean {
 }
 
 export async function startWorkflow(projectId: string, body: WorkflowStartRequest = {}) {
-	return api.POST('/api/v1/projects/{project_id}/workflow-runs', {
-		params: {
-			path: { project_id: projectId },
-			// One key per COMMAND, minted here rather than by the caller: a
-			// double-submit — the impatient second click, a retried request — then
-			// replays the first answer instead of colliding with it and coming back as
-			// a 409 the user has to interpret. The server already fingerprints the
-			// body against the key, so a genuinely different command still gets
-			// planned.
-			header: { 'Idempotency-Key': crypto.randomUUID() }
-		},
-		// target_phase and stop_after_phase have server defaults but the generated
-		// client types them required, so they are stated rather than omitted.
-		body: {
-			scope: 'required',
-			// The complete lifecycle target. Were report generation unavailable, the
-			// server would fall back to the furthest available phase.
-			target_phase: 'report_generation',
-			stop_after_phase: false,
-			recompute_policy: 'if_changed',
-			source_update_mode: 'use_available',
-			...body
-		}
-	});
+	return settled(
+		api.POST('/api/v1/projects/{project_id}/workflow-runs', {
+			params: {
+				path: { project_id: projectId },
+				// One key per COMMAND, minted here rather than by the caller: a
+				// double-submit — the impatient second click, a retried request — then
+				// replays the first answer instead of colliding with it and coming back as
+				// a 409 the user has to interpret. The server already fingerprints the
+				// body against the key, so a genuinely different command still gets
+				// planned.
+				header: { 'Idempotency-Key': crypto.randomUUID() }
+			},
+			// target_phase and stop_after_phase have server defaults but the generated
+			// client types them required, so they are stated rather than omitted.
+			body: {
+				scope: 'required',
+				// The complete lifecycle target. Were report generation unavailable, the
+				// server would fall back to the furthest available phase.
+				target_phase: 'report_generation',
+				stop_after_phase: false,
+				recompute_policy: 'if_changed',
+				source_update_mode: 'use_available',
+				...body
+			}
+		})
+	);
 }
 
 export async function cancelWorkflow(workflowRunId: string) {
-	return api.POST('/api/v1/workflow-runs/{workflow_run_id}/cancel', {
-		params: { path: { workflow_run_id: workflowRunId } }
-	});
+	return settled(
+		api.POST('/api/v1/workflow-runs/{workflow_run_id}/cancel', {
+			params: { path: { workflow_run_id: workflowRunId } }
+		})
+	);
 }
 
 /** Cancel a run, toasting the server's reason when it refuses. */
@@ -92,11 +97,9 @@ export function projectWorkflowStateQuery(projectId: () => string | null) {
 		return {
 			queryKey: queryKeys.projectWorkflowState(id ?? ''),
 			enabled: !!id,
-			refetchInterval: (query: { state: { data?: WorkflowState | null } }) => {
-				const current = query.state.data;
-				if (!current || isWorkflowTerminal(current.status)) return false;
-				return 1500;
-			},
+			refetchInterval: pollInterval<WorkflowState | null>((current) =>
+				!current || isWorkflowTerminal(current.status) ? false : 1500
+			),
 			// A run is followed from a background tab too: its title, icon and the
 			// notification at the end all read this poll. The browser slows hidden
 			// timers on its own.
@@ -126,8 +129,9 @@ export function workflowRunDetailQuery(workflowRunId: () => string | null, open:
 		return {
 			queryKey: queryKeys.workflowRun(id ?? ''),
 			enabled: !!id && open(),
-			refetchInterval: (query: { state: { data?: WorkflowState | null } }) =>
-				isWorkflowTerminal(query.state.data?.status ?? undefined) ? false : 1500,
+			refetchInterval: pollInterval<WorkflowState | null>((run) =>
+				isWorkflowTerminal(run?.status) ? false : 1500
+			),
 			queryFn: async (): Promise<WorkflowState | null> => {
 				if (!id) return null;
 				const { data, error, response } = await api.GET('/api/v1/workflow-runs/{workflow_run_id}', {

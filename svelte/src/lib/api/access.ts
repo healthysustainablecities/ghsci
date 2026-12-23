@@ -66,6 +66,8 @@ export function accessViewQuery(
 export function walkingMap(
 	projectId: string,
 	view: ReturnType<typeof accessViewQuery>,
+	/** Why the view is unread (`lastFailure`), or null. */
+	failure: unknown,
 	unsettled: boolean
 ) {
 	const { data } = view;
@@ -76,11 +78,13 @@ export function walkingMap(
 		none: url(data?.no_result_raster_key),
 		horizon: data?.horizon_m ?? null,
 		state:
-			// Keys read before this map was shown wait for the server to say they stand.
-			view.isPending || (view.isFetching && !view.isFetchedAfterMount)
-				? 'pending'
-				: unsettled && data === undefined && statusOf(view.error) === 409
+			data === undefined && failure !== null
+				? unsettled && statusOf(failure) === 409
 					? 'busy'
+					: 'ready'
+				: // Keys read before this map was shown wait for the server to say they stand.
+					view.isPending || (view.isFetching && !view.isFetchedAfterMount)
+					? 'pending'
 					: 'ready'
 	} as const;
 }

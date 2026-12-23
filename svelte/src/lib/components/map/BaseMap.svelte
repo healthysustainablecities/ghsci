@@ -1,5 +1,10 @@
 <script lang="ts">
-	import type { ControlPosition, FitBoundsOptions, Map as MlMap } from 'maplibre-gl';
+	import type {
+		ControlPosition,
+		FitBoundsOptions,
+		Map as MlMap,
+		MapSourceDataEvent
+	} from 'maplibre-gl';
 	import { tick, type Snippet } from 'svelte';
 	import { AttributionControl, MapLibre, NavigationControl } from 'svelte-maplibre-gl';
 	// MapLibre 6 runs its worker from a separate module; this points it at the
@@ -100,7 +105,7 @@
 	} = $props();
 
 	// What the banner over the map says, and whether the next basemap load clears it.
-	let failure = $state<{ message: string; basemap: boolean } | null>(null);
+	let failure = $state<{ message: string; basemap?: boolean; sourceId?: string } | null>(null);
 	// The sources whose data the server no longer has; the banner over them goes when
 	// the last leaves the map (switched off, or replaced by a new run's).
 	let withdrawn = $state.raw<string[]>([]);
@@ -169,6 +174,26 @@
 		return () => loaded.off('idle', onIdle);
 	});
 
+	// A layer's banner goes when its source draws after all, or leaves the map.
+	$effect(() => {
+		const failed = failure?.sourceId;
+		if (!map || !failed) return;
+		const loaded = map;
+		const drawn = (event: MapSourceDataEvent) => {
+			if (event.sourceId === failed && (event.tile || event.sourceDataType === 'content'))
+				failure = null;
+		};
+		const gone = () => {
+			if (!loaded.getSource(failed)) failure = null;
+		};
+		loaded.on('sourcedata', drawn);
+		loaded.on('styledata', gone);
+		return () => {
+			loaded.off('sourcedata', drawn);
+			loaded.off('styledata', gone);
+		};
+	});
+
 	$effect(() => {
 		if (!map || !withdrawn.length) return;
 		const loaded = map;
@@ -208,11 +233,11 @@
 			console.error(`Map source ${action.sourceId} failed:`, event.error);
 			failure = {
 				message: `The ${layerName(action.sourceId)} layer could not be loaded.`,
-				basemap: false
+				sourceId: action.sourceId
 			};
 		} else {
 			console.error('Map error:', event.error ?? event);
-			failure = { message: 'The map hit an error and may be incomplete.', basemap: false };
+			failure = { message: 'The map hit an error and may be incomplete.' };
 		}
 	}
 
