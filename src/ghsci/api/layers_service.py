@@ -627,14 +627,14 @@ def materialized_manifest(
     generation: MapGeneration,
     *,
     artifact_root: Path,
-    open_project: Callable[[], ProjectBackend] | None,
+    open_project: Callable[[], ProjectBackend | None],
 ) -> MaterializedLayersManifest | None:
     """The one manifest of ``generation``: the stored one while it matches the
     generation and the files on disk, else built, stored and returned.
 
     It says nothing of a run: each reader adds the run state it serves.
-    ``open_project`` is ``None`` when the project database cannot be read now. Then a
-    stored manifest that only lacks a new composite is served as it is, and
+    ``open_project`` answers ``None`` while the project database does not hold the
+    published rows or cannot be read. Then a stored manifest that only lacks a new composite is served as it is, and
     ``None`` means there is nothing to serve until the database can be read."""
 
     def stored(
@@ -655,13 +655,17 @@ def materialized_manifest(
         return published_archives(tiles), published_composites(artifact_root)
 
     manifest, miss = stored(*on_disk())
-    if miss is None or open_project is None:
+    if miss is None:
         return manifest
     with _BUILD_LOCKS[hash(project_id) % len(_BUILD_LOCKS)]:
         # Whoever held the lock may have built it.
         archives, composites = on_disk()
         manifest, miss = stored(archives, composites)
         if miss is None:
+            return manifest
+        # Asked after the wait: a run may have started in it.
+        project_backend = open_project()
+        if project_backend is None:
             return manifest
         # A build takes seconds on a large city: a manifest that misses at every
         # read has to show in the log.
@@ -672,7 +676,7 @@ def materialized_manifest(
             generation.version,
         )
         manifest = build_layers_manifest(
-            open_project(),
+            project_backend,
             project_id=project_id,
             generation=generation,
             tile_revisions=archives,

@@ -221,7 +221,7 @@ def _layers(
     control_plane: Any,
     project_id: ProjectId,
     component: AnalysisComponentState,
-    project_backend_factory: Callable[[], ProjectBackend] | None,
+    map_backend: Callable[[], ProjectBackend | None],
     artifact_root: Path,
 ) -> WorkspaceLayerArtifacts:
     generation = resolve_current_map_generation(control_plane, project_id)
@@ -231,7 +231,7 @@ def _layers(
             project_id,
             generation,
             artifact_root=artifact_root,
-            open_project=project_backend_factory,
+            open_project=map_backend,
         )
         if generation is not None
         else None
@@ -341,10 +341,12 @@ def build_workspace_manifest(
     registry: PhaseRegistry,
     project_id: ProjectId,
     project_backend_factory: Callable[[], ProjectBackend] | None,
+    map_backend: Callable[[], ProjectBackend | None],
     artifact_root: Path,
 ) -> ProjectWorkspaceManifest:
     """Compose one workspace response from existing authoritative projections.
 
+    ``map_backend`` opens the project for its layers (``map_backend_or_none``).
     ``artifact_root`` is the project's serving-artifact directory, read only to
     check which tile archives and value rasters are published."""
     state = AnalysisStateService(backend, control_plane, registry).get_state(project_id)
@@ -428,7 +430,7 @@ def build_workspace_manifest(
             control_plane=control_plane,
             project_id=project_id,
             component=state.map_layers,
-            project_backend_factory=project_backend_factory,
+            map_backend=map_backend,
             artifact_root=artifact_root,
         ),
         map_indicators=indicator_artifacts(map_items),

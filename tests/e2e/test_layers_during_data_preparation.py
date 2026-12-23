@@ -368,9 +368,7 @@ def test_a_composite_the_cache_does_not_know_rebuilds_it_once_the_db_is_free(
         linked.mkdir(parents=True)
         (linked / f"{composite}.tif").write_bytes(b"")
         locked = True
-        monkeypatch.setattr(
-            "ghsci.api.routes.layers.project_db_locked", lambda *_: locked
-        )
+        monkeypatch.setattr("ghsci.api.project_db.project_db_locked", lambda *_: locked)
 
         def slugs() -> list[str]:
             body = client.get(f"/api/v1/projects/{pid}/layers").json()

@@ -59,8 +59,8 @@ from ghsci.api.openapi import content, problem_responses
 from ghsci.api.project_db import (
     ensure_project_readable,
     executing_phase,
+    map_backend_or_none,
     open_project_backend_or_404,
-    project_db_locked,
 )
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
@@ -182,12 +182,6 @@ async def get_layers_manifest(
             data_state, generation, last_run = _analysis_data_state(
                 backend, plane, registry, pid
             )
-        open_project = (
-            None
-            if rebuilding or project_db_locked(request, project_id)
-            else lambda: open_project_backend_or_404(request, project_id)
-        )
-
         manifest: MaterializedLayersManifest | None = None
         if scenario_id is None and generation is not None:
             manifest = materialized_manifest(
@@ -195,12 +189,12 @@ async def get_layers_manifest(
                 pid,
                 generation,
                 artifact_root=artifact_root,
-                open_project=open_project,
+                open_project=lambda: map_backend_or_none(request, project_id),
             )
-        elif open_project is not None:
+        elif project_backend := map_backend_or_none(request, project_id):
             # A scenario's layers, or a project never published: nothing to store.
             manifest = build_layers_manifest(
-                open_project(),
+                project_backend,
                 project_id=pid,
                 scenario_id=ScenarioId(scenario_id) if scenario_id else None,
                 generation=generation,

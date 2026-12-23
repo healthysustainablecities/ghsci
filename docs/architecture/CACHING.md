@@ -103,7 +103,7 @@ seconds on a large city, so the list is stored in the global database (`project_
 `/layers` and `/workspace`: it serves the stored row while the row names the current generation, has the
 current shape and lists the archives and composites on disk, and builds it again otherwise. One build
 runs at a time per project; requests that arrive meanwhile wait for it and get its result. While a run
-holds the project database nothing is built: a row that only lacks a new composite is still served, and
+holds the project database, or a data preparation is not published yet, nothing is built: a row that only lacks a new composite is still served, and
 without a usable row there is nothing to list yet. The row holds no run state; each endpoint adds its own.
 
 **The reads behind an access view** (`GET /access/{key}/view`) stay in memory, so moving the walking

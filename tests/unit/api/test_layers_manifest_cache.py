@@ -295,7 +295,7 @@ def test_a_project_that_cannot_be_opened_is_served_what_is_stored(
             pid,
             generation,
             artifact_root=tmp_path,
-            open_project=None if busy else lambda: SimpleNamespace(),  # type: ignore[arg-type, return-value]
+            open_project=lambda: None if busy else SimpleNamespace(),  # type: ignore[arg-type, return-value]
         )
 
     assert read(busy=True) is None
@@ -309,3 +309,40 @@ def test_a_project_that_cannot_be_opened_is_served_what_is_stored(
     rebuilt = read(busy=False)
     assert rebuilt is not None and rebuilt.composites == ["new"]
     assert len(builds) == 2
+
+
+def test_a_run_that_starts_while_a_request_waits_is_not_read_over(
+    tmp_path: Path,
+    generation: MapGeneration,
+    builds: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whether the project can be read is asked after the wait for another build."""
+    store, pid = _Store(), ProjectId(uuid4())
+    free = [True]
+    opening = threading.Event()
+
+    def fails() -> Any:
+        opening.set()
+        time.sleep(0.2)  # the other request is waiting by now
+        free[0] = False  # a run takes the project
+        raise RuntimeError("the build failed")
+
+    def ask(open_project: Any) -> MaterializedLayersManifest | None:
+        return materialized_manifest(
+            store,  # type: ignore[arg-type]
+            pid,
+            generation,
+            artifact_root=tmp_path,
+            open_project=open_project,
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(ask, fails)
+        assert opening.wait(5)
+        second = pool.submit(ask, lambda: SimpleNamespace() if free[0] else None)
+        with pytest.raises(RuntimeError):
+            first.result()
+        assert second.result() is None
+
+    assert builds == [] and store.rows == {}

@@ -110,11 +110,12 @@ def _inputs(
 ) -> RunScopedInputCache:
     """The canonical reads of a project's views, kept while its data preparation and
     its results are the published ones: a reader moving the threshold pays only the
-    scoring and the weighting. Either published anew is a new key, so what was read
-    of earlier results is dropped with their entry and does not pile up in one.
+    scoring and the weighting. Either published anew is a new key: an entry never
+    holds more than one run's results, and the least recently used one goes.
 
-    ponytail: four projects' grids in memory (a London grid is ~100 MB); a size-
-    aware bound when more readers browse views of more cities at once."""
+    ponytail: four grids in memory, a project's last runs among them (a London grid
+    is ~100 MB); a size-aware bound when more readers browse views of more cities
+    at once."""
     return RunScopedInputCache()
 
 

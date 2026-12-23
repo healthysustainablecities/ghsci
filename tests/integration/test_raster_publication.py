@@ -585,6 +585,7 @@ def _workspace(city: dict[str, Any], tmp_path: Path) -> Callable[..., Any]:
             registry=app.state.phase_registry,
             project_id=pid,
             project_backend_factory=(lambda: city["pb"]) if readable else None,
+            map_backend=lambda: city["pb"] if readable else None,
             artifact_root=city["root"],
         )
 

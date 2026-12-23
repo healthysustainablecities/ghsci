@@ -496,6 +496,10 @@ def test_a_preparation_that_ended_unpublished_still_counts_as_running(
         assert cache.store == {}
         manifest = client.get(f"/api/v1/projects/{pid}/layers").json()
         assert manifest["pipeline_running"] is True
+        # Nor are the new rows stored as the old version's manifest.
+        workspace = client.get(f"/api/v1/projects/{pid}/workspace").json()
+        assert manifest["layers"] == workspace["prepared_layers"]["items"] == []
+        assert backend.project_layers_manifest.get(pid) is None
 
 
 @pytest.mark.integration

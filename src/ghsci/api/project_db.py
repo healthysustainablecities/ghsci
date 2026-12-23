@@ -43,6 +43,10 @@ from uuid import UUID
 from fastapi import Request
 
 from ghsci.api.errors import PipelineRunningError
+from ghsci.api.map_generation import (
+    resolve_current_map_generation,
+    unsettled_preparation,
+)
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.workflow import IN_FLIGHT_PHASE_STATUSES
 
@@ -114,6 +118,19 @@ def open_project_backend_or_404(request: Request, project_id: UUID) -> Any:
     pid = ProjectId(project_id)
     request.app.state.control_plane.project_config.get_project(pid)  # 404 if absent
     return request.app.state.backend.open_project_backend(pid)
+
+
+def map_backend_or_none(request: Request, project_id: UUID) -> Any:
+    """The per-project backend while its rows are the published map's, else ``None``:
+    a worker owns the database, or a data preparation has begun and is not settled, so
+    the rows may be the next version's."""
+    plane = request.app.state.control_plane
+    pid = ProjectId(project_id)
+    if project_db_locked(request, project_id) or unsettled_preparation(
+        plane, pid, resolve_current_map_generation(plane, pid)
+    ):
+        return None
+    return open_project_backend_or_404(request, project_id)
 
 
 def assert_not_busy(request: Request, project_id: UUID | None = None) -> None:
