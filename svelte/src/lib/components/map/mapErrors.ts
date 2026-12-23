@@ -24,7 +24,8 @@ type MapErrorAction =
 
 type MapErrorEvent = { error?: unknown; sourceId?: string };
 
-// 409: the server cannot serve it YET — a run holds the project database.
+// 409: the server cannot serve it YET — a run holds the project database — or not
+// until another run (`isWithdrawn`, whose answer takes a read of the body).
 function isTransient(status: number): boolean {
 	return status === 0 || status === 408 || status === 409 || status === 429 || status >= 500;
 }
@@ -39,4 +40,16 @@ export function classifyMapError(event: MapErrorEvent, basemapOrigin: string): M
 	}
 	if (event.sourceId) return { kind: 'layer', sourceId: event.sourceId };
 	return { kind: 'fatal' };
+}
+
+/** The server refused a layer because its data was removed or only partly replaced:
+ *  asking again gets the same answer until an analysis has run. */
+export async function isWithdrawn(error: unknown): Promise<boolean> {
+	const { status, body } = (error ?? {}) as { status?: unknown; body?: unknown };
+	if (status !== 409 || !(body instanceof Blob)) return false;
+	try {
+		return JSON.parse(await body.text())?.code === 'precondition_failed';
+	} catch {
+		return false;
+	}
 }

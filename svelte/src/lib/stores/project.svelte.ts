@@ -7,6 +7,7 @@ import {
 	canonicalGrid,
 	DEFAULT_METHODOLOGY,
 	defaultProjectDraft,
+	newProjectPopulation,
 	normalizeCreateInput,
 	projectCodenameFrom,
 	SAVE_DEBOUNCE_MS,
@@ -249,6 +250,7 @@ export class ProjectStore {
 		// global/0002, 0003 and 0004 (Postgres 0017, 0018 and 0025).
 		const methodology = DEFAULT_METHODOLOGY;
 		const aggregation = canonicalGrid();
+		const sources = { ...defaultProjectDraft().sources, population: newProjectPopulation() };
 		let draft: ProjectDraftConfig;
 		if (typeof input === 'string') {
 			const name = input.trim();
@@ -256,6 +258,7 @@ export class ProjectStore {
 				...defaultProjectDraft(),
 				methodology,
 				aggregation,
+				sources,
 				name,
 				codename: slugify(name)
 			};
@@ -274,6 +277,7 @@ export class ProjectStore {
 				...defaultProjectDraft(),
 				methodology,
 				aggregation,
+				sources,
 				name: normalized.name,
 				codename: projectCodenameFrom(normalized),
 				description: normalized.description ?? '',

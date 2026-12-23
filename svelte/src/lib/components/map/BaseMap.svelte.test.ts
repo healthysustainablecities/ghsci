@@ -3,8 +3,9 @@
 import '../../../app.css';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import type { Map as MlMap } from 'maplibre-gl';
+import { AJAXError, type Map as MlMap } from 'maplibre-gl';
 import { afterEach, expect, test, vi } from 'vitest';
+import { expectConsoleOutput } from '#lib/test/consoleGuard.js';
 
 vi.mock('#lib/components/map/basemap.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#lib/components/map/basemap.js')>();
@@ -72,4 +73,45 @@ test('without the view control there is no View group, and the map eases back to
 	await page.getByRole('button', { name: 'Map display' }).click();
 	await expect.element(page.getByRole('menuitemradio', { name: 'Dark' })).toBeVisible();
 	await expect.element(page.getByRole('menuitemradio', { name: 'Tilted' })).not.toBeInTheDocument();
+});
+
+/** What the server answers for a layer it cannot serve, as MapLibre reports it. */
+function refuse(map: MlMap, sourceId: string, code: string) {
+	const url = `${window.location.origin}/api/v1/projects/p/tiles/${sourceId}/0/0/0.mvt`;
+	const error = new AJAXError(409, 'Conflict', url, new Blob([JSON.stringify({ code })]));
+	map.fire('error', { error, sourceId });
+}
+
+const addSource = (map: MlMap, id: string) =>
+	map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+
+test('layers whose data is gone say so, for as long as one of them is on the map', async () => {
+	expectConsoleOutput(/A map request failed/);
+	const { getMap } = await mount({});
+	const map = await getMap();
+	await vi.waitUntil(() => map.isStyleLoaded(), { timeout: 10_000 });
+	const message = page.getByText(/Run the analysis again/);
+	addSource(map, 'open_space');
+	addSource(map, 'mvt-poi');
+
+	refuse(map, 'open_space', 'precondition_failed');
+	refuse(map, 'mvt-poi', 'precondition_failed');
+	await expect.element(message).toBeVisible();
+
+	map.removeSource('mvt-poi');
+	await new Promise((resolve) => map.once('idle', resolve));
+	await expect.element(message).toBeVisible();
+	map.removeSource('open_space');
+	await expect.element(message).not.toBeInTheDocument();
+});
+
+test('a layer a run holds back is waited for in silence', async () => {
+	expectConsoleOutput(/A map request failed/);
+	const { getMap } = await mount({});
+	const map = await getMap();
+	await vi.waitUntil(() => map.isStyleLoaded(), { timeout: 10_000 });
+	addSource(map, 'open_space');
+	refuse(map, 'open_space', 'pipeline_running');
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	await expect.element(page.getByRole('status')).not.toBeInTheDocument();
 });

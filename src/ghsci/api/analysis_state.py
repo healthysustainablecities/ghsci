@@ -32,6 +32,7 @@ from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.errors import (
+    NotFoundError,
     ProjectDbUnavailableError,
     UnresolvableConfigError,
 )
@@ -857,8 +858,8 @@ class AnalysisStateService:
     def _has_results(self, project_id: ProjectId, config: ProjectConfig) -> bool | None:
         """Whether any indicator result can be read for ``config``.
 
-        Three answers, not two: ``None`` means the question could not be asked
-        because another process owns the database. That is a different fact from
+        Three answers, not two: ``None`` means we could not look, because another
+        process owns the database or the read failed. That is a different fact from
         "no results", and conflating them is what made the analysis panel flicker
         through `missing` for the length of every data preparation.
 
@@ -875,18 +876,15 @@ class AnalysisStateService:
             )
             return bool(project_backend.grid_layers.readable(sets.values()))
         except ProjectDbUnavailableError:
-            # Somebody else owns the project database — an apply worker, almost
-            # always. We did not learn that there are no results; we learned we
-            # cannot look. Saying "missing" here would blank the results panel for
-            # the length of a data preparation and then repopulate it, which reads
-            # as data loss. `None` means unknown, and the caller keeps whatever it
-            # last knew.
+            # An apply worker, almost always. Saying "missing" here would blank the
+            # results panel for the length of a data preparation and then repopulate
+            # it, which reads as data loss.
             return None
-        except Exception:
-            # A read model must never raise — it powers a GET. Any other failure
-            # (an absent database, a corrupt row) genuinely means nothing is
-            # paintable.
+        except NotFoundError:
             return False
+        except Exception:  # noqa: BLE001 - a read model powers a GET: it never raises
+            _log.warning("results of %s could not be read", project_id, exc_info=True)
+            return None
 
     @staticmethod
     def _overall(*component_statuses: AnalysisStatus) -> AnalysisStatus:
