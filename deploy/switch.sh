@@ -324,7 +324,7 @@ say "verifying the built frontend and publishing its immutable assets"
 # first load becomes 2954 KiB. Fail here rather than let an operator discover it
 # from a flame graph.
 if command -v nginx >/dev/null 2>&1; then
-  nginx -V 2>&1 | grep -q -- '--with-http_gzip_static_module' \
+  grep -q -- '--with-http_gzip_static_module' <<<"$(nginx -V 2>&1)" \
     || die "nginx lacks http_gzip_static_module — rebuild it or drop gzip_static
             from deploy/nginx/ghsci-app.conf before switching"
 fi

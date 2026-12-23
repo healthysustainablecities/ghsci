@@ -306,3 +306,17 @@ def test_ghsl_extraction_is_bounded_and_atomic(
             assert path.read_bytes() == payload
     assert reads
     assert not list(tmp_path.glob("*.part-*"))
+
+
+def test_ghsl_web_page_instead_of_a_zip_reads_as_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """JRC redirects every tile to a 200 HTML page while its server is down."""
+    from ghsci.loaders.builtins import _population_fetch as pf
+
+    def _page(_url: str, dest: Path, **_kwargs: Any) -> None:
+        dest.write_text("<!DOCTYPE html><title>Temporary unavailability</title>")
+
+    monkeypatch.setattr(pf, "download_to_file", _page)
+    with pytest.raises(ValueError, match="population data service is unavailable"):
+        pf._download_extract_ghsl_tile(2025, 4, 19, tmp_path, 10)
