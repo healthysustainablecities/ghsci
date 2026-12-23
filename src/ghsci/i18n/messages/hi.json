@@ -166,7 +166,6 @@
 	"citation_population": "जनसंख्या डेटा",
 	"citation_boundaries": "शहरी सीमाएँ",
 	"citation_features": "शहरी विशेषताएँ",
-	"citation_colour": "रंग पैमाना",
 	"citation_word": "उद्धरण",
 	"executive_summary": "सारांश",
 	"summary_policy": "अपने शहर के परिणामों की समीक्षा करने के बाद, क्षेत्र कॉन्फ़िगरेशन फ़ाइल के भीतर प्रत्येक कॉन्फ़िगर की गई भाषा के लिए \"summary_policy\" पाठ को संशोधित करके एक प्रासंगिक सारांश प्रदान करें।",

@@ -166,7 +166,6 @@
 	"citation_population": "البيانات السكانية",
 	"citation_boundaries": "الحدود الحضرية",
 	"citation_features": "الميزات الحضرية",
-	"citation_colour": "مقياس اللون",
 	"citation_word": "الاقتباس",
 	"executive_summary": "ملخص",
 	"summary_policy": "بعد مراجعة النتائج الخاصة بمدينتك، قم بتوفير ملخص سياقي عن طريق تعديل نص \"summary_policy\" لكل لغة تم تكوينها داخل ملف تكوين المنطقة.",

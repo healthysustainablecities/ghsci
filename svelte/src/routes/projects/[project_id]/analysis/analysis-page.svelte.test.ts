@@ -47,6 +47,7 @@ vi.mock('#lib/components/results/ResultsMap.svelte', async () => ({
 }));
 
 import Harness from './AnalysisPageTestHarness.svelte';
+import { scaleColours } from '#lib/colours/index.js';
 import { setUrl } from '../pageMock.svelte';
 import { createAppQueryClient } from '#lib/api/queryClient.js';
 import { ApiProblemError } from '#lib/api/submit.js';
@@ -1223,6 +1224,32 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 	await expect.element(map).toHaveAttribute('data-pending', 'false');
 });
 
+test('the next metric waits on its own scale while the first keeps its colours', async () => {
+	const walkability: ListItem = {
+		...densityItem,
+		slug: 'all_cities_walkability',
+		name: 'Walkability',
+		category: 'walkability',
+		result_set_id: 'rs-2'
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		// The fake catalogue puts both under access; walkability has a scale of its own.
+		indicators: [densityItem, walkability],
+		valuesByRsid: { 'rs-1': { c0: 1, c1: 2, c2: 3, c3: 4, c4: 5 }, 'rs-2': { c0: 1, c1: 2 } }
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	const access = scaleColours('access', 5).join();
+	await expect.element(map).toHaveAttribute('data-colors', access);
+
+	await screen.getByTestId('indicators-panel').getByRole('option', { name: 'Walkability' }).click();
+	await expect
+		.element(map)
+		.toHaveAttribute('data-staged-colors', scaleColours('midpoint', 5).join());
+	await expect.element(map).toHaveAttribute('data-staged-ends', '-6 6');
+	await expect.element(map).toHaveAttribute('data-colors', access);
+});
+
 /** Population density's distribution cannot be read; every other metric's can. */
 function rejectPopulationSummary(error: Error = new Error('unreadable')) {
 	const answer = fetchSummary.getMockImplementation()!;
@@ -1531,6 +1558,32 @@ test('an unknown ?metric= falls back to the normal default', async () => {
 	await expect
 		.element(screen.getByTestId('results-map'))
 		.toHaveAttribute('data-raster-url', painted('walkability'));
+});
+
+test('?layer= opens Analysis on that input layer, and a pick brings the indicators back', async () => {
+	const lst = {
+		...gridLayer,
+		id: 'heat_lst',
+		type_slug: 'landsat_hot_season',
+		name: 'Land surface temperature',
+		theme: 'urban_heat',
+		surface: true
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer, lst] }), {
+		indicators: [densityItem]
+	});
+	setUrl('/projects/p1/analysis?layer=heat_lst');
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-visible', 'false');
+	await expect
+		.element(screen.getByRole('dialog').getByRole('checkbox', { name: /Land surface temperature/ }))
+		.toBeChecked();
+	await screen
+		.getByTestId('indicators-panel')
+		.getByRole('option', { name: 'Population density' })
+		.click();
+	await expect.element(map).toHaveAttribute('data-visible', 'true');
 });
 
 test('a pick made after ?metric= sticks, and a later link to another metric still applies', async () => {
@@ -2746,6 +2799,10 @@ test('paints the square map from the view raster_key at the chosen threshold', a
 	// The city figure at 800 m is the readout.
 	await expect.element(screen.getByRole('button', { name: '80.0 %' })).toBeVisible();
 	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '800');
+
+	// It speaks of the squares, so it goes when they are hidden.
+	await screen.getByRole('button', { name: 'Hide indicator layer' }).click();
+	await expect.element(screen.getByRole('slider')).not.toBeInTheDocument();
 });
 
 test('legend reads "People within 800 m of a bar" with a 0–100 % bar and nothing else', async () => {

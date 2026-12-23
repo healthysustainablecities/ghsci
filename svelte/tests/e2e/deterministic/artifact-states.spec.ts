@@ -162,10 +162,10 @@ const FRESH_FOOD = 'Access to fresh food';
 const TRANSIT = 'Access to public transport';
 type Cell = (typeof GRID_FIXTURE.cells)[number];
 
-/** The class a value falls in: the fixture's summary is 0 to 100, so its seven
- *  quantile classes break at every 100/7, and a value at a break is in the class
+/** The class a value falls in: the fixture's summary is 0 to 100, so its five
+ *  quantile classes break at every 20, and a value at a break is in the class
  *  above it. */
-const classOf = (value: number) => [1, 2, 3, 4, 5, 6].filter((k) => (k * 100) / 7 <= value).length;
+const classOf = (value: number) => [20, 40, 60, 80].filter((stop) => stop <= value).length;
 
 /** Every third cell with a value: 20 of them, across every row of the grid. */
 const SAMPLED = GRID_FIXTURE.cells
@@ -181,7 +181,7 @@ test('a grid indicator paints its classes and hover shows the cell value', async
 	// Each cell is painted its value's class colour (`openGrid` waits for that),
 	// and the cell outside the reporting scope is not painted at all.
 	expect(SAMPLED).toHaveLength(20);
-	expect(new Set(SAMPLED.map((cell) => classOf(cell.values.access_to_fresh_food))).size).toBe(7);
+	expect(new Set(SAMPLED.map((cell) => classOf(cell.values.access_to_fresh_food))).size).toBe(5);
 	const at = await openGrid(page);
 	const centre = (cell: Cell) => at(gridPoint(cell.col + 0.5, cell.row + 0.5));
 	const colours = await legendColours(page, FRESH_FOOD);

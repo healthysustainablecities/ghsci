@@ -63,7 +63,8 @@ const summary = (features: ReturnType<typeof feature>[]): AreaSummary => ({
 
 const metric = (label: string, slug: string, unit: string, grain = 'region') =>
 	({
-		key: label,
+		key: slug,
+		topic: 'walkability',
 		label,
 		grains: [{ grain, slug, unit_label: unit }]
 	}) as unknown as PublishedMetric;
@@ -106,6 +107,8 @@ describe('areaMeasures', () => {
 
 		expect(measures.find((m) => m.slug === WALKABILITY)).toEqual({
 			slug: WALKABILITY,
+			key: 'all_cities_walkability',
+			topic: 'walkability',
 			label: 'Walkability relative to 25 cities',
 			unit: 'z_score',
 			unitLabel: 'relative score',
@@ -147,6 +150,13 @@ describe('areaScale', () => {
 
 		expect(scale.breaks).toEqual([12, 14, 16, 18]);
 		expect(scale.colors).toHaveLength(5);
+	});
+
+	it('keeps the limits a metric sets, so 0 stays the middle colour', () => {
+		const scale = areaScale(rows([0.4, 1, 8]), 'z_score', ramp, [-6, 6]);
+
+		expect(scale.breaks.map((b) => Math.round(b * 10) / 10)).toEqual([-3.6, -1.2, 1.2, 3.6]);
+		expect(scale.open).toBe(true);
 	});
 
 	it('gives a single area a single class', () => {

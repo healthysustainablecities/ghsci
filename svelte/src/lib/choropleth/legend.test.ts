@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { legendClasses } from './legend';
-import type { ChoroplethScale } from './scale';
+import { fixedScaleFor } from './fixedScales';
+import { choroplethScale, type ChoroplethScale } from './scale';
 
 const SCALE: ChoroplethScale = { breaks: [20, 40], colors: ['a', 'b', 'c'], min: 0, max: 100 };
 
@@ -51,6 +52,24 @@ describe('legendClasses', () => {
 			[2, 2],
 			[3, 3],
 			[4, 5]
+		]);
+	});
+
+	it('names the classes of a one-to-five score by the value each holds', () => {
+		// A city without a class 5 included: the limits are the score's, not the city's.
+		const { domain, classification, ends } = fixedScaleFor(null, [0.5, 5.5])!;
+		const scale = { ...choroplethScale([1, 2, 4], classification, [...'abcde'], domain), ...ends };
+		expect(legendClasses(scale, null).map((row) => [row.low, row.high])).toEqual(
+			[1, 2, 3, 4, 5].map((n) => [n, n])
+		);
+	});
+
+	it('leaves the ends open where values can pass the limits', () => {
+		const rows = legendClasses({ ...SCALE, open: true }, null);
+		expect(rows.map(({ low, high, open }) => [low, high, open])).toEqual([
+			[0, 20, 'below'],
+			[20, 40, undefined],
+			[40, 100, 'above']
 		]);
 	});
 

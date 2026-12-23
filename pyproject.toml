@@ -234,6 +234,7 @@ include = ["ghsci*"]
     "i18n/messages/*.json",
     "i18n/app/*.json",
     "i18n/languages.json",
+    "colours.json",
     "reports/*.json",
     "reports/fonts/*",
     "reports/templates/*/*",

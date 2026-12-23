@@ -379,12 +379,15 @@ again.
 
 | Page | Map | Its sentence |
 |---|---|---|
-| 12 | `grid_green_cover_pct`, on legacy's green scale | `green_cover_pct` |
+| 12 | `grid_green_cover_pct`, on the `vegetation` scale | `green_cover_pct` |
 | 13 | `pct_access_500m_large_public_green_space_score`, with the large public green spaces on top | `pop_pct_access_500m_large_public_green_space_score` |
-| 14 | the grid layer `lst_c` (data, not an indicator), batlow over the city's range, in °C or, for five countries, °F; drawn only when the project computed temperature | the hot season, last day inclusive |
+| 14 | the grid layer `lst_c` (data, not an indicator), the `heat` scale over the city's range, in °C or, for five countries, °F; drawn only when the project computed temperature | the hot season, last day inclusive |
 | 15 | `urban_heat_guhvi_class`, five boxes from Low to High | `pop_pct_urban_heat_guhvi_class_5_most_vulnerable` |
 
-One deliberate difference from legacy: its green map draws annual NDVI at 50 m, and ghsci's draws
+Each map is on the scale the web app draws the same measure on (`ghsci.colours`,
+[ADR 0031](../adr/0031-one-file-of-map-colours.md)), not in legacy's colours.
+
+One other deliberate difference from legacy: its green map draws annual NDVI at 50 m, and ghsci's draws
 each cell's green share, because reports draw grid cells and keep no raster. The sentence is
 legacy's, and the figure in it is the same quantity. The class 5 sentence is true within one city:
 by construction about a fifth of its area is class 5, so it must not be compared between cities.

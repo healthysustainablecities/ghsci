@@ -166,7 +166,6 @@
 	"citation_population": "Bevölkerungsdaten",
 	"citation_boundaries": "Stadtgrenzen",
 	"citation_features": "Stadteigenschaften",
-	"citation_colour": "Farbskala",
 	"citation_word": "Zitiervorschlag",
 	"executive_summary": "Zusammenfassung",
 	"summary_policy": "Nachdem Sie die Ergebnisse für Ihre Stadt überprüft haben, stellen Sie eine kontextualisierte Zusammenfassung bereit, indem Sie den „summary_policy“ für jede konfigurierte Sprache in der Regionskonfigurationsdatei ändern.",

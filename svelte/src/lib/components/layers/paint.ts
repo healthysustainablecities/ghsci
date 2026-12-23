@@ -56,9 +56,9 @@ export interface MapPrefs {
 	/** When true (default) sizes grow with zoom around the pixel value; when false
 	 *  they are exactly the pixel value at every zoom. */
 	zoomScaling: boolean;
-	/** The choropleth colour palette id (see `palettes.ts`). Applies to every
-	 *  choropleth: the results map and its legend. */
-	palette: string;
+	/** The colours of the Analysis page's maps: `topic`, the shared scale of what each
+	 *  shows, or the id of one palette for them all (see `palettes.ts`). */
+	mapColours: string;
 	/** Global default choropleth classification (method + class count), applied to
 	 *  every choropleth unless a per-layer override narrows it. Frontend-owned viz
 	 *  state — the data layer never classifies. */
@@ -70,7 +70,7 @@ export interface MapPrefs {
 
 export const DEFAULT_PREFS: MapPrefs = {
 	zoomScaling: true,
-	palette: 'viridis',
+	mapColours: 'topic',
 	classification: DEFAULT_CLASSIFICATION,
 	layers: {}
 };

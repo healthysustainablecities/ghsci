@@ -6,7 +6,9 @@ GOHSC branding and illustrations (the cover, the logo, the 25-city map, the
 threshold illustrations) and the Creative Commons licence icons, shipped as-is
 for parity with the legacy report.
 
-One change: `cover-background-sage-base-box.svg` drops its two
+Two changes. `25-city-global-map.svg` has its dots on the walkability scale of
+`ghsci/colours.json` at 60 %, to match the map on the next page; they were
+legacy's batlow at 40 % (ADR 0031). `cover-background-sage-base-box.svg` drops its two
 `mix-blend-mode` declarations (`overlay`, `saturation`). Legacy's renderer
 (fpdf2) ignores blend modes and draws the polygons with plain opacity; Typst
 honours them, which would change the cover's colours.

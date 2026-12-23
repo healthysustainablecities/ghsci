@@ -14,12 +14,12 @@ beforeEach(() => {
 test('marks the active method + class count and selecting others writes them to the store', async () => {
 	const screen = await render(ClassificationSelect);
 
-	// Defaults: quantile, 7 classes.
+	// Defaults: quantile, 5 classes.
 	await expect
 		.element(screen.getByTestId('classify-method-quantile'))
 		.toHaveAttribute('aria-checked', 'true');
 	await expect
-		.element(screen.getByTestId('classify-classes-7'))
+		.element(screen.getByTestId('classify-classes-5'))
 		.toHaveAttribute('aria-checked', 'true');
 
 	// Switch method → natural breaks; persisted + reflected.
@@ -29,12 +29,12 @@ test('marks the active method + class count and selecting others writes them to 
 		.element(screen.getByTestId('classify-method-natural'))
 		.toHaveAttribute('aria-checked', 'true');
 
-	// Switch class count → 5; persisted + reflected, and method is unchanged.
-	await screen.getByTestId('classify-classes-5').click();
-	expect(prefsStore.prefs.classification.classes).toBe(5);
+	// Switch class count → 7; persisted + reflected, and method is unchanged.
+	await screen.getByTestId('classify-classes-7').click();
+	expect(prefsStore.prefs.classification.classes).toBe(7);
 	expect(prefsStore.prefs.classification.method).toBe('natural');
 	await expect
-		.element(screen.getByTestId('classify-classes-7'))
+		.element(screen.getByTestId('classify-classes-5'))
 		.toHaveAttribute('aria-checked', 'false');
 });
 
