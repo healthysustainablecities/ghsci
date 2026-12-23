@@ -111,6 +111,18 @@ function defaultDraftSources(): ProjectDraftConfig['sources'] {
 	};
 }
 
+/** The population source a NEW project starts with: WorldPop, while the GHSL
+ *  server is down (JRC's notice, December 2026: until 3 January 2027). Seeded by
+ *  `create()` alone, never by `defaultProjectDraft()`, which also fills the gaps
+ *  of stored drafts and would switch their dataset. */
+export function newProjectPopulation(): ProjectDraftConfig['sources']['population'] {
+	return {
+		loader: 'raster_grid_loader',
+		preset: 'worldpop_r2025a',
+		params: { fetch: { provider: 'worldpop', variant: 'constrained' } }
+	};
+}
+
 /** Backend defaults mirrored once — the editor's toggle-restore and seed
  *  logic reuse these instead of re-stating the literals. */
 export const DEFAULT_INTERSECTION_TOLERANCE_M = 12.0;

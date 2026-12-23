@@ -743,6 +743,10 @@ def _download_extract_ghsl_tile(
             timeout_s=timeout_s,
             label=f"GHSL tile R{row}_C{col}",
         )
+    # A 200 is not proof: while its server is down JRC redirects every tile to a
+    # web page, which lands here as the ``.zip``.
+    if not zipfile.is_zipfile(zip_path):
+        raise ValueError("The population data service is unavailable.")
     with zipfile.ZipFile(zip_path) as zf:
         members = [n for n in zf.namelist() if n.lower().endswith(".tif")]
         if not members:
