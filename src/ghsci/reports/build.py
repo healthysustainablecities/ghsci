@@ -553,7 +553,7 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
         "methodology": project.methodology,
         "travel_mode": project.street_network.profile,
         "aggregation": dump(project.aggregation),
-        "version": 3,
+        "version": 4,
         # only when on: every other project's report stays as it is
         **({"custom_areas_report": True} if reports_by_areas(project) else {}),
     }
