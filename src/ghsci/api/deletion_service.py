@@ -30,11 +30,13 @@ operation waits for it rather than burning its retry budget.
 from __future__ import annotations
 
 import random
+import shutil
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from ghsci.api.city_snapshots import snapshots_dir
 from ghsci.retrying import RetryPolicy, backoff_delay_seconds
 from ghsci.storage.ids import ProjectId, new_row_id
 from ghsci.storage.interfaces.backend import GlobalBackend
@@ -265,6 +267,11 @@ class ProjectDeletionService:
         elif stage == "storage":
             with self._backend.exclusive_project_files(project_id):
                 self._backend.remove_project_storage_if_present(project_id)
+                if (files := self._backend.project_lifecycle) is not None:
+                    shutil.rmtree(
+                        snapshots_dir(files.artifacts_dir(project_id)),
+                        ignore_errors=True,
+                    )
         elif stage == "directory":
             # No claim, deliberately: the release is also the proof nobody else
             # held the sidecars this now removes.
@@ -281,6 +288,9 @@ class ProjectDeletionService:
             # deletion is active, which this one is (spec D4).
             if self._control.project_config.exists_unfiltered(project_id):
                 remainder.append("control-plane projects row")
+            files = self._backend.project_lifecycle
+            if files and snapshots_dir(files.artifacts_dir(project_id)).exists():
+                remainder.append("saved snapshots")
             if remainder:
                 raise DeletionIncomplete(remainder)
         # `done` carries no work: it is the transition itself.

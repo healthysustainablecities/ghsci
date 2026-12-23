@@ -9,6 +9,7 @@
 import { browser } from '$app/env';
 import { createQuery, keepPreviousData, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
+import { pollInterval } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { statusOf, unwrap } from '#lib/api/submit.js';
 import {
@@ -125,6 +126,8 @@ export function placeSearchQuery(
 ) {
 	return createQuery(() => ({
 		queryKey: queryKeys.placeSearch(input()?.query ?? '', input()?.countryCode ?? null),
+		// A service outside the app: asked again by the person, not by the page.
+		refetchInterval: false as const,
 		enabled: browser && input() != null,
 		staleTime: Infinity,
 		placeholderData: keepPreviousData,
@@ -173,6 +176,8 @@ export async function resolvePlace(place: {
 export function regionPreviewQuery(region: () => RegionInput | null) {
 	return createQuery(() => ({
 		queryKey: queryKeys.regionPreview(region()),
+		// A service outside the app: asked again by the person, not by the page.
+		refetchInterval: false as const,
 		enabled: browser && region() != null,
 		staleTime: Infinity,
 		queryFn: () => fetchRegionPreview(region() as RegionInput)
@@ -210,6 +215,8 @@ async function fetchCustomAreasPreview(input: CustomAreasPreviewInput) {
 export function customAreasPreviewQuery(input: () => CustomAreasPreviewInput | null) {
 	return createQuery(() => ({
 		queryKey: queryKeys.customAreasPreview(input()),
+		// A service outside the app: asked again by the person, not by the page.
+		refetchInterval: false as const,
 		enabled: browser && input() != null,
 		staleTime: Infinity,
 		queryFn: () => fetchCustomAreasPreview(input() as CustomAreasPreviewInput)
@@ -252,8 +259,9 @@ export function projectCardsQuery() {
 		enabled: browser,
 		retry: false,
 		staleTime: 0,
-		refetchInterval: (query: { state: { data?: { status: string }[] } }) =>
-			query.state.data?.some((card) => card.status === 'running') ? 10_000 : false,
+		refetchInterval: pollInterval<{ status: string }[]>((cards) =>
+			cards?.some((card) => card.status === 'running') ? 10_000 : false
+		),
 		queryFn: async ({ signal }: { signal: AbortSignal }) =>
 			unwrap(await api.GET('/api/v1/projects/cards', { signal: projectListSignal(signal) }))
 	}));
@@ -372,6 +380,8 @@ export function gtfsCandidatesQuery(
 ) {
 	return createQuery(() => ({
 		queryKey: queryKeys.gtfsCandidates(input().projectId, input().region, input().q),
+		// A service outside the app: asked again by the person, not by the page.
+		refetchInterval: false as const,
 		enabled: browser && !!input().projectId && input().enabled,
 		staleTime: 5 * 60_000,
 		placeholderData: keepPreviousData,
@@ -395,6 +405,8 @@ export function gtfsCheckOptions(
 		staleTime: 6 * 60 * 60_000,
 		retry: (failures: number, error: unknown) => failures < 3 && statusOf(error) === 503,
 		retryDelay: 2000,
+		// A list checks dozens of feeds at their publishers: three tries, then the row says so.
+		refetchInterval: false as const,
 		queryFn: ({ signal }) => fetchCheck(projectId, feedId, signal)
 	});
 }
@@ -405,6 +417,8 @@ export function gtfsDaysQuery(
 ) {
 	return createQuery(() => ({
 		queryKey: queryKeys.gtfsDays(input().projectId, input().draft),
+		// A service outside the app: asked again by the person, not by the page.
+		refetchInterval: false as const,
 		enabled: browser && input().enabled,
 		staleTime: 5 * 60_000,
 		placeholderData: keepPreviousData,
@@ -419,14 +433,11 @@ export function gtfsDownloadQuery(input: () => { projectId: string; downloadId: 
 		queryKey: queryKeys.gtfsDownload(input().projectId, input().downloadId),
 		enabled: browser && input().downloadId != null,
 		retry: false,
-		// Polls until the download is done, or the server does not know it (an
-		// error: the card asks for it again, and refetches).
-		refetchInterval: (query: { state: { data?: GtfsDownload; status: string } }) =>
-			query.state.status === 'error' ||
-			query.state.data?.state === 'ready' ||
-			query.state.data?.state === 'failed'
-				? false
-				: 1500,
+		// Polls until the download is done, or the server does not know it (a 404:
+		// the card asks for it again, and refetches).
+		refetchInterval: pollInterval<GtfsDownload>((download) =>
+			download?.state === 'ready' || download?.state === 'failed' ? false : 1500
+		),
 		queryFn: ({ signal }) => fetchDownload(input().projectId, input().downloadId as string, signal)
 	}));
 }

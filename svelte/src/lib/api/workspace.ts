@@ -1,6 +1,7 @@
 import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
+import { pollInterval } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
@@ -13,12 +14,9 @@ export type WorkspaceReports = components['schemas']['WorkspaceReportArtifacts']
 
 /** How often the workspace and the analysis state are read again: every 5 s during a
  * run, as both are heavy for the server. The run's progress has its own light poll, at
- * 1.5 s, and the top bar has both read at once when a phase or the run ends. A failed
- * read is tried again sooner, in a run or not: the page holds the last answer and says
- * it is reconnecting, which has to stay true until an answer comes. */
+ * 1.5 s, and the top bar has both read at once when a phase or the run ends. */
 export function heavyReadInterval(running: boolean) {
-	return (query: { state: { status: string } }): number | false =>
-		query.state.status === 'error' ? 1500 : running ? 5000 : false;
+	return pollInterval(() => (running ? 5000 : false));
 }
 
 /** The lightweight project capability boundary. Detailed artifact queries are

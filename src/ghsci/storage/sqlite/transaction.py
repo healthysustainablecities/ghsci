@@ -30,7 +30,9 @@ from contextlib import contextmanager
 from typing import Any
 
 _LOCKS: dict[int, threading.RLock] = {}
-_LOCKS_GUARD = threading.Lock()
+# Reentrant: the garbage collector may close a dropped connection, which takes this,
+# on a thread that already holds it.
+_LOCKS_GUARD = threading.RLock()
 
 # Depth is per (thread, connection): reentrancy must not leak across threads,
 # or a nested block on thread B would believe thread A's transaction is its own.

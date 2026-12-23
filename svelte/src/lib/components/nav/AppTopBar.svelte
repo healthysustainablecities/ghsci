@@ -12,9 +12,9 @@
 	// global navigation. With no project open it shows only the brand and Help.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { refreshAfterPhases } from '#lib/api/afterPhase.svelte.js';
 	import { projectsQuery } from '#lib/api/queries.js';
-	import { queryKeys } from '#lib/api/queryKeys.js';
-	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
+	import { projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import HelpMenu from '#lib/components/nav/HelpMenu.svelte';
 	import AccountMenu from '#lib/components/nav/AccountMenu.svelte';
 	import { projectPath, projectRouteOf } from '#lib/nav/paths.js';
@@ -27,10 +27,8 @@
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { cn, WIDE_SCREEN } from '#lib/utils.js';
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
-	import { activePhase } from '#lib/workflow/phase.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
-	import { useQueryClient } from '@tanstack/svelte-query';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -57,51 +55,19 @@
 	// The ONE workflow poll that survives navigation (same cache key as the
 	// dashboard/analysis pages' — TanStack dedups, so the bar is another reader,
 	// not a second fetch). It feeds the app-wide activity store the query
-	// refetch gates read, and fires the scoped invalidation when a run this
-	// shell watched reaches terminal — so a run started from the dashboard
-	// refreshes every read model even if no page-level effect is mounted.
+	// refetch gates read, and refreshes the project's data as its phases end:
+	// here and nowhere else, so every page is refreshed alike.
 	const projectWorkflow = projectWorkflowStateQuery(() => projectStore.id || null);
-	const qc = useQueryClient();
 	$effect(() => {
 		// undefined = not yet resolved (initial load / key change): keep what we
 		// have rather than blanking the app-wide signal. null = the server said
 		// "no workflow", which IS a real answer.
 		if (projectWorkflow.data !== undefined) workflowActivity.state = projectWorkflow.data;
 	});
-	let watchedRunId: string | null = null;
-	let watchedPhase: string | undefined;
-	$effect(() => {
-		const wf = projectWorkflow.data;
-		const pid = projectStore.id;
-		if (!wf || !pid) return;
-		if (!isWorkflowTerminal(wf.status)) {
-			// What a phase published is in the heavy reads: their next poll may be 5 s
-			// away, and until then a page would call it not computed.
-			const phase = activePhase(wf.phases ?? [])?.phase_key;
-			if (watchedRunId === wf.workflow_run_id && phase !== watchedPhase) {
-				void qc.invalidateQueries({ queryKey: queryKeys.projectWorkspace(pid) });
-				void qc.invalidateQueries({ queryKey: queryKeys.analysisState(pid) });
-			}
-			watchedRunId = wf.workflow_run_id;
-			watchedPhase = phase;
-			return;
-		}
-		if (watchedRunId !== wf.workflow_run_id) return;
-		watchedRunId = null;
-		// Result values and layer geometry are content-addressed — by `result_set_id`
-		// and by the `?v=<build version>` on the tile URL — so a new generation is a
-		// new key, not a stale one. Invalidating them here only refetched immutable
-		// bytes. Same omission as the workflow controller's `invalidateOutputs`.
-		for (const key of [
-			queryKeys.projectWorkspace(pid),
-			queryKeys.analysisState(pid),
-			queryKeys.layers(pid),
-			queryKeys.projectIndicators(pid),
-			queryKeys.projectAssets(pid)
-		]) {
-			void qc.invalidateQueries({ queryKey: key });
-		}
-	});
+	refreshAfterPhases(
+		() => projectStore.id || null,
+		() => projectWorkflow.data
+	);
 
 	// The run's status chip, on every project page but the Overview, which states
 	// the run as its own condition. On a phone it shrinks to its dot, and on

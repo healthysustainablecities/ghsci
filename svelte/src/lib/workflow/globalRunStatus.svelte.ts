@@ -4,6 +4,7 @@
 // No ↻ per phase and no Check for updates: those live on Analysis.
 import { goto } from '$app/navigation';
 import { analysisStateQuery } from '#lib/api/analysis.js';
+import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { cancelRun, isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 import {
@@ -27,6 +28,8 @@ export function createGlobalRunStatus(projectId: () => string | null): RunStatus
 	const queryClient = useQueryClient();
 	const workflowState = projectWorkflowStateQuery(projectId);
 	const analysisState = analysisStateQuery(() => projectId() ?? '');
+	const workflowFailure = lastFailure(workflowState);
+	const analysisFailure = lastFailure(analysisState);
 	const workflow = $derived(workflowState.data ?? null);
 	const analysis = $derived(analysisState.data);
 	const active = $derived(workflow && !isWorkflowTerminal(workflow.status) ? workflow : null);
@@ -59,7 +62,7 @@ export function createGlobalRunStatus(projectId: () => string | null): RunStatus
 	// Either poll failing means the server is not answering: the analysis state
 	// alone failing would otherwise read as a confident "Not run yet".
 	const notice = $derived<RunNotice | null>(
-		workflowState.isError || analysisState.isError
+		workflowFailure.current !== null || analysisFailure.current !== null
 			? { kind: 'offline', text: m.run_notice_offline() }
 			: !loaded
 				? { kind: 'loading', text: m.spinner_loading() }

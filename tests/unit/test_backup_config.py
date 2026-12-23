@@ -156,6 +156,8 @@ def test_the_grid_copy_takes_whole_layers_and_never_replaces_or_deletes() -> Non
         "--include=/*/grid/*.tif",
         "--include=/*/rasters/*.json",
         "--include=/*/rasters/*.scope.tif",
+        "--include=/city_snapshots/*/[0-9a-f]*.json",
+        "--include=/city_snapshots/*/sha256/[0-9a-f]*",
     ]
     assert argv[-2:] == ["data:", "grid:"]
     assert "OnCalendar=" in _unit("ghsci-grid-backup.timer")

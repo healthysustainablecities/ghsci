@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Schema } from '@sjsf/form';
 
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { configSchemaQuery } from '#lib/api/queries.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
@@ -17,6 +18,7 @@
 
 	// Reuse the shared schema query (TanStack key ['config','schema']) — no extra fetch.
 	const schemaQuery = configSchemaQuery();
+	const schemaFailure = lastFailure(schemaQuery);
 
 	const full = $derived(schemaQuery.data as JsonSchema | undefined);
 	const uiSchema = $derived(full ? buildSectionUiSchema(full, section) : {});
@@ -51,7 +53,7 @@
 			<ConfigFormBody {section} schema={singleSchema} {uiSchema} />
 		{/if}
 	{/key}
-{:else if schemaQuery.error}
+{:else if schemaFailure.current}
 	<p class="text-sm text-destructive">{m.config_schema_failed()}</p>
 {:else}
 	<Skeleton class="h-48 w-full" />
