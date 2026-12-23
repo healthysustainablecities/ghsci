@@ -671,6 +671,8 @@
 	"layers_search": "Buscar capas",
 	"legend_about": "Acerca de {label}",
 	"legend_benchmark": "Valor de referencia {value}",
+	"legend_benchmark_all_above": "Valor de referencia {value}: todos los cuadrados lo alcanzan",
+	"legend_benchmark_all_below": "Valor de referencia {value}: ningún cuadrado lo alcanza",
 	"legend_city_reference": "Toda la ciudad: {value}",
 	"legend_classes_hide": "Ocultar clases",
 	"legend_classes_show": "Mostrar clases",

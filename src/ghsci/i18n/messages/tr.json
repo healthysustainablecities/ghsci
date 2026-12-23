@@ -56,8 +56,6 @@
 	"low": "Düşük",
 	"average": "Ortalama",
 	"high": "Yüksek",
-	"no": "Hayır",
-	"yes": "Evet",
 	"percentage_of_population_with_access_to_public_transport": "{city_name} nüfusunun {percent} kadarı, toplu taşımaya {distance} metre mesafede yaşamaktadır",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{city_name} nüfusunun {percent} kadarı, {distance} metre mesafede bulunan ve hafta içi ortalama en az 20 dakikada bir sıklıkta hizmet veren toplu taşıma imkanına sahip",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{city_name} nüfusunun {percent} kadarı, kamuya açık en az 15 dönümlük bir alana {distance} metre yakında yaşamaktadır",

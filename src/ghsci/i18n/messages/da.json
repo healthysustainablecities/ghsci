@@ -56,8 +56,6 @@
 	"low": "Lav",
 	"average": "Middel",
 	"high": "Høj",
-	"no": "Ingen",
-	"yes": "Ja",
 	"percentage_of_population_with_access_to_public_transport": "{percent} af befolkningen i {city_name} bor inden for {distance} m fra offentlig transport",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} af befolkningen i {city_name} bor inden for {distance} m fra offentlig transport med 20 minutter eller bedre gennemsnitlig hverdagsfrekvens",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} af befolkningen i {city_name} bor inden for {distance} m fra offentligt åbent område på mindst 1,5 hektar stort",

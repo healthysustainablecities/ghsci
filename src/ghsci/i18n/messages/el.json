@@ -56,8 +56,6 @@
 	"low": "Χαμηλός",
 	"average": "Μέση τιμή",
 	"high": "Υψηλός",
-	"no": "Οχι",
-	"yes": "Ναί",
 	"percentage_of_population_with_access_to_public_transport": "Το {percent} του πληθυσμού στο {city_name} ζει σε απόσταση {distance} μέτρων από τα μέσα μαζικής μεταφοράς",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "Το {percent} του πληθυσμού στο {city_name} ζει σε απόσταση {distance} μέτρων από τα μέσα μαζικής μεταφοράς με 20 λεπτά ή καλύτερη μέση συχνότητα τις καθημερινές",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "Το {percent} του πληθυσμού στην πόλη {city_name} ζει εντός {distance} μέτρων δημόσιου ανοιχτού χώρου έκτασης τουλάχιστον 1,5 εκταρίων",
