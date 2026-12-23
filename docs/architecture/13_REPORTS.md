@@ -380,12 +380,13 @@ again.
 | Page | Map | Its sentence |
 |---|---|---|
 | 12 | `grid_green_cover_pct`, on the `vegetation` scale | `green_cover_pct` |
-| 13 | `pct_access_500m_large_public_green_space_score`, with the large public green spaces on top | `pop_pct_access_500m_large_public_green_space_score` |
-| 14 | the grid layer `lst_c` (data, not an indicator), the `heat` scale over the city's range, in °C or, for five countries, °F; drawn only when the project computed temperature | the hot season, last day inclusive |
+| 13 | `pct_access_500m_large_public_green_space_score`, with the large public green spaces on top; a square with no access is the lowest class | `pop_pct_access_500m_large_public_green_space_score` |
+| 14 | the grid layer `lst_c` (data, not an indicator), the `heat` scale in fifths of the city's squares, in °C or, for five countries, °F; drawn only when the project computed temperature | the hot season, last day inclusive |
 | 15 | `urban_heat_guhvi_class`, five boxes from Low to High | `pop_pct_urban_heat_guhvi_class_5_most_vulnerable` |
 
 Each map is on the scale the web app draws the same measure on (`ghsci.colours`,
-[ADR 0031](../adr/0031-one-file-of-map-colours.md)), not in legacy's colours.
+[ADR 0031](../adr/0031-one-file-of-map-colours.md)) and in the same classes
+(`ghsci.reports.classes`, [ADR 0032](../adr/0032-one-set-of-classes-per-map.md)), not in legacy's.
 
 One other deliberate difference from legacy: its green map draws annual NDVI at 50 m, and ghsci's draws
 each cell's green share, because reports draw grid cells and keep no raster. The sentence is

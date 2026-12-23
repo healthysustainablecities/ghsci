@@ -642,6 +642,7 @@
 						counting={results.classesPending}
 						label={(!areas.published && access.legendTitle) || paintedLabel}
 						shareBar={!!frame.item.access_key}
+						benchmark={frame.item.distribution?.target?.value ?? null}
 						about={painted && !frame.item.access_key
 							? {
 									summary: painted.summary,

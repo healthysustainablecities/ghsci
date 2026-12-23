@@ -56,8 +56,6 @@
 	"low": "낮음",
 	"average": "평균",
 	"high": "높음",
-	"no": "아니요",
-	"yes": "예",
 	"percentage_of_population_with_access_to_public_transport": "{city_name} 인구의 {percent}가 대중교통 시설로부터 {distance}m 이내에 거주합니다.",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{city_name} 인구의 {percent}가 평일 평균 20분 혹은 더 잦은 빈도의 대중교통으로부터 {distance}m 이내에 거주합니다.",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{city_name} 인구의 {percent}는 1.5헥타르 이상 크기의 공공 야외 공간으로부터 {distance}m 이내에 거주합니다.",

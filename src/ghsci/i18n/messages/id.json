@@ -56,8 +56,6 @@
 	"low": "Rendah",
 	"average": "Rata-rata",
 	"high": "Tinggi",
-	"no": "TIDAK",
-	"yes": "Ya",
 	"percentage_of_population_with_access_to_public_transport": "{percent} populasi di {city_name} tinggal dalam jarak {distance} m dari transportasi umum",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} populasi di {city_name} tinggal dalam jarak {distance} m dari transportasi umum dengan frekuensi rata-rata hari kerja selama 20 menit atau lebih baik",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} populasi di {city_name} tinggal dalam radius {distance} m dari ruang terbuka publik dengan luas minimal 1,5 hektar",

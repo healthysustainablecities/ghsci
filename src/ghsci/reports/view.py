@@ -423,52 +423,33 @@ def _map(
     the tick labels (the report's own numbers, R-11), the scale bar's length,
     the north arrow's letter and a threshold map's target."""
     kind = F.map_kind(name, drawn.by_areas)
-    vmin, vmax = kind.value_range or (drawn.data_min, drawn.data_max)
+    colour_bar = F.colour_bar(kind, drawn)
     # by area, the share of residents in the most vulnerable class
     vulnerable_share = drawn.by_areas and name == "heat_vulnerability"
-    # by area, a 0-100 map is a share of residents, not a cell's no or yes
-    percent = name == "green_cover" or (
-        drawn.by_areas and kind.value_range == (0.0, 100.0)
-    )
-
-    def label(tick: float) -> str:
-        if name == "walkability":
-            return {-6.0: cat.t("low"), 0.0: cat.t("average"), 6.0: cat.t("high")}.get(
-                tick, ""
-            )
-        if percent:
-            return cat.percent(tick, 0)
-        if name == "land_surface_temperature":
-            return _temperature(cat, tick)
-        if kind.classes:
-            return cat.t("low") if tick == kind.ticks[0] else cat.t("high")
-        if not kind.threshold:
-            return cat.t("no") if tick == vmin else cat.t("yes")
-        mantissa, prefix = F.eng_mantissa(tick)
-        number = cat.number(mantissa, "0.######")
-        return f"{number} {prefix}" if prefix else number
-
-    def widths(ticks: Sequence[float]) -> list[float]:
-        labels = tuple(label(t) for t in ticks)
-        return [
-            w if text else 0.0
-            for text, w in zip(labels, measure(labels, 12), strict=True)
-        ]
-
+    labels = _tick_labels(cat, name, kind, drawn, colour_bar)
     north = cat.t("north_arrow")
     target = cat.t("target_threshold")
-    threshold = None
-    if kind.threshold and drawn.criteria is not None:
-        threshold = (drawn.criteria, measure((target,), 11)[0])
-    layout = F.map_layout(
-        drawn.extent,
-        kind,
-        vmin,
-        vmax,
-        width_of=widths,
-        north_width=measure((north,), 14)[0],
-        threshold=threshold,
-    )
+    # On a narrow map every second break is labelled, or every third, so that no two
+    # labels touch.
+    for step in range(1, len(labels) + 1):
+        shown = labels if step == 1 else _every(labels, step)
+        widths = [
+            w if text else 0.0
+            for text, w in zip(shown, measure(shown, 12), strict=True)
+        ]
+        layout = F.map_layout(
+            drawn.extent,
+            kind,
+            colour_bar,
+            tick_widths=widths,
+            north_width=measure((north,), 14)[0],
+            target_width=measure((target,), 11)[0],
+        )
+        between = layout.colour_bar[2] / (colour_bar.high - colour_bar.low)
+        if drawn.breaks is None or kind.low_to_high:
+            break
+        if max(widths) + _LABEL_GAP <= step * between:
+            break
     bar = F.scale_bar_at(
         drawn.extent,
         layout,
@@ -476,18 +457,15 @@ def _map(
     )
     x, y, w, h = layout.colour_bar
 
-    def along(value: float) -> float:
-        return x + (value - vmin) / (vmax - vmin) * w
-
     # A map of outlines only (the areas overlap) has no colour bar: its note
     # takes the bar's place.
     texts = (
         [_placed(cat.t("areas_overlap_map_note"), (x + w / 2, y), 12, va="top")]
         if drawn.outlines_only
         else [
-            _placed(label(t), (along(t), y + h + 7), 12, va="top")
-            for t in layout.ticks
-            if label(t)
+            _placed(text, (x + colour_bar.along(t) * w, y + h + 7), 12, va="top")
+            for t, text in zip(colour_bar.ticks, shown, strict=True)
+            if text
         ]
     )
     texts.append(
@@ -506,22 +484,16 @@ def _map(
             cat.t("guhvi_area_caption")
             if vulnerable_share
             else cat.t("guhvi_caption")
-            if kind.classes
+            if name == "heat_vulnerability"
             else cat.t("land_surface_temperature", units=_temperature_unit(cat))
         )
         texts.append(_placed(caption, (x + w / 2, y + h + 21), 12, va="top"))
-    if threshold is not None and not drawn.outlines_only:  # 1.5 bar heights, 1 mm up
-        texts.append(
-            _placed(target, (along(threshold[0]), y - 0.5 * h - F.PT_PER_MM), 11)
-        )
+    if colour_bar.target is not None and not drawn.outlines_only:
+        # 1.5 bar heights, 1 mm up
+        at = (x + colour_bar.along(colour_bar.target) * w, y - 0.5 * h - F.PT_PER_MM)
+        texts.append(_placed(target, at, 11))
     overlay = F.map_overlay_svg(
-        layout,
-        kind,
-        vmin,
-        vmax,
-        bar,
-        threshold[0] if threshold else None,
-        colour_bar=not drawn.outlines_only,
+        layout, None if drawn.outlines_only else colour_bar, bar
     )
     size = [F.MAP_WIDTH, F.MAP_HEIGHT]
     layers = [
@@ -550,14 +522,45 @@ def _map(
     return {"size": size, "layers": layers, "texts": texts}
 
 
+#: The least space between two labels under a colour bar, pt.
+_LABEL_GAP = 4.0
+
+
+def _every(labels: Sequence[str], step: int) -> tuple[str, ...]:
+    return tuple(text if i % step == 0 else "" for i, text in enumerate(labels))
+
+
+def _tick_labels(
+    cat: Catalogue, name: str, kind: F.MapKind, drawn: ReportMap, bar: F.ColourBar
+) -> tuple[str, ...]:
+    """The words or numbers under a colour bar's ticks."""
+    if drawn.breaks is None:
+        words = {-6.0: "low", 0.0: "average", 6.0: "high"}
+        return tuple(cat.t(words[t]) if t in words else "" for t in bar.ticks)
+    if kind.low_to_high:
+        return (cat.t("low"), cat.t("high"))
+    values = drawn.breaks or (drawn.data_min,)  # one class: the value it holds
+    if kind.percent:
+        return tuple(cat.percent(v, 0) for v in values)
+    temperature = name == "land_surface_temperature"
+    if temperature:
+        values = tuple(_in_unit(cat, v) for v in values)
+    # enough decimals that no two breaks read the same
+    texts: tuple[str, ...] = ()
+    for places in range(1 if temperature else 0, 4):
+        pattern = "#,##0" + ("." + "0" * places if places else "")
+        texts = tuple(cat.number(v, pattern) for v in values)
+        if len(set(texts)) == len(texts):
+            break
+    return texts
+
+
 def _temperature_unit(cat: Catalogue) -> str:
     return "°F" if cat.locale.territory in _FAHRENHEIT else "°C"
 
 
-def _temperature(cat: Catalogue, celsius: float) -> str:
-    unit = _temperature_unit(cat)
-    value = celsius * 9 / 5 + 32 if unit == "°F" else celsius
-    return f"{cat.number(value, '0.0')}{unit}"
+def _in_unit(cat: Catalogue, celsius: float) -> float:
+    return celsius * 9 / 5 + 32 if _temperature_unit(cat) == "°F" else celsius
 
 
 def _study_region(

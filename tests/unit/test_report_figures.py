@@ -12,6 +12,7 @@ import math
 import random
 import re
 import time
+from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,6 @@ import pytest
 import shapely
 
 from ghsci import colours
-from ghsci.i18n import Catalogue
 from ghsci.indicators.builtins.custom_areas import AREA_COPY_SLUGS, AREA_MAPS
 from ghsci.indicators.metrics import published_metrics
 from ghsci.reports import figures as F
@@ -40,40 +40,6 @@ def test_colour_lookup_edges() -> None:
     assert F.colour_index(105, 0, 100) == 255  # over: last colour
     assert F.colour_index(math.nan, 0, 100) is None  # bad: not drawn
     assert F.colour_index(7, 7, 7) == 0  # a constant layer
-
-
-@pytest.mark.parametrize("column", list(GOLDEN["ticks"]))
-def test_ticks_match_legacy_colour_bars(column: str) -> None:
-    t = GOLDEN["ticks"][column]
-    if t["labels"] in (["No", "Yes"],):
-        return  # legacy fixes these at the range ends
-    if column == "all_cities_walkability":
-        ticks = F.max_n_locator(t["vmin"], t["vmax"], 7)  # MaxNLocator(len(labels))
-    else:
-        ticks = F.max_n_locator(
-            t["vmin"], t["vmax"], t["tick_space"], F.AUTO_LOCATOR_STEPS
-        )
-        en = Catalogue("en")
-        labels = []
-        for tick in ticks:
-            mantissa, prefix = F.eng_mantissa(tick)
-            text = en.number(mantissa, "0.######")
-            labels.append(f"{text} {prefix}" if prefix else text)
-        assert labels == t["labels"]
-    assert ticks == t["ticks"]
-
-
-def test_engineering_labels() -> None:
-    assert F.eng_mantissa(0) == (0.0, "")
-    assert F.eng_mantissa(5000) == (5.0, "k")
-    assert F.eng_mantissa(12500) == (12.5, "k")
-    assert F.eng_mantissa(250) == (250.0, "")
-
-
-def test_tick_space_follows_the_colour_bar_width() -> None:
-    assert F.tick_space(337.2) == 9  # legacy's Las Palmas colour bar
-    assert F.tick_space(100.0) == 2
-    assert F.tick_space(10.0) == 1
 
 
 @pytest.mark.parametrize(
@@ -116,16 +82,12 @@ def _cells(shift: float = 0.0) -> list[tuple[object, str | None]]:
 def test_map_svg_is_deterministic_and_merges_colours() -> None:
     extent = (0.0, 0.0, 400.0, 300.0)
     boundary = shapely.box(0, 0, 400, 300)
-    one = F.map_svg(
-        _cells(), extent=extent, width_pt=200, fill_opacity=0.7, boundary=boundary
-    )
+    one = F.map_svg(_cells(), extent=extent, width_pt=200, boundary=boundary)
     # Last-bit noise in the coordinates (PROJ, GEOS) does not change a byte.
-    two = F.map_svg(
-        _cells(1e-9), extent=extent, width_pt=200, fill_opacity=0.7, boundary=boundary
-    )
+    two = F.map_svg(_cells(1e-9), extent=extent, width_pt=200, boundary=boundary)
     assert one == two
     assert one.count('<path fill="#') == 4  # one path per colour
-    assert one.count('<g opacity="0.7">') == 1
+    assert one.count("<g>") == 1
     assert one.index("stroke-opacity") < one.index(
         "<g"
     )  # the boundary is under the cells
@@ -214,10 +176,9 @@ def test_report_map_ranges_cells_as_legacy() -> None:
     # clipped to -6..6: the ends of the scale; NaN not drawn
     assert all(f'fill="{c}"' in walk.svg for c in (_LOW, _HIGH))
     assert walk.svg.count('<path fill="#') == 3
-    assert '<g opacity="0.7">' in walk.svg
+    assert walk.breaks is None and "<g>" in walk.svg  # solid, as on the web
     density = F.report_map("population_density", cells[1:3], None, criteria=5700.0)
     assert (density.data_min, density.data_max, density.criteria) == (0.0, 9.0, 5700.0)
-    assert "<g>" in density.svg  # threshold maps are opaque
 
 
 def test_study_region_map_layers() -> None:
@@ -260,28 +221,61 @@ def test_a_map_is_on_the_scale_of_what_it_shows(name: Any) -> None:
 
 def test_walkability_is_neutral_at_the_average_of_25_cities() -> None:
     kind = F.MAP_KINDS["walkability"]
-    shades = F.palette(kind)
+    shades = F.palette(kind, None)
     assert len(shades) == 256
     assert (shades[0], shades[-1]) == (_LOW, _HIGH)
-    middle = F.cell_colour(kind, 0.0, -6.0, 6.0, shades)
+    middle = F.cell_colour(kind, 0.0, None, shades)
     assert middle in shades[127:129]
     channels = zip(bytes.fromhex(str(middle)[1:]), bytes.fromhex("eedba6"), strict=True)
     assert max(abs(a - b) for a, b in channels) <= 1
 
 
+def _row(values: Sequence[float]) -> list[tuple[Any, float]]:
+    return [
+        (shapely.box(100 * i, 0, 100 * i + 100, 100), v) for i, v in enumerate(values)
+    ]
+
+
 def test_each_vulnerability_class_has_its_own_colour_and_box() -> None:
-    kind = F.MAP_KINDS["heat_vulnerability"]
-    shades = F.palette(kind)
-    assert shades == colours.sample("heat", 5)
-    cells = [F.cell_colour(kind, c, 1.0, 6.0, shades) for c in (1.0, 3.0, 5.0)]
-    assert cells == [shades[0], shades[2], shades[4]]
+    drawn = F.report_map("heat_vulnerability", _row([1, 2, 3, 4, 5]), None)
+    five = colours.sample("heat", 5)
+    assert sorted(_fills(drawn.svg)) == sorted(five)
+    bar = F.colour_bar(F.MAP_KINDS["heat_vulnerability"], drawn)
+    assert (list(bar.bands), bar.ticks) == (five, (0.5, 4.5))
+
+
+@pytest.mark.parametrize(
+    "name", ["population_density", "intersection_density", "land_surface_temperature"]
+)
+def test_a_map_classed_by_its_own_values_uses_every_colour(name: str) -> None:
+    drawn = F.report_map(name, _row(range(1, 11)), None)
+    assert drawn.breaks == pytest.approx((2.8, 4.6, 6.4, 8.2))
+    kind = F.MAP_KINDS[name]
+    assert set(_fills(drawn.svg)) == set(colours.sample(kind.scale, 5))
+    # By area, five equal bands, as Analysis draws areas: not the areas' ranks.
+    areas = F.report_map(name, _row([0, 1, 1, 10]), None, by_areas=True)
+    assert areas.breaks == pytest.approx((2, 4, 6, 8))
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["public_transport", "public_open_space", "green_space_access", "green_cover"],
+)
+def test_a_share_has_the_same_classes_in_every_city(name: str) -> None:
+    drawn = F.report_map(name, _row([0.0, 19.9, 20.0, 100.0]), None)
+    assert drawn.breaks == (20.0, 40.0, 60.0, 80.0)
+    five = colours.sample(F.MAP_KINDS[name].scale, 5)
+    # A square of no access is the lowest class, not a hole in the map.
+    assert set(_fills(drawn.svg)) == {five[0], five[1], five[4]}
 
 
 def test_a_flat_temperature_map_still_has_a_scale() -> None:
     drawn = F.report_map(
         "land_surface_temperature", [(shapely.box(0, 0, 100, 100), 30.0)], None
     )
-    assert (drawn.data_min, drawn.data_max) == (30.0, 31.0)
+    assert (drawn.data_min, drawn.data_max, drawn.breaks) == (30.0, 30.0, ())
+    bar = F.colour_bar(F.MAP_KINDS["land_surface_temperature"], drawn)
+    assert (len(bar.bands), bar.ticks) == (1, (0.5,))
 
 
 def test_large_green_spaces_lie_over_the_access_map() -> None:
@@ -297,42 +291,37 @@ def test_large_green_spaces_lie_over_the_access_map() -> None:
     assert "fill-opacity" not in drawn.svg
 
 
-def test_the_target_keeps_an_edge_on_the_dark_end_of_its_scale() -> None:
-    cells = [(shapely.box(0, 0, 100, 100), 0.0), (shapely.box(100, 0, 200, 100), 9e3)]
+@pytest.mark.parametrize(
+    ("criteria", "at"),
+    # inside the second class; at a break; below every cell; above every cell
+    [(3.7, 1.5), (4.6, 2.0), (0.5, 0.0), (99.0, 5.0)],
+)
+def test_the_target_is_marked_where_it_falls_among_the_classes(
+    criteria: float, at: float
+) -> None:
     kind = F.MAP_KINDS["population_density"]
-    drawn = F.report_map("population_density", cells, None, criteria=5700.0)
+    drawn = F.report_map(
+        "population_density", _row(range(1, 11)), None, criteria=criteria
+    )
+    colour_bar = F.colour_bar(kind, drawn)
+    assert colour_bar.target == pytest.approx(at)
     layout = F.map_layout(
-        drawn.extent, kind, 0.0, 9e3, width_of=lambda t: [0.0] * len(t), north_width=8
+        drawn.extent, kind, colour_bar, tick_widths=[0.0] * 4, north_width=8
     )
     bar = F.scale_bar_at(drawn.extent, layout, lambda *_: 10.0)
-    svg = F.map_overlay_svg(layout, kind, 0.0, 9e3, bar, criteria=5700.0)
+    svg = F.map_overlay_svg(layout, colour_bar, bar)
+    # Its edge keeps it apart from the dark end of the scale.
     assert '<path fill="#000000" stroke="#ffffff" stroke-width="1"' in svg
 
 
 def test_area_heat_vulnerability_is_a_percentage() -> None:
     """By area, heat vulnerability is the share of residents in the most
-    vulnerable class: a 0-100 % scale, not five classes. Every other map keeps
+    vulnerable class: a 0-100 % scale, not the index's classes. Every other map keeps
     its grid kind."""
     kind = F.map_kind("heat_vulnerability", True)
-    assert kind.value_range == (0.0, 100.0)
-    assert kind.classes == 0
+    assert kind.percent and kind.breaks == (20.0, 40.0, 60.0, 80.0)
     assert F.map_kind("heat_vulnerability", False) == F.MAP_KINDS["heat_vulnerability"]
     assert F.map_kind("walkability", True) == F.MAP_KINDS["walkability"]
-
-
-def test_area_green_space_access_draws_zero_as_the_scales_pale_end() -> None:
-    """By area, 0 % is a value (the pale end of the scale), not an absent one;
-    NaN has no colour on the scale (``report_map`` hatches it), and the grid map keeps its cells of no access undrawn."""
-    kind = F.map_kind("green_space_access", True)
-    grid = F.map_kind("green_space_access", False)
-    assert grid == F.MAP_KINDS["green_space_access"]
-    assert grid.empty_at_zero
-    assert not kind.empty_at_zero
-    shades = F.palette(kind)
-    assert F.cell_colour(kind, 0.0, 0.0, 100.0, shades) == "#fde725"
-    assert F.cell_colour(kind, float("nan"), 0.0, 100.0, shades) is None
-    assert F.cell_colour(grid, 0.0, 0.0, 100.0, F.palette(grid)) is None
-    assert F.cell_colour(grid, 100.0, 0.0, 100.0, F.palette(grid)) == "#414487"
 
 
 def test_map_svg_outlines_areas() -> None:

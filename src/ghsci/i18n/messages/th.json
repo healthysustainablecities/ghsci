@@ -56,8 +56,6 @@
 	"low": "ต่ำ",
 	"average": "เฉลี่ย",
 	"high": "สูง",
-	"no": "ไม่​ใช่",
-	"yes": "ใช่",
 	"percentage_of_population_with_access_to_public_transport": "{percent} ของ​ประชากร​ใน {city_name} อาศัย​อยู่​ใน​ระยะ {distance} ม. จาก​ระบบ​ขน​ส่ง​สาธารณะ",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} ของ​ประชากร​ใน {city_name} อาศัย​อยู่​ใน​ระยะ {distance} เมตร​จาก​ระบบ​ขน​ส่ง​สาธารณะ โดย​มี​ความ​ถี่​เฉลี่ย​ใน​วัน​ธรรมดา 20 นาที​หรือ​ดี​กว่า​นั้น",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} ของ​ประชากร​ใน {city_name} อาศัย​อยู่​ภาย​ใน {distance} เมตร​จาก​พื้นที่​เปิด​โล่ง​สาธารณะ​ที่​มี​ขนาด​อย่าง​น้อย 1.5 เฮกตาร์",

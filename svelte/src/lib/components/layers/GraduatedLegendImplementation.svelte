@@ -27,6 +27,7 @@
 	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { compact, formatHeadline, WIDE_SCREEN } from '#lib/utils.js';
+	import { benchmarkMark } from './benchmark.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 	import { shareText } from './shareText.js';
 
@@ -40,6 +41,7 @@
 		onToggleVisible,
 		countLabel = null,
 		reference = null,
+		benchmark = null,
 		shareBar = false,
 		opacity = null,
 		onOpacity,
@@ -67,11 +69,15 @@
 		countLabel?: string | null;
 		/** A figure to read the classes against, such as the whole city's. */
 		reference?: string | null;
+		/** A value the squares are read against, marked on the folded strip and named
+		 *  under the classes. */
+		benchmark?: number | null;
 		/** A share of 0–100 %: the title and the colour bar, without the class table. */
 		shareBar?: boolean;
 	} = $props();
 
 	const rows = $derived(legendClasses(scale, classes));
+	const mark = $derived(benchmark === null ? null : benchmarkMark(benchmark, scale));
 	const openText = ({ open, low, high }: LegendClass) =>
 		open === 'below'
 			? m.distribution_under({ value: formatHeadline(high) })
@@ -168,6 +174,13 @@
 		</div>
 	{:else if !expanded}
 		<div class={['space-y-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
+			{#if mark}
+				<span
+					class="border-t-foreground mb-0 block size-0 -translate-x-1/2 border-4 border-b-0 border-transparent"
+					style:margin-left="{(mark.at / rows.length) * 100}%"
+					data-testid="legend-benchmark"
+				></span>
+			{/if}
 			<div class="flex h-2 overflow-hidden rounded-sm border">
 				<PaletteSwatches colors={scale.colors} layout="flex" />
 			</div>
@@ -229,6 +242,9 @@
 				{/each}
 			</tbody>
 		</table>
+	{/if}
+	{#if mark}
+		<p class="text-muted-foreground text-2xs tabular-nums">{mark.label}</p>
 	{/if}
 	{#if reference}
 		<p class="text-muted-foreground text-2xs tabular-nums">{reference}</p>

@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import pytest
+import shapely
 
 from ghsci.i18n import SHIPPED, Catalogue
 from ghsci.reports import figures as F
@@ -23,7 +25,7 @@ from ghsci.reports.context import (
     ReportPicture,
     ReportStudyRegion,
 )
-from ghsci.reports.view import _MAPS, _temperature, build_view
+from ghsci.reports.view import _MAPS, _tick_labels, build_view
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
 from tests._support.reports import (
     green_and_heat_maps,
@@ -293,8 +295,9 @@ _ELEMENT = {
 
 @pytest.mark.parametrize("case", sorted(MAPS))
 def test_maps_are_laid_out_as_legacys(case: str) -> None:
-    """Legacy's maps for Las Palmas, and its grid stretched to a tall and two
-    wide cities: the map, colour bar and every text within 1 pt."""
+    """Legacy's walkability map for Las Palmas, and its grid stretched to a tall and
+    two wide cities: the map, colour bar and every text within 1 pt. The other maps
+    are laid out by the same rules, but have the web app's classes under their bars."""
     legacy = MAPS[case]
     name = case.split(":")[1]
     lo, hi = legacy["colour_bar_range"]
@@ -303,7 +306,6 @@ def test_maps_are_laid_out_as_legacys(case: str) -> None:
         extent=tuple(legacy["extent"]),
         data_min=lo,
         data_max=hi,
-        criteria=5700.0 if name == "population_density" else None,
     )
     view = build_view(las_palmas_context(maps={name: drawn}), legacy["lang"])
     figure = view["figures"][_ELEMENT[name]]
@@ -323,11 +325,6 @@ def test_maps_are_laid_out_as_legacys(case: str) -> None:
     assert (scale["x"], scale["y"]) == pytest.approx(
         (bar["label_centre_x"], bar["label_top"]), abs=1
     )
-    if "target" in legacy:
-        target = texts.pop(legacy["target"]["text"])
-        assert (target["x"], target["y"]) == pytest.approx(
-            legacy["target"]["centre"], abs=1
-        )
     assert texts == {}
     overlay = figure["layers"][1]["svg"]
     tip = re.search(r'<path fill="#000000" d="M([\d.]+) ([\d.]+)L', overlay)
@@ -583,11 +580,84 @@ def test_the_green_and_heat_sentences_are_the_projects_own() -> None:
     assert "(2025-07-01 to 2025-10-31)" in texts["land_surface_temperature_label"]
 
 
+def _width(text: str, size: float) -> float:
+    return F.text_widths((text,), ("DejaVu Sans",), size, ())[0]
+
+
+def _tick_words(name: str, values: list[float], tag: str) -> list[str]:
+    cells = [
+        (shapely.box(100 * i, 0, 100 * i + 100, 100), v) for i, v in enumerate(values)
+    ]
+    drawn = F.report_map(name, cells, None)
+    kind = F.MAP_KINDS[name]
+    bar = F.colour_bar(kind, drawn)
+    return list(_tick_labels(Catalogue(tag), name, kind, drawn, bar))
+
+
+def test_breaks_are_written_with_the_decimals_that_tell_them_apart() -> None:
+    density = [0.0, 2000.0, 4000.0, 6000.0, 8000.0, 10000.0]
+    assert _tick_words("population_density", density, "en") == [
+        "2,000",
+        "4,000",
+        "6,000",
+        "8,000",
+    ]
+    close = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
+    words = _tick_words("population_density", close, "en")
+    assert words == ["1.1", "1.2", "1.3", "1.4"]
+
+
+@pytest.mark.parametrize("wide", [3, 5, 8, 10, 20, 60])
+@pytest.mark.parametrize("name", ["population_density", "land_surface_temperature"])
+def test_labels_under_a_narrow_citys_colour_bar_do_not_touch(
+    name: str, wide: int
+) -> None:
+    """A map 24 squares high and ``wide`` across: labels are left out until those
+    printed are apart."""
+    cells = [
+        (
+            shapely.box(100 * x, 100 * y, 100 * x + 100, 100 * y + 100),
+            (x * 24 + y) * 20000 / (wide * 24),
+        )
+        for x in range(wide)
+        for y in range(24)
+    ]
+    drawn = F.report_map(name, cells, None, criteria=5700.0)
+    base = las_palmas_context()
+    context = base.model_copy(update={"maps": {**base.maps, name: drawn}})
+    element = next(e for e, (n, _) in _MAPS.items() if n == name)
+    figure = build_view(context, "en")["figures"][element]
+    marks = sorted(
+        (t["x"], _width(t["body"], t["size"]))
+        for t in figure["texts"]
+        if re.fullmatch(r"[\d,.]+", t["body"])
+    )
+    assert marks
+    assert len(marks) == 4 or wide < 20
+    for (x, w), (next_x, next_w) in pairwise(marks):
+        assert x + w / 2 < next_x - next_w / 2
+
+
+@pytest.mark.parametrize("criteria", [1.0, 1e6])
+def test_the_target_stays_on_the_page_at_either_end_of_the_colour_bar(
+    criteria: float,
+) -> None:
+    cells = [(shapely.box(100 * i, 0, 100 * i + 100, 3000), 10.0 + i) for i in range(9)]
+    drawn = F.report_map("population_density", cells, None, criteria=criteria)
+    base = las_palmas_context()
+    maps = {**base.maps, "population_density": drawn}
+    view = build_view(base.model_copy(update={"maps": maps}), "en")
+    figure = view["figures"]["local_nh_population_density"]
+    (target,) = [t for t in figure["texts"] if t["body"] == "target threshold"]
+    half = _width(target["body"], target["size"]) / 2
+    assert half <= target["x"] <= figure["size"][0] - half
+
+
 @pytest.mark.parametrize(
-    ("tag", "text"), [("en", "30.0°C"), ("en-US", "86.0°F"), ("es", "30,0°C")]
+    ("tag", "text"), [("en", "30.0"), ("en-US", "86.0"), ("es", "30,0")]
 )
 def test_temperature_follows_the_reports_locale(tag: str, text: str) -> None:
-    assert _temperature(Catalogue(tag), 30.0) == text
+    assert _tick_words("land_surface_temperature", [30.0], tag) == [text]
 
 
 def test_the_temperature_map_names_its_unit_under_the_colour_bar() -> None:
@@ -734,7 +804,7 @@ def test_the_area_share_maps_read_in_percent_of_residents(
     """By area these maps are shares of residents: ticks are percentages, not the
     grid maps' words."""
     words = {t["body"] for t in _area_view(name)["figures"][element]["texts"]}
-    assert {"0%", "100%"} | caption <= words
+    assert {"20%", "40%", "60%", "80%"} | caption <= words
     assert not {"No", "Yes", "Low", "High", "Heat vulnerability"} & words
 
 
@@ -871,7 +941,7 @@ def test_a_map_of_overlapping_areas_has_a_note_and_no_colour_bar(name: str) -> N
     figure = view["figures"][element]
     words = {t["body"] for t in figure["texts"]}
     assert "These areas overlap, so the map shows outlines only." in words
-    assert not {"Low", "Average", "High", "0%", "100%"} & words
+    assert not {"Low", "Average", "High", "20%", "80%"} & words
     assert "<rect" not in figure["layers"][-1]["svg"]
     filled = _area_view(name)["figures"][element]
     assert "<rect" in filled["layers"][-1]["svg"]

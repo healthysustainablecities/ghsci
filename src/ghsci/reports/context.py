@@ -20,7 +20,7 @@ from ghsci.catalog.attribution import Credit
 from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -153,6 +153,9 @@ class ReportMap(BaseModel):
     10% on each side."""
     data_min: float
     data_max: float
+    breaks: tuple[float, ...] | None = None
+    """The values its colour classes start at, but for the lowest; None on a
+    continuous scale."""
     criteria: float | None = None
     """A threshold map's target, marked on its colour bar."""
     basemap: ReportBasemap | None = None

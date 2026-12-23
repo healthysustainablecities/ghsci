@@ -58,7 +58,7 @@ checks it.
 ## Consequences
 
 - The report no longer has legacy's colours (batlow), nor its credit for them. Its
-  layout, ranges, ticks and lookup are still legacy's. An area with no value is
+  layout is still legacy's; its classes are the web app's (ADR 0032). An area with no value is
   hatched, because no grey is apart from every scale for a colour-blind reader.
 - Every report shows as out of date once, until its project is updated.
 - On the dark map the darkest class has little contrast with the background; the

@@ -56,8 +56,6 @@
 	"low": "کم",
 	"average": "متوسط",
 	"high": "زیاد",
-	"no": "خیر",
-	"yes": "آری",
 	"percentage_of_population_with_access_to_public_transport": "{percent} از جمعیت در {city_name} در فاصله {distance} متری حمل‌ونقل عمومی زندگی می‌کنند",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} از جمعیت در {city_name} در فاصله {distance} متری حمل‌ونقل عمومی که به طور متوسط در روزهای هفته هر ۲۰ دقیقه یا کمتر خدمات ارائه می‌دهد.",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} از جمعیت در {city_name} در {distance} متر فضای باز عمومی به وسعت حداقل 1.5 هکتار زندگی می کنند.",

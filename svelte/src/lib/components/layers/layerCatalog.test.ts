@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_PREFS, type MapPrefs } from './paint';
 import {
 	formatRasterValue,
-	mergeNoise,
 	rasterLayerPaint,
 	rasterScale,
 	rasterTooltip,
@@ -411,13 +410,6 @@ describe("map cards in the reader's language", () => {
 });
 
 describe('float noise in a raster scale', () => {
-	it('merges percentiles equal to about 6 significant digits, and no others', () => {
-		expect(mergeNoise([30.447429656982422, 30.44742774963379])).toEqual([
-			30.44742774963379, 30.44742774963379
-		]);
-		expect(mergeNoise([1, 1.0001, 5])).toEqual([1, 1.0001, 5]);
-	});
-
 	it('paints one class that reaches both ends of the noise', () => {
 		const grid = { ...manifestLayer('heat_vulnerable_pct', 'popv_pct'), unit_label: '% of people' };
 		const { scale } = rasterLayerPaint(

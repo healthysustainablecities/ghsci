@@ -56,8 +56,6 @@
 	"low": "Matala",
 	"average": "Keskiverto",
 	"high": "Korkea",
-	"no": "Ei",
-	"yes": "Kyllä",
 	"percentage_of_population_with_access_to_public_transport": "{city_name}: {percent} asukkaista asuu {distance} metrin säteellä joukkoliikenteen palveluista",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{city_name}: {percent} asukkaista asuu {distance} metrin säteellä joukkoliikenteen palveluista, joiden keskimääräinen vuoroväli on arkipäivisin enintään 20 minuuttia",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{city_name}: {percent} asukkaista asuu {distance} metrin säteellä vähintään 1,5 hehtaarin kokoisesta julkisesta avoimesta tilasta",

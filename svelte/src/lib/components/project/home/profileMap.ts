@@ -18,7 +18,7 @@ export type MapFrame = {
 	/** The far end of the scale, for squares whose walk is past the search. */
 	beyond: string;
 	bands: string[];
-	/** The benchmark: the class that starts at it, and its words. */
+	/** The benchmark: how many classes along the legend it is, and its words. */
 	mark: { at: number; label: string } | null;
 	title: string;
 	/** The map in words. */

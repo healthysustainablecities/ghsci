@@ -56,8 +56,6 @@
 	"low": "தாழ்வானது",
 	"average": "நிரலளவு",
 	"high": "உயரிடம்",
-	"no": "இல்லை",
-	"yes": "ஆம்",
 	"percentage_of_population_with_access_to_public_transport": "{city_name} இல் உள்ள மக்கள்தொகையில் {percent} பேர் {distance}மீ பொதுப் போக்குவரத்தில் வாழ்கின்றனர்",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{city_name} இல் உள்ள மக்கள் தொகையில் {percent} பேர் {distance}m பொதுப் போக்குவரத்தில் 20 நிமிடங்கள் அல்லது சிறந்த சராசரி வார நாள் அதிர்வெண்ணுடன் வாழ்கின்றனர்",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{city_name} இல் உள்ள மக்கள் தொகையில் {percent} பேர், குறைந்தபட்சம் 1.5 ஹெக்டேர் அளவிலான பொது திறந்தவெளியில் {distance}மீட்டருக்குள் வாழ்கின்றனர்",

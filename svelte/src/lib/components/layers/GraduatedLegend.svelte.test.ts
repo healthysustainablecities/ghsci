@@ -167,3 +167,13 @@ test('a score that can pass its limits says so at both ends', async () => {
 	const strip = screen.getByTestId('legend-ends');
 	await expect.element(strip).toHaveTextContent('Under -3.6 3.6 or more');
 });
+
+test('marks a benchmark where it falls among the classes, and names it', async () => {
+	const values = Array.from({ length: 101 }, (_, i) => i);
+	const scale = choroplethScale(values, { method: 'quantile', classes: 5 }, RAMP);
+	const screen = await render(GraduatedLegend, { scale, benchmark: 50, collapsed: true });
+	await expect.element(screen.getByText('Benchmark 50')).toBeVisible();
+	// Halfway into the third of five classes.
+	const mark = screen.getByTestId('legend-benchmark').element() as HTMLElement;
+	expect(parseFloat(mark.style.marginLeft)).toBeCloseTo(50, 0);
+});
