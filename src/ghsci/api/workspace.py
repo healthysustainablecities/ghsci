@@ -16,6 +16,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ghsci.api.access_metric import OPENS_AREAS, access_keys
 from ghsci.api.analysis_state import (
     AnalysisComponentState,
     AnalysisReasonCode,
@@ -96,6 +97,11 @@ class WorkspaceIndicatorDescriptor(BaseModel):
     distribution: MetricDistribution | None = None
     """For a ``grid_cell`` result whose city figure is an average over residents:
     what the map's distribution chart reads it against."""
+    access_key: str | None = None
+    """For an access indicator on the grid or on custom areas: the destination its
+    access view is asked for by."""
+    opens_areas: bool = False
+    """The custom-area figure a project that reports by its areas opens on."""
 
 
 class WorkspaceReportDescriptor(BaseModel):
@@ -330,6 +336,8 @@ def _indicator_descriptor(
             "network_mode": item.network_mode or default_network_mode,
             "raster_url": raster_url,
             "distribution": _distribution(item.slug, thresholds),
+            "access_key": access_keys().get(item.slug),
+            "opens_areas": item.slug == OPENS_AREAS,
         }
     )
 

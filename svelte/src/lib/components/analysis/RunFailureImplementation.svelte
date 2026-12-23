@@ -29,7 +29,6 @@
 	let {
 		projectId,
 		runId,
-		fallbackError = null,
 		onRebuild,
 		rebuilding = false,
 		onCheckForUpdates
@@ -37,8 +36,6 @@
 		projectId: string;
 		/** The failed run to explain, or null when there is nothing to explain. */
 		runId: string | null;
-		/** Used when the run produced no per-step diagnostics. */
-		fallbackError?: string | null;
 		/** Destructive: deletes built data + run history, then rebuilds. */
 		onRebuild: () => void;
 		rebuilding?: boolean;
@@ -53,7 +50,6 @@
 		const steps = diagnostics.data?.failed_steps ?? [];
 		return steps.length === 0 && rootIncident ? [runScopedStep(rootIncident)] : steps;
 	});
-	const summaryFailure = $derived(fallbackError ?? 'The last run did not complete.');
 	// When one shared cause took down every step (a worker crash, a storage fatal),
 	// show it ONCE rather than repeating the same paragraph per step.
 	const sharedCause = $derived(
@@ -114,7 +110,7 @@
 			{/each}
 		</ul>
 	{:else}
-		<p class="text-muted-foreground max-w-md text-xs">{summaryFailure}</p>
+		<p class="text-muted-foreground max-w-md text-xs">{m.run_failure_incomplete()}</p>
 	{/if}
 
 	{#if showRetry}

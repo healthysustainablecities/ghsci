@@ -1,7 +1,7 @@
 import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
 import AreasPanel from './AreasPanel.svelte';
-import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+import type { AreasController } from '#lib/analysis/areasController.svelte.js';
 import type { AreaMeasure, AreaRow } from '#lib/components/analysis/areaModel.js';
 
 const measure: AreaMeasure = {
@@ -22,21 +22,21 @@ const row = (name: string, value: number | null, analysedShare = 1): AreaRow => 
 	analysedShare
 });
 
-function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
+function areas(overrides: Partial<AreasController>): AreasController {
 	return {
-		areaMeasures: [measure],
-		areaMeasure: null,
-		areaRows: [row('North', null)],
-		areasOverlap: false,
-		areasAddUp: { shortfall: null, areas: 1200, city: 1200 },
-		selectAreaMeasure: () => {},
-		areaCsv: () => 'name\n',
+		measures: [measure],
+		measure: null,
+		rows: [row('North', null)],
+		overlap: false,
+		addUp: { shortfall: null, areas: 1200, city: 1200 },
+		select: () => {},
+		csv: () => 'name\n',
 		...overrides
-	} as AnalysisWorkspace;
+	} as AreasController;
 }
 
 test('without a measure the list is the areas and their people', async () => {
-	const screen = await render(AreasPanel, { workspace: workspace({}) });
+	const screen = await render(AreasPanel, { areas: areas({}) });
 
 	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
 	await expect.element(screen.getByText('1,200')).toBeVisible();
@@ -44,21 +44,21 @@ test('without a measure the list is the areas and their people', async () => {
 });
 
 test('picking a measure reports it, and the empty choice goes back to the grid', async () => {
-	const selectAreaMeasure = vi.fn();
-	const screen = await render(AreasPanel, { workspace: workspace({ selectAreaMeasure }) });
+	const select = vi.fn();
+	const screen = await render(AreasPanel, { areas: areas({ select }) });
 
 	await screen.getByRole('combobox').selectOptions('Food market');
-	expect(selectAreaMeasure).toHaveBeenLastCalledWith('area_pop_food');
+	expect(select).toHaveBeenLastCalledWith('area_pop_food');
 
 	await screen.getByRole('combobox').selectOptions('Show the grid instead');
-	expect(selectAreaMeasure).toHaveBeenLastCalledWith(null);
+	expect(select).toHaveBeenLastCalledWith(null);
 });
 
 test('with a measure the list reads against the whole city and says what lies outside', async () => {
 	const screen = await render(AreasPanel, {
-		workspace: workspace({
-			areaMeasure: measure,
-			areaRows: [row('North', 74.4), row('Coast', 52.8, 0.2)]
+		areas: areas({
+			measure,
+			rows: [row('North', 74.4), row('Coast', 52.8, 0.2)]
 		})
 	});
 
@@ -69,7 +69,7 @@ test('with a measure the list reads against the whole city and says what lies ou
 
 test('overlapping areas say why the map shows outlines', async () => {
 	const screen = await render(AreasPanel, {
-		workspace: workspace({ areaMeasure: measure, areasOverlap: true })
+		areas: areas({ measure, overlap: true })
 	});
 
 	await expect.element(screen.getByTestId('areas-overlap')).toBeVisible();
@@ -100,16 +100,16 @@ test.each([
 		{ shortfall: 'border_cells_whole', areas: 900, city: 1000 },
 		"The figures are reported for 2 areas. Their residents number 900, the city's 1,000: under legacy GHSCI 4.16 the city counts every grid cell that touches it whole, so it includes people the areas leave out."
 	]
-] as const)('%s', async (_, names, areasAddUp, note) => {
+] as const)('%s', async (_, names, addUp, note) => {
 	const screen = await render(AreasPanel, {
-		workspace: workspace({ areaRows: names.map((name) => row(name, null)), areasAddUp })
+		areas: areas({ rows: names.map((name) => row(name, null)), addUp })
 	});
 
 	await expect.element(screen.getByTestId('areas-add-up')).toHaveTextContent(note);
 });
 
 test('areas that add up to the city need no note', async () => {
-	const screen = await render(AreasPanel, { workspace: workspace({}) });
+	const screen = await render(AreasPanel, { areas: areas({}) });
 
 	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
 	expect(screen.getByTestId('areas-add-up').query()).toBeNull();
@@ -117,7 +117,7 @@ test('areas that add up to the city need no note', async () => {
 
 test('areas whose people are not yet counted say nothing of the city', async () => {
 	const screen = await render(AreasPanel, {
-		workspace: workspace({ areasAddUp: { shortfall: null, areas: null, city: null } })
+		areas: areas({ addUp: { shortfall: null, areas: null, city: null } })
 	});
 
 	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
