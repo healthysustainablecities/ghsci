@@ -615,17 +615,15 @@ legacy's figures, states `legacy_v4_16` on legacy's grid.
 
 ## The street network keeps one edge per street, in the direction legacy GHSCI stored it
 
-**What we do.** The network loader builds the walkable network with a graph-free
-columnar builder and stores every street as two directed edges, one for each way, with
+**What we do.** The network loader builds the walkable network on arrays and stores every street as two directed edges, one for each way, with
 the geometry mirrored. The methodology version `legacy_v4_16` builds it the way legacy
-GHSCI did (`_03_create_network_resources.py`) instead: OSMnx reads the streets as a
-directed graph that respects one-way streets and roundabouts, networkx's
-`to_undirected()` folds it into one edge per street, and one pass drops the dead-end
+GHSCI did (`_03_create_network_resources.py`) instead: the streets are read as a
+directed graph that respects one-way streets and roundabouts, folded into one edge per
+street as networkx's `to_undirected()` folds it, and one pass drops the dead-end
 edges shorter than half the sample-point interval (15 m at the default 30 m). Two policy
 fields carry it: `network_construction` is `"bidirectional"` in `legacy_v0` and `"legacy_directed_fold"` in `legacy_v4_16`, and `network_dangle_prune_fraction` is `None`
-and 0.5. The resolver turns them into one parameter of the network loader, `legacy_fold`,
-and picks the OSMnx builder, the only one that can do it; it hands over nothing for the
-other versions, so no other project's loader parameters or fingerprint move. The build
+and 0.5. The resolver turns them into one parameter of the network loader, `legacy_fold`;
+it hands over nothing for the other versions, so no other project's loader parameters or fingerprint move. The build
 reads the PBF ghsci already holds: nothing is downloaded from Overpass. (Like any edit to
 loader code, this one changes the loader code identity that every ingestion key includes,
 so each project's loaders re-ingest once after the deploy.) The intersection rule is the
@@ -636,8 +634,9 @@ street count.
 start at the edge's first vertex and repeat every 30 m. Legacy keeps one edge per street,
 in the direction networkx visited it last. That is a by-product of `to_undirected()`, not a
 rule anyone chose: of the two arcs of a two-way street between nodes a < b it keeps the one
-that runs from b, so the street is stored as (a, b) with that geometry. No rule applied to
-the data reproduces it, only the same library calls on the same data do. On Las Palmas legacy's direction applied to ghsci's
+that runs from b, so the street is stored as (a, b) with that geometry. No simpler rule applied
+to the data reproduces it: the build replays the order those library calls visit the
+streets in, and the tests compare it with the calls themselves. On Las Palmas legacy's direction applied to ghsci's
 own geometry reproduces 99.73 % of legacy's origins, ghsci's own rule 44.6 %.
 
 **The alternative.** Keep the bidirectional build and correct the fold. OSMnx's own

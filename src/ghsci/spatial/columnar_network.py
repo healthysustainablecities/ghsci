@@ -13,7 +13,7 @@ import math
 import resource
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -388,23 +388,6 @@ def semantic_network_tables_sha256(
     return digest.hexdigest()
 
 
-def columnar_manifest(result: ColumnarNetworkResult) -> dict[str, Any]:
-    return {
-        "network_builder_version": COLUMNAR_NETWORK_BUILDER_VERSION,
-        "n_nodes": len(result.nodes),
-        "n_edges": len(result.edges),
-        "semantic_network_sha256": semantic_network_tables_sha256(
-            result.nodes, result.edges
-        ),
-        "read_stats": asdict(result.read_stats),
-        "stage_counts": {
-            name: asdict(count) for name, count in result.stage_counts.items()
-        },
-        "stage_seconds": dict(sorted(result.stage_seconds.items())),
-        "peak_rss_bytes": result.peak_rss_bytes,
-    }
-
-
 def validate_finite_network_tables(
     nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame
 ) -> None:
@@ -423,7 +406,6 @@ __all__ = [
     "ColumnarNetworkResult",
     "NetworkStageCount",
     "build_columnar_network",
-    "columnar_manifest",
     "process_peak_rss_bytes",
     "semantic_network_tables_sha256",
     "validate_finite_network_tables",

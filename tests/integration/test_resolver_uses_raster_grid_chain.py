@@ -216,15 +216,12 @@ def test_street_network_config_maps_to_network_params(
             },
         ),
         metric_crs=CRSReference(id="EPSG:25830"),
-        # The default method builds legacy GHSCI's network with the OSMnx builder
-        # whatever the project asks for (tests/unit/test_legacy_fold_plumbing.py);
+        # The legacy fold's own parameters are in tests/unit/test_legacy_fold_plumbing.py;
         # this test is about the knobs of the other methods.
         methodology="legacy_v0",
         street_network=StreetNetworkConfig(
             simplify=True,
             retain_all=True,
-            builder_backend="columnar_v1",
-            fallback_to_legacy_on_compatibility_error=True,
         ),
     )
 
@@ -237,8 +234,6 @@ def test_street_network_config_maps_to_network_params(
     # street_network knobs forwarded under the loader's field names.
     assert np_["apply_osmnx_simplify"] is True
     assert np_["retain_all"] is True
-    assert np_["builder_backend"] == "columnar_v1"
-    assert np_["fallback_to_legacy_on_compatibility_error"] is True
     assert "pbf_reader" not in np_
     # The destructive routing-graph consolidation knob is gone entirely.
     assert "intersection_tolerance_m" not in np_

@@ -191,12 +191,9 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 | `connection_threshold` | int \| None | `None` | `None` |
 | `target_crs` | str | resolver-set from `metric_crs` | local UTM if available (set project `metric_crs`) |
 | **`apply_osmnx_simplify`** (config: `simplify`) | bool | `True` | `True` |
-| `builder_backend` | `legacy_osmnx_xml` / `columnar_v1` | `columnar_v1` | certified default; select legacy only for rollback |
-| `fallback_to_legacy_on_compatibility_error` | bool | `False` | `False`; enable only when deployment policy accepts an explicitly recorded compatibility fallback |
 
 > Configured via the typed top-level **`street_network`** section (profile,
-> pedestrian_sample_model, simplify, retain_all, connection_threshold, builder_backend,
-> fallback_to_legacy_on_compatibility_error), not a
+> pedestrian_sample_model, simplify, retain_all, connection_threshold), not a
 > `network_overrides` dict. The `feature_type_id` / `region_record_ref` /
 > `target_crs` rows are resolver-owned. The profile's concrete edge filters come
 > from `network_profiles.NETWORK_PROFILES`. `pedestrian_sample_model` is mapped
@@ -237,7 +234,7 @@ typed sections (`extra="forbid"`), so no key-stripping is needed.
 
 | Config section | Forwards to | Operator-facing keys |
 |---|---|---|
-| `street_network` | `NetworkLoaderParams` + sample-model resolver mapping | `profile`, `pedestrian_sample_model`, `simplify`, `retain_all`, `connection_threshold`, `builder_backend`, `fallback_to_legacy_on_compatibility_error` (`intersection_count_tolerance_m` goes to the indicators) |
+| `street_network` | `NetworkLoaderParams` + sample-model resolver mapping | `profile`, `pedestrian_sample_model`, `simplify`, `retain_all`, `connection_threshold` (`intersection_count_tolerance_m` goes to the indicators) |
 | `sample_points` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
 | `poi` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
 | `open_space` | `OpenSpaceLoaderParams` | `metric_crs` (resolver-wired; rest are defaults) |

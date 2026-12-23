@@ -1,6 +1,6 @@
 """Tier 3 — NetworkLoader end-to-end against project_backend.
 
-Monkeypatches ``NetworkLoader._build_graph`` to return a synthetic canonical
+Monkeypatches ``NetworkLoader._build_network`` to return a synthetic canonical
 OSMnx graph so the persistence suite stays hermetic. Real PBF extraction is
 covered by the focused unit/parity suite.
 
@@ -19,7 +19,6 @@ from typing import Any
 from uuid import uuid4
 
 import geopandas as gpd
-import networkx as nx
 import pytest
 import shapely.geometry as sg
 import shapely.wkb
@@ -27,7 +26,6 @@ import shapely.wkb
 from ghsci._hashing import sha256_file
 from ghsci.loaders.builtins.network import NetworkLoader, NetworkLoaderParams
 from ghsci.loaders.builtins.osm_assets import PreparedOsmAsset
-from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionManifest
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -65,7 +63,6 @@ def _net_params(**kw: Any) -> NetworkLoaderParams:
     tests exercise sentinel/persistence plumbing, not PBF parsing."""
     kw.setdefault("target_crs", _TARGET_CRS)
     kw.setdefault("apply_osmnx_simplify", False)
-    kw.setdefault("builder_backend", "legacy_osmnx_xml")
     return NetworkLoaderParams(**kw)
 
 
@@ -145,32 +142,10 @@ def _synthetic_columnar_result() -> Any:
 
 @pytest.fixture(autouse=True)
 def _patch_network_build(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Replace expensive PBF construction with a canonical synthetic graph."""
-
-    def _fake_build(
-        self: NetworkLoader, *, target_crs: str, **_: Any
-    ) -> tuple[Any, NetworkExtractionManifest]:
-        import osmnx as ox
-
-        nodes, edges = _synthetic_walking_network()
-        graph = ox.project_graph(ox.graph_from_gdfs(nodes, edges), to_crs=target_crs)
-        manifest = NetworkExtractionManifest(
-            extractor_version="test",
-            filter_version="test",
-            filter_sha256="0" * 64,
-            source_bounds=(12.0, 44.0, 13.0, 46.0),
-            source_replication_timestamp=None,
-            required_bounds=(12.0, 44.0, 13.0, 46.0),
-            seeded_nodes=4,
-            selected_nodes=4,
-            selected_ways=4,
-            source_bytes=1,
-            source_passes=3,
-            xml_bytes=1,
-        )
-        return graph, manifest
-
-    monkeypatch.setattr(NetworkLoader, "_build_graph", _fake_build)
+    """Replace expensive PBF construction with a canonical synthetic network."""
+    monkeypatch.setattr(
+        NetworkLoader, "_build_network", lambda self, **_: _synthetic_columnar_result()
+    )
 
 
 def _seed_network_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
@@ -320,7 +295,7 @@ def _make_ctx(
 
 
 @pytest.mark.contract
-def test_default_columnar_backend_round_trips_sentinel_through_backend(
+def test_the_network_round_trips_sentinel_through_backend(
     project_backend: tuple[Any, ProjectId],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -329,22 +304,11 @@ def test_default_columnar_backend_round_trips_sentinel_through_backend(
     region_upstream = _make_region_upstream(backend)
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     net_ftype, net_source = _seed_network_feature_type_and_source(backend)
-    monkeypatch.setattr(
-        NetworkLoader,
-        "_build_columnar",
-        lambda self, **kwargs: _synthetic_columnar_result(),
-    )
-    monkeypatch.setattr(
-        NetworkLoader,
-        "_build_graph",
-        lambda self, **kwargs: pytest.fail("default must not invoke legacy"),
-    )
     params = NetworkLoaderParams(
         feature_type_id=str(net_ftype.id),
         target_crs=_TARGET_CRS,
         apply_osmnx_simplify=False,
     )
-    assert params.builder_backend == "columnar_v1"
     batch = NetworkLoader().derive(
         _make_ctx(
             project_id=project_id,
@@ -355,10 +319,6 @@ def test_default_columnar_backend_round_trips_sentinel_through_backend(
         {"region": region_upstream, "osm": osm_upstream},
     )
     [sentinel] = backend.apply_curated_write_batch(batch)["features"]
-    assert (
-        sentinel.attributes_json["network_builder_backend_requested"] == "columnar_v1"
-    )
-    assert sentinel.attributes_json["network_builder_backend_used"] == "columnar_v1"
     assert sentinel.attributes_json["network_artifact_scope"] == "project"
 
 
@@ -616,10 +576,9 @@ def test_network_loader_failed_run_leaves_no_orphan_in_work_dir(
 
     # Force the build to return an empty graph (AOI doesn't intersect
     # any streets).
-    def _empty_build(self: NetworkLoader, **_: Any) -> tuple[nx.MultiDiGraph, None]:
-        return nx.MultiDiGraph(crs="EPSG:4326"), None
-
-    monkeypatch.setattr(NetworkLoader, "_build_graph", _empty_build)
+    empty = _synthetic_columnar_result()
+    empty.nodes, empty.edges = empty.nodes.iloc[:0], empty.edges.iloc[:0]
+    monkeypatch.setattr(NetworkLoader, "_build_network", lambda self, **_: empty)
 
     ctx = _make_ctx(
         project_id=project_id,
@@ -665,13 +624,13 @@ def test_network_graph_build_reused_across_runs_unless_forced(
     ).model_dump()
 
     builds = {"n": 0}
-    real_build = NetworkLoader._build_graph
+    real_build = NetworkLoader._build_network
 
     def _counting_build(self: NetworkLoader, **kw: Any) -> Any:
         builds["n"] += 1
         return real_build(self, **kw)
 
-    monkeypatch.setattr(NetworkLoader, "_build_graph", _counting_build)
+    monkeypatch.setattr(NetworkLoader, "_build_network", _counting_build)
 
     def _derive(*, force: bool) -> Any:
         ctx = _make_ctx(

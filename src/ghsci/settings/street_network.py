@@ -23,7 +23,7 @@ this setting. Per-edge ``interval_m`` / ``clip_to_grid_cells`` remain
 
 from __future__ import annotations
 
-from typing import Any, Literal, Self
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -40,17 +40,15 @@ from ghsci.domain import NetworkProfile
 # Generic accessibility origins are derived independently from every analysis
 # grid cell and never pass through the sample-point loader.
 PedestrianSampleModel = Literal["network", "grid"]
-NetworkBuilderBackend = Literal["legacy_osmnx_xml", "columnar_v1"]
 
 
 class StreetNetworkConfig(BaseModel):
     """How the routable street network is built from OSM (Layer B intent).
 
     Under ``methodology: legacy_v4_16`` the network is built the way legacy GHSCI
-    built it, whatever ``builder_backend`` says: with the OSMnx builder, so
-    ``profile`` and ``simplify`` have to stay at their defaults
-    (``ghsci_pedestrian``, true) and ``connection_threshold`` unset, or the run is
-    refused."""
+    built it: one edge per street, short dead ends dropped. Legacy's own network is
+    that with the defaults of this section; a project that changes them computes a
+    different one."""
 
     model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
@@ -92,35 +90,6 @@ class StreetNetworkConfig(BaseModel):
     routing happens between intersections, and "intersections per km" /
     edge-length metrics behave correctly. Set ``False`` only for the rare
     indicator that needs raw shape-vertex topology."""
-
-    builder_backend: NetworkBuilderBackend = Field(
-        default="columnar_v1", json_schema_extra={"x-ui": {"advanced": True}}
-    )
-    """Street-network construction implementation. ``columnar_v1`` is the
-    certified, graph-free default. ``legacy_osmnx_xml`` remains the explicit
-    rollback implementation, and the only one that builds legacy GHSCI's folded
-    network: ``methodology: legacy_v4_16`` uses it whatever is set here."""
-
-    fallback_to_legacy_on_compatibility_error: bool = Field(
-        default=False, json_schema_extra={"x-ui": {"advanced": True}}
-    )
-    """When the columnar backend is unavailable on the current runtime, retry
-    with the legacy builder. Only explicitly classified compatibility
-    failures qualify; data corruption, empty topology, projection, parity, and
-    resource failures always fail closed. Disabled by default so operator intent
-    and benchmark results remain visible."""
-
-    @model_validator(mode="after")
-    def _fallback_requires_columnar(self) -> Self:
-        if (
-            self.fallback_to_legacy_on_compatibility_error
-            and self.builder_backend != "columnar_v1"
-        ):
-            raise ValueError(
-                "fallback_to_legacy_on_compatibility_error requires "
-                "builder_backend='columnar_v1'"
-            )
-        return self
 
     retain_all: bool = False
     """``False`` (default) keeps only the largest weakly-connected component

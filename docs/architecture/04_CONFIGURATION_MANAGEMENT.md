@@ -61,8 +61,6 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     host_memory_reserve_bytes        int                 = 2147483648  # 2 GiB for API/OS
     worker_scratch_limit_bytes       int                 = 42949672960 # 40 GiB; 0 disables
     resource_poll_interval_s         float               = 2.0
-    network_backend_rollout_mode     Literal["configured", "legacy_osmnx_xml", "columnar_v1"] = "configured"
-    legacy_fold_engine               Literal["auto", "oracle"] = "oracle"
     indicator_workers                int                 = 1
     run_timeout_s                    int                 = 7200
     statement_timeout_s              int                 = 1800

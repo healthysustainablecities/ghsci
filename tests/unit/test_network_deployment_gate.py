@@ -64,26 +64,3 @@ def test_host_and_disk_capacity_each_fail_closed() -> None:
         item["name"] == "scratch_apply_capacity" and item["status"] == "fail"
         for item in no_disk["checks"]
     )
-
-
-def test_explicit_columnar_rollout_is_recorded_as_pass() -> None:
-    config = DeploymentConfig(executor={"network_backend_rollout_mode": "columnar_v1"})
-    result = _evaluate(config)
-    rollout = next(
-        item for item in result["checks"] if item["name"] == "network_rollout_mode"
-    )
-    assert rollout["status"] == "pass"
-    assert rollout["observed"]["mode"] == "columnar_v1"
-
-
-def test_unforced_rollout_modes_warn_but_do_not_fail() -> None:
-    """`configured` (and the legacy force) are safe operator choices — the
-    gate flags them as unproven for a columnar deployment, nothing more."""
-    for mode in ("configured", "legacy_osmnx_xml"):
-        config = DeploymentConfig(executor={"network_backend_rollout_mode": mode})
-        rollout = next(
-            item
-            for item in _evaluate(config)["checks"]
-            if item["name"] == "network_rollout_mode"
-        )
-        assert rollout["status"] == "warn"

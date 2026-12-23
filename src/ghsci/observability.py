@@ -77,8 +77,6 @@ STRUCTURED_LOG_FIELDS: tuple[str, ...] = (
     "input_bytes",
     "output_bytes",
     "network_builder",
-    "network_builder_used",
-    "fallback_used",
     "error_code",
     "edge_count",
     "node_count",
