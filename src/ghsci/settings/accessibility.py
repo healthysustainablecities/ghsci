@@ -101,7 +101,7 @@ class SamplePointsConfig(BaseModel):
     urban polygon, and unclipped suburban sample points corrupt within-city
     z-scores."""
 
-    dedup_coincident: bool = False
+    dedup_coincident: bool = Field(default=False, deprecated=True)
     """NOT READ. The methodology decides whether coincident sample points (the
     duplicates emitted where several edges share a start node) are dropped:
     ``dedup_junctions`` is on in ``legacy_v4_16`` and off in ``legacy_v0``,

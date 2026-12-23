@@ -30,6 +30,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.settings._base import CRSCode
+
 _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
 
@@ -49,7 +51,7 @@ class RegularGridAggregation(BaseModel):
     method; ADR 0002 records 250–300 m as already inside the MAUP-insensitive
     regime for population-weighted access indicators."""
 
-    grid_crs: str | None = Field(
+    grid_crs: CRSCode | None = Field(
         default=None, json_schema_extra={"x-ui": {"advanced": True}}
     )
     """Metric CRS the fishnet is built in. Optional — unset falls back to the

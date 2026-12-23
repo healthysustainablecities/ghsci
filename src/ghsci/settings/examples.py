@@ -456,10 +456,10 @@ BUILTIN_EXAMPLES: list[Callable[[], ProjectConfig]] = [
     las_palmas_2025_reference_template,
 ]
 
-#: Codenames of the built-in fixtures. Computed once at import; each factory is
-#: a cheap in-memory build.
+#: Codenames of the built-in fixtures, derived from constants without
+#: instantiating every example template at import time.
 BUILTIN_EXAMPLE_CODENAMES: frozenset[str] = frozenset(
-    factory().codename for factory in BUILTIN_EXAMPLES
+    {LAS_PALMAS_CODENAME, LAS_PALMAS_2025_CODENAME}
 )
 
 

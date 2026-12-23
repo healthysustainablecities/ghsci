@@ -34,6 +34,8 @@ type Guide = { slug: string; label: () => string; hint: () => string };
 
 const SECTION_GUIDES: Record<string, Guide> = {
 	name: { slug: 'general', label: SECTION_LABEL.general, hint: m.settings_guide_name },
+	codename: { slug: 'general', label: SECTION_LABEL.general, hint: m.settings_guide_name },
+	description: { slug: 'general', label: SECTION_LABEL.general, hint: m.settings_guide_other },
 	country: { slug: 'general', label: SECTION_LABEL.general, hint: m.settings_guide_country },
 	target_year: {
 		slug: 'general',
@@ -42,6 +44,11 @@ const SECTION_GUIDES: Record<string, Guide> = {
 	},
 	region: { slug: 'region', label: SECTION_LABEL.region, hint: m.settings_guide_region },
 	metric_crs: { slug: 'region', label: SECTION_LABEL.region, hint: m.settings_guide_metric_crs },
+	default_source_crs: {
+		slug: 'region',
+		label: SECTION_LABEL.region,
+		hint: m.settings_guide_metric_crs
+	},
 	// No setting of its own: the grid carries the method.
 	methodology: {
 		slug: 'aggregation',
@@ -53,6 +60,16 @@ const SECTION_GUIDES: Record<string, Guide> = {
 		label: SECTION_LABEL.aggregation,
 		hint: m.settings_guide_aggregation
 	},
+	custom_areas: {
+		slug: 'aggregation',
+		label: SECTION_LABEL.aggregation,
+		hint: m.settings_guide_other
+	},
+	population: {
+		slug: 'population',
+		label: SECTION_LABEL.population,
+		hint: m.settings_guide_sources
+	},
 	sources: {
 		slug: 'population',
 		label: m.settings_guide_sources_label,
@@ -63,10 +80,50 @@ const SECTION_GUIDES: Record<string, Guide> = {
 		label: SECTION_LABEL.network,
 		hint: m.settings_guide_street_network
 	},
+	sample_points: {
+		slug: 'network',
+		label: SECTION_LABEL.network,
+		hint: m.settings_guide_street_network
+	},
 	indicators: {
 		slug: 'indicators',
 		label: SECTION_LABEL.indicators,
 		hint: m.settings_guide_indicators
+	},
+	poi: {
+		slug: 'indicators',
+		label: SECTION_LABEL.indicators,
+		hint: m.settings_guide_indicators
+	},
+	access_scores: {
+		slug: 'indicators',
+		label: SECTION_LABEL.indicators,
+		hint: m.settings_guide_indicators
+	},
+	open_space: {
+		slug: 'open-space',
+		label: SECTION_LABEL['open-space'],
+		hint: m.settings_guide_other
+	},
+	green_space: {
+		slug: 'green-space',
+		label: SECTION_LABEL['green-space'],
+		hint: m.settings_guide_other
+	},
+	urban_heat: {
+		slug: 'urban-heat',
+		label: SECTION_LABEL['urban-heat'],
+		hint: m.settings_guide_other
+	},
+	documentation: {
+		slug: 'report',
+		label: SECTION_LABEL.report,
+		hint: m.settings_guide_other
+	},
+	reporting: {
+		slug: 'report',
+		label: SECTION_LABEL.report,
+		hint: m.settings_guide_other
 	}
 };
 
@@ -105,6 +162,14 @@ function validCountry(value: unknown): boolean {
 	return typeof value === 'string' && /^[A-Z]{2}$/.test(value);
 }
 
+const VALID_GEOJSON_REGION_TYPES = new Set([
+	'Polygon',
+	'MultiPolygon',
+	'Feature',
+	'FeatureCollection',
+	'GeometryCollection'
+]);
+
 /** The APPLY gate for a study area: a place also needs its resolved OSM pin,
  *  because apply rejects a bare name. Deliberately stricter than
  *  `regionPreviewable`, which only asks whether a boundary can be DRAWN — the
@@ -120,8 +185,15 @@ export function regionComplete(region: ProjectDraftConfig['region'] | null | und
 			return hasText(region.path);
 		case 'wkt':
 			return hasText(region.wkt);
-		case 'geojson':
-			return region.geojson != null;
+		case 'geojson': {
+			const g = region.geojson;
+			return (
+				typeof g === 'object' &&
+				g !== null &&
+				typeof (g as { type?: unknown }).type === 'string' &&
+				VALID_GEOJSON_REGION_TYPES.has((g as { type: string }).type)
+			);
+		}
 		default:
 			return false;
 	}

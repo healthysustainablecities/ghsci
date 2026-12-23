@@ -15,6 +15,7 @@ from typing import Literal
 
 from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from ghsci.settings._base import SettingsModel, validate_authority_code
 from ghsci.settings.accessibility import (
     AccessScoresConfig,
     OpenSpaceConfig,
@@ -35,19 +36,15 @@ from ghsci.settings.urban_heat import UrbanHeatConfig
 _CODENAME_RE = re.compile(r"^[a-z][a-z0-9_-]*[a-z0-9]$|^[a-z]$")
 
 
-class CRSReference(BaseModel):
+class CRSReference(SettingsModel):
     """Reference into the app catalog's CRS lookup."""
-
-    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
     id: str = Field(description="Authority code, e.g. 'EPSG:5635'.")
 
     @field_validator("id")
     @classmethod
     def _looks_like_authority_code(cls, value: str) -> str:
-        if ":" not in value or not value.split(":", 1)[1]:
-            raise ValueError("CRS id must be 'AUTHORITY:CODE', e.g. 'EPSG:5635'")
-        return value
+        return validate_authority_code(value)
 
 
 def source_crs_for(
@@ -128,7 +125,7 @@ class ProjectConfig(BaseModel):
 
     sources: ProjectSources
 
-    street_network: StreetNetworkConfig = StreetNetworkConfig()
+    street_network: StreetNetworkConfig = Field(default_factory=StreetNetworkConfig)
     """How the routable street network is built from OSM (travel-mode profile,
     pedestrian sample support, and topology tuning). Replaces the former
     ``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults
@@ -165,12 +162,12 @@ class ProjectConfig(BaseModel):
     mutated.
     Resolved to per-behavior switches in ``ghsci.indicators.methodology``."""
 
-    sample_points: SamplePointsConfig = SamplePointsConfig()
+    sample_points: SamplePointsConfig = Field(default_factory=SamplePointsConfig)
     """Pedestrian walkability sampling (``interval_m``, ``clip_to_grid_cells``).
     Replaces ``sources.sample_points_overrides``."""
 
-    indicators: IndicatorSettings = IndicatorSettings()
-    """Per-indicator method/parameter configuration (``overrides`` + ``disabled``)
+    indicators: IndicatorSettings = Field(default_factory=IndicatorSettings)
+    """Per-indicator method/parameter configuration (``overrides`` + ``display``)
     — a separate surface from the loader sections above because these knobs are
     per *indicator*. Accessibility routing radius, density buffer,
     sample-point snap, per-slug threshold tweaks, etc. live here as per-slug
@@ -178,22 +175,22 @@ class ProjectConfig(BaseModel):
     has a project-level knob (``access_scores``) seeded under these overrides.
     See ``ghsci.settings.indicators.IndicatorSettings``."""
 
-    access_scores: AccessScoresConfig = AccessScoresConfig()
+    access_scores: AccessScoresConfig = Field(default_factory=AccessScoresConfig)
     """Project-level access-score method (``scoring`` + optional ``slope``),
     seeded into every access-score indicator (sample-point and grid families)
     under per-slug ``indicators.overrides``. Omitted = catalog defaults
     (binary, the published GHSCI method)."""
 
-    poi: PoiConfig = PoiConfig()
+    poi: PoiConfig = Field(default_factory=PoiConfig)
     """Per-project POI (destination) taxonomy overlays. Replaces
     ``sources.poi_overrides``."""
 
-    open_space: OpenSpaceConfig = OpenSpaceConfig()
+    open_space: OpenSpaceConfig = Field(default_factory=OpenSpaceConfig)
     """Operator-facing open-space filter (minimum public area). The open-space
     *definition* stays fixed-legacy and non-configurable; this exposes only the
     area threshold."""
 
-    green_space: GreenSpaceConfig = GreenSpaceConfig()
+    green_space: GreenSpaceConfig = Field(default_factory=GreenSpaceConfig)
     """Green space from Sentinel-2 imagery (annual NDVI of open spaces, grid cells
     and the region), measured for every project."""
 
@@ -206,11 +203,13 @@ class ProjectConfig(BaseModel):
     """The user's own polygons (school districts, suburbs), whose indicators are
     computed per polygon. Unset: no such grain. See ``ghsci.settings.custom_areas``."""
 
-    urban_heat: UrbanHeatConfig = UrbanHeatConfig()
+    urban_heat: UrbanHeatConfig = Field(default_factory=UrbanHeatConfig)
     """Urban heat from Landsat and Sentinel-2 imagery (the inputs of the heat
     vulnerability index), measured for every project."""
 
-    aggregation: AggregationConfig = CanonicalGridAggregation(method="canonical")
+    aggregation: AggregationConfig = Field(
+        default_factory=lambda: CanonicalGridAggregation(method="canonical")
+    )
     """The project's aggregation support — the analysis lattice every
     grid-grain result reports on (choropleth cells, the ``grid_cell`` grain of
     the indicator pyramid). A project-level choice independent of any data
@@ -221,15 +220,15 @@ class ProjectConfig(BaseModel):
     ``RasterGridLoader`` by the same typed channel as ``sample_points`` /
     ``open_space``. See ``ghsci.settings.aggregation``."""
 
-    population: PopulationConfig = PopulationConfig()
+    population: PopulationConfig = Field(default_factory=PopulationConfig)
     """Operator-facing population value knobs (``round_value`` + the map
     display ``threshold``). The dataset *source* (upload / auto-fetch) is on
     ``sources.population``; the analysis lattice is the ``aggregation``
     section."""
 
-    documentation: ProjectDocumentation = ProjectDocumentation()
+    documentation: ProjectDocumentation = Field(default_factory=ProjectDocumentation)
 
-    reporting: ReportingConfig = ReportingConfig()
+    reporting: ReportingConfig = Field(default_factory=ReportingConfig)
     """The project's reports (legacy GHSCI's spatial report by default, in
     English) and the text only the project can supply: narrative, photographs,
     DOI. Changing it re-renders the reports, never the analysis."""

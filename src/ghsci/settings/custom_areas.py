@@ -7,13 +7,13 @@ schedules nothing of this grain.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import field_validator
+
+from ghsci.settings._base import CRSCode, SettingsModel
 
 
-class CustomAreasConfig(BaseModel):
+class CustomAreasConfig(SettingsModel):
     """One uploaded file of polygons."""
-
-    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
     path: str
     """Server-side path of the uploaded file. Named ``path`` so ownership transfers
@@ -29,13 +29,13 @@ class CustomAreasConfig(BaseModel):
     """Layer to read from a file with several. Empty: the file's only layer."""
     where: str | None = None
     """Filter on the file's rows, e.g. ``kind == 'district'``. Empty: every row."""
-    source_crs: str | None = None
+    source_crs: CRSCode | None = None
     """Coordinate system of a file that does not state its own. Empty: the project's
     default source CRS (EPSG:4326 when unset)."""
 
-    @field_validator("name_column", "layer", "where", "source_crs")
+    @field_validator("name_column", "layer", "where", "source_crs", mode="before")
     @classmethod
-    def _blank_is_unset(cls, value: str | None) -> str | None:
+    def _blank_is_unset(cls, value: object) -> object:
         """A blank string is "empty", as the field docs say: the run, the preview and
         the canonical params all see ``None``."""
-        return None if value is not None and not value.strip() else value
+        return None if isinstance(value, str) and not value.strip() else value

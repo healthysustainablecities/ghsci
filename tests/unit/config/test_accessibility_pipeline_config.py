@@ -121,7 +121,8 @@ def test_stale_street_network_backend_fields_are_forward_migrated() -> None:
         ProjectConfig.model_validate(stale)
 
     normalized = normalize_draft(stale)
-    assert normalized is stale
+    assert normalized is not stale
+    assert "reader" in stale["street_network"]  # caller's dict is not mutated
     assert normalized["street_network"] == valid["street_network"]
     assert (
         ProjectConfig.model_validate(normalized).street_network.profile

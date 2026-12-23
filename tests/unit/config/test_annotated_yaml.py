@@ -94,7 +94,12 @@ def test_default_catalog_keeps_comments_short() -> None:
         RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
         RegionFromPlace(query="Las Palmas", country_code="ES"),
         RegionFromWKT(wkt="POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))"),
-        RegionFromGeoJSON(geojson={"type": "Point", "coordinates": [0, 0]}),
+        RegionFromGeoJSON(
+            geojson={
+                "type": "Polygon",
+                "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+            }
+        ),
         RegionFromFile(path="boundary.gpkg"),
     ],
 )

@@ -5,15 +5,18 @@ from __future__ import annotations
 from pathlib import PurePath
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from ghsci.roi import require_osm_pin_pair, require_valid_lonlat_bbox
 from ghsci.roi._geometry import LEGACY_STUDY_BUFFER_M
+from ghsci.settings._base import CRSCode, SettingsModel
+
+_GEOJSON_REGION_TYPES = frozenset(
+    {"Polygon", "MultiPolygon", "Feature", "FeatureCollection", "GeometryCollection"}
+)
 
 
-class _RegionBase(BaseModel):
-    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
-
+class _RegionBase(SettingsModel):
     buffer_m: float = Field(default=LEGACY_STUDY_BUFFER_M, ge=0.0)
     """Edge-effect-mitigation buffer for **data acquisition**, in metres
     (default ``1600`` — the legacy GHSCI ``study_buffer``; ``0`` disables). When
@@ -34,7 +37,7 @@ class RegionFromFile(_RegionBase):
     fingerprint stays stable across deploys."""
     layer: str | None = None
     where: str | None = None
-    source_crs: str | None = None
+    source_crs: CRSCode | None = None
     """CRS used only when the file carries no embedded CRS metadata. Embedded
     file metadata wins; the project-level default_source_crs fills this when
     omitted."""
@@ -85,13 +88,30 @@ class RegionFromPlace(_RegionBase):
 class RegionFromWKT(_RegionBase):
     kind: Literal["wkt"] = "wkt"
     wkt: str
-    crs: str = "EPSG:4326"
+    crs: CRSCode = "EPSG:4326"
+
+    @field_validator("wkt")
+    @classmethod
+    def _non_empty_wkt(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("region WKT must be non-empty")
+        return value
 
 
 class RegionFromGeoJSON(_RegionBase):
     kind: Literal["geojson"] = "geojson"
     geojson: dict[str, Any]
     # GeoJSON is interpreted as EPSG:4326 per RFC 7946.
+
+    @field_validator("geojson")
+    @classmethod
+    def _valid_geojson_type(cls, value: dict[str, Any]) -> dict[str, Any]:
+        geo_type = value.get("type")
+        if not isinstance(geo_type, str) or geo_type not in _GEOJSON_REGION_TYPES:
+            raise ValueError(
+                f"region geojson 'type' must be one of {sorted(_GEOJSON_REGION_TYPES)}"
+            )
+        return value
 
 
 class RegionFromBounds(_RegionBase):
