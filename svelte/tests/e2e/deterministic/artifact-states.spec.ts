@@ -1170,7 +1170,7 @@ test.describe('the app language', () => {
 		await expect(picker).toHaveValue('');
 	});
 
-	test('in Spanish the pilot slice reads Spanish, and the rest stays English', async ({ page }) => {
+	test('in Spanish the pilot slice reads Spanish', async ({ page }) => {
 		const spanish = async (
 			scenario: (typeof ARTIFACT_SCENARIOS)[keyof typeof ARTIFACT_SCENARIOS]
 		) => {
@@ -1184,14 +1184,14 @@ test.describe('the app language', () => {
 		await expect(page.getByRole('button', { name: 'Compartir ficha de la ciudad' })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Explorar en Análisis' }).first()).toBeVisible();
 
-		// Analysis: the tools' names, while the page's own text is not migrated yet.
+		// Analysis: the tools' names and the page's title.
 		// The newer routes win; the older stay for the tiles the Overview still asks for.
 		await spanish(ARTIFACT_SCENARIOS.current);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 		const side = page.getByRole('complementary', { name: 'Indicadores' });
 		await expect(side.getByRole('button', { name: 'Descargas' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Capas de entrada' })).toBeVisible();
-		await expect(page).toHaveTitle('GHSCI — Analysis');
+		await expect(page).toHaveTitle('GHSCI — Análisis');
 
 		await page.goto('/preferences');
 		await expect(page.getByRole('heading', { level: 1, name: 'Mapas' })).toBeVisible();
