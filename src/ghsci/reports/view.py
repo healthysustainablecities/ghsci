@@ -85,7 +85,6 @@ _SERIES_CITATION = (
 )
 _SERIES_DOI = "https://doi.org/10.6084/m9.figshare.c.8339173"
 _EDITOR_NAMES = "Carl Higgs, Eugen Resendiz, Melanie Lowe and Deborah Salvo"
-_EXAMPLE_SITE = "https://healthysustainablecities.github.io/global-indicators/"
 _OBSERVATORY = "Global Observatory of Healthy and Sustainable Cities"
 
 # The four context blocks of the introduction page, in legacy's order: the
@@ -828,11 +827,7 @@ def _citations(cat: Catalogue, context: ReportContext, words: dict[str, str]) ->
     authors = cat.t("authors", author_names=_author_names(cat, context))
     translators = cat.messages.get("translation_names", "")
     translation = cat.t("translation") if translators else ""
-    other = (
-        f"{cat.t('example_report_only')}:\n{_EXAMPLE_SITE}"
-        if context.reporting.example
-        else ""
-    )
+    other = cat.t("example_report_only") if context.reporting.example else ""
     observatory = f"{_OBSERVATORY} {cat.number(context.created_at.year, '0')}"
     end = f"{cat.t('edited', editor_names=_EDITOR_NAMES)}\n\n{translation}\n\n{other}\n\n{observatory}"
     text = f"{block}\n\n{authors}\n\n{end}"

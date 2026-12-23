@@ -889,7 +889,7 @@ def test_one_predicate_decides_a_report_by_areas(
     monkeypatch.setattr(build, "reports_by_areas", lambda _project: False)
     assert "custom_areas_report" not in report_settings_identity(project)
     # Every report is drawn again in the web maps' classes.
-    assert report_settings_identity(project)["version"] == 3
+    assert report_settings_identity(project)["version"] == 4
     assert not any(
         drawn.by_areas for drawn in build_context(snapshot, project).maps.values()
     )

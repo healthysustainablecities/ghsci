@@ -38,5 +38,10 @@
 	"about_licence": "draft",
 	"licence_not_stated": "draft",
 	"neighbourhood_population_density_at_least": "draft",
-	"neighbourhood_intersection_density_at_least": "draft"
+	"neighbourhood_intersection_density_at_least": "draft",
+	"city_context_blurb": "draft",
+	"demographics_and_health_equity_blurb": "draft",
+	"summary_spatial": "draft",
+	"author_names": "draft",
+	"example_report_only": "draft"
 }

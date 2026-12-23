@@ -154,6 +154,24 @@ def test_a_missing_summary_uses_that_languages_text() -> None:
     assert es.startswith("Después de revisar los resultados de su ciudad")
 
 
+@pytest.mark.parametrize("tag", SHIPPED)
+def test_text_not_written_yet_points_to_settings(tag: str) -> None:
+    """The web app has no configuration file to edit (legacy's wording)."""
+    cat = Catalogue(tag)
+    for key in (
+        "city_context_blurb",
+        "demographics_and_health_equity_blurb",
+        "summary_spatial",
+        "author_names",
+    ):
+        text = cat.t(key)
+        assert "Settings > Report" in text, key
+        assert "summary_spatial" not in text
+    citations = build_view(las_palmas_context(), tag)["texts"]["citations"]
+    assert "New project" in citations
+    assert ".yml" not in citations
+
+
 def test_a_context_heading_without_text_is_not_printed() -> None:
     """R-04: legacy printed 'Environmental disaster context' over an empty blurb."""
     texts = build_view(las_palmas_context(), "en")["texts"]

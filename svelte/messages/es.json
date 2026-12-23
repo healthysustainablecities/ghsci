@@ -1141,7 +1141,7 @@
 	"report_settings_layer_source": "Nombre en la leyenda del mapa",
 	"report_settings_layer_urban": "Área urbana",
 	"report_settings_make": "Generar el informe tras cada actualización",
-	"report_settings_make_hint": "El informe de indicadores de 12 páginas, un PDF por idioma, en la herramienta Descargar de la página Análisis.",
+	"report_settings_make_hint": "El informe de indicadores, un PDF por idioma, en la herramienta Descargar de la página Análisis.",
 	"report_settings_map": "Mapa del área de estudio",
 	"report_settings_map_hint": "Añade el límite administrativo y el área urbana para dibujarlos en el mapa del área de estudio (página 4).",
 	"report_settings_page_title": "Ajustes del informe — GHSCI",

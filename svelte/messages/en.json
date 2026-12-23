@@ -1255,7 +1255,7 @@
 	"report_settings_layer_source": "Name in the map legend",
 	"report_settings_layer_urban": "Urban area",
 	"report_settings_make": "Make the report after each update",
-	"report_settings_make_hint": "The 12-page indicators report, one PDF per language, in the Analysis page's Download tool.",
+	"report_settings_make_hint": "The indicators report, one PDF per language, in the Analysis page's Download tool.",
 	"report_settings_map": "Study area map",
 	"report_settings_map_hint": "Add the administrative boundary and the urban area to draw them on the study area map (page 4).",
 	"report_settings_page_title": "Report Settings — GHSCI",
