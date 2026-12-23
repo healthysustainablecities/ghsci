@@ -246,8 +246,8 @@ def build_context(
         values = results.get(shown, {})
         if not any(i in shapes for i in values):
             continue
-        # every area, one without a value as NaN: filled in the no-data grey and
-        # outlined, not a hole in the city; a grid map draws only its valued cells
+        # every area, one without a value as NaN: hatched and outlined,
+        # not a hole in the city; a grid map draws only its valued cells
         valued = (
             [(shapes[i], values.get(i, math.nan)) for i in sorted(shapes)]
             if by_areas
@@ -553,7 +553,7 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
         "methodology": project.methodology,
         "travel_mode": project.street_network.profile,
         "aggregation": dump(project.aggregation),
-        "version": 1,
+        "version": 2,
         # only when on: every other project's report stays as it is
         **({"custom_areas_report": True} if reports_by_areas(project) else {}),
     }

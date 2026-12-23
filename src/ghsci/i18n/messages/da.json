@@ -166,7 +166,6 @@
 	"citation_population": "Befolkningsdata",
 	"citation_boundaries": "Bygrænse",
 	"citation_features": "Byfaciliteter",
-	"citation_colour": "Farveskala",
 	"citation_word": "Citat",
 	"executive_summary": "Resumé",
 	"summary_policy": "Når du har gennemgået resultaterne for din by, skal du give et kontekstualiseret resumé ved at ændre \"summary_policy\"-teksten for hvert konfigureret sprog i regionkonfigurationsfilen.",

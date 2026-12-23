@@ -36,6 +36,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.colours import STUDY_AREA
+
 if TYPE_CHECKING:  # `ghsci.templates` imports nothing from here — no cycle.
     from ghsci.templates import ProjectTemplate
 
@@ -47,7 +49,7 @@ PREVIEW_PACKAGE = "ghsci.templates.previews"
 #: 2: transparent background and theme-neutral stroke, so the asset works on
 #: both light and dark pages instead of punching a white slab through a dark
 #: one.
-#: 3: the app's region colour (sky, `AOI_COLOR` in the frontend) instead of
+#: 3: the app's region colour (`ghsci.colours.STUDY_AREA`) instead of
 #: emerald, so the example's outline matches the project cards beside it.
 RENDERER_VERSION = "3"
 
@@ -171,7 +173,8 @@ def render_region_svg(
     # better still, but the asset is served as an <img>, which does not inherit
     # the page's colour. The app's region colour at low alpha reads on either.
     body = "".join(
-        f'<path d="{path}" fill="#0ea5e9" fill-opacity="0.14" stroke="#0ea5e9" '
+        f'<path d="{path}" fill="{STUDY_AREA}" fill-opacity="0.14" '
+        f'stroke="{STUDY_AREA}" '
         'stroke-width="1.4" stroke-linejoin="round"/>'
         for path in paths
     )

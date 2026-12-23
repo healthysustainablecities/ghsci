@@ -1,19 +1,19 @@
 // Static catalog of the map layers, with each layer's default style. This is the
 // SINGLE frontend source of per-layer metadata (name, render kind) and defaults
-// (color, size, opacity) — it lets the app-level Preferences page render one
+// (size, opacity) — it lets the app-level Preferences page render one
 // section per layer WITHOUT a project open (a project manifest is only available
 // on the Analysis page).
 //
 // The urban-heat inputs are not here: the manifest has their name, unit and colour,
 // translated, and as surfaces they need nothing else.
 //
-// The default COLORS mirror the backend `LAYER_REGISTRY`
-// (src/ghsci/spatial/layer_registry.py). Keep them in sync if a layer's registry color
-// changes (the registry changes only on release). Sizes/opacities are a frontend
-// display concern and live only here.
+// A layer's COLOUR comes with it from the server (`LAYER_REGISTRY`,
+// src/ghsci/spatial/layer_registry.py). Sizes/opacities are a frontend display concern
+// and live only here.
 import { poiColorExpression } from './poiCategories';
 import { circlePaint, densityPaint, fillPaint, linePaint } from './paint';
-import { paletteRamp } from './palettes';
+import { mapRamp } from './palettes';
+import { scaleOfLayer, STUDY_AREA } from '#lib/colours/index.js';
 import {
 	choroplethScale,
 	fixedScaleFor,
@@ -45,8 +45,6 @@ interface LayerCatalogEntry {
 	id: string;
 	name: string;
 	renderAs: RenderKind;
-	/** Default color (mirrors the backend registry). */
-	color: string;
 	/** Default size in px — line width / fill-border width / point radius. */
 	size: number;
 	/** Default alpha. Omitted entries fall back to fully opaque. */
@@ -83,7 +81,6 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			return m.map_layer_region();
 		},
 		renderAs: 'line',
-		color: '#0ea5e9',
 		size: 2,
 		tooltip: {
 			get title() {
@@ -119,7 +116,6 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			return m.map_layer_population();
 		},
 		renderAs: 'fill',
-		color: '#6366f1',
 		size: 1,
 		opacity: 0.85
 	},
@@ -129,7 +125,6 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			return m.map_layer_open_space();
 		},
 		renderAs: 'fill',
-		color: '#22c55e',
 		size: 1,
 		opacity: 0.25,
 		tooltip: {
@@ -165,7 +160,6 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			return m.map_layer_network();
 		},
 		renderAs: 'line',
-		color: '#737373',
 		size: 1
 	},
 	{
@@ -174,7 +168,6 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			return m.map_layer_pt_stop();
 		},
 		renderAs: 'circle',
-		color: '#f59e0b',
 		size: 5,
 		opacity: 0.85,
 		tooltip: transitStopTooltip()
@@ -185,7 +178,6 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			return m.map_layer_poi();
 		},
 		renderAs: 'circle',
-		color: '#e15759',
 		size: 5,
 		opacity: 0.85,
 		tooltip: {
@@ -213,7 +205,6 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			return m.map_layer_sample_point();
 		},
 		renderAs: 'circle',
-		color: '#b07aa1',
 		size: 4,
 		opacity: 0.85
 	},
@@ -223,7 +214,6 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			return m.layer_ndvi_year();
 		},
 		renderAs: 'fill',
-		color: '#16a34a',
 		size: 1,
 		opacity: 0.85
 	}
@@ -297,7 +287,8 @@ const SURFACE_OPACITY = 0.85;
 
 /** Merge a layer's sparse override over its catalog default into a full style.
  *
- *  color:   override → caller `baseColor` (the manifest color) → catalog.
+ *  color:   override → `baseColor`, the layer's own from the manifest → the study
+ *           area's blue for the region, which is drawn before any layer loads.
  *  size:    override → catalog → generic fallback.
  *  opacity: override → catalog → `SURFACE_OPACITY` for a surface, else fully opaque. */
 export function resolveLayerStyle(
@@ -309,7 +300,7 @@ export function resolveLayerStyle(
 	const cat: LayerCatalogEntry | undefined = CATALOG_BY_ID[id];
 	const o: LayerStyleOverride = prefs.layers[id] ?? {};
 	return {
-		color: o.color ?? baseColor ?? cat?.color ?? '#888888',
+		color: o.color ?? baseColor ?? (id === 'region' ? STUDY_AREA : '#888888'),
 		size: o.size ?? cat?.size ?? FALLBACK_SIZE,
 		opacity: o.opacity ?? cat?.opacity ?? (surface ? SURFACE_OPACITY : FALLBACK_OPACITY)
 	};
@@ -360,7 +351,7 @@ export function rasterScale(
 	if (values.length === 0) return null;
 	const fixed = fixedScaleFor(unit);
 	const cls = fixed?.classification ?? resolveClassification(id, prefs);
-	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes), fixed?.domain);
+	return choroplethScale(values, cls, mapRamp(prefs, scaleOfLayer(id), cls.classes), fixed?.domain);
 }
 
 /** Percentiles equal to about 6 significant digits are one value: a raster of one

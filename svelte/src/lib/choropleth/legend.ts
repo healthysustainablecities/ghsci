@@ -17,6 +17,8 @@ export interface LegendClass {
 	 *  ends at the last value it holds: the class from 1 up to a break at 2 is 1. */
 	low: number;
 	high: number;
+	/** An end class that also holds what lies past the scale's limit on that side. */
+	open?: 'below' | 'above';
 	/** Null until counted, or when the counts are for other breaks. */
 	cells: number | null;
 	/** The class's share of the people (0–1); null with no people to share. */
@@ -32,11 +34,19 @@ export function legendClasses(scale: ChoroplethScale, tally: ClassTally | null):
 			? tally
 			: null;
 	const people = counted?.population?.reduce((sum, n) => sum + n, 0) ?? 0;
+	const last = scale.colors.length - 1;
+	const lowest = (value: number) => (scale.whole ? Math.ceil(value) : value);
 	return scale.colors.map((color, index) => ({
 		color,
-		low: index === 0 ? scale.min : scale.breaks[index - 1],
+		low: lowest(index === 0 ? scale.min : scale.breaks[index - 1]),
 		high:
-			index === scale.colors.length - 1 ? scale.max : scale.breaks[index] - (scale.whole ? 1 : 0),
+			index < last
+				? lowest(scale.breaks[index]) - (scale.whole ? 1 : 0)
+				: scale.whole
+					? Math.floor(scale.max)
+					: scale.max,
+		...(scale.open && last > 0 && index === 0 && { open: 'below' as const }),
+		...(scale.open && last > 0 && index === last && { open: 'above' as const }),
 		cells: counted?.cells[index] ?? null,
 		share: counted?.population && people > 0 ? counted.population[index] / people : null
 	}));

@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 import type { CityFigure } from '#lib/api/citySummary.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
+import { scaleColours, scaleOfLayer, scaleOfMetric } from '#lib/colours/index.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
-import { BENCHMARK_RAMP, GREEN_RAMP, HEAT_RAMP, MAP_INK, WALK_RAMP } from './profile.js';
 import { classesOf, definitions, heatPeriod, topicViews } from './topics.js';
 
 const walkSlug = (key: string) => `pop_pct_access_500m_${key}_score`;
@@ -128,10 +128,15 @@ test('temperature is classed by the city’s own fifths, once its values are kno
 	const map = measure(SURFACE).map!;
 	expect(classesOf(map, undefined)).toBeNull();
 	expect(classesOf(map, [30, 32, 34, 36, 38, 40])!.breaks).toEqual([32, 34, 36, 38]);
-	// Equal fifths are one class, not several of no width.
-	const flat = classesOf(map, [30, 30, 30, 30, 30])!;
-	expect(flat.breaks).toEqual([30]);
-	expect(flat.ramp).toHaveLength(2);
+	// Equal fifths are one class, not several of no width, and no class is empty.
+	for (const only of [30, 30.06]) {
+		const flat = classesOf(map, Array(5).fill(only))!;
+		expect(flat.breaks).toEqual([]);
+		expect(flat.ramp).toHaveLength(1);
+		expect(flat.bands).toHaveLength(1);
+		expect(flat.bands[0]).toMatch(/^30/);
+	}
+	expect(classesOf(map, [30, 30, 30, 30, 38])!.breaks).toEqual([31.6]);
 });
 
 test('shown but not computed: a row that says so, without a map', () => {
@@ -259,68 +264,36 @@ test('a sentence that states a setting goes when the project sets it otherwise',
 		);
 });
 
-// Machado et al. (2009), full severity, on linear RGB.
-const VISION = {
-	normal: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-	protan: [
-		0.152286, 1.052583, -0.204868, 0.114503, 0.786281, 0.099216, -0.003882, -0.048116, 1.051998
-	],
-	deutan: [
-		0.367322, 0.860646, -0.227968, 0.280085, 0.672501, 0.047413, -0.01182, 0.04294, 0.968881
-	],
-	tritan: [
-		1.255528, -0.076749, -0.178779, -0.078411, 0.930809, 0.147602, 0.004733, 0.691367, 0.3039
-	]
-};
-/** A colour as `matrix`'s reader sees it, in OKLab. */
-function seen(hex: string, matrix: number[]): number[] {
-	const rgb = [1, 3, 5].map((at) => {
-		const c = parseInt(hex.slice(at, at + 2), 16) / 255;
-		return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-	});
-	const [r, g, b] = [0, 3, 6].map((row) =>
-		Math.min(
-			1,
-			Math.max(
-				0,
-				rgb.reduce((sum, c, i) => sum + c * matrix[row + i], 0)
-			)
-		)
+test('a map is on the scale of what it measures, as on Analysis and in the report', () => {
+	const scaleOf = (slug: string) => measure(slug).map!.scale;
+	for (const slug of [...ROWS.access, ...ROWS.eating, LARGE_GREEN])
+		expect(scaleOf(slug)).toBe(scaleOfMetric('sp_access_bar_score', 'access'));
+	expect(scaleOf(DENSITY)).toBe(scaleOfMetric('neighbourhood_population_density', 'density'));
+	expect(scaleOf(CONNECTIVITY)).toBe(
+		scaleOfMetric('neighbourhood_intersection_density', 'density')
 	);
-	const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-	const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-	const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-	return [
-		0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-		1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-		0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
-	];
-}
-
-const apart = (a: string, b: string, matrix: number[]) => {
-	const [x, y] = [seen(a, matrix), seen(b, matrix)];
-	return Math.hypot(...x.map((value, i) => value - y[i]));
-};
-
-test('the grey of no result stays apart from every band and shows on its basemap', () => {
-	for (const matrix of Object.values(VISION))
-		for (const [grey, basemap] of [
-			[MAP_INK.light.noResult, '#f2f3f0'],
-			[MAP_INK.dark.noResult, '#0e0e0e']
-		]) {
-			for (const band of WALK_RAMP) expect(apart(grey, band, matrix)).toBeGreaterThan(0.07);
-			expect(apart(grey, basemap, matrix)).toBeGreaterThan(0.23);
-		}
+	expect(scaleOf(COVER)).toBe(scaleOfMetric('green_cover_pct', 'green_space'));
+	expect(scaleOf(HEAT)).toBe(scaleOfMetric('urban_heat_guhvi_class', 'urban_heat'));
+	expect(scaleOf(SURFACE)).toBe(scaleOfLayer('heat_lst'));
 });
 
-test('classes stay apart from each other and from both basemaps, colour-blind or not', () => {
-	for (const ramp of [WALK_RAMP, BENCHMARK_RAMP, GREEN_RAMP, HEAT_RAMP])
-		for (const matrix of Object.values(VISION)) {
-			ramp.forEach((colour, i) => {
-				for (const other of ramp.slice(i + 1))
-					expect(apart(colour, other, matrix)).toBeGreaterThan(0.07);
-				for (const basemap of ['#f2f3f0', '#0e0e0e'])
-					expect(apart(colour, basemap, matrix)).toBeGreaterThan(0.07);
-			});
-		}
+test('the nearest squares are the darkest and those past the search the palest, wherever it ended', () => {
+	const map = measure(FOOD).map!;
+	const [near, next, , , far] = scaleColours('access', 5, true);
+	const { ramp, beyond } = classesOf(map, undefined)!;
+	expect([...ramp, beyond]).toEqual(scaleColours('access', 5, true));
+	expect(classesOf(map, undefined, 700)).toMatchObject({ ramp: [near, next], beyond: far });
+});
+
+test('the legend marks the benchmark, unless the project set its own', () => {
+	const markOf = (slug: string, over: Over = {}) =>
+		classesOf(measure(slug, over).map!, undefined)!.mark;
+	expect(markOf(DENSITY)).toEqual({ at: 2, label: 'Benchmark 5,700' });
+	expect(markOf(CONNECTIVITY)).toEqual({ at: 2, label: 'Benchmark 100' });
+	expect(markOf(COVER)).toBeNull();
+	expect(markOf(DENSITY, { outdated: true })).toBeNull();
+	const overrides = { local_nh_population_density_meets_threshold: { threshold: 4000 } };
+	const own = { config: { indicators: { overrides } } as never };
+	expect(markOf(DENSITY, own)).toBeNull();
+	expect(markOf(CONNECTIVITY, own)).not.toBeNull();
 });

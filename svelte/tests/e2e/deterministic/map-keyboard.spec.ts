@@ -86,16 +86,16 @@ test('the keyboard reads a cell and the legend classes', async ({ page }) => {
 
 	// The legend is a table of its classes: each range, its cells and its share of
 	// the people, counted from the whole result set. The fixture's percentiles run
-	// 0 to 100, so seven quantile classes break at every 100/7; its 63 cells with a
+	// 0 to 100, so five quantile classes break at every 20; its 63 cells with a
 	// value run from 0 to 100, with more people in each the later it is.
 	const classes = legend.getByRole('table', { name: 'Access to fresh food by class' });
-	await expect(classes.getByRole('row')).toHaveCount(8);
+	await expect(classes.getByRole('row')).toHaveCount(6);
 	for (const row of [
-		'0 to 14.3 9 5%',
-		'14.3 to 28.6 8 7%',
-		'28.6 to 42.9 9 11%',
-		'42.9 to 57.1 10 16%',
-		'85.7 to 100 10 26%'
+		'0 to 20 12 7%',
+		'20 to 40 12 13%',
+		'40 to 60 13 20%',
+		'60 to 80 13 27%',
+		'80 to 100 13 33%'
 	]) {
 		await expect(classes.getByRole('row', { name: row, exact: true })).toBeVisible();
 	}
@@ -159,7 +159,7 @@ test('the legend keeps its contrast in the dark theme', async ({ page }) => {
 	await expect(page.locator('html')).toHaveClass(/\bdark\b/);
 	const legend = page.getByTestId('results-legend');
 	const classes = legend.getByRole('table', { name: 'Access to fresh food by class' });
-	await expect(classes.getByRole('row', { name: '0 to 14.3 9 5%', exact: true })).toBeVisible();
+	await expect(classes.getByRole('row', { name: '0 to 20 12 7%', exact: true })).toBeVisible();
 	for (const text of [
 		classes.getByRole('columnheader').first(),
 		classes.getByRole('cell').first()

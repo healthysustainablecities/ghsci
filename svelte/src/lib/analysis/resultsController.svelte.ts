@@ -16,7 +16,8 @@ import {
 	buildPickableMetrics,
 	type PickableMetric
 } from '#lib/components/analysis/indicatorModel.js';
-import { paletteRamp } from '#lib/components/layers/palettes.js';
+import { mapRamp } from '#lib/components/layers/palettes.js';
+import { rangeOfMetric, scaleOfMetric } from '#lib/colours/index.js';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { ResultsSelection } from '#lib/stores/resultsSelection.svelte.js';
@@ -175,31 +176,37 @@ export function createAnalysisResultsController(
 		() => emptyBelowFor(selectedItem)
 	);
 	const frame = $derived(heldFrame.current);
-	const paintedMetric = $derived(
-		frame ? (metrics.find((metric) => metric.paint.item.slug === frame.item.slug) ?? null) : null
-	);
+	const metricOf = (frame: ResultFrame | null) =>
+		metrics.find((metric) => metric.paint.item.slug === frame?.item.slug) ?? null;
+	const paintedMetric = $derived(metricOf(frame));
 	const paintedLabel = $derived(paintedMetric?.label ?? frame?.item.name ?? '');
 	const paintedUnit = $derived(paintedMetric?.paint.unitLabel ?? '');
-	/** The one classification of a frame's summary: the legend's, and the map's. */
-	function scaleOf(summary: ValueSummary | undefined, unit: string | null | undefined) {
-		const fixed = fixedScaleFor(unit);
+	/** The one scale of a frame: the legend's, and the map's. */
+	function scaleOf(frame: ResultFrame | null): ChoroplethScale {
+		const unit = frame?.item.unit;
+		// The frame's own metric: the next frame is painted while another is on screen.
+		const { key = '', topic = '' } = metricOf(frame) ?? {};
+		const fixed = fixedScaleFor(unit, rangeOfMetric(key));
 		const classification = fixed?.classification ?? prefsStore.prefs.classification;
-		return choroplethScale(
-			summary?.values ?? new Float64Array(),
-			classification,
-			paletteRamp(prefsStore.prefs.palette, classification.classes),
-			fixed?.domain,
-			isCount(unit)
-		);
+		return {
+			...choroplethScale(
+				frame?.summary.values ?? new Float64Array(),
+				classification,
+				mapRamp(prefsStore.prefs, scaleOfMetric(key, topic), classification.classes),
+				fixed?.domain,
+				isCount(unit)
+			),
+			...fixed?.ends
+		};
 	}
-	const paintOf = ({ item, summary }: ResultFrame): PaintFrame => ({
-		rasterUrl: item.raster_url ?? null,
-		scale: scaleOf(summary, item.unit),
-		transparentBelow: emptyBelowFor(item)
+	const paintOf = (frame: ResultFrame): PaintFrame => ({
+		rasterUrl: frame.item.raster_url ?? null,
+		scale: scaleOf(frame),
+		transparentBelow: emptyBelowFor(frame.item)
 	});
 	const paintFrame = $derived(frame && paintOf(frame));
 
-	const scale = $derived(paintFrame?.scale ?? scaleOf(undefined, undefined));
+	const scale = $derived(paintFrame?.scale ?? scaleOf(null));
 	// Counted once the frame's scale is built: its breaks are what is counted.
 	const classesQuery = resultClassesQuery(
 		projectId,

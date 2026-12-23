@@ -20,6 +20,7 @@ import {
 import { classRunStops, codeOf, type RasterTileJson } from '#lib/map/valueRaster.js';
 import { fmt, tooltipRows, tooltipTitle } from '#lib/components/map/tooltip.js';
 import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
+import { scaleColours, STUDY_AREA } from '#lib/colours/index.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ThresholdCfg } from '#lib/stores/project/types.js';
@@ -85,6 +86,8 @@ describe('LAYER_CATALOG', () => {
 		expect([ndvi?.min, ndvi?.max]).toEqual([0, 1]);
 		const heat = rasterScale('heat_lst', 'celsius', prefs(), [20, 25, 30, 35, 40]);
 		expect([heat?.min, heat?.max]).toEqual([20, 40]);
+		expect(ndvi?.colors).toEqual(scaleColours('vegetation', 5));
+		expect(heat?.colors.at(-1)).toBe(scaleColours('heat', 5).at(-1));
 		// a band with no value has nothing to key, fixed ruler or not
 		expect(rasterScale('heat_ndbi', 'index', prefs(), [])).toBeNull();
 		expect(rasterScale('ndvi_year', 'ndvi', prefs(), [])).toBeNull();
@@ -164,18 +167,18 @@ describe('LAYER_CATALOG', () => {
 });
 
 describe('resolveLayerStyle', () => {
-	it('returns the catalog default when there is no override', () => {
+	it('draws the study area in its own blue where no layer is loaded', () => {
 		const s = resolveLayerStyle('region', undefined, DEFAULT_PREFS);
-		expect(s).toEqual({ color: '#0ea5e9', size: 2, opacity: 1 }); // line ⇒ fallback opacity 1
+		expect(s).toEqual({ color: STUDY_AREA, size: 2, opacity: 1 }); // line ⇒ fallback opacity 1
 	});
 
 	it('takes catalog size + opacity for fill/circle layers', () => {
-		expect(resolveLayerStyle('population', undefined, DEFAULT_PREFS)).toEqual({
+		expect(resolveLayerStyle('population', '#6366f1', DEFAULT_PREFS)).toEqual({
 			color: '#6366f1',
 			size: 1,
 			opacity: 0.85 // choropleth fill is near-opaque (a low overlay opacity washes the ramp out)
 		});
-		expect(resolveLayerStyle('poi', undefined, DEFAULT_PREFS)).toEqual({
+		expect(resolveLayerStyle('poi', '#e15759', DEFAULT_PREFS)).toEqual({
 			color: '#e15759',
 			size: 5,
 			opacity: 0.85
@@ -183,16 +186,16 @@ describe('resolveLayerStyle', () => {
 	});
 
 	it('lets each override key win independently', () => {
-		const s = resolveLayerStyle('poi', undefined, prefs({ poi: { size: 9 } }));
+		const s = resolveLayerStyle('poi', '#e15759', prefs({ poi: { size: 9 } }));
 		expect(s.size).toBe(9); // overridden
-		expect(s.color).toBe('#e15759'); // catalog default
+		expect(s.color).toBe('#e15759'); // the layer's own
 		expect(s.opacity).toBe(0.85); // catalog default
 	});
 
-	it('color precedence: override > baseColor > catalog', () => {
-		// baseColor (the manifest color) beats the catalog default…
+	it('takes the colour the reader chose, else the one the layer comes with', () => {
+		// The server's colour, not a copy here: a layer without one is grey.
+		expect(resolveLayerStyle('poi', undefined, DEFAULT_PREFS).color).toBe('#888888');
 		expect(resolveLayerStyle('region', '#abcdef', DEFAULT_PREFS).color).toBe('#abcdef');
-		// …but an explicit override beats baseColor.
 		expect(
 			resolveLayerStyle('region', '#abcdef', prefs({ region: { color: '#111111' } })).color
 		).toBe('#111111');

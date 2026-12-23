@@ -15,7 +15,11 @@ export type MapFrame = {
 	none: string | null;
 	breaks: number[];
 	ramp: string[];
+	/** The far end of the scale, for squares whose walk is past the search. */
+	beyond: string;
 	bands: string[];
+	/** The benchmark: the class that starts at it, and its words. */
+	mark: { at: number; label: string } | null;
 	title: string;
 	/** The map in words. */
 	label: string;

@@ -8,13 +8,15 @@ import { classify, dedupeBreaks, type Classification } from './classification';
 
 /** A classed colour scale: `colors` low→high with `colors.length - 1`
  *  `breaks`. `min`/`max` bound the legend. `whole`: the values are whole numbers,
- *  and so are the breaks. */
+ *  so a class is named by the ones it holds. `open`: `min` and `max` are limits the
+ *  values can pass. */
 export interface ChoroplethScale {
 	breaks: number[];
 	colors: string[];
 	min: number;
 	max: number;
 	whole?: boolean;
+	open?: boolean;
 }
 
 /** Pick `n` evenly-spaced colours from a ramp (n ≤ ramp.length keeps the ends). */

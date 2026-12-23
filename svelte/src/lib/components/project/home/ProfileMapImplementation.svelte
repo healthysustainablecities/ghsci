@@ -100,7 +100,7 @@
 		[shown, waiting || same(frame, shown) ? null : frame].flatMap((of) =>
 			of
 				? [
-						{ url: of.none, slot: 'no-result', scale: scaleOf([], [ink.noResult]) },
+						{ url: of.none, slot: 'no-result', scale: scaleOf([], [of.beyond]) },
 						{ url: of.value, slot: 'value', scale: scaleOf(of.breaks, of.ramp) }
 					].flatMap(({ url, ...layer }) => (url ? [{ ...layer, url, visible: of === shown }] : []))
 				: []

@@ -62,7 +62,7 @@ describe('resetAllClientState', () => {
 
 	it('resets every app-wide mutable singleton at the identity boundary', () => {
 		projectStore.id = 'previous-users-project';
-		prefsStore.setPalette('magma');
+		prefsStore.setMapColours('magma');
 		onboardingStore.analysisTourSeen = true;
 		workflowActivity.state = { status: 'running', phases: [] } as never;
 		recentMfa.open = true;
@@ -71,7 +71,7 @@ describe('resetAllClientState', () => {
 		resetAllClientState({ clear: vi.fn() } as never);
 
 		expect(projectStore.id).toBe('');
-		expect(prefsStore.prefs.palette).not.toBe('magma');
+		expect(prefsStore.prefs.mapColours).not.toBe('magma');
 		expect(onboardingStore.analysisTourSeen).toBe(false);
 		expect(workflowActivity.state).toBeNull();
 		expect(recentMfa.open).toBe(false);
