@@ -5,6 +5,7 @@
 	// screen; on a phone the page's own map pill carries it). Not a route.
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
 	import { MediaQuery } from 'svelte/reactivity';
+	import AfterPhases from '#lib/test/AfterPhases.svelte';
 	import RunStatusChip from '#lib/components/workflow/RunStatusChip.svelte';
 	import { runStatusSource } from '#lib/workflow/runStatusSource.svelte.js';
 	import { WIDE_SCREEN } from '#lib/utils.js';
@@ -15,6 +16,7 @@
 </script>
 
 <QueryClientProvider {client}>
+	<AfterPhases />
 	{#if wide.current && runStatusSource.current}
 		<div data-testid="top-bar-chip"><RunStatusChip source={runStatusSource.current} /></div>
 	{/if}

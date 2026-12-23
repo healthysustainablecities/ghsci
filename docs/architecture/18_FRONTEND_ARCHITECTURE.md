@@ -159,6 +159,12 @@ Surfaces that can't read the CSS tokens take the resolved theme explicitly: the 
   cancellation or a deterministic 4xx, and propagate the TanStack abort signal
   to the transport. Mutations are not retried automatically; commands that can
   be resumed submit a stable `Idempotency-Key` owned by their command boundary.
+- **Recovery**: a read that still failed is asked again until it answers, after
+  1.5 s, then doubling to 30 s (5 s while a run holds the project), by the
+  `refetchInterval` default in `lib/api/queryClient.ts`. A 4xx is not, and neither
+  is a read that asks a service outside the app (`refetchInterval: false`). A
+  message about a failed read uses `lastFailure`: TanStack drops the error of a
+  read with no data on each new try, so `isError` alone would make it blink.
 
 The root session gate distinguishes anonymous (`401`), authentication disabled
 (`404`) and temporarily unavailable identity service (network/5xx). An identity
@@ -204,6 +210,10 @@ interval owned by each query and stopped at terminal states:
 - analysis freshness: `lib/api/analysis.ts` — same pattern;
 - the admin usage sweep: `lib/admin/usersData.svelte.ts` — 2 s while
   `running`, off otherwise.
+
+When a phase of a run ends, `refreshAfterPhases` (`lib/api/afterPhase.svelte.ts`,
+mounted once by the top bar) reads the project's data again. Pages do not
+invalidate it themselves; new project data a run can change is added there.
 
 Conventions: polling lives in the query factory (never a bare `setInterval`
 in a component); a query that can observe its own terminal state must stop

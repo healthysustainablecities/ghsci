@@ -14,6 +14,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { projectAssetsQuery, type AssetItem, type AssetRead } from '#lib/api/assets.js';
 	import { projectPath } from '#lib/nav/paths.js';
 	import {
@@ -35,6 +36,7 @@
 	import type * as GeoJSON from 'geojson';
 
 	const assets = projectAssetsQuery(() => projectStore.id);
+	const assetsFailure = lastFailure(assets);
 	const items = $derived(assets.data?.items ?? []);
 
 	type AssetSource = NonNullable<AssetItem['source']>;
@@ -198,13 +200,13 @@
 		</p>
 	</header>
 
-	{#if assets.isPending}
+	{#if assets.isPending && !assetsFailure.current}
 		<LoadingState size="inline" message="Loading the data inventory…" />
-	{:else if assets.isError}
+	{:else if assetsFailure.current}
 		<InlineMessage
 			variant="error"
 			title="Could not load the data inventory."
-			description={problemMessage(assets.error, '')}
+			description={problemMessage(assetsFailure.current, '')}
 		/>
 	{:else if total === 0}
 		<InlineMessage

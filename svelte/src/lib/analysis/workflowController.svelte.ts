@@ -4,8 +4,9 @@ import { runHistoryQuery } from '#lib/api/runHistory.svelte.js';
 import { projectIndicatorsQuery } from '#lib/api/indicators.js';
 import { catalogEnumsQuery } from '#lib/api/queries.js';
 import { api } from '#lib/api/client.js';
+import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { problemMessage } from '#lib/api/submit.js';
+import { problemMessage, settled } from '#lib/api/submit.js';
 import type { ProjectWorkspaceManifest } from '#lib/api/workspace.js';
 import {
 	cancelRun,
@@ -61,6 +62,8 @@ export function createAnalysisWorkflowController(options: {
 	const queryClient = useQueryClient();
 	const analysisState = analysisStateQuery(projectId);
 	const projectWorkflow = projectWorkflowStateQuery(projectId);
+	const analysisFailure = lastFailure(analysisState);
+	const workflowFailure = lastFailure(projectWorkflow);
 	const analysis = $derived(analysisState.data);
 	const readiness = $derived(getProjectReadiness(options.config()));
 	const stateKnown = $derived(analysis !== undefined);
@@ -180,8 +183,13 @@ export function createAnalysisWorkflowController(options: {
 	}
 
 	// Either poll failing means the server is not answering.
+	const offline = $derived(
+		options.workspaceUnavailable() ||
+			analysisFailure.current !== null ||
+			workflowFailure.current !== null
+	);
 	const notice = $derived<RunNotice | null>(
-		options.workspaceUnavailable() || analysisState.isError || projectWorkflow.isError
+		offline
 			? { kind: 'offline', text: m.run_notice_offline() }
 			: projectWorkflow.data?.waiting_reason
 				? { kind: 'capacity', text: projectWorkflow.data.waiting_reason }
@@ -196,32 +204,13 @@ export function createAnalysisWorkflowController(options: {
 		navigation.navigate(url, { reset: false, ...(open ? {} : { replace: true }) });
 	}
 
-	function invalidateOutputs(): void {
-		const id = projectId();
-		if (!id) return;
-		for (const key of [
-			queryKeys.projectWorkspace(id),
-			queryKeys.analysisState(id),
-			queryKeys.layers(id),
-			queryKeys.projectAssets(id),
-			queryKeys.projectWorkflowState(id),
-			// The failed dots: the run that just ended is now the latest settled one.
-			queryKeys.runHistory(id)
-		])
-			void queryClient.invalidateQueries({ queryKey: key });
-	}
-
+	// The end of a run is announced here; its data is refreshed by the top bar.
 	let watchedRunId: string | null = null;
 	$effect(() => {
 		const workflow = projectWorkflow.data;
 		if (!workflow) return;
 		if (!isWorkflowTerminal(workflow.status)) {
 			watchedRunId = workflow.workflow_run_id;
-			// No invalidation while running, deliberately: the workspace query
-			// polls at 5s and the layer manifest at 2.5s for as long as
-			// `workflowActivity.running` holds, and the top bar has the workspace read
-			// at once when a phase ends, so mid-run freshness is already covered and
-			// invalidating here would only duplicate those fetches.
 			return;
 		}
 		if (watchedRunId !== workflow.workflow_run_id) return;
@@ -230,7 +219,6 @@ export function createAnalysisWorkflowController(options: {
 		if (workflow.status === 'failed')
 			toast.error('Analysis stopped. Review diagnostics for the safe next step.');
 		else if (workflow.status === 'cancelled') toast.info('Analysis cancelled.');
-		invalidateOutputs();
 	});
 
 	async function launch(body: WorkflowStartRequest = {}): Promise<void> {
@@ -294,9 +282,11 @@ export function createAnalysisWorkflowController(options: {
 		if (!projectId()) return;
 		rebuilding = true;
 		try {
-			const { error } = await api.POST('/api/v1/projects/{project_id}/reset', {
-				params: { path: { project_id: projectId() } }
-			});
+			const { error } = await settled(
+				api.POST('/api/v1/projects/{project_id}/reset', {
+					params: { path: { project_id: projectId() } }
+				})
+			);
 			if (error) {
 				toast.error(problemMessage(error, 'Could not reset the project data.'));
 				return;
@@ -322,7 +312,7 @@ export function createAnalysisWorkflowController(options: {
 			options.resuming()
 		)
 			return;
-		if (options.workspaceUnavailable() || analysisState.isError || projectWorkflow.isError) {
+		if (offline) {
 			consumeAutorun();
 			toast.error('Could not start the analysis — the project state is unavailable.');
 			return;

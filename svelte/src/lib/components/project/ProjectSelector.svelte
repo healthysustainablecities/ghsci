@@ -4,6 +4,7 @@
 	import { Plus, Search } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { catalogEnumsQuery, projectCardsQuery, templatesQuery } from '#lib/api/queries.js';
 	import { duplicateProject, renameProject } from '#lib/api/projectActions.js';
 	import { problemMessage } from '#lib/api/submit.js';
@@ -71,7 +72,10 @@
 	const cards = $derived((cardsQuery.data ?? []) as ProjectCardData[]);
 	// The example row sits above the cards, so the page waits for both: the row
 	// arriving after the grid would push every card down.
-	const loading = $derived(cardsQuery.isLoading || templateQuery.isLoading);
+	const cardsFailure = lastFailure(cardsQuery);
+	const loading = $derived(
+		(cardsQuery.isLoading && !cardsFailure.current) || templateQuery.isLoading
+	);
 	const example = $derived(
 		((templateQuery.data ?? []) as ExampleTemplate[])[0] ?? (null as ExampleTemplate | null)
 	);
@@ -315,7 +319,7 @@
 				</li>
 			{/each}
 		</ul>
-	{:else if cardsQuery.isError}
+	{:else if cardsFailure.current}
 		<InlineMessage
 			variant="error"
 			title={m.projects_load_failed_title()}

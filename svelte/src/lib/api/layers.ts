@@ -5,6 +5,8 @@ import type * as GeoJSON from 'geojson';
 import { browser } from '$app/env';
 import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 import { api, apiFetch } from '#lib/api/client.js';
+import { lastFailure } from '#lib/api/lastFailure.svelte.js';
+import { pollInterval } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { apiProblemFromResponse, unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
@@ -17,6 +19,7 @@ import type { RasterTileJson } from '#lib/map/valueRaster.js';
 // (which attribute it's a choropleth on); CLASSIFICATION is owned by the frontend
 // (`#lib/choropleth/index.js`), computed client-side from the per-feature values.
 export type LayerManifestEntry = components['schemas']['LayerManifestEntry'];
+type LayersManifest = components['schemas']['LayersManifestResponse'];
 
 /** The layer manifest: which layers exist, how to fetch + style each.
  *  Short stale time; invalidate `['layers', projectId]` after an apply. */
@@ -29,8 +32,9 @@ export function layersManifestQuery(projectId: () => string) {
 		// for an apply (rebuilding the map) or compute_running for an indicator/report
 		// run. Poll so the map / overlay refreshes automatically the moment it
 		// finishes; stop (false) once no run is in flight.
-		refetchInterval: (query) =>
-			query.state.data?.pipeline_running || query.state.data?.compute_running ? 2500 : false,
+		refetchInterval: pollInterval<LayersManifest>((data) =>
+			data?.pipeline_running || data?.compute_running ? 2500 : false
+		),
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/layers', {
@@ -94,6 +98,7 @@ export function useRasterTileJson(url: () => string | null): {
 			return response.json();
 		}
 	}));
+	const failure = lastFailure(query);
 	return {
 		get data() {
 			// Read for reactivity: it changes when this URL's answer lands.
@@ -104,7 +109,7 @@ export function useRasterTileJson(url: () => string | null): {
 				: undefined;
 		},
 		get failed() {
-			return query.isError;
+			return failure.current !== null;
 		}
 	};
 }

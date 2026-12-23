@@ -1,4 +1,6 @@
+import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
+import { isHeldByRun } from '#lib/api/queryClient.js';
 import { resultClassesQuery, resultSummaryQuery } from '#lib/api/results.js';
 import type { ClassCounts, ValueSummary } from '#lib/api/valuesTransport.js';
 import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
@@ -61,6 +63,8 @@ interface AnalysisResultsController {
 	readonly switching: boolean;
 	/** The selected metric's distribution could not be read, so nothing will paint. */
 	readonly failed: boolean;
+	/** The metrics' names could not be read, so there is none to choose. */
+	readonly listFailed: boolean;
 	/** The metric the committed frame paints — what the legend describes. */
 	readonly paintedMetric: PickableMetric | null;
 	readonly paintedLabel: string;
@@ -91,6 +95,10 @@ export function createAnalysisResultsController(
 		savedDisplay: savedDisplay(projectStore.lastSavedJson),
 		enabled: published.length > 0
 	}));
+	const metricsFailure = lastFailure(metricsQuery);
+	const listFailed = $derived(
+		published.length > 0 && !metricsQuery.data && !!metricsFailure.current
+	);
 	const metrics = $derived(buildPickableMetrics(metricsQuery.data?.items ?? [], published));
 	const metricByKey = $derived(new SvelteMap(metrics.map((metric) => [metric.key, metric])));
 
@@ -231,7 +239,13 @@ export function createAnalysisResultsController(
 		return 'absent' as const;
 	});
 	// A run answers reads 409 while it owns the project database. That is a wait.
-	const failed = $derived(!target && summaryQuery.isError && indicatorStatus !== 'updating');
+	const summaryFailure = lastFailure(summaryQuery);
+	const failed = $derived(
+		!target &&
+			!!summaryFailure.current &&
+			!isHeldByRun(summaryFailure.current) &&
+			indicatorStatus !== 'updating'
+	);
 
 	// A run is recomputing the indicators, so the frame on screen is showing
 	// values that are being replaced. `HeldFrame` holds the last frame on
@@ -256,9 +270,6 @@ export function createAnalysisResultsController(
 		const ids = published.map((item) => item.result_set_id);
 		if (ids.length && (status !== 'updating' || !replaced)) replaced = ids;
 		if (status !== lastIndicatorStatus) {
-			// A set from cache keeps its id, so no new key asks again for a read the
-			// run refused.
-			if (lastIndicatorStatus === 'updating' && summaryQuery.isError) void summaryQuery.refetch();
 			lastIndicatorStatus = status;
 			if (status === 'updating') heldFrame.reset();
 		}
@@ -313,6 +324,9 @@ export function createAnalysisResultsController(
 		},
 		get failed() {
 			return failed;
+		},
+		get listFailed() {
+			return listFailed;
 		},
 		get paintedMetric() {
 			return paintedMetric;
