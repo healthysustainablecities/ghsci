@@ -24,6 +24,7 @@ function item(
 		result_set_id: `00000000-0000-4000-8000-${partial.slug.padEnd(12, '0').slice(0, 12)}`,
 		completed_at: null,
 		network_mode: 'walking',
+		opens_areas: false,
 		...partial
 	};
 }

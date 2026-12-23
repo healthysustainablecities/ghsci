@@ -38,17 +38,12 @@ export class HeldFrame<F> {
 		return this.#committed?.frame ?? null;
 	}
 
-	/** The selected target isn't on screen yet — first load OR a switch in flight. */
-	get isLoading(): boolean {
-		return this.#target != null && this.#committed?.key !== this.#target;
-	}
-
 	/** A newer target is loading while a previous frame is still shown → dim it. */
 	get isStale(): boolean {
 		return this.#target != null && this.#committed != null && this.#committed.key !== this.#target;
 	}
 
-	/** Drop the held frame on a hard context change (e.g. a project switch). */
+	/** Drop the held frame on a hard context change (e.g. a recompute). */
 	reset(): void {
 		this.#committed = null;
 		this.#target = null;

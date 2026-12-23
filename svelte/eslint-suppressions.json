@@ -134,11 +134,6 @@
       "count": 1
     }
   },
-  "src/routes/projects/[project_id]/analysis/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
   "src/routes/projects/[project_id]/data/+page.svelte": {
     "ghsci/no-raw-text": {
       "count": 28

@@ -9,7 +9,7 @@
 	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { isHeldByRun } from '#lib/api/queryClient.js';
-	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
+	import { projectWorkspaceQuery, resultVersion } from '#lib/api/workspace.js';
 	import { layerGeojsonQuery, layersManifestQuery } from '#lib/api/layers.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import { catalogEnumsQuery, regionPreviewQuery } from '#lib/api/queries.js';
@@ -104,10 +104,8 @@
 
 	// The city's figures, once whole-city results are published. Keyed by their
 	// result sets, so a new generation fetches fresh figures.
-	const versionOf = (cityResults: readonly { result_set_id?: string | null }[]) =>
-		cityResults.map((item) => item.result_set_id).join(',') || null;
 	const listedVersion = $derived(
-		versionOf(
+		resultVersion(
 			(listing.data?.items ?? []).filter((item) => item.computed && item.result_grain === 'region')
 		)
 	);
@@ -354,7 +352,7 @@
 	// beside. Kept like the figures: a run can empty the workspace while it lasts.
 	let gridRasters = $state.raw<{ version: string; urls: Map<string, string | null> } | null>(null);
 	$effect(() => {
-		const version = versionOf(workspace.data?.city_indicators.items ?? []);
+		const version = resultVersion(workspace.data?.city_indicators.items ?? []);
 		if (version)
 			gridRasters = {
 				version,

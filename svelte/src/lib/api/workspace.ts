@@ -12,6 +12,12 @@ export type ArtifactStatus = components['schemas']['WorkspaceLayerArtifacts']['s
 export type WorkspaceIndicatorDescriptor = components['schemas']['WorkspaceIndicatorDescriptor'];
 export type WorkspaceReports = components['schemas']['WorkspaceReportArtifacts'];
 
+/** Names the results published as `items`: another run's are another version. Null with
+ *  none. */
+export const resultVersion = (
+	items: readonly { result_set_id?: string | null }[] | undefined
+): string | null => (items ?? []).map((item) => item.result_set_id).join(',') || null;
+
 /** How often the workspace and the analysis state are read again: every 5 s during a
  * run, as both are heavy for the server. The run's progress has its own light poll, at
  * 1.5 s, and the top bar has both read at once when a phase or the run ends. */
