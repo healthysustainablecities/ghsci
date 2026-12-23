@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Analysis map: beside the distribution chart, a metric with a target now shows only the share, such as "99.5 %", without "meet the target". Hover or tap it for the full sentence.
 - New projects start on WorldPop population (constrained) instead of GHSL, whose server is down until 3 January 2027. Existing projects keep their source; change it in Settings, Population.
 - When the GHSL population server is down, the run log says "The population data service is unavailable." It used to say "File is not a zip file", because the server answers with a web page in place of the data.
 - The Analysis map shows only what belongs to the published results. The squares of an access view are drawn again when the population or a timetable stop's walking distance changes, instead of keeping the old image. After a data preparation that stopped part-way, layers read live from the database (the study region, for one) are refused until **Run again** succeeds, instead of being served under the old version, and the map says why they are missing. A failed read of the results no longer says "no results".
