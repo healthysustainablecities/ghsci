@@ -147,7 +147,7 @@ def test_network_artifact_key_is_pinned() -> None:
         "ghsci.loaders.builtins.network.version",
         lambda distribution: f"pin-{distribution}",
     ):
-        actual_key, manifest = _network_artifact_key(
+        fingerprint, manifest = _network_artifact_key(
             input_pbf_sha256="a" * 64,
             region_polygon=region,
             guarded_polygon=guard,
@@ -163,7 +163,8 @@ def test_network_artifact_key_is_pinned() -> None:
         "simplify": True,
     }
     assert (
-        actual_key == "a035de3c95e8d459001e248ac083deac88db77075ded17b1758c9a66b7fde0bb"
+        fingerprint
+        == "a035de3c95e8d459001e248ac083deac88db77075ded17b1758c9a66b7fde0bb"
     )
 
 
