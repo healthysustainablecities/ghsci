@@ -373,11 +373,14 @@ export function classesOf(
 ): Pick<MapFrame, 'breaks' | 'ramp' | 'beyond' | 'bands' | 'mark'> | null {
 	const { benchmark, format = (value: number) => formatNumber(value) } = map;
 	if (!map.breaks && !sample?.length) return null;
-	const breaks = map.breaks?.filter(
-		(at, index) => index === 0 || horizon === null || at < horizon
-	) ?? [
-		...new Set([0.2, 0.4, 0.6, 0.8].map((at) => Math.round(quantileSorted(sample!, at)! * 10) / 10))
-	];
+	const breaks =
+		map.breaks?.filter((at, index) => index === 0 || horizon === null || at < horizon) ??
+		// A break outside the values would leave a class with none.
+		[
+			...new Set(
+				[0.2, 0.4, 0.6, 0.8].map((at) => Math.round(quantileSorted(sample!, at)! * 10) / 10)
+			)
+		].filter((at) => at > sample![0] && at <= sample!.at(-1)!);
 	// From the map's own count of classes, so that one keeps its colour when the search ended
 	// before the farthest. A walk past the search is a class too: the last.
 	const classes = (map.breaks?.length ?? 4) + ('access' in map.source ? 2 : 1);
@@ -388,7 +391,7 @@ export function classesOf(
 		beyond: colours[classes - 1],
 		bands: map.bands ?? [
 			...breaks.map((at) => `<${format(at)}`),
-			`≥${format(breaks[breaks.length - 1])}`
+			breaks.length ? `≥${format(breaks[breaks.length - 1])}` : format(sample![0])
 		],
 		mark:
 			benchmark === undefined

@@ -16,6 +16,7 @@ const STOP = 'pop_pct_access_500m_pt_any_score';
 const PARK = 'pop_pct_access_500m_public_open_space_large_score';
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
 const HEAT = 'pop_pct_urban_heat_guhvi_class_5_most_vulnerable';
+const SURFACE = 'pop_urban_heat_land_surface_temp_c';
 const FIGURES: CityFigure[] = [
 	{ slug: 'region_population', value: 192_013.4 },
 	{ slug: 'region_area_sqkm', value: 260.65 },
@@ -160,6 +161,23 @@ test('share, report and Analysis; Analysis is the next action unless a banner ha
 	await screen.rerender({ nextAction: false, reports: null });
 	await expect.element(analysis).not.toHaveAttribute('data-role');
 	expect(screen.getByRole('button', { name: /report/i }).query()).toBeNull();
+});
+
+test('a measure drawn from an input layer opens Analysis on that layer', async () => {
+	const screen = await render(CityProfile, {
+		...props,
+		topics: topicViews({
+			metrics: [metric(SURFACE)],
+			figures: [{ slug: SURFACE, value: 31.4 }],
+			heatWindow: null,
+			config: defaultProjectDraft(),
+			outdated: false
+		}),
+		selected: SURFACE
+	});
+	await expect
+		.element(screen.getByRole('link', { name: 'Explore in Analysis' }))
+		.toHaveAttribute('href', '/projects/p1/analysis?layer=heat_lst');
 });
 
 test('while the figures are read their places are held', async () => {

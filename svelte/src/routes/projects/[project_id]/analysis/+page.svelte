@@ -67,6 +67,7 @@
 	} from '#lib/components/analysis/areaModel.js';
 	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
 	import { mapRamp } from '#lib/components/layers/palettes.js';
+	import { nextShown } from '#lib/components/layers/surfaces.js';
 	import { rangeOfMetric, scaleOfMetric } from '#lib/colours/index.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
@@ -120,6 +121,20 @@
 	// the project DB. Without this the map would trade an empty surface for a wall of
 	// failed requests.
 	const ready = $derived(layerState.ready);
+	// `?layer=` opens the page on an input layer, once: alone on the map, with the
+	// list that holds its legend open where there is room for both.
+	let layersOpen = $state(false);
+	let openedLayer: string | null = null;
+	$effect(() => {
+		const id = page.url.searchParams.get('layer');
+		const layer = id === openedLayer ? null : layerState.layers.find((one) => one.id === id);
+		if (!layer) return;
+		openedLayer = id;
+		layer.visible = true;
+		layer.shownAt = nextShown();
+		results.setIndicatorVisible(false);
+		layersOpen = wide.current;
+	});
 
 	// --- input layers -------------------------------------------------------
 	// The workspace draws the pipeline's produced layers UNDER the indicator
@@ -196,7 +211,7 @@
 	let openedOnAreas = $state<string | null>(null);
 	$effect(() => {
 		const id = projectId();
-		if (!id || openedOnAreas === id) return;
+		if (!id || openedOnAreas === id || page.url.searchParams.has('layer')) return;
 		if (!projectStore.config?.custom_areas?.report_by_areas) return;
 		if (!areaSummary.data?.features.length || !measures.length) return;
 		openedOnAreas = id;
@@ -391,6 +406,8 @@
 			// The phone's sheet closes once a pick lands.
 			pickerOpen = false;
 			results.selectFamily(key);
+			// A pick is shown, whatever was hidden before it.
+			results.setIndicatorVisible(true);
 		},
 		get areaMeasures() {
 			return measures;
@@ -623,7 +640,7 @@
 
 {#snippet layersControl()}
 	{#if workspace.layers.length}
-		<Popover.Root>
+		<Popover.Root bind:open={layersOpen}>
 			<Popover.Trigger
 				class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
 				aria-label={msg.analysis_tool_layers()}

@@ -1456,6 +1456,32 @@ test('an unknown ?metric= falls back to the normal default', async () => {
 		.toHaveAttribute('data-raster-url', painted('walkability'));
 });
 
+test('?layer= opens Analysis on that input layer, and a pick brings the indicators back', async () => {
+	const lst = {
+		...gridLayer,
+		id: 'heat_lst',
+		type_slug: 'landsat_hot_season',
+		name: 'Land surface temperature',
+		theme: 'urban_heat',
+		surface: true
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer, lst] }), {
+		indicators: [densityItem]
+	});
+	setUrl('/projects/p1/analysis?layer=heat_lst');
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-visible', 'false');
+	await expect
+		.element(screen.getByRole('dialog').getByRole('checkbox', { name: /Land surface temperature/ }))
+		.toBeChecked();
+	await screen
+		.getByTestId('indicators-panel')
+		.getByRole('option', { name: 'Population density' })
+		.click();
+	await expect.element(map).toHaveAttribute('data-visible', 'true');
+});
+
 test('a pick made after ?metric= sticks, and a later link to another metric still applies', async () => {
 	twoMetrics();
 	setUrl('/projects/p1/analysis?metric=walkability');

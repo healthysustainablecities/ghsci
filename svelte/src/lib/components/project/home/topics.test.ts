@@ -128,10 +128,15 @@ test('temperature is classed by the city’s own fifths, once its values are kno
 	const map = measure(SURFACE).map!;
 	expect(classesOf(map, undefined)).toBeNull();
 	expect(classesOf(map, [30, 32, 34, 36, 38, 40])!.breaks).toEqual([32, 34, 36, 38]);
-	// Equal fifths are one class, not several of no width.
-	const flat = classesOf(map, [30, 30, 30, 30, 30])!;
-	expect(flat.breaks).toEqual([30]);
-	expect(flat.ramp).toHaveLength(2);
+	// Equal fifths are one class, not several of no width, and no class is empty.
+	for (const only of [30, 30.06]) {
+		const flat = classesOf(map, Array(5).fill(only))!;
+		expect(flat.breaks).toEqual([]);
+		expect(flat.ramp).toHaveLength(1);
+		expect(flat.bands).toHaveLength(1);
+		expect(flat.bands[0]).toMatch(/^30/);
+	}
+	expect(classesOf(map, [30, 30, 30, 30, 38])!.breaks).toEqual([31.6]);
 });
 
 test('shown but not computed: a row that says so, without a map', () => {
