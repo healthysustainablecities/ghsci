@@ -578,7 +578,7 @@ def plane_project_count(path: Path) -> int | None:
     exist, and this root open creates no root-owned sidecar.
 
     A project whose deletion is active is hidden from that listing, so it is
-    not counted either; one whose deletion ended (``done``/``failed``) is. The
+    not counted either, nor is one a snapshot is run again in; one whose deletion ended (``done``/``failed``) is. The
     stage rule is copied, not imported: the drill runs under the host
     ``python3``, which has no ``ghsci``; a unit test keeps the copy in step.
     """
@@ -592,7 +592,8 @@ def plane_project_count(path: Path) -> int | None:
                 "SELECT count(*) FROM projects WHERE NOT EXISTS ("
                 "SELECT 1 FROM project_deletion_operation d "
                 "WHERE d.project_id = projects.id "
-                "AND d.stage NOT IN ('done', 'failed'))"
+                "AND d.stage NOT IN ('done', 'failed')) "
+                "AND rerun_of_project_id IS NULL"
             ).fetchone()[0]
         )
     except sqlite3.Error:

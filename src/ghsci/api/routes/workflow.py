@@ -42,6 +42,9 @@ from ghsci.api.errors import (
 from ghsci.api.idempotency import IdempotencyKeyHeader, validate_uuid_idempotency_key
 from ghsci.api.openapi import problem_responses
 from ghsci.api.workflow_service import (
+    cancel_workflow_run as _cancel_workflow_run,
+)
+from ghsci.api.workflow_service import (
     create_workflow_run as _create_workflow_run,
 )
 from ghsci.assets.impact import INDICATOR_COMPUTATION
@@ -50,9 +53,8 @@ from ghsci.indicators.metrics import indicator_progress
 from ghsci.performance import TaskPerformanceMetrics
 from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import ProjectId, RunId
+from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.workflow import (
-    IN_FLIGHT_PHASE_STATUSES,
     TERMINAL_WORKFLOW_STATUSES,
     ActiveWorkflowExistsError,
     DuplicateIdempotencyKeyError,
@@ -608,21 +610,14 @@ def cancel_workflow_run(
     workflow = plane.workflow.get_workflow(workflow_run_id)
     if workflow is None:
         raise NotFoundError(f"workflow run {workflow_run_id} not found")
-    if not plane.workflow.request_cancel(workflow.id):
-        return CancelWorkflowResponse(
-            workflow_run_id=workflow.id, status="already_terminal"
-        )
-    for phase in plane.workflow.list_phases(workflow.id):
-        if phase.status not in IN_FLIGHT_PHASE_STATUSES:
-            continue
-        phase_run_id = RunId(UUID(phase.id))
-        # Both signals on purpose: the supervisor terminates a subprocess
-        # executor, the bus reaches an in-process one.
-        worker_supervisor.cancel(phase_run_id)
-        event_bus.request_cancel(phase_run_id)
-    # Covers cancellation before any phase launched. Active execution observes
-    # the signal and calls back after its durable terminal transition.
-    request.app.state.workflow_engine.advance(workflow.id)
+    requested = _cancel_workflow_run(
+        workflow.id,
+        plane=plane,
+        engine=request.app.state.workflow_engine,
+        supervisor=worker_supervisor,
+        event_bus=event_bus,
+    )
     return CancelWorkflowResponse(
-        workflow_run_id=workflow.id, status="cancellation_requested"
+        workflow_run_id=workflow.id,
+        status="cancellation_requested" if requested else "already_terminal",
     )

@@ -213,6 +213,8 @@
 	"error.snapshot_not_ready.detail": "una instantánea necesita resultados terminados de los datos actuales del proyecto; ejecuta el análisis y después guárdala",
 	"error.snapshot_inputs_missing.title": "Faltan algunos archivos de entrada",
 	"error.snapshot_inputs_missing.detail": "el servidor ya no tiene {missing}; restablece los datos del proyecto, ejecuta el análisis y después guarda la instantánea",
+	"error.snapshot_unusable.title": "Esta instantánea no se puede volver a calcular",
+	"error.snapshot_unusable.detail": "{reason}",
 	"error.upload_quota_exceeded.title": "Has llegado al límite de archivos subidos",
 	"error.upload_quota_exceeded.detail": "tus archivos subidos ocupan {used_bytes} de los {quota_bytes} bytes permitidos; un administrador puede ampliar el límite",
 	"error.upload_storage_full.title": "No hay espacio para este archivo",

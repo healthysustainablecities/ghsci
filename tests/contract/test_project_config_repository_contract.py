@@ -21,6 +21,7 @@ from ghsci.settings import (
 )
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.interfaces.project_config import (
+    ProjectInUseError,
     UnknownProjectError,
     UnknownSnapshotError,
 )
@@ -379,3 +380,59 @@ def test_save_draft_refuses_to_create_without_explicit_intent(repo: Any) -> None
     # And nothing was left behind by the refusal.
     assert repo.get_draft(pid) is None
     assert all(p.id != pid for p in repo.list_projects())
+
+
+def _rerun(repo: Any, source: Any, owner: str, snapshot: str = "s1") -> Any:
+    pid = uuid4()
+    codename = f"rerun-{pid.hex}"
+    repo.create_rerun(
+        pid,
+        name="Atlas",
+        codename=codename,
+        config={"codename": codename},
+        owner_id=owner,
+        source_id=source,
+        snapshot_id=snapshot,
+    )
+    return pid
+
+
+@pytest.mark.contract
+def test_a_snapshots_rerun_is_hidden_from_every_list_and_still_runs(repo: Any) -> None:
+    source, owner = uuid4(), str(uuid4())
+    repo.save_draft(
+        source,
+        name="Atlas",
+        codename="atlas",
+        config={"codename": "atlas"},
+        create_if_absent=True,
+        owner_id=owner,
+    )
+    hidden = _rerun(repo, source, owner)
+
+    assert [p.id for p in repo.list_projects()] == [source]
+    assert [p.id for p in repo.list_projects_for_owner(owner)] == [source]
+    # An account's deletion and the timetable keys have to see it.
+    for everything in (
+        repo.list_projects(visible=False),
+        repo.list_projects_for_owner(owner, visible=False),
+    ):
+        assert {p.id for p in everything} == {source, hidden}
+    assert repo.get_project(hidden).owner_id == owner
+    assert repo.get_draft(hidden) == {"codename": f"rerun-{hidden.hex}"}
+    (found,) = repo.list_reruns()
+    assert (found.project.id, found.source_id, found.snapshot_id) == (
+        hidden,
+        source,
+        "s1",
+    )
+
+
+@pytest.mark.contract
+def test_one_snapshot_of_a_project_is_run_again_at_a_time(repo: Any) -> None:
+    source, owner = uuid4(), str(uuid4())
+    hidden = _rerun(repo, source, owner)
+    with pytest.raises(ProjectInUseError):
+        _rerun(repo, source, owner, "s2")
+    assert [r.project.id for r in repo.list_reruns()] == [hidden]
+    _rerun(repo, uuid4(), owner)  # another project's is its own affair

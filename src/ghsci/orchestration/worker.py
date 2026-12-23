@@ -107,6 +107,7 @@ def _resolve_worker_apply_args(
     Extracted so the wiring is unit-testable without the full stdin/subprocess
     harness (cf. ``build_lineage_emitter``).
     """
+    from ghsci.loaders.builtins.kept_layers import kept_folder
     from ghsci.orchestration.resolver import (
         StaticApplyConfigResult,
         resolve_apply_args,
@@ -139,6 +140,7 @@ def _resolve_worker_apply_args(
         transitland_api_key=deployment.gtfs.transitland_key(),
         gtfs_link_queries=job.gtfs_link_queries,
         gtfs_link_deadline_s=deployment.gtfs.link_download_deadline_s,
+        kept_layers=kept_folder(Path(job.artifact_dir)) if job.artifact_dir else None,
     )
 
 

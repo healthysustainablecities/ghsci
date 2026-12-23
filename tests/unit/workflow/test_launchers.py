@@ -13,6 +13,8 @@ it rather than growing a second launch path beside it.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -22,6 +24,8 @@ from ghsci.launch.run_launcher import LaunchContext
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
 from ghsci.workflow.engine import LaunchRequest
 from ghsci.workflow.launchers import PhaseLaunchError, make_launcher
+
+PATHS = SimpleNamespace(artifact_root=Path("no-such-project"))
 
 pytestmark = pytest.mark.unit
 
@@ -104,7 +108,7 @@ def test_the_registered_factory_receives_the_workflow_and_phase(
     import ghsci.launch.run_launcher as run_launcher
     import ghsci.workflow.launchers as launchers
 
-    monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")
+    monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: PATHS)
     monkeypatch.setattr(
         launchers,
         "should_use_worker",
@@ -123,7 +127,7 @@ def test_the_registered_factory_receives_the_workflow_and_phase(
 
     assert seen["workflow"] is request.workflow
     assert seen["phase"] is request.phase
-    assert seen["paths"] == "paths"
+    assert seen["paths"] is PATHS
     # Subprocess or in-process is decided from the phase key.
     assert asked == [DATA]
 
@@ -142,7 +146,7 @@ def test_the_launcher_delegates_to_the_shared_launch_run(
     import ghsci.launch.run_launcher as run_launcher
     import ghsci.workflow.launchers as launchers
 
-    monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")
+    monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: PATHS)
     monkeypatch.setattr(launchers, "should_use_worker", lambda *a, **k: True)
     monkeypatch.setattr(
         run_launcher,
@@ -173,7 +177,7 @@ def test_launch_binds_resolved_owner_not_request_actor(
 
     owner, actor = str(uuid4()), str(uuid4())
     observed = []
-    monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")
+    monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: PATHS)
     monkeypatch.setattr(launchers, "should_use_worker", lambda *a, **k: True)
 
     def start(**kwargs: Any) -> Any:

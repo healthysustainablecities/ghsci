@@ -104,7 +104,8 @@ test('shows what a snapshot was made from once its details are opened', async ()
 			}
 		],
 		files: [{ path: 'reports/en.pdf', sha256: 'cd'.repeat(32), size_bytes: 2048 }],
-		not_kept: ['inputs/region/old.geojson']
+		not_kept: ['inputs/region/old.geojson'],
+		rerun: null
 	};
 	GET.mockImplementation(async (path: string) => ({
 		data: path === ROUTE ? [snapshot] : contents,
@@ -142,4 +143,116 @@ test('says so when what it was made from cannot be read', async () => {
 	const screen = await open();
 	await screen.getByText('What it was made from').click();
 	await expect.element(screen.getByText('Could not load the details.')).toBeVisible();
+});
+
+const indicator = (slug: string, verdict: string, max_difference: number | null = 0) => ({
+	slug,
+	network_mode: null,
+	verdict,
+	values: 100,
+	changed: verdict === 'identical' ? 0 : 7,
+	max_difference
+});
+const ended = {
+	status: 'succeeded',
+	started_at: '2036-12-23T10:00:00Z',
+	finished_at: '2036-12-23T10:09:00Z',
+	error: null,
+	code_versions: ['fff1234/9.0.0'],
+	libraries: [{ name: 'geos', before: '3.14.1', now: '4.0.0' }],
+	indicators: [
+		indicator('green_index', 'identical'),
+		indicator('pop_density', 'within_tolerance', 1e-9),
+		indicator('walkability', 'different', 0.25),
+		indicator('park_access', 'different', null),
+		indicator('old_score', 'missing', null)
+	]
+};
+const running = { ...ended, status: 'running', finished_at: null, indicators: [], libraries: [] };
+
+/** Open the card of one snapshot whose re-run is what `rerun()` says when asked. */
+async function opened(rerun: () => unknown) {
+	GET.mockImplementation(async (path: string) => ({
+		data:
+			path === ROUTE
+				? [snapshot]
+				: {
+						...snapshot,
+						target_year: 2026,
+						code_versions: ['abc1234/0.1.0'],
+						inputs: [],
+						files: [],
+						not_kept: [],
+						rerun: rerun()
+					},
+		error: undefined
+	}));
+	const screen = await open();
+	await screen.getByText('What it was made from').click();
+	return screen;
+}
+const RERUN = {
+	params: { path: { project_id: 'p1', snapshot_id: 's1' } }
+};
+
+test('runs a snapshot again and says how each indicator compares', async () => {
+	let now: unknown = null;
+	const screen = await opened(() => now);
+	POST.mockImplementation(async () => {
+		now = running;
+		return { data: undefined, error: undefined, response: { status: 202 } };
+	});
+	await screen.getByRole('button', { name: 'Run again' }).click();
+	expect(POST).toHaveBeenCalledExactlyOnceWith(`${ROUTE}/{snapshot_id}/rerun`, RERUN);
+	await expect.element(screen.getByText(/^Running again since/)).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
+
+	now = ended; // found by asking again, with nobody touching the page
+
+	await expect
+		.element(
+			screen.getByText(
+				'Run again on Dec 23, 2036 with GHSCI fff1234/9.0.0: 1 of 5 indicators identical, 1 within rounding.'
+			),
+			{ timeout: 8000 }
+		)
+		.toBeVisible();
+	await expect
+		.element(screen.getByText('walkability · 7 of 100 values, by at most 0.25'))
+		.toBeVisible();
+	await expect.element(screen.getByText('park_access · 7 of 100 values')).toBeVisible();
+	await expect.element(screen.getByText('No longer computed: old_score')).toBeVisible();
+	await expect
+		.element(screen.getByText('Library versions that changed: geos 3.14.1 → 4.0.0'))
+		.toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Run again' })).toBeVisible();
+});
+
+test('stops a re-run', async () => {
+	let now: unknown = running;
+	const screen = await opened(() => now);
+	DELETE.mockImplementation(async () => {
+		now = null;
+		return { error: undefined, response: { status: 204 } };
+	});
+	await screen.getByRole('button', { name: 'Stop' }).click();
+	expect(DELETE).toHaveBeenCalledExactlyOnceWith(`${ROUTE}/{snapshot_id}/rerun`, RERUN);
+	await expect.element(screen.getByRole('button', { name: 'Run again' })).toBeVisible();
+});
+
+test('says why a re-run did not start, or failed', async () => {
+	const screen = await opened(() => ({
+		...running,
+		status: 'failed',
+		error: 'no such loader',
+		code_versions: []
+	}));
+	await expect.element(screen.getByText('The last re-run failed.')).toBeVisible();
+	await expect.element(screen.getByText('no such loader')).toBeVisible();
+	POST.mockResolvedValue({
+		error: { status: 409, code: 'snapshot_unusable', detail: 'a file is damaged' },
+		response: { status: 409 }
+	});
+	await screen.getByRole('button', { name: 'Run again' }).click();
+	await expect.element(screen.getByText(/a file is damaged/)).toBeVisible();
 });

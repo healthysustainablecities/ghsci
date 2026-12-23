@@ -43,10 +43,13 @@ from uuid import UUID
 from ghsci.api.analysis_state import compute_fingerprints
 from ghsci.code_version import code_version
 from ghsci.settings import ProjectConfig
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import UnknownProjectError
-from ghsci.storage.interfaces.workflow import ActiveWorkflowExistsError
+from ghsci.storage.interfaces.workflow import (
+    IN_FLIGHT_PHASE_STATUSES,
+    ActiveWorkflowExistsError,
+)
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.creation import (
@@ -59,7 +62,7 @@ from ghsci.workflow.freshness import (
     desired_fingerprints,
 )
 
-__all__ = ["WorkflowCreated", "create_workflow_run"]
+__all__ = ["WorkflowCreated", "cancel_workflow_run", "create_workflow_run"]
 
 
 @dataclass(frozen=True)
@@ -214,6 +217,31 @@ def create_workflow_run(
     workflow = plane.workflow.get_workflow(workflow.id) or workflow
     phases = plane.workflow.list_phases(workflow.id) or phases
     return WorkflowCreated(workflow=workflow, phases=phases, freshness=freshness)
+
+
+def cancel_workflow_run(
+    workflow_run_id: str,
+    *,
+    plane: SqliteControlPlane,
+    engine: Any,
+    supervisor: Any,
+    event_bus: Any,
+) -> bool:
+    """Ask a workflow to stop. ``False`` when it already has."""
+    if not plane.workflow.request_cancel(workflow_run_id):
+        return False
+    for phase in plane.workflow.list_phases(workflow_run_id):
+        if phase.status not in IN_FLIGHT_PHASE_STATUSES:
+            continue
+        phase_run_id = RunId(UUID(phase.id))
+        # Both signals on purpose: the supervisor terminates a subprocess
+        # executor, the bus reaches an in-process one.
+        supervisor.cancel(phase_run_id)
+        event_bus.request_cancel(phase_run_id)
+    # Covers cancellation before any phase launched. Active execution observes
+    # the signal and calls back after its durable terminal transition.
+    engine.advance(workflow_run_id)
+    return True
 
 
 def _sources_changed(

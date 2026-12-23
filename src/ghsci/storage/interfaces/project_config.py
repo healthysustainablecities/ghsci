@@ -33,6 +33,17 @@ class ProjectRecord(BaseModel):
     origin_template_id: str | None = None
 
 
+class SnapshotRerun(BaseModel):
+    """The hidden project a saved snapshot is run again in (ADR 0033)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project: ProjectRecord
+    source_id: ProjectId
+    """The project whose snapshot it is."""
+    snapshot_id: str
+
+
 class TemplateOrigin(BaseModel):
     """Where an instantiated project came from, and what request made it.
 
@@ -288,6 +299,23 @@ class ProjectConfigRepository(Protocol):
         create path passes True; autosave and adopt-existing must not,
         and get ``NotFoundError`` when the row is gone."""
         ...
+
+    def create_rerun(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+        owner_id: str | None,
+        source_id: ProjectId,
+        snapshot_id: str,
+    ) -> ProjectRecord:
+        """Create the hidden project a snapshot of ``source_id`` is run again in.
+        Raises ``ProjectInUseError`` while another of its snapshots is."""
+
+    def list_reruns(self) -> list[SnapshotRerun]:
+        """The hidden projects whose deletion nobody has asked for yet."""
 
     def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:
         """The stored draft config object, or ``None`` when the

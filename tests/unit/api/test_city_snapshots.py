@@ -74,3 +74,19 @@ def test_the_extract_is_kept_when_the_city_cut_from_it_is_gone(tmp_path: Path) -
 def test_an_input_nobody_took_the_hash_of_is_missing() -> None:
     [wanted] = _files({"role": "gtfs"})
     assert (wanted.found, wanted.required) == ([], True)
+
+
+def test_a_layer_without_one_value_has_no_file_to_keep() -> None:
+    """Infant mortality on a small island, say: the record's digest is empty."""
+    entry = {
+        "role": "urban_heat",
+        "dataset": {"title": "Heat"},
+        "carried_over": False,
+        "ingestion_run_id": "r1",
+        "sources": {},
+        "files": [],
+        "standardized_asset": None,
+        "stored": {"grid_layer:imr": "", "grid_layer:lst_c": "ab12"},
+        "artifacts": [],
+    }
+    assert [wanted.path for wanted in _files(entry)] == ["inputs/urban_heat/lst_c.tif"]

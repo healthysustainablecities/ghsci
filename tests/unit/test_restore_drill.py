@@ -333,8 +333,8 @@ def _identity_db(path: Path, *, users: int) -> None:
     # The control plane's projects, which the API lists (two, as the fake does):
     # "c" is being deleted, so the API hides it, and so must the count;
     # "b"'s deletion failed, so it shows again.
-    con.execute("CREATE TABLE projects (id TEXT PRIMARY KEY)")
-    con.executemany("INSERT INTO projects VALUES (?)", [("a",), ("b",), ("c",)])
+    con.execute("CREATE TABLE projects (id TEXT PRIMARY KEY, rerun_of_project_id TEXT)")
+    con.executemany("INSERT INTO projects (id) VALUES (?)", [("a",), ("b",), ("c",)])
     con.execute("CREATE TABLE project_deletion_operation (project_id TEXT, stage TEXT)")
     con.executemany(
         "INSERT INTO project_deletion_operation VALUES (?, ?)",
@@ -567,7 +567,7 @@ def _plane(path: Path) -> sqlite3.Connection:
     con = sqlite3.connect(path, isolation_level=None)
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA wal_autocheckpoint=0")
-    con.execute("CREATE TABLE projects (id TEXT PRIMARY KEY)")
+    con.execute("CREATE TABLE projects (id TEXT PRIMARY KEY, rerun_of_project_id TEXT)")
     con.execute("CREATE TABLE project_deletion_operation (project_id TEXT, stage TEXT)")
     return con
 
@@ -578,7 +578,7 @@ def test_a_restored_plane_counts_rows_still_in_its_wal(tmp_path: Path) -> None:
     live = tmp_path / "live"
     live.mkdir()
     writer = _plane(live / "global.sqlite")
-    writer.execute("INSERT INTO projects VALUES ('p1')")
+    writer.execute("INSERT INTO projects (id) VALUES ('p1')")
     restored = tmp_path / "restored"
     restored.mkdir()
     for suffix in ("", "-wal"):
@@ -619,10 +619,12 @@ def test_the_drill_hides_the_deletions_the_app_hides(tmp_path: Path) -> None:
     ended = (DELETION_STAGES[-1], "failed")
     con = _plane(tmp_path / "global.sqlite")
     for stage in (*ACTIVE_DELETION_STAGES, *ended):
-        con.execute("INSERT INTO projects VALUES (?)", (stage,))
+        con.execute("INSERT INTO projects (id) VALUES (?)", (stage,))
         con.execute(
             "INSERT INTO project_deletion_operation VALUES (?, ?)", (stage, stage)
         )
+    # a snapshot being run again
+    con.execute("INSERT INTO projects VALUES ('hidden', 'its-source')")
     counted = drill.plane_project_count(tmp_path / "global.sqlite")
     con.close()
     assert counted == len(ended)

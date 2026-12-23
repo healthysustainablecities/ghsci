@@ -372,6 +372,8 @@ the current indicators were computed from. Records of older runs hold nothing, a
 **A saved snapshot does not depend on any of this**
 ([ADR 0031](../adr/0031-saved-snapshots-of-a-city.md)): it holds its own copy of each
 file, outside the cache and the project's artifacts, and only its owner deletes it.
+Running it again reads those copies, linked into the hidden project's `kept/` folder, and
+never the cache of downloads ([ADR 0033](../adr/0033-running-a-saved-snapshot-again.md)).
 
 The global `cache.enabled=false` switch disables loader reuse as well as small
 server caches; builds fall back to scratch, and pins are still written.

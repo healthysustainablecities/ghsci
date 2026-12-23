@@ -3,13 +3,16 @@
 	// was retrieved, and the files kept. Read only once opened.
 	import { createQuery } from '@tanstack/svelte-query';
 	import { api } from '#lib/api/client.js';
+	import { pollInterval } from '#lib/api/queryClient.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	import type { components } from '#lib/api/schema.js';
 	import { problemMessage, unwrap } from '#lib/api/submit.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import SnapshotRerun from './SnapshotRerun.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { formatBytes, formatCalendarDate, formatDate } from '#lib/utils.js';
 
+	type Contents = components['schemas']['CitySnapshotDetails'];
 	type Input = components['schemas']['InputVintage'];
 
 	let { projectId, snapshotId }: { projectId: string; snapshotId: string } = $props();
@@ -18,7 +21,10 @@
 	const contents = createQuery(() => ({
 		queryKey: queryKeys.citySnapshot(projectId, snapshotId),
 		enabled: open,
-		staleTime: Infinity, // a snapshot never changes
+		staleTime: Infinity, // of a snapshot only its re-run changes
+		refetchInterval: pollInterval<Contents>((held) =>
+			held?.rerun?.status === 'running' ? 3000 : false
+		),
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}', {
@@ -52,6 +58,7 @@
 	{:else if contents.data}
 		{@const held = contents.data}
 		<div class="mt-2 space-y-2">
+			<SnapshotRerun {projectId} {snapshotId} rerun={held.rerun} />
 			<p>{m.snapshots_made({ year: held.target_year, version: held.code_versions.join(', ') })}</p>
 			<ul class="space-y-2">
 				{#each held.inputs as input, i (i)}
