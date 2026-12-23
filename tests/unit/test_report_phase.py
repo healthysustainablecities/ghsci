@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -398,12 +399,90 @@ def test_imagery_is_frozen_once_beside_the_reports(
 
     fetched.clear()
     runner, _, _, _ = _phase(root, settings=settings)
-    runner._render = lambda *a: True  # type: ignore[method-assign]
+    drawn: list[Any] = []
+    runner._render = lambda context, *a: drawn.append(context) or True  # type: ignore[method-assign]
     runner.dispatch()
     assert fetched == []  # read back, not fetched again
-    assert {b.attribution for b in runner._imagery_cache.values() if b} == {
+    [context] = drawn
+    basemaps = [m.basemap for m in (*context.maps.values(), context.study_region)]
+    assert {b.attribution for b in basemaps} == {
         "Contains modified Copernicus Sentinel data 2026"  # the frozen file's credit
     }
+
+
+def _window(west: float) -> tuple[tuple[float, float, float, float], bool]:
+    return (west, 0.0, west + 10.0, 10.0), True
+
+
+def test_the_first_window_picks_the_day_and_the_others_are_fetched_together(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ghsci.reports.basemap as basemap
+
+    together = threading.Barrier(3, timeout=10)  # breaks if they take turns
+    days: dict[float, str | None] = {}
+
+    def freeze(source: Any, extent: Any, crs: str, *, day: Any, **kw: Any) -> Any:
+        days[extent[0]] = day
+        if day is not None:
+            together.wait()
+        return ReportBasemap(jpeg=b"%d" % extent[0], attribution="credit"), {
+            "properties": {"datetime": "2026-06-12T11:52:29Z", "attribution": "credit"},
+            "assets": {"image": {"href": ""}},
+        }
+
+    monkeypatch.setattr(basemap, "freeze", freeze)
+    runner = _phase(root, settings=ReportingSettings(basemap=COPERNICUS_SENTINEL2))[0]
+    windows = [_window(w) for w in (1.0, 2.0, 1.0, 3.0, 4.0)]
+    frozen = runner._imagery(windows, "EPSG:5635")
+
+    assert days == {1.0: None, 2.0: "2026-06-12", 3.0: "2026-06-12", 4.0: "2026-06-12"}
+    # each window its own picture, in the order asked; a repeated one fetched once
+    assert [b.jpeg for b in frozen if b] == [b"1", b"2", b"1", b"3", b"4"]
+
+
+def test_a_source_that_is_down_is_tried_once_beside_kept_imagery(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ghsci.reports.basemap as basemap
+
+    tried: list[tuple[float, str | None]] = []
+
+    def freeze(source: Any, extent: Any, crs: str, *, day: Any, **kw: Any) -> Any:
+        tried.append((extent[0], day))
+        if extent[0] != 1.0:
+            raise basemap.BasemapUnavailable("offline")
+        return ReportBasemap(jpeg=b"1", attribution="credit"), {
+            "properties": {"datetime": "2026-06-12T11:52:29Z", "attribution": "credit"},
+            "assets": {"image": {"href": ""}},
+        }
+
+    monkeypatch.setattr(basemap, "freeze", freeze)
+    runner = _phase(root, settings=ReportingSettings(basemap=COPERNICUS_SENTINEL2))[0]
+    runner._imagery([_window(1.0)], "EPSG:5635")
+    tried.clear()
+    frozen = runner._imagery([_window(w) for w in (1.0, 2.0, 3.0, 4.0)], "EPSG:5635")
+    assert tried == [(2.0, "2026-06-12")]  # the kept window's day, one attempt
+    assert [b and b.jpeg for b in frozen] == [b"1", None, None, None]
+
+
+def test_a_window_that_fails_leaves_the_others_their_imagery(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ghsci.reports.basemap as basemap
+
+    def freeze(source: Any, extent: Any, crs: str, **kw: Any) -> Any:
+        if extent[0] == 2.0:
+            raise basemap.BasemapUnavailable("offline")
+        return ReportBasemap(jpeg=b"%d" % extent[0], attribution="credit"), {
+            "properties": {"datetime": "2026-06-12T11:52:29Z", "attribution": "credit"},
+            "assets": {"image": {"href": ""}},
+        }
+
+    monkeypatch.setattr(basemap, "freeze", freeze)
+    runner = _phase(root, settings=ReportingSettings(basemap=COPERNICUS_SENTINEL2))[0]
+    frozen = runner._imagery([_window(w) for w in (1.0, 2.0, 3.0)], "EPSG:5635")
+    assert [b and b.jpeg for b in frozen] == [b"1", None, b"3"]
 
 
 _LATER = "01a1254c-0000-7000-8000-000000000001"

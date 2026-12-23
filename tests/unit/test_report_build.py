@@ -280,18 +280,25 @@ def test_public_transport_falls_back_to_any_stop(tmp_path: Path) -> None:
 def test_imagery_comes_from_the_caller(tmp_path: Path) -> None:
     calls = []
 
-    def imagery(extent: tuple[float, ...], crs: str, greyscale: bool) -> ReportBasemap:
-        calls.append((crs, greyscale))
-        return ReportBasemap(jpeg=b"\xff\xd8 frozen", attribution="Imagery")
+    def imagery(windows: Any, crs: str) -> list[ReportBasemap]:
+        calls.append((crs, [greyscale for _, greyscale in windows]))
+        return [
+            ReportBasemap(jpeg=b"\xff\xd8 %d" % i, attribution="Imagery")
+            for i in range(len(windows))
+        ]
 
     context = build_context(
         open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES)),
         las_palmas_template(),
         imagery=imagery,
     )
-    assert calls == [("EPSG:5635", True)] * 5 + [("EPSG:5635", False)]
-    assert all(m.basemap is not None for m in context.maps.values())
-    assert context.study_region is not None and context.study_region.basemap is not None
+    # every window asked for at once: the maps' in grey, the study region's in colour
+    assert calls == [("EPSG:5635", [True] * 5 + [False])]
+    assert context.study_region is not None
+    drawn = [*context.maps.values(), context.study_region]
+    assert [m.basemap.jpeg for m in drawn if m.basemap] == [
+        b"\xff\xd8 %d" % i for i in range(6)
+    ]
 
 
 def test_the_values_are_those_of_the_projects_network(tmp_path: Path) -> None:
