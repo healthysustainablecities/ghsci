@@ -13,15 +13,7 @@
 	//
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import {
-		ArrowLeft,
-		ChevronDown,
-		Clock,
-		Download,
-		Layers,
-		Shapes,
-		TriangleAlert
-	} from '@lucide/svelte';
+	import { ChevronDown, Clock, Layers, TriangleAlert } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { createAnalysisWorkflowController } from '#lib/analysis/workflowController.svelte.js';
 	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
@@ -39,12 +31,12 @@
 	import { surfaceOpacity } from '#lib/analysis/surfaceOpacity.svelte.js';
 	import { workflowRunDetailQuery } from '#lib/api/workflow.js';
 	import { runStatusSource } from '#lib/workflow/runStatusSource.svelte.js';
-	import {
-		accessThreshold,
-		MIN_THRESHOLD_M,
-		type AccessThreshold
-	} from '#lib/analysis/accessThreshold.svelte.js';
-	import MapRangeControl from '#lib/components/map/MapRangeControl.svelte';
+	import { createAccessController } from '#lib/analysis/accessController.svelte.js';
+	import { createAreasController } from '#lib/analysis/areasController.svelte.js';
+	import AnalysisSidePanel, {
+		type SideView
+	} from '#lib/components/analysis/AnalysisSidePanel.svelte';
+	import AccessDistanceControl from '#lib/components/analysis/AccessDistanceControl.svelte';
 	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 	import * as msg from '#lib/paraglide/messages.js';
 	import RunFailure from '#lib/components/analysis/RunFailure.svelte';
@@ -53,31 +45,20 @@
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
-	import { areaSummaryQuery } from '#lib/api/areaSummary.js';
-	import { citySummaryQuery } from '#lib/api/citySummary.js';
-	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
+	import { projectWorkspaceQuery, resultVersion } from '#lib/api/workspace.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
-	import {
-		areaCsv,
-		areaMeasures,
-		areaRows,
-		areaScale,
-		areaTally,
-		type AreaFrame
-	} from '#lib/components/analysis/areaModel.js';
-	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
-	import { mapRamp } from '#lib/components/layers/palettes.js';
+	import { areaTally } from '#lib/components/analysis/areaModel.js';
 	import { nextShown } from '#lib/components/layers/surfaces.js';
-	import { rangeOfMetric, scaleOfMetric } from '#lib/colours/index.js';
-	import { prefsStore } from '#lib/stores/preferences.svelte.js';
+	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import { cn, formatHeadline, formatNumber, WIDE_SCREEN } from '#lib/utils.js';
+	import { WIDE_SCREEN } from '#lib/utils.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { useRasterTileJson } from '#lib/api/layers.js';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { refetchFailedReads } from '#lib/api/queryClient.js';
-	import { queryKeys } from '#lib/api/queryKeys.js';
+	import { rasterReady } from '#lib/async/rasterReady.svelte.js';
 
+	const queryClient = useQueryClient();
 	const projectId = () => projectStore.id;
 	const projectWorkspace = projectWorkspaceQuery(projectId);
 	const results = createAnalysisResultsController(
@@ -115,16 +96,9 @@
 	// Phone (< sm): the map takes the screen; the list and the run are behind a pill.
 	const wide = new MediaQuery(WIDE_SCREEN, true);
 	// The side panel shows the indicators, or one of its drill-ins.
-	let sideView = $state<'indicators' | 'downloads' | 'areas'>('indicators');
+	let sideView = $state<SideView>('indicators');
 	let pickerOpen = $state(false);
-
-	const prepared = $derived(projectWorkspace.data?.prepared_layers);
-	// `pipeline_running` is part of readiness, not just `has_data`: during a rebuild
-	// the manifest still serves the PREVIOUS generation's layers (they are file- and
-	// tile-backed), but every per-layer GeoJSON read 409s because a subprocess holds
-	// the project DB. Without this the map would trade an empty surface for a wall of
-	// failed requests.
-	const ready = $derived(layerState.ready);
+	let sidePanelElement = $state<HTMLElement>();
 	// `?layer=` opens the page on an input layer, once: alone on the map, with the
 	// list that holds its legend open where there is room for both.
 	let layersOpen = $state(false);
@@ -152,16 +126,11 @@
 
 	// Short render aliases only. Selection, loading, atomic frame transitions and
 	// classification are owned by the result controller above.
-	const pickableMetrics = $derived(results.metrics);
 	const frame = $derived(results.frame);
 	const scale = $derived(results.scale);
 	const switching = $derived(results.switching);
 	const paintedLabel = $derived(results.paintedLabel);
 	const paintedUnit = $derived(results.paintedUnit);
-	// The single prop every panel receives. GETTERS, not a snapshot: each access
-	// re-reads the `$derived` above, so panels stay reactive without this file
-	// having to own or duplicate their state. Adding a field here is how a future
-	// panel gets new data — no existing panel's signature changes.
 	// What the indicator panel previews while a run computes: the catalog's
 	// metrics whose grains are among this run's scheduled indicator steps. With
 	// nothing published and no run computing (never run, setup incomplete) it
@@ -179,211 +148,70 @@
 		new Set((indicatorPhase?.tasks ?? []).map((task) => task.key))
 	);
 
-	// --- the user's areas ---------------------------------------------------
+	// --- the user's areas, and access at the reader's walking distance ----------
 	// One surface at a time: while a measure is chosen the areas are on the map and
 	// the grid and its legend are off, so the grid's eye cannot bring it back under
 	// them. Choosing a grid metric clears the measure.
-	const resultSets = (items: { result_set_id: string }[] | undefined) =>
-		(items ?? []).map((item) => item.result_set_id).join(',') || null;
-	const areaVersion = $derived(resultSets(projectWorkspace.data?.area_indicators.items));
-	const areaSummary = areaSummaryQuery(projectId, () => areaVersion);
-	const citySummary = citySummaryQuery(projectId, () =>
-		areaVersion ? resultSets(projectWorkspace.data?.city_indicators.items) : null
+	const areas = createAreasController(
+		() => ({
+			projectId: projectId(),
+			workspace: projectWorkspace.data,
+			opens:
+				!!projectStore.config?.custom_areas?.report_by_areas && !page.url.searchParams.has('layer'),
+			// Read late: the two controllers read each other.
+			get access() {
+				return access;
+			}
+		}),
+		() => (sideView = 'areas')
 	);
-	const areaCatalog = projectMetricsQuery(() => ({
+	const areaFrame = $derived(areas.frame);
+	/** The result on the map: the areas' or the grid's. An access one is read at the
+	 *  distance the control holds. */
+	const shownItem = $derived(areas.published ?? results.frame?.item ?? null);
+	const access = createAccessController(() => ({
 		projectId: projectId(),
-		savedDisplay: savedDisplay(projectStore.lastSavedJson),
-		enabled: areaVersion !== null
+		key: shownItem?.access_key ?? null,
+		version: shownItem?.result_set_id ?? null,
+		areas: areas.published !== null
 	}));
-	// The areas keep a hidden metric (their own surface), not an off one.
-	const measures = $derived(
-		areaMeasures(
-			areaSummary.data,
-			(areaCatalog.data?.items ?? []).filter((metric) => metric.display !== 'off'),
-			citySummary.data?.figures ?? []
-		)
+	/** The threshold control is on the map: an access metric is painted. */
+	const showAccessControl = $derived(
+		access.answer !== null &&
+			access.value !== null &&
+			(!!areaFrame || (!!frame && !areas.published && results.indicatorVisible))
 	);
-	let areaSlug = $state<string | null>(null);
+	// The squares at the distance, painted like the published ones (only the address
+	// changes). The next raster loads unseen and shows once its tiles are in.
+	const publishedUrl = $derived(results.paintFrame?.rasterUrl ?? null);
+	const wantedUrl = $derived(access.rasterUrl === undefined ? publishedUrl : access.rasterUrl);
+	let held = $state<{ over: string | null; url: string | null } | null>(null);
+	const shownUrl = $derived(held && held.over === publishedUrl ? held.url : publishedUrl);
+	const nextUrl = $derived(wantedUrl === shownUrl ? null : wantedUrl);
+	const next = rasterReady(() => nextUrl);
 	$effect(() => {
-		projectId();
-		areaSlug = null;
-	});
-	// A project that reports by its areas opens on them, once per project: on
-	// walkability when the areas have it, else on the first measure.
-	// Repeats the walkability entry of the backend's AREA_MAPS (src/ghsci/indicators/builtins/custom_areas.py).
-	const OPENING_MEASURE = 'area_pop_all_cities_walkability';
-	let openedOnAreas = $state<string | null>(null);
-	$effect(() => {
-		const id = projectId();
-		if (!id || openedOnAreas === id || page.url.searchParams.has('layer')) return;
-		if (!projectStore.config?.custom_areas?.report_by_areas) return;
-		if (!areaSummary.data?.features.length || !measures.length) return;
-		openedOnAreas = id;
-		areaSlug = measures.some((item) => item.slug === OPENING_MEASURE)
-			? OPENING_MEASURE
-			: measures[0].slug;
-		sideView = 'areas';
-	});
-	// --- access at the reader's walking distance ---------------------------------
-	// An access metric on the map (its squares, or the areas' twin) is read at the
-	// distance the one-row control holds: the city figure, the squares (a value
-	// raster the view writes, painted like the published one) and the areas.
-	const gridAccessKey = $derived(
-		/^pct_access_500m_(.+)_score$/.exec(results.paintedMetric?.paint.item.slug ?? '')?.[1] ?? null
-	);
-	const areaAccessKey = $derived(
-		/^area_pop_pct_access_500m_(.+)_score$/.exec(areaSlug ?? '')?.[1] ?? null
-	);
-	const accessKey = $derived(areaSlug ? areaAccessKey : gridAccessKey);
-	let access = $state<AccessThreshold | null>(null);
-	$effect(() => {
-		const id = projectStore.id;
-		const key = accessKey;
-		const areas = areaAccessKey !== null;
-		if (!id || !key) {
-			access = null;
-			return;
-		}
-		const store = accessThreshold(id, key, areas);
-		access = store;
-		return () => store.dispose();
-	});
-	// What is on screen is the latest answer, read at its own distance. The readout
-	// and its sentence speak only for the distance the control holds: while that is
-	// still being read they wait, so a new distance never shows an old share.
-	const answer = $derived(access?.answer ?? null);
-	const cityShare = $derived(access?.current?.view.groups[0]?.value);
-	const shareText = (value: number) =>
-		`${formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
-	const metres = (value: number) => `${formatNumber(value)} m`;
-	const minutes = (value: number) => Math.round(value / 80);
-	/** The legend's title at the answered distance. */
-	const accessTitle = $derived(
-		answer &&
-			msg.access_threshold_legend({
-				distance: metres(answer.threshold),
-				destination: answer.view.destination_indefinite
-			})
-	);
-
-	// The squares at the distance: once a view answers, it is the map — its raster,
-	// painted like the published one (only the address changes), or nothing when it
-	// has none. The next raster loads unseen and shows once its tiles are in.
-	const viewActive = $derived(!areaSlug && gridAccessKey !== null && answer !== null);
-	const viewUrl = $derived(
-		viewActive && answer?.view.raster_key
-			? `/api/v1/projects/${projectStore.id}/rasters/${answer.view.raster_key}.json`
-			: null
-	);
-	/** The view raster committed to the map, per destination. */
-	let committed = $state<{ key: string; url: string | null } | null>(null);
-	const shownViewUrl = $derived(
-		viewActive && committed?.key === gridAccessKey ? committed.url : undefined
-	);
-	const commit = (url: string | null) => {
-		if (gridAccessKey) committed = { key: gridAccessKey, url };
-	};
-	$effect(() => {
-		const url = viewUrl;
-		if (!viewActive) return;
-		if (!url) {
-			commit(null);
-			return;
-		}
-		const timer = setTimeout(() => commit(url), 2_500);
-		return () => clearTimeout(timer);
+		if (next.ready) held = { over: publishedUrl, url: wantedUrl };
 	});
 	const paintFrame = $derived(
-		results.paintFrame && shownViewUrl !== undefined
-			? { ...results.paintFrame, rasterUrl: shownViewUrl }
+		results.paintFrame && shownUrl !== publishedUrl
+			? { ...results.paintFrame, rasterUrl: shownUrl }
 			: results.paintFrame
 	);
+	const stagedFrame = $derived(
+		results.stagedFrame ??
+			(results.paintFrame && nextUrl ? { ...results.paintFrame, rasterUrl: nextUrl } : null)
+	);
+	const tilesReady = (url: string) => {
+		next.tilesReady(url);
+		results.tilesReady(url);
+	};
 	/** Nothing will paint for the chosen metric: its distribution, or the raster the map
 	 *  is given, could not be read. */
 	const paintedTileJson = useRasterTileJson(() => paintFrame?.rasterUrl ?? null);
 	const mapFailed = $derived(results.failed || paintedTileJson.failed);
-	const stagedFrame = $derived(
-		results.stagedFrame ??
-			(results.paintFrame && viewUrl && viewUrl !== paintFrame?.rasterUrl
-				? { ...results.paintFrame, rasterUrl: viewUrl }
-				: null)
-	);
-	const tilesReady = (url: string) => {
-		if (url === viewUrl) commit(url);
-		else results.tilesReady(url);
-	};
-	// The server prunes old view rasters: one gone is read again, once per address.
-	const viewTileJson = useRasterTileJson(() => viewUrl);
-	const queryClient = useQueryClient();
-	const retried: string[] = []; // not reactive: read only by the effect below
-	let retrying: string | null = null;
-	$effect(() => {
-		const url = viewUrl;
-		if (!url || !viewTileJson.failed || retried.includes(url)) return;
-		retried.push(url);
-		retrying = url;
-		access?.refresh();
-	});
-	$effect(() => {
-		void answer;
-		if (retrying && retrying === viewUrl) {
-			void queryClient.resetQueries({ queryKey: queryKeys.rasterTileJson(retrying) });
-			retrying = null;
-		}
-	});
 
-	const areaMeasure = $derived.by(() => {
-		const measure = measures.find((item) => item.slug === areaSlug) ?? null;
-		if (!measure || !areaAccessKey || !answer) return measure;
-		// The areas of an access metric read against the city at the answered distance.
-		return { ...measure, cityValue: answer.view.groups[0]?.value ?? null };
-	});
-	// The areas of an access metric hold the view's figures at the distance.
-	const shownAreaSummary = $derived.by(() => {
-		const summary = areaSummary.data;
-		const groups = answer?.areaGroups;
-		const slug = areaSlug;
-		if (!summary || !groups || !slug || !areaAccessKey) return summary;
-		const values = new Map(groups.map((group) => [group.feature_id, group.value]));
-		return {
-			...summary,
-			features: summary.features.map((feature) => {
-				// No value at this distance: absent, as the summary has it.
-				const properties = { ...(feature.properties as Record<string, unknown>) };
-				const value = values.get(String(feature.id));
-				if (value == null) delete properties[slug];
-				else properties[slug] = value;
-				return { ...feature, properties };
-			})
-		};
-	});
-	const rows = $derived(areaRows(shownAreaSummary, areaMeasure?.slug ?? null));
-	const areaFrame = $derived.by<AreaFrame | null>(() => {
-		const summary = shownAreaSummary;
-		if (!summary || !areaMeasure) return null;
-		const { key, topic, unit } = areaMeasure;
-		const ramp = (classes: number) => mapRamp(prefsStore.prefs, scaleOfMetric(key, topic), classes);
-		return {
-			summary,
-			measure: areaMeasure,
-			scale: areaScale(rows, unit, ramp, rangeOfMetric(key))
-		};
-	});
-	/** The threshold control is on the map: an access metric is painted. */
-	const showAccessControl = $derived(
-		access !== null &&
-			answer !== null &&
-			access.value != null &&
-			(!!areaFrame || (!!frame && !areaSlug && results.indicatorVisible))
-	);
-	const areaReference = $derived(
-		areaMeasure?.cityValue != null
-			? msg.legend_city_reference({
-					value: `${formatHeadline(areaMeasure.cityValue, areaMeasure.unitLabel)} ${areaMeasure.unitLabel}`
-				})
-			: null
-	);
-
+	// What the panels receive. GETTERS, not a snapshot: each access re-reads its
+	// source, so panels stay reactive without this file duplicating their state.
 	const workspace: AnalysisWorkspace = {
 		get projectId() {
 			return projectStore.id;
@@ -410,38 +238,13 @@
 			);
 		},
 		selectFamily(key) {
-			areaSlug = null;
+			areas.select(null);
 			// The phone's sheet closes once a pick lands.
 			pickerOpen = false;
 			results.selectFamily(key);
 			// A pick is shown, whatever was hidden before it.
 			results.setIndicatorVisible(true);
 		},
-		get areaMeasures() {
-			return measures;
-		},
-		get areaMeasure() {
-			return areaMeasure;
-		},
-		get areaRows() {
-			return rows;
-		},
-		get areasOverlap() {
-			return areaSummary.data?.file_overlaps ?? false;
-		},
-		get areasAddUp() {
-			const summary = areaSummary.data;
-			if (!summary?.features.length) return null;
-			return {
-				shortfall: summary.shortfall,
-				areas: summary.areas_population,
-				city: summary.region_population
-			};
-		},
-		selectAreaMeasure(slug) {
-			areaSlug = slug;
-		},
-		areaCsv: () => (areaSummary.data ? areaCsv(areaSummary.data) : ''),
 		get layers() {
 			return layerState.layers;
 		},
@@ -479,7 +282,8 @@
 	let due = false;
 	$effect(() => {
 		const now = indicatorsDue;
-		if (due && !now) sideView = 'indicators';
+		// Not under a reader who is in the panel.
+		if (due && !now && !sidePanelElement?.contains(document.activeElement)) sideView = 'indicators';
 		due = now;
 	});
 
@@ -492,12 +296,6 @@
 			? new Map<string, 'stale' | 'failed'>()
 			: indicatorMarks(results.metrics, workflow.staleIndicators, workflow.failedIndicators)
 	);
-	// The old panelAvailability.download rule: something to download.
-	const hasDownloads = $derived(
-		workspace.metrics.length > 0 ||
-			workspace.layers.length > 0 ||
-			workspace.reports.items.length > 0
-	);
 	const selectedMark = $derived(
 		results.selectedFamilyKey ? marks.get(results.selectedFamilyKey) : undefined
 	);
@@ -505,18 +303,14 @@
 	/** The painted metric's distribution is on the map, where the threshold control
 	 *  goes: the server gives an access metric none, so they never meet. */
 	const distribution = $derived(
-		frame?.item.distribution &&
-			!areaSlug &&
-			!areaFrame &&
-			!selectedFailed &&
-			results.indicatorVisible
+		frame?.item.distribution && !areas.published && !selectedFailed && results.indicatorVisible
 			? frame
 			: null
 	);
 	/** Not read while a run replaces them: the reads are refused until it ends. */
 	const cityVersion = $derived.by(() => {
 		const city = projectWorkspace.data?.city_indicators;
-		return city?.status === 'updating' ? null : resultSets(city?.items);
+		return city?.status === 'updating' ? null : resultVersion(city?.items);
 	});
 
 	// --- the run log ----------------------------------------------------------
@@ -533,19 +327,19 @@
 	);
 </script>
 
-<svelte:head><title>GHSCI — Analysis</title></svelte:head>
+<svelte:head><title>{msg.analysis_page_title()}</title></svelte:head>
 
 <div class="relative flex h-full min-h-0 flex-col">
 	<h1 class="sr-only">{msg.analysis_page_heading()}</h1>
 	{#if !projectStore.id}
 		<!-- redirecting to the selector -->
 	{:else if (projectWorkspace.isPending && !workspaceFailure.current) || (analysisState.isPending && !analysisFailure.current)}
-		<LoadingState message="Loading results…" />
+		<LoadingState message={msg.analysis_loading()} />
 	{:else if !projectWorkspace.data}
 		<!-- Only when there is nothing to show. A poll that fails with results
 			 already on screen keeps them: the chip says it is reconnecting. -->
 		<div class="text-destructive flex h-full items-center justify-center text-sm">
-			Could not load results. Is the backend running?
+			{msg.analysis_load_failed()}
 		</div>
 	{:else}
 		<!-- The map is the SHELL, not a branch. Nothing — not a run, not a failure,
@@ -568,7 +362,6 @@
 						<RunFailure
 							projectId={projectStore.id}
 							runId={workflow.failedRunId}
-							fallbackError={null}
 							onRebuild={workflow.rebuild}
 							rebuilding={workflow.rebuilding}
 							onCheckForUpdates={workflow.checkForSourceUpdates}
@@ -581,69 +374,14 @@
 </div>
 
 {#snippet sidePanel()}
-	{#if sideView === 'indicators'}
-		<div class="min-h-0 flex-1 overflow-y-auto p-3">
-			<DeferredComponent
-				load={() => import('#lib/components/analysis/panels/IndicatorsPanel.svelte')}
-				props={{ workspace, marks, muted: !workflow.readiness.complete }}
-				failureTitle="Indicator list failed to load"
-				loadingMessage={msg.indicators_loading()}
-			/>
-		</div>
-		<div class="border-t p-2">
-			{#if workspace.areaRows.length}
-				<button
-					type="button"
-					onclick={() => (sideView = 'areas')}
-					class={cn(buttonVariants({ variant: 'ghost' }), 'w-full justify-start')}
-				>
-					<Shapes class="size-4" aria-hidden="true" />
-					{msg.analysis_tool_areas()}
-				</button>
-			{/if}
-			{#if hasDownloads}
-				<button
-					type="button"
-					onclick={() => (sideView = 'downloads')}
-					class={cn(buttonVariants({ variant: 'ghost' }), 'w-full justify-start')}
-				>
-					<Download class="size-4" aria-hidden="true" />
-					{msg.downloads_label()}
-				</button>
-			{/if}
-		</div>
-	{:else}
-		<div class="flex items-center gap-1 border-b px-2 py-1.5">
-			<button
-				type="button"
-				onclick={() => (sideView = 'indicators')}
-				class={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'gap-1.5')}
-			>
-				<ArrowLeft class="size-4" aria-hidden="true" />
-				{msg.indicator_list_label()}
-			</button>
-			<h2 class="ml-auto pr-2 text-sm font-medium">
-				{sideView === 'areas' ? msg.analysis_tool_areas() : msg.downloads_label()}
-			</h2>
-		</div>
-		<div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
-			{#if sideView === 'areas'}
-				<DeferredComponent
-					load={() => import('#lib/components/analysis/panels/AreasPanel.svelte')}
-					props={{ workspace }}
-					failureTitle="Areas failed to load"
-					loadingMessage={msg.spinner_loading()}
-				/>
-			{:else}
-				<DeferredComponent
-					load={() => import('#lib/components/analysis/panels/GroupedDownloads.svelte')}
-					props={{ workspace }}
-					failureTitle="Downloads failed to load"
-					loadingMessage={msg.spinner_loading()}
-				/>
-			{/if}
-		</div>
-	{/if}
+	<AnalysisSidePanel
+		bind:view={sideView}
+		bind:element={sidePanelElement}
+		{workspace}
+		{areas}
+		{marks}
+		muted={!workflow.readiness.complete}
+	/>
 {/snippet}
 
 {#snippet layersControl()}
@@ -666,7 +404,7 @@
 				<DeferredComponent
 					load={() => import('#lib/components/layers/GroupedLayers.svelte')}
 					props={{ layers: workspace.layers, resultAbove: workspace.resultAbove }}
-					failureTitle="Layers failed to load"
+					failureTitle={msg.layers_load_failed()}
 					loadingMessage={msg.spinner_loading()}
 				/>
 			</Popover.Content>
@@ -694,7 +432,7 @@
 		<div
 			class="relative min-h-0 w-full min-w-0 flex-1"
 			data-tour={TOUR_ANCHORS.map}
-			{...{ [TOUR_RESULTS_ATTR]: pickableMetrics.length > 0 }}
+			{...{ [TOUR_RESULTS_ATTR]: results.metrics.length > 0 }}
 		>
 			{#if !wide.current}
 				<!-- Phone: the run's dot (its summary sheet) and the painted indicator
@@ -750,13 +488,13 @@
 					pending={switching}
 					regionBounds={layerState.regionBounds}
 					regionLoading={layerState.regionBoundsLoading}
-					regionFetchable={ready}
+					regionFetchable={layerState.ready}
 					regionFallback={!layerState.regionInManifest}
 					regionFallbackGeometry={layerState.regionPreviewGeometry}
 					visible={results.indicatorVisible && !areaFrame && !selectedFailed}
 					areas={areaFrame}
 					manifestLayers={layerState.activeLayers}
-					manifestVersion={prepared?.generation ?? null}
+					manifestVersion={projectWorkspace.data?.prepared_layers.generation ?? null}
 					layerOpacity={surfaceOpacity.value}
 					controls={layersControl}
 				/>
@@ -769,49 +507,38 @@
 				 everywhere. Non-interactive: the previous frame stays painted. -->
 			{#if switching}
 				<div class="pointer-events-none absolute inset-0 z-10">
-					<LoadingState message="Loading…" />
+					<LoadingState message={msg.spinner_loading()} />
 				</div>
 			{/if}
 			<!-- The walking distance an access metric is read at, while one is painted. -->
-			{#if showAccessControl && access && answer && access.value != null}
-				{@const store = access}
-				<MapRangeControl
+			{#if showAccessControl && access.answer && access.value !== null}
+				<AccessDistanceControl
+					{access}
 					value={access.value}
-					min={MIN_THRESHOLD_M}
-					max={answer.view.horizon_m}
-					step={50}
-					stops={[400, 800, 1200, 1600, 2000]}
-					format={(v) => `${metres(v)} · ${minutes(v)} min`}
-					readout={cityShare === undefined ? null : cityShare === null ? '—' : shareText(cityShare)}
-					widestReadout={shareText(100)}
-					explanation={cityShare == null || answer.view.published.scoring !== 'binary'
-						? null
-						: msg.access_threshold_explanation({
-								share: `<b>${shareText(cityShare)}</b>`,
-								distance: `<b>${metres(access.value)}</b>`,
-								minutes: minutes(access.value),
-								destination: answer.view.destination
-							})}
-					onCommit={(v) => store.set(v)}
+					view={access.answer.view}
 					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
-					ariaLabel={msg.access_view_threshold({ distance: formatNumber(access.value) })}
 				/>
 			{/if}
-			<!-- How the residents are spread over the painted metric's values. No message
-				 if it cannot load: the map does not need it. -->
+			<!-- How the residents are spread over the painted metric's values. It places
+				 itself, so its failure is placed here. -->
 			{#if distribution}
-				{#await import('#lib/components/results/MetricDistribution.svelte') then module}
-					<module.default
-						projectId={projectStore.id}
-						item={distribution.item}
-						summary={distribution.summary}
-						{scale}
-						label={paintedLabel}
-						unit={paintedUnit}
-						{cityVersion}
-						class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
-					/>
-				{:catch}{/await}
+				<DeferredComponent
+					load={() => import('#lib/components/results/MetricDistribution.svelte')}
+					props={{
+						projectId: projectStore.id,
+						item: distribution.item,
+						summary: distribution.summary,
+						scale,
+						label: paintedLabel,
+						unit: paintedUnit,
+						cityVersion,
+						class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
+					}}
+					failureTitle={msg.distribution_load_failed()}
+					failureClass="bg-card absolute inset-x-4 top-4 z-10 rounded-lg shadow-md max-sm:top-16"
+				>
+					{#snippet pending()}{/snippet}
+				</DeferredComponent>
 			{/if}
 			<!-- The map's status chips, stacked at the top of the map, clear of the city,
 				 and below the bar at the top while one is shown, so it never covers
@@ -852,7 +579,7 @@
 						</button>
 					</div>
 				{/if}
-				{#if showAccessControl && access?.failed}
+				{#if access.failed}
 					<p
 						role="alert"
 						data-testid="access-failed"
@@ -874,10 +601,10 @@
 					>
 						<GraduatedLegend
 							scale={areaFrame.scale}
-							classes={areaTally(rows, areaFrame.scale)}
-							label={(areaAccessKey && accessTitle) || areaFrame.measure.label}
+							classes={areaTally(areas.rows, areaFrame.scale)}
+							label={access.legendTitle ?? areaFrame.measure.label}
 							countLabel={msg.legend_column_areas()}
-							reference={areaReference}
+							reference={areas.reference}
 							collapsed
 						/>
 					</div>
@@ -913,9 +640,9 @@
 						{scale}
 						classes={results.classes}
 						counting={results.classesPending}
-						label={(gridAccessKey && accessTitle) || paintedLabel}
-						shareBar={gridAccessKey !== null}
-						about={painted && !gridAccessKey
+						label={(!areas.published && access.legendTitle) || paintedLabel}
+						shareBar={!!frame.item.access_key}
+						about={painted && !frame.item.access_key
 							? {
 									summary: painted.summary,
 									detail: `${painted.paint.unitLabel} · ${painted.paint.grainLabel}`,

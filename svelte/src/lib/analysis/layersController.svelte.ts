@@ -69,6 +69,8 @@ export function createAnalysisLayersController(
 			(layer) => layer.id === 'population' && layer.choropleth_attribute
 		) ?? null
 	);
+	// During a rebuild the manifest still lists the previous generation's layers, but
+	// every read of one is refused (409): a run holds the project's database.
 	const ready = $derived(!!populationLayer && prepared?.status !== 'updating');
 	// A run is rebuilding these layers, so whatever is drawn is the PREVIOUS
 	// generation's geometry — right up until the moment it is replaced. Showing

@@ -8,19 +8,16 @@ describe('HeldFrame', () => {
 		const hf = new HeldFrame<string>();
 		hf.sync('a', true, () => 'A');
 		expect(hf.current).toBe('A');
-		expect(hf.isLoading).toBe(false);
 		expect(hf.isStale).toBe(false);
 
-		// switch to 'b' before it's ready → keep showing A, but flag loading + stale
+		// switch to 'b' before it's ready → keep showing A, but flag it stale
 		hf.sync('b', false, () => 'B');
 		expect(hf.current).toBe('A');
-		expect(hf.isLoading).toBe(true);
 		expect(hf.isStale).toBe(true);
 
 		// 'b' becomes ready → swap to B in one step
 		hf.sync('b', true, () => 'B');
 		expect(hf.current).toBe('B');
-		expect(hf.isLoading).toBe(false);
 		expect(hf.isStale).toBe(false);
 	});
 
@@ -28,7 +25,6 @@ describe('HeldFrame', () => {
 		const hf = new HeldFrame<string>();
 		hf.sync('a', false, () => 'A');
 		expect(hf.current).toBe(null);
-		expect(hf.isLoading).toBe(true);
 		expect(hf.isStale).toBe(false);
 	});
 
@@ -46,9 +42,8 @@ describe('HeldFrame', () => {
 		hf.sync('a', true, () => 'A');
 		hf.reset();
 		expect(hf.current).toBe(null);
-		expect(hf.isLoading).toBe(false);
-		// a fresh, not-yet-ready selection reads as loading again
+		// a fresh, not-yet-ready selection has nothing on screen to be stale
 		hf.sync('b', false, () => 'B');
-		expect(hf.isLoading).toBe(true);
+		expect(hf.isStale).toBe(false);
 	});
 });

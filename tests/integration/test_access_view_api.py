@@ -91,6 +91,8 @@ def city(
             *([distance_slug(key)] if key != "pt_any" else []),
         )
     ]
+    # Whose own scoring ``pt_any``'s squares take.
+    slugs.append(grid_access_slug("pt_osm_any"))
     with isolate_loaders(), open_backend("duckdb", tmp / "backend") as backend:
         project, current, network_mode = run_city(
             backend,
@@ -486,10 +488,12 @@ def test_new_population_gives_the_squares_a_new_key(tmp_path: Path) -> None:
     assert after[1] == before[1]
 
 
-def test_view_raster_blocks_like_the_published_map(city: City) -> None:
+@pytest.mark.parametrize("key", ["convenience", "pt_any"])
+def test_view_raster_blocks_like_the_published_map(city: City, key: str) -> None:
     """At the published threshold the view's raster is the published one: the same
-    squares, scope, block rule and people, so it looks the same at every zoom."""
-    result_set = city.current[grid_access_slug("convenience")]
+    squares, scope, block rule and people, so it looks the same at every zoom. The
+    Analysis page counts on it: at that distance it keeps the published raster."""
+    result_set = city.current[grid_access_slug(key)]
     definition = city.project.indicator_catalog.get(result_set.indicator_slug)
     rule = block_rule(definition.unit, definition.aggregation_method)
     assert rule == "weighted"
@@ -498,7 +502,7 @@ def test_view_raster_blocks_like_the_published_map(city: City) -> None:
         city.project, [(result_set, rule)]
     ).values()
     published = rasters.raster_files(city.root, published_key)
-    view = rasters.raster_files(city.root, _ok(city, "convenience")["raster_key"])
+    view = rasters.raster_files(city.root, _ok(city, key)["raster_key"])
     assert published is not None and view is not None
     assert (view.rule, view.people, view.scope) == (
         published.rule,
