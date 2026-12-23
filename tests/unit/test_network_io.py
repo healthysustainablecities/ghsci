@@ -24,11 +24,8 @@ from ghsci.loaders.builtins._network_result import (
     load_network_tables,
     read_network_target_crs,
 )
-from ghsci.spatial.network_io import (
-    network_crs,
-    write_network_parquet,
-    write_network_tables_parquet,
-)
+from ghsci.spatial.network_io import network_crs, write_network_tables_parquet
+from ghsci.testing.network_graph import write_network_parquet
 from tests._support.network_graphs import rx_primitives_from_graph
 
 

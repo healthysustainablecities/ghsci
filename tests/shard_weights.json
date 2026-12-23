@@ -508,7 +508,6 @@
  "tests/unit/test_network_identity_pins.py": 3.0,
  "tests/unit/test_network_io.py": 0.3,
  "tests/unit/test_network_loader.py": 1.9,
- "tests/unit/test_network_rollout.py": 0.0,
  "tests/unit/test_network_shape_options.py": 0.3,
  "tests/unit/test_nginx_admin_allowlist.py": 0.0,
  "tests/unit/test_nginx_upload_limits.py": 0.0,

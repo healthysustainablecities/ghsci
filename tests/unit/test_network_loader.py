@@ -16,7 +16,6 @@ import geopandas as gpd
 import pytest
 import shapely.geometry as sg
 import shapely.wkb
-from pydantic import ValidationError
 
 from ghsci._hashing import sha256_file
 from ghsci.loaders.builtins.network import (
@@ -28,7 +27,6 @@ from ghsci.loaders.builtins.network import (
 )
 from ghsci.loaders.builtins.network_profiles import resolve_profile
 from ghsci.loaders.builtins.osm_assets import PreparedOsmAsset
-from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionManifest
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -59,7 +57,6 @@ def _net_params(**kw: Any) -> NetworkLoaderParams:
     asserted separately."""
     kw.setdefault("target_crs", _TARGET_CRS)
     kw.setdefault("apply_osmnx_simplify", False)
-    kw.setdefault("builder_backend", "legacy_osmnx_xml")
     return NetworkLoaderParams(**kw)
 
 
@@ -284,14 +281,12 @@ def _make_prepared_osm_upstream(
 @pytest.mark.unit
 def test_network_resolves_validated_prepared_pbf(tmp_path: Path) -> None:
     upstream, prepared = _make_prepared_osm_upstream(tmp_path)
-    resolved, metadata = _network_pbf_from_upstream(
+    resolved = _network_pbf_from_upstream(
         upstream,
         raw_sha256=upstream.raw_asset.content_sha256,
         required_bounds=(12.1, 44.1, 12.9, 45.9),
     )
     assert resolved == prepared
-    assert metadata is not None
-    assert metadata.bounds == prepared.requested_bounds
 
 
 @pytest.mark.unit
@@ -354,45 +349,36 @@ def test_network_rejects_prepared_pbf_with_insufficient_coverage(
 
 @pytest.fixture
 def patched_loader(monkeypatch: pytest.MonkeyPatch) -> NetworkLoader:
-    """A NetworkLoader whose expensive PBF build returns a synthetic graph."""
-    loader = NetworkLoader()
+    """A NetworkLoader whose expensive PBF build returns the synthetic network."""
 
     def _fake_build(
-        self: NetworkLoader, *, params: NetworkLoaderParams, target_crs: str, **_: Any
-    ) -> tuple[Any, NetworkExtractionManifest]:
+        self: NetworkLoader, *, params: NetworkLoaderParams, **_: Any
+    ) -> Any:
         import networkx as nx
-        import osmnx as ox
 
-        nodes, edges = _synthetic_walking_network()
-        graph = ox.graph_from_gdfs(nodes, edges)
+        result = _synthetic_columnar_result(folded=params.legacy_fold is not None)
+        graph = nx.Graph()
+        graph.add_nodes_from(result.nodes["osmid"])
+        graph.add_edges_from(zip(result.edges["u"], result.edges["v"], strict=True))
+        components = list(nx.connected_components(graph))
         if not params.retain_all:
-            largest = max(nx.weakly_connected_components(graph), key=len)
-            graph = graph.subgraph(largest).copy()
-        if params.connection_threshold is not None:
-            kept: set[Any] = set()
-            for component in nx.weakly_connected_components(graph):
-                if len(component) >= params.connection_threshold:
-                    kept.update(component)
-            graph = graph.subgraph(kept).copy()
-        graph = ox.project_graph(graph, to_crs=target_crs)
-        manifest = NetworkExtractionManifest(
-            extractor_version="test",
-            filter_version="test",
-            filter_sha256="0" * 64,
-            source_bounds=(12.0, 44.0, 13.0, 46.0),
-            source_replication_timestamp=None,
-            required_bounds=(12.0, 44.0, 13.0, 46.0),
-            seeded_nodes=6,
-            selected_nodes=6,
-            selected_ways=5,
-            source_bytes=1,
-            source_passes=3,
-            xml_bytes=1,
+            components = [max(components, key=len)]
+        kept = set().union(
+            *(c for c in components if len(c) >= (params.connection_threshold or 1))
         )
-        return graph, manifest
+        result.nodes = result.nodes[result.nodes["osmid"].isin(kept)]
+        result.edges = result.edges[result.edges["u"].isin(kept)]
+        return result
 
-    monkeypatch.setattr(NetworkLoader, "_build_graph", _fake_build)
-    return loader
+    monkeypatch.setattr(NetworkLoader, "_build_network", _fake_build)
+    # The placeholder PBF has no header to read a coverage from.
+    monkeypatch.setattr(
+        "ghsci.loaders.builtins.network.validate_pbf_coverage", lambda *_: None
+    )
+    monkeypatch.setattr(
+        "ghsci.loaders.builtins.network.read_pbf_metadata", lambda _: None
+    )
+    return NetworkLoader()
 
 
 @pytest.mark.unit
@@ -543,14 +529,11 @@ def test_empty_graph_fires_expectation_suite_failed(
 ) -> None:
     """A graph with zero nodes/edges (e.g. AOI doesn't intersect any
     streets) MUST fail loud with ExpectationSuiteFailed and a
-    structured error_code, not silently land an empty pickle."""
+    structured error_code, not silently land an empty artifact."""
 
-    def _empty_build(self: NetworkLoader, **_: Any) -> tuple[Any, Any]:
-        import networkx as nx
-
-        return nx.MultiDiGraph(crs=_TARGET_CRS), None
-
-    monkeypatch.setattr(NetworkLoader, "_build_graph", _empty_build)
+    empty = _synthetic_columnar_result()
+    empty.nodes, empty.edges = empty.nodes.iloc[:0], empty.edges.iloc[:0]
+    monkeypatch.setattr(NetworkLoader, "_build_network", lambda self, **_: empty)
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     osm_upstream.raw_asset.path.touch()
@@ -657,50 +640,20 @@ def test_network_cache_key_excludes_project_plumbing() -> None:
         osmnx_version="2.1.1",
     )
     assert changed != first_key
-    legacy_key, _ = _network_artifact_key(
-        input_pbf_sha256="a" * 64,
-        region_polygon=region,
-        guarded_polygon=guard,
-        target_crs="EPSG:32633",
-        params=first.model_copy(update={"builder_backend": "legacy_osmnx_xml"}),
-        profile=profile,
-        osmnx_version="2.1.1",
-    )
-    assert legacy_key != first_key
 
 
-@pytest.mark.unit
-def test_legacy_cache_identity_does_not_require_columnar_packages(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        "ghsci.loaders.builtins.network._installed_version",
-        lambda distribution: (
-            pytest.fail(f"legacy cache identity inspected {distribution}")
-            if distribution in {"duckdb", "pyrosm"}
-            else "test-version"
-        ),
-    )
-    region = sg.box(12.0, 44.0, 13.0, 45.0)
-    key, manifest = _network_artifact_key(
-        input_pbf_sha256="a" * 64,
-        region_polygon=region,
-        guarded_polygon=region.buffer(0.1),
-        target_crs="EPSG:32633",
-        params=NetworkLoaderParams(
-            feature_type_id=str(uuid4()),
-            target_crs="EPSG:32633",
-            builder_backend="legacy_osmnx_xml",
-        ),
-        profile=resolve_profile("ghsci_pedestrian"),
-        osmnx_version="2.1.1",
-    )
-    assert len(key) == 64
-    assert manifest["duckdb_version"] is None
-    assert manifest["pyrosm_version"] is None
+_SYNTHETIC_FOLD_REPORT = {
+    "arcs_read": 8,
+    "merged_distinct_ways": 1,
+    "streets_folded": 5,
+    "edges_pruned": 2,
+    "nodes_pruned": 2,
+}
 
 
-def _synthetic_columnar_result():
+def _synthetic_columnar_result(*, folded: bool = False) -> Any:
+    """The synthetic network as the builder returns it: ghsci's own, or the fold."""
+    from ghsci.spatial.columnar_fold_build import ColumnarFoldResult
     from ghsci.spatial.columnar_network import (
         ColumnarNetworkResult,
         NetworkStageCount,
@@ -716,18 +669,24 @@ def _synthetic_columnar_result():
         _TARGET_CRS
     )
     counts = NetworkStageCount(nodes=len(nodes), edges=len(edges))
-    return ColumnarNetworkResult(
+    measured: dict[str, Any] = {
+        "read_stats": OsmNetworkReadStats(20, 5, 6, 6, 5, 5, spill_bytes=128),
+        "stage_counts": {"final_component": counts},
+        "stage_seconds": {"pbf_read": 0.2, "project": 0.1, "total": 0.3},
+        "peak_rss_bytes": 1024,
+    }
+    if not folded:
+        return ColumnarNetworkResult(nodes=nodes, edges=edges, **measured)
+    return ColumnarFoldResult(
         nodes=nodes,
-        edges=edges,
-        read_stats=OsmNetworkReadStats(20, 5, 6, 6, 5, 5, spill_bytes=128),
-        stage_counts={"final_component": counts},
-        stage_seconds={"pbf_read": 0.2, "project": 0.1, "total": 0.3},
-        peak_rss_bytes=1024,
+        edges=edges.assign(highway="residential"),
+        fold_report=dict(_SYNTHETIC_FOLD_REPORT),
+        **measured,
     )
 
 
 @pytest.mark.unit
-def test_columnar_backend_writes_contract_and_telemetry(
+def test_the_network_artifact_writes_contract_and_telemetry(
     tmp_path: Path,
     patched_loader: NetworkLoader,
     monkeypatch: pytest.MonkeyPatch,
@@ -735,20 +694,13 @@ def test_columnar_backend_writes_contract_and_telemetry(
     from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
 
     result = _synthetic_columnar_result()
-    monkeypatch.setattr(NetworkLoader, "_build_columnar", lambda self, **kwargs: result)
-    monkeypatch.setattr(
-        NetworkLoader,
-        "_build_graph",
-        lambda self, **kwargs: pytest.fail("legacy builder must not run"),
-    )
+    monkeypatch.setattr(NetworkLoader, "_build_network", lambda self, **kwargs: result)
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     osm_upstream.raw_asset.path.touch()
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=_net_params(
-            feature_type_id=str(uuid4()), builder_backend="columnar_v1"
-        ).model_dump(),
+        params_dict=_net_params(feature_type_id=str(uuid4())).model_dump(),
     )
     recorder = TaskPerformanceRecorder()
     with bind_task_performance(recorder):
@@ -758,9 +710,6 @@ def test_columnar_backend_writes_contract_and_telemetry(
 
     [sentinel] = batch.features
     attrs = sentinel.attributes_json
-    assert attrs["network_builder_backend_requested"] == "columnar_v1"
-    assert attrs["network_builder_backend_used"] == "columnar_v1"
-    assert attrs["network_builder_fallback_used"] is False
     # A rebuild of the same network measures differently, so measurements stay
     # off the sentinel (it would read as changed) and live in meta.json.
     assert "performance" not in attrs
@@ -793,7 +742,6 @@ def test_columnar_backend_writes_contract_and_telemetry(
     assert metrics.phases["network.pbf_read"] == pytest.approx(0.2)
     assert metrics.counters["network_nodes"] == 6
     assert metrics.counters["network_edges"] == 5
-    assert metrics.counters["network_fallbacks"] == 0
 
 
 @pytest.mark.unit
@@ -807,12 +755,7 @@ def test_identical_projects_share_one_prepared_network_build(
         calls += 1
         return _synthetic_columnar_result()
 
-    monkeypatch.setattr(NetworkLoader, "_build_columnar", _columnar)
-    monkeypatch.setattr(
-        NetworkLoader,
-        "_build_graph",
-        lambda self, **kwargs: pytest.fail("legacy builder must not run"),
-    )
+    monkeypatch.setattr(NetworkLoader, "_build_network", _columnar)
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "same.osm.pbf")
     shared_cache = tmp_path / "shared-cache"
@@ -821,9 +764,7 @@ def test_identical_projects_share_one_prepared_network_build(
         ctx = _make_ctx(
             work_dir=tmp_path / project,
             cache_dir=shared_cache,
-            params_dict=_net_params(
-                feature_type_id=str(uuid4()), builder_backend="columnar_v1"
-            ).model_dump(),
+            params_dict=_net_params(feature_type_id=str(uuid4())).model_dump(),
         )
         batches.append(
             NetworkLoader().derive(
@@ -852,7 +793,7 @@ def test_shared_network_cache_rebuilds_a_corrupt_generation(
         calls += 1
         return _synthetic_columnar_result()
 
-    monkeypatch.setattr(NetworkLoader, "_build_columnar", _columnar)
+    monkeypatch.setattr(NetworkLoader, "_build_network", _columnar)
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "same.osm.pbf")
     shared_cache = tmp_path / "shared-cache"
@@ -864,9 +805,7 @@ def test_shared_network_cache_rebuilds_a_corrupt_generation(
                 work_dir=tmp_path / project,
                 cache_dir=shared_cache,
                 cache_catalog_path=catalog,
-                params_dict=_net_params(
-                    feature_type_id=str(uuid4()), builder_backend="columnar_v1"
-                ).model_dump(),
+                params_dict=_net_params(feature_type_id=str(uuid4())).model_dump(),
             ),
             {"region": region_upstream, "osm": osm_upstream},
         )
@@ -905,97 +844,24 @@ def test_shared_network_cache_rebuilds_a_corrupt_generation(
 
 
 @pytest.mark.unit
-def test_columnar_fallback_is_limited_to_enabled_compatibility_failures(
-    tmp_path: Path,
-    patched_loader: NetworkLoader,
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_failed_build_reports_its_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionError
 
-    def _unavailable(self, **kwargs):  # type: ignore[no-untyped-def]
-        raise NetworkExtractionError(
-            "compiled simplifier unavailable",
-            error_code="columnar_simplifier_unavailable",
-        )
+    def _failure(self: NetworkLoader, **_: Any) -> Any:
+        raise NetworkExtractionError("refused", error_code="osm_pbf_unsorted")
 
-    monkeypatch.setattr(NetworkLoader, "_build_columnar", _unavailable)
+    monkeypatch.setattr(NetworkLoader, "_build_network", _failure)
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
-    osm_upstream.raw_asset.path.touch()
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=_net_params(
-            feature_type_id=str(uuid4()),
-            builder_backend="columnar_v1",
-            fallback_to_legacy_on_compatibility_error=True,
-        ).model_dump(),
+        params_dict=_net_params(feature_type_id=str(uuid4())).model_dump(),
     )
-
-    batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
-    [sentinel] = batch.features
-    attrs = sentinel.attributes_json
-    assert attrs["network_builder_backend_requested"] == "columnar_v1"
-    assert attrs["network_builder_backend_used"] == "legacy_osmnx_xml"
-    assert attrs["network_builder_fallback_used"] is True
-    assert (
-        attrs["network_builder_fallback_error_code"]
-        == "columnar_simplifier_unavailable"
-    )
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("error_code", "fallback_enabled"),
-    [
-        ("osm_pbf_invalid", True),
-        ("columnar_resource_exhausted", True),
-        ("columnar_simplifier_unavailable", False),
-    ],
-)
-def test_columnar_never_silently_falls_back(
-    tmp_path: Path,
-    patched_loader: NetworkLoader,
-    monkeypatch: pytest.MonkeyPatch,
-    error_code: str,
-    fallback_enabled: bool,
-) -> None:
-    from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionError
-
-    def _failure(self, **kwargs):  # type: ignore[no-untyped-def]
-        raise NetworkExtractionError("columnar failure", error_code=error_code)
-
-    monkeypatch.setattr(NetworkLoader, "_build_columnar", _failure)
-    monkeypatch.setattr(
-        NetworkLoader,
-        "_build_graph",
-        lambda self, **kwargs: pytest.fail("legacy builder must not run"),
-    )
-    region_upstream, _ = _make_region_upstream()
-    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
-    osm_upstream.raw_asset.path.touch()
-    ctx = _make_ctx(
-        work_dir=tmp_path,
-        params_dict=_net_params(
-            feature_type_id=str(uuid4()),
-            builder_backend="columnar_v1",
-            fallback_to_legacy_on_compatibility_error=fallback_enabled,
-        ).model_dump(),
-    )
-
     with pytest.raises(ExpectationSuiteFailed) as exc:
-        patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
-    assert exc.value.context["error_code"] == error_code
-
-
-@pytest.mark.unit
-def test_fallback_flag_requires_columnar_backend() -> None:
-    with pytest.raises(ValidationError, match="requires builder_backend='columnar_v1'"):
-        NetworkLoaderParams(
-            feature_type_id=str(uuid4()),
-            target_crs=_TARGET_CRS,
-            builder_backend="legacy_osmnx_xml",
-            fallback_to_legacy_on_compatibility_error=True,
-        )
+        NetworkLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+    assert exc.value.context["error_code"] == "osm_pbf_unsorted"
 
 
 @pytest.mark.unit

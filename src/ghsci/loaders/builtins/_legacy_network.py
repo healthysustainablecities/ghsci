@@ -1,19 +1,12 @@
-"""The pure pieces of legacy GHSCI's street-network build.
-
-Legacy (``_03_create_network_resources``) reads the network as a directed OSMnx
-graph, folds it into an undirected one with networkx's ``to_undirected``, drops
-short dead ends, and projects it. The fold is networkx's own, so it is called, not
-copied; what is here is the one step legacy wrote itself, the dead-end prune, the
-rule for when legacy could have fetched the data in one request, and the identity
-hash of the result.
+"""What the legacy street-network fold needs beside its builder
+(``spatial/columnar_fold_build.py``): the rule for when legacy could have fetched the
+data in one request, and the identity hash of the folded network.
 """
 
 from __future__ import annotations
 
 import hashlib
 from typing import Any
-
-import networkx as nx
 
 from ghsci.spatial.table_digest import (
     Field,
@@ -25,46 +18,6 @@ from ghsci.spatial.table_digest import (
     whole_numbers,
     wkb_bytes,
 )
-
-
-def prune_short_dangles(graph: Any, threshold_m: float) -> tuple[int, int]:
-    """Remove short dead-end edges and the nodes they leave alone, in one pass.
-
-    A transcription of legacy's ``prune_short_dangles`` (``_03:231-256``), which
-    legacy runs on the folded graph with half the sample-point interval: an edge
-    shorter than ``threshold_m`` with an end of degree 1 goes, judged on the degrees
-    before any removal, so a chain of short stubs is not eaten from its leaf inward.
-    An edge with no ``length`` is never short. Returns ``(edges_removed,
-    nodes_removed)``; ``graph`` is changed in place.
-    """
-    to_remove = [
-        (u, v, k)
-        for u, v, k, data in graph.edges(keys=True, data=True)
-        if float(data.get("length", float("inf"))) < threshold_m
-        and (graph.degree(u) == 1 or graph.degree(v) == 1)
-    ]
-    graph.remove_edges_from(to_remove)
-    orphans = list(nx.isolates(graph))
-    graph.remove_nodes_from(orphans)
-    return len(to_remove), len(orphans)
-
-
-def merged_distinct_ways(graph: Any) -> int:
-    """How many pairs of opposite arcs carry the same key but come from different OSM
-    ways. ``to_undirected`` merges such a pair onto one edge whose attributes are the
-    last-visited arc's where both have one and the first's where only it does, so a
-    street is lost and the survivor is of mixed origin; a two-way street, whose two
-    arcs come from one way, is not counted."""
-
-    def ways(data: dict[str, Any]) -> frozenset[Any]:
-        osmid = data.get("osmid")
-        return frozenset(osmid if isinstance(osmid, list) else [osmid])
-
-    merged = 0
-    for u, v, key, data in graph.edges(keys=True, data=True):
-        if u < v and graph.has_edge(v, u, key) and ways(graph[v][u][key]) != ways(data):
-            merged += 1
-    return merged
 
 
 def legacy_single_overpass_request(guarded_polygon: Any) -> bool:

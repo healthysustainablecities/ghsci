@@ -3,9 +3,8 @@
 NetworkLoader persists the routable network as two GeoParquet files
 (``nodes.parquet`` = osmid/x/y/Point, ``edges.parquet`` =
 u/v/key/[length]/LineString[+]) referenced from the ``network`` sentinel
-feature. Sampling and accessibility consume these canonical tables directly;
-the OSMnx graph adapter remains only for legacy/rollback compatibility. Both
-adapters live in this neutral spatial core because ingest and compute consume
+feature. Sampling and accessibility consume these canonical tables directly.
+The read and the write live in this neutral spatial core because ingest and compute consume
 the artifact and the indicator code-identity hash must cover it.
 
 Encoding: **GeoArrow** when the geometry column is homogeneous (the common case —
@@ -97,74 +96,6 @@ def _assert_finite_geometry(gdf: Any, label: str) -> None:
         )
 
 
-def highway_text(value: Any) -> str | None:
-    """A way's ``highway`` as one string: the value itself, or, where OSMnx
-    simplification merged ways of different kinds, the sorted distinct values joined
-    by ``|``. OSMnx lists them in set order, which follows the hash seed, so the
-    stored text is the only form that is the same on every run. OSM values never
-    contain ``|``, so a single kind is the text without one."""
-    if value is None or (isinstance(value, float) and math.isnan(value)):
-        return None
-    if isinstance(value, list | tuple | set | frozenset):
-        return "|".join(sorted({str(item) for item in value}))
-    return str(value)
-
-
-def write_network_parquet(
-    graph: Any, nodes_path: Path, edges_path: Path, *, highway: bool = False
-) -> tuple[Any, Any]:
-    """Write ``graph`` as two GeoParquet files: ``nodes_path`` (osmid, x, y,
-    [street_count], Point) and ``edges_path`` (u, v, key, [length], geometry,
-    [highway]). Returns the two frames as written.
-
-    Trimmed to the columns the consumers need to rebuild the routing graph +
-    interpolate sample points + run ``consolidate_intersections`` (other osmnx
-    tag columns can be list/mixed-typed and are irrelevant — dropping them keeps
-    the parquet clean). Rows are sorted so the bytes are deterministic for a
-    fixed graph (stable content-address). The single writer shared by
-    NetworkLoader and test fixtures.
-
-    ``highway`` adds the way kind as a column (:func:`highway_text`): legacy GHSCI
-    keeps trunk roads out of the origins by it, and only the legacy fold artifact
-    carries it, so every other artifact keeps its bytes.
-    """
-    import osmnx as ox
-
-    nodes_gdf, edges_gdf = ox.graph_to_gdfs(graph)
-
-    node_cols = ["osmid", "x", "y", "geometry"]
-    # ``street_count`` (osmnx node degree marker) lets the intersection-density
-    # path reconstruct intersections faithfully when present; harmless otherwise.
-    if "street_count" in nodes_gdf.columns:
-        node_cols.insert(3, "street_count")
-    nodes_flat = nodes_gdf.reset_index()[node_cols].sort_values("osmid")
-
-    edge_cols = ["u", "v", "key", "geometry"]
-    if "length" in edges_gdf.columns:
-        edge_cols.insert(3, "length")
-    edges_all = edges_gdf.reset_index()
-    if highway:
-        edges_all["highway"] = (
-            edges_all["highway"].map(highway_text)
-            if "highway" in edges_all.columns
-            else None
-        )
-        edge_cols.append("highway")
-    edges_flat = edges_all[edge_cols].sort_values(["u", "v", "key"])
-    # The writes below copy again, and these still hold every way tag.
-    del nodes_gdf, edges_gdf, edges_all
-
-    # Validate the exact geometry about to be persisted — catches a wrong metric_crs
-    # AND the edge-reprojection heuristic's metres-as-degrees overflow (which corrupts
-    # edges independently of nodes). Refuse rather than write a disconnected network.
-    _assert_finite_geometry(nodes_flat, "nodes")
-    _assert_finite_geometry(edges_flat, "edges")
-
-    _write_geoparquet(nodes_flat, nodes_path)
-    _write_geoparquet(edges_flat, edges_path)
-    return nodes_flat, edges_flat
-
-
 def write_network_tables_parquet(
     nodes: Any,
     edges: Any,
@@ -173,13 +104,11 @@ def write_network_tables_parquet(
     *,
     highway: bool = False,
 ) -> None:
-    """Persist already-canonical network tables without constructing NetworkX.
-
-    This is the columnar counterpart to :func:`write_network_parquet`. It
-    accepts only the stable ``network_v1`` artifact columns and applies the same
-    finite-geometry and GeoArrow/WKB safeguards. ``highway`` adds the way kind
-    after the geometry, as the legacy fold artifact has it: ``edges`` must carry it
-    as the text :func:`highway_text` gives.
+    """Persist the network's two tables: the ``network_v1`` columns, sorted so the
+    bytes are the same for the same network. ``highway`` adds the way kind after the
+    geometry (the sorted distinct kinds joined by ``|``): legacy GHSCI keeps trunk
+    roads out of the origins by it, and only the legacy fold artifact carries it, so
+    every other artifact keeps its bytes.
     """
 
     required_nodes = ["osmid", "x", "y", "street_count", "geometry"]
@@ -322,7 +251,7 @@ def _read_network_tables(
     if "length" in edge_columns:
         selected_edge_columns.append("length")
     selected_edge_columns.append("geometry")
-    # Only the legacy fold artifact carries the way kind (``write_network_parquet``).
+    # Only the legacy fold artifact carries the way kind (``write_network_tables_parquet``).
     if "highway" in edge_columns:
         selected_edge_columns.append("highway")
     edges = gpd.read_parquet(

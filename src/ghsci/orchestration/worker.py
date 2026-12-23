@@ -125,18 +125,6 @@ def _resolve_worker_apply_args(
         canonical_gtfs_params=job.canonical_gtfs_params or [],
         canonical_custom_areas_params=job.canonical_custom_areas_params,
     )
-    from ghsci.orchestration.network_rollout import select_network_backend
-
-    rollout = deployment.executor
-    street_network = getattr(config, "street_network", None)
-    backend = (
-        select_network_backend(
-            configured=street_network.builder_backend,
-            mode=rollout.network_backend_rollout_mode,
-        )
-        if street_network is not None
-        else None
-    )
     return resolve_apply_args(
         config,
         project_backend,
@@ -151,8 +139,6 @@ def _resolve_worker_apply_args(
         transitland_api_key=deployment.gtfs.transitland_key(),
         gtfs_link_queries=job.gtfs_link_queries,
         gtfs_link_deadline_s=deployment.gtfs.link_download_deadline_s,
-        network_builder_backend=backend,
-        legacy_fold_engine=rollout.legacy_fold_engine,
     )
 
 

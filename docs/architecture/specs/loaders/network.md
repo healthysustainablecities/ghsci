@@ -11,7 +11,7 @@ produces_feature_types: [network]
 produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: NetworkLoaderParams
-parameters_fields: [apply_osmnx_simplify, builder_backend, connection_threshold, fallback_to_legacy_on_compatibility_error, feature_type_id, legacy_fold, profile, region_record_ref, retain_all, target_crs]
+parameters_fields: [apply_osmnx_simplify, connection_threshold, feature_type_id, legacy_fold, profile, region_record_ref, retain_all, target_crs]
 expectation_set: NetworkExpectations
 expectation_fields: [expected_min_edges, expected_min_features, expected_min_nodes, expected_min_observations, expected_min_relationships]
 ---
@@ -32,27 +32,23 @@ uploaded or auto-downloaded PBF
   → GeoParquet nodes + edges
 ```
 
-The `columnar_v1` path performs one bounded DuckDB PBF scan, sparse
+The build performs one bounded DuckDB PBF scan, sparse
 component selection, compiled graph-free simplification, truncation, street
-counts, projection, and direct GeoParquet publication. It is the certified
-default. The reference OSMnx/XML path remains selectable for rollback. The PBF
-owns source identity, snapshot provenance, and offline reproducibility. Neither
-path queries Overpass.
+counts, projection, and direct GeoParquet publication. The PBF owns source
+identity, snapshot provenance, and offline reproducibility. Overpass is never queried.
 
 The graph is stored as GeoArrow-encoded GeoParquet (`nodes.parquet` and
 `edges.parquet`) plus `meta.json`. A single curated `network` feature points to
-these canonical compact artifacts. Consumers that still require NetworkX
-reconstruct it losslessly and lazily with `graph_from_gdfs`; construction and
-table-native consumers never allocate it.
+these canonical compact artifacts. Neither the build nor the consumers
+allocate a graph object of OSMnx or NetworkX.
 
 The prepared network is shared across projects through the immutable artifact
 cache. Its key contains the prepared-PBF content hash, normalized final and
 guarded geometry hashes, profile declaration/version, topology options, target
-CRS, requested backend, builder/loader versions, and relevant runtime library
+CRS, builder/loader versions, and relevant runtime library
 versions (including the table/geometry serialization stack). Project IDs,
 feature IDs, and ingestion IDs are intentionally absent.
-Legacy and columnar variants therefore coexist without collision, while two
-projects with identical scientific inputs reuse one generation. Catalog-backed
+Two projects with identical scientific inputs reuse one generation. Catalog-backed
 hits validate the generation manifest and member sizes/checksums; corruption
 publishes a repaired immutable generation. The standard lease-safe shared-cache
 garbage collector and LRU budget policy own retirement and eviction.
@@ -88,15 +84,12 @@ is absent, malformed, or insufficient.
 | `connection_threshold` | `PositiveInt \| null` | `null` | Remove weak components smaller than this many nodes. |
 | `target_crs` | `str \| null` | `null` | Resolver-selected metric CRS; inferred when omitted. |
 | `apply_osmnx_simplify` | `bool` | `true` | Apply OSMnx topological simplification. |
-| `builder_backend` | `legacy_osmnx_xml \| columnar_v1` | `columnar_v1` | Explicit construction backend. |
-| `fallback_to_legacy_on_compatibility_error` | `bool` | `false` | Retry legacy only for classified missing-runtime compatibility failures. |
-| `legacy_fold` | `LegacyFoldSpec \| null` | `null` | Build the network the way legacy GHSCI does: a directed OSMnx read folded into an undirected graph, then short dead ends dropped (`dangle_prune_m`). Resolver-owned from the methodology. Either builder builds it, to the same network: `legacy_osmnx_xml` (OSMnx and networkx, the oracle) or `columnar_v1` (the engine on arrays, with `fallback_to_legacy_on_compatibility_error` to hand OSMnx what the arrays cannot promise an equal result for). It takes any profile, simplification and component threshold (legacy's own network is the fold with the defaults). Left out of the dump while unset. |
+| `legacy_fold` | `LegacyFoldSpec \| null` | `null` | Build the network the way legacy GHSCI does: a directed read folded into an undirected graph, then short dead ends dropped (`dangle_prune_m`). Resolver-owned from the methodology. It takes any profile, simplification and component threshold (legacy's own network is the fold with the defaults). Left out of the dump while unset. |
 
 Source freshness belongs to the OSM PBF source, not to graph construction.
-Fallback is never permitted for corrupt/incomplete data, empty topology,
-projection/parity failure, or resource exhaustion. Manifests record requested and
-used backends, fallback status, scientific identity, per-stage timings, RSS, and
-spill bytes.
+Corrupt or incomplete data, empty topology, a projection failure and resource
+exhaustion all fail the build. Manifests record the scientific identity, per-stage
+counts and timings, RSS, and spill bytes.
 
 ## The legacy fold (`legacy_fold`)
 
@@ -106,34 +99,33 @@ asks for the network legacy GHSCI builds
 legacy reads the network as a directed OSMnx graph and folds it into an undirected
 one with networkx's `to_undirected`, which keeps one edge per street in the
 direction networkx last visited it, and sample points start at an edge's first
-vertex, so that direction decides where they sit. The fold is therefore replayed,
-not approximated, by `_build_osmnx_graph` with `legacy_fold` set:
+vertex, so that direction decides where they sit. The fold is therefore replayed, not
+approximated, on arrays (`spatial/columnar_fold_build.py`):
 
-1. the prepared PBF is extracted to XML as for the ordinary OSMnx build, and refused
-   unless its selected elements are in type-then-id order (`osm_pbf_unsorted`): the
-   fold's directions and keys follow the order elements are read in, as legacy's
-   did on an Overpass response;
-2. `graph_from_xml` reads it directed, keeping only the way kind and the direction
-   tags (`highway`, `junction`, `oneway`), and the ordinary truncate, component,
-   simplify, truncate, component and street-count steps follow;
-3. `graph.to_undirected()`: opposite arcs on one key become one edge. networkx
-   updates the attribute dict of the arc visited first with that of the arc visited
-   last, so where both carry an attribute the last one wins, geometry and its
-   direction included. `merged_distinct_ways` counts the pairs that came from
-   different OSM ways: two streets become one edge, with attributes of mixed origin;
-4. `prune_short_dangles(dangle_prune_m)`: one pass that drops edges shorter than the
+1. the ways the profile selects and their nodes are read in id order, the order of the
+   Overpass response legacy's directions and keys followed. A file that repeats an
+   element id is refused (`osm_pbf_unsorted`);
+2. the directed arcs OSMnx would create are built, keeping only the way kind and the
+   direction tags (`highway`, `junction`, `oneway`), and the ordinary truncate,
+   component, simplify, street-count, truncate and component steps follow;
+3. opposite arcs on one key become one edge, as in networkx's `to_undirected`: where
+   both carry an attribute the arc visited last wins, geometry and its direction
+   included. `merged_distinct_ways` counts the pairs that came from different OSM ways:
+   two streets become one edge, with attributes of mixed origin;
+4. the dead-end prune (`dangle_prune_m`): one pass that drops edges shorter than the
    threshold (half the sample interval in legacy) with a degree-1 end, judged on the
-   degrees before the pass, then the isolated nodes (a transcription of `_03:231-256`,
-   tested against legacy's own function on random graphs);
-5. `project_graph` returns one arc per street, written with a `highway` column (the
-   sorted distinct way kinds joined by `|`; OSMnx's own list order follows the hash
-   seed) and identified by `semantic_legacy_network_sha256`, a hash of the written
-   tables that follows keys, the direction of every geometry and the way kind.
+   degrees before the pass, then the isolated nodes (legacy's `prune_short_dangles`,
+   `_03:231-256`);
+5. the result is projected with one edge per street, written with a `highway` column
+   (the sorted distinct way kinds joined by `|`) and identified by
+   `semantic_legacy_network_sha256`, a hash of the written tables that follows keys, the
+   direction of every geometry and the way kind.
 
 The artifact is read as symmetric (`profile_bidirectional` stays true): consumers
 fold edges into unordered pairs and walk each edge from its geometry's first vertex.
 
-Nothing is downloaded: this is OSMnx's graph code on the PBF ghsci already holds.
+Nothing is downloaded: the build reads the PBF ghsci already holds. An uploaded PBF used
+as it is has to declare header bounds that cover the guarded area.
 `meta.json` and the sentinel carry a `legacy_fold` block: the request (`version`,
 `dangle_prune_m`), counts of what the build did (`arcs_read`, `merged_distinct_ways`,
 `streets_folded`, `edges_pruned`, `nodes_pruned`) and `single_overpass_request`. It has
@@ -153,102 +145,52 @@ origins (walked from the first vertex) agree, within 1e-8 m for coordinates. Tha
 comparison is the parity workspace's `harness/s1_3b_network.py`; the unit tests pin the
 semantics on small networks and a golden master on the bundled 2023 extract.
 
-### A columnar engine for the fold (wired, off by default)
-
-The fold takes about 250 s and 12.7 GiB on Greater London in the OSMnx build above; a
-spike (`reports/benchmarks/legacy_fold_columnar_spike_20261027.md`) reproduced it bit for
-bit on NumPy arrays and one numba kernel in 17 s and 5.1 GiB. The engine was built in
-pieces behind the OSMnx build, which stays the oracle and the fallback, and is wired to
-the loader behind a switch that is off by default (below). The pieces:
+### How the fold is built and what holds it to legacy
 
 - `DuckDbOsmPbfNetworkReader.read_ways` returns the ways a profile selects and every
   node they reference as flat arrays (`RawWayTables`: ids ascending, coordinates to
   OSM's seven decimals, the two direction facts as booleans, the way kind as a code, the
   node references in each way's order). It cuts nothing to the area: the engine does.
-  It builds the same `raw_osm` selection as `read`, so the selected ways are the same.
-- The order of the elements in the file does not matter: ways and nodes come back in id
-  order, which is the order of an Overpass response, the order the legacy build
-  followed. A file that repeats an element id among the objects the network uses (two
-  versions of one object) is refused with `osm_pbf_unsorted`, as the XML path refuses it.
-- `spatial/columnar_fold.build_arcs` turns the arrays into the arcs of OSMnx's directed
-  graph in the order OSMnx creates them, with the keys it gives them and the lengths it
-  measures (a vector call over all arcs; a scalar call does not give the same bits).
-  The tests compare it with `osmnx.graph._create_graph` on hand-built cases, on random
-  ways and on Las Palmas, down to the adjacency order and the last bit of every length.
-- The stages that follow, each a pure function from one `FoldGraph` to another and each
-  tested against the OSMnx or networkx function it stands for: `truncate_to_polygon`
-  (OSMnx's own membership function), `largest_component` and `keep_components`,
-  `simplify` (OSMnx's `simplify_graph`, with its path walk as one numba kernel,
-  `spatial/_fold_kernels.py`), `count_streets`, `fold` (`to_undirected`) and `prune`
-  (legacy's `prune_short_dangles`). Two things in networkx cannot be reproduced from the
-  arrays: a subgraph that keeps under half the nodes is listed in set order, and OSMnx
-  can stop at an "impossible simplify pattern". Both raise `FoldUnsupported`, the signal
-  to build the network with OSMnx instead.
-  The tests also pin the rules that decide the result: the edge is reported from the
-  earlier node and the arc whose tail is the later node wins its attributes, endpoints
-  are judged again after the paths are replaced (a ring then goes), a new edge takes the
-  next key of its pair, and a simplified length is a sum of `np.float64` in path order.
-- `spatial/columnar_fold_build.build_columnar_fold` runs them in the order of
-  `_build_osmnx_graph` and returns the two tables the artifact is written from (`nodes`:
-  `osmid, x, y, street_count, geometry`; `edges`: `u, v, key, length, geometry, highway`),
-  projected with one PROJ call over the nodes and one over the vertices of the simplified
-  edges, with the fold's counts (`arcs_read`, `merged_distinct_ways`, `streets_folded`,
-  `edges_pruned`, `nodes_pruned`) and per-stage seconds and sizes. Its tables hash to the
-  same `legacy_network_sha256` as the OSMnx build's, and where nothing is left to build it
-  fails with the code OSMnx's build gives (`osm_network_filter_empty` for no node or no
-  matching way in the area, `osm_network_graph_empty` for the rest). A street-less result
-  also fails with `osm_network_graph_empty`, where OSMnx's `project_graph` raises a bare
-  `ValueError` the loader does not catch. A guarded or final component under half the
-  nodes, and OSMnx's impossible pattern, raise `FoldUnsupported`: build with OSMnx.
-  Measured against the OSMnx build: Las Palmas, Olomouc and Greater London equal in
-  tables and counts; all 16 combinations of `simplify`, `retain_all`,
-  `connection_threshold` and the prune equal on Las Palmas and on Olomouc; 40 random
-  sub-regions of Las Palmas equal or failing with the same code. London takes 17 s and
-  4.5 GiB against 250-290 s and 12 GiB.
+- `spatial/columnar_fold.py` holds the stages, each a pure function from one `FoldGraph`
+  to another: `build_arcs`, `truncate_to_polygon` (OSMnx's own membership function),
+  `largest_component` and `keep_components`, `simplify` (its path walk is one numba
+  kernel, `spatial/_fold_kernels.py`), `count_streets`, `fold` and `prune`.
+- `spatial/columnar_fold_build.build_columnar_fold` runs them in order and returns the
+  two tables the artifact is written from (`nodes`: `osmid, x, y, street_count,
+  geometry`; `edges`: `u, v, key, length, geometry, highway`), with the fold's counts and
+  per-stage seconds and sizes. Where nothing is left to build it fails with
+  `osm_network_filter_empty` (no node or no matching way in the area) or
+  `osm_network_graph_empty`.
 
-How the loader uses it. `builder_backend=columnar_v1` with a `legacy_fold` builds the
-fold with `build_columnar_fold` where `legacy_osmnx_xml` builds it with OSMnx; the
-resolver picks between them from the deployment's `executor.legacy_fold_engine`
-(`oracle`, the default, or `auto`), unless the project or the box names
-`legacy_osmnx_xml`, which keeps OSMnx. `auto` also sets
-`fallback_to_legacy_on_compatibility_error`: a `FoldUnsupported`
-(`columnar_fold_set_order`, `columnar_fold_impossible_pattern`) is a compatibility
-failure, and the loader builds that network with OSMnx and records
-`network_builder_fallback_used` and the code. Any other failure stays a failure, with
-the code OSMnx's build gives. The artifact is the same either way: the same
-`semantic_legacy_network_sha256` and the same parquet bytes (`write_network_tables_parquet`
-takes `highway=True` for the fold), the same counters in the `legacy_fold` block of the
-manifest; what differs is `network_builder_backend_used`, `network_builder_version`
-(`columnar-fold-v1`) and the cache key, whose `builder_versions` names the engine, so
-going back to OSMnx reuses what OSMnx built and the two never stand in for each other.
-The engine reads in id order whatever order the file holds, and refuses a repeated id.
-`legacy_fold_engine=oracle` is the way back, for the fold alone.
+OSMnx and networkx are the reference, and run in the tests only
+(`tests/_support/osmnx_reference.py`). Each stage is compared with the library function
+it stands for, and the whole build with OSMnx's, on awkward hand-built networks, on
+random ones and on Las Palmas: the same ids, keys, directions, lengths to the last bit
+and counts, hence the same `semantic_legacy_network_sha256` and the same parquet bytes.
+Before OSMnx's build was removed from the application the two were also compared on eight
+whole cities (Las Palmas, Olomouc, Wellington, Tallinn, Santo Domingo, Copenhagen,
+Djibouti and Greater London): identical files and identical indicators, in 16 s against
+228 s for London.
+
+One rule is ghsci's own. When a component step keeps under half the nodes (an area of
+islands), networkx lists the nodes it keeps in the order of a Python set, so the end some
+streets are stored from is an accident of that set. The fold keeps the nodes' own order
+there: the same streets and nodes, with a stored direction that can differ from what an
+OSMnx run would give.
 
 ## Extraction correctness and performance
 
-The legacy `osm_network_extract.py` path uses three streaming passes over the
-prepared PBF:
-
-1. collect node IDs inside the guarded acquisition bbox;
-2. select profile-matching ways touching any collected node and collect every
-   node reference from those ways;
-3. write all selected ways and every referenced node to OSM XML.
-
-This matches complete-way Overpass selection semantics: a way intersecting the
-area is retained whole, including endpoint nodes outside the bbox. Missing node
-references are reported as a structured failure; they are never silently
-dropped. Independent passes make element ordering irrelevant.
-
-The sparse sets scale with the acquisition area. The network path does not use
-libosmium's dense global-ID tracker, avoiding its roughly 1.5–2 GB fixed memory
-cost. The consumer-complete AOI PBF is created once by `OsmLoader`, then reused
-by QuackOSM and every network rebuild instead of rescanning the regional PBF.
+A way that uses any node inside the guarded acquisition bbox is retained whole,
+including endpoint nodes outside the bbox, which is Overpass' complete-way selection.
+Missing node references are reported as a structured failure; they are never silently
+dropped. The consumer-complete AOI PBF is created once by `OsmLoader`, then reused by
+QuackOSM and every network rebuild instead of rescanning the regional PBF.
 
 Profiles in `network_profiles.py` are the single source of truth. Each has a
 versioned predicate, directionality, and explicit useful node/way tags. The
 equivalent Overpass filter is generated only for parity tooling.
 
-The columnar path performs one `ST_ReadOSM` scan into a bounded temporary
+The build performs one `ST_ReadOSM` scan into a bounded temporary
 DuckDB, validates complete references, and transfers only minimal topology to
 Python. It spills only into an isolated per-build directory that is removed
 after the build.
@@ -271,7 +213,7 @@ unspillable.
 
 The builder mirrors `graph_from_polygon` semantics:
 
-1. parse the complete XML with `graph_from_xml(simplify=false, retain_all=true)`;
+1. read every selected way whole, with its nodes;
 2. truncate to the polygon buffered by 500 m;
 3. optionally retain only the largest weak component;
 4. simplify while the guard is still present;
@@ -290,7 +232,7 @@ for routing, SciPy KDTree for nearest nodes, and Shapely STRtree for nearest
 edges. Node Point geometry is not materialized because canonical `x`/`y`
 columns contain the same coordinates.
 
-Both builders write the node table in `osmid` order and the edge table in
+The node table is written in `osmid` order and the edge table in
 `(u, v, key)` order, and that order is part of the artifact: its bytes are
 `artifact_sha256`, and a routing graph numbers its nodes by table row. The
 searches renumber a copy of the graph for memory locality and map back
@@ -300,14 +242,6 @@ themselves; the artifact is never reordered for them
 row and computed a chunk of rows at a time over the same bytes
 ([Network digests](../../24_INDICATOR_PERFORMANCE.md#network-digests)).
 
-The OSMnx/NetworkX read adapter remains available for explicit legacy and
-rollback tooling, but production consumers do not call it. The table-native
-and graph-adapter paths are certified with canonical hashes over OSM node
-identity, routing weights, edge geometry/orientation, and consolidated
-intersection centroids.
-
-The process-global OSMnx useful-tag settings are set explicitly under a lock and
-restored in `finally`, so concurrent builds cannot leak profile state.
 `consolidate_intersections(rebuild_graph=true)` is never used because it changes
 routing topology; indicator code performs non-destructive intersection counting.
 
@@ -319,13 +253,13 @@ The artifact fingerprint includes:
 - input fingerprint and exact AOI WKB;
 - all validated parameters and the full versioned profile;
 - target CRS;
-- extractor, loader, both builder, and installed OSMnx versions.
+- loader and builder versions, and those of the libraries the build uses.
 
 The full SHA-256 is used as the artifact directory name. Publication is staged
 and atomically promoted. `force_refresh` rebuilds the same identity safely.
 `meta.json` records raw and prepared PBF hashes, the prepared-asset contract,
 PBF bounds/timestamp, profile/filter hashes, selected counts, OSMnx version, a
-deterministic semantic identity, requested/used backend and fallback status,
+deterministic semantic identity,
 artifact SHA, CRS, node/edge counts, stage timings, peak RSS, and spill bytes.
 
 ## Failures
@@ -333,7 +267,8 @@ artifact SHA, CRS, node/edge counts, stage timings, peak RSS, and spill bytes.
 The loader fails without publishing an artifact when:
 
 - prepared metadata, bytes, checksum, raw lineage, or coverage is invalid;
-- a source-passthrough PBF has unknown or insufficient header coverage;
+- the legacy fold is asked for and a source-passthrough PBF has unknown or
+  insufficient header coverage;
 - no nodes or matching ways exist in the area;
 - any selected way references a missing node;
 - truncation or a component threshold produces an empty graph;
@@ -348,7 +283,7 @@ cannot leave a publishable partial graph.
 
 - filter unit tests cover every profile and rejected legacy keys;
 - extraction tests cover PBF header bounds, insufficient coverage, boundary
-  references, missing references, and an end-to-end PBF→OSMnx graph;
+  references, missing references;
 - prepared-asset tests cover durable reuse, checksum corruption, raw-source
   mismatch, missing contracts, and insufficient guarded coverage;
 - a parity test feeds the exact selected elements through OSMnx's XML and

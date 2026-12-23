@@ -3,8 +3,7 @@
 Legacy folds a directed OSMnx read into an undirected graph and drops short dead
 ends (``_03``). ``legacy_fold`` on the network loader's parameters is the request;
 the methodology policy (``network_construction``, ``network_dangle_prune_fraction``)
-is the source; the resolver turns one into the other and picks the only builder that
-can do it. ``legacy_v4_16`` is the shipped row that asks for it, so most of these
+is the source; the resolver turns one into the other. ``legacy_v4_16`` is the shipped row that asks for it, so most of these
 tests drive the resolver with it as shipped; the one that needs no prune length
 patches a copy. Everything is inert for a project that does not ask: its parameter
 dump, cache key and resolver output are pinned by ``test_network_identity_pins.py``.
@@ -13,29 +12,23 @@ dump, cache key and resolver output are pinned by ``test_network_identity_pins.p
 from __future__ import annotations
 
 import dataclasses
-import logging
-import sys
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from unittest import mock
 from uuid import uuid4
 
 import pytest
 import shapely.geometry as sg
-from pydantic import ValidationError
 
 from ghsci.indicators import methodology
 from ghsci.loaders.builtins.network import (
-    LEGACY_FOLD_BACKEND,
-    NETWORK_BUILDER_VERSION,
     NetworkLoaderParams,
     _network_artifact_key,
 )
 from ghsci.loaders.builtins.network_profiles import resolve_profile
 from ghsci.orchestration import resolve_apply_args
 from ghsci.settings import SamplePointsConfig, StreetNetworkConfig
-from ghsci.settings.deployment import DeploymentConfig
 from ghsci.spatial.network_versions import COLUMNAR_FOLD_VERSION
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import (
@@ -48,14 +41,12 @@ from tests._support.duckdb_backend import duckdb_backend
 FEATURE_TYPE_ID = "00000000-0000-0000-0000-0000000000a1"
 TARGET_CRS = "EPSG:32633"
 _FOLD = {"dangle_prune_m": 15.0, "version": "legacy-fold-v1"}
-_RESOLVER_LOGGER = "ghsci.orchestration.resolver.apply_resolution"
 
 
 def _params(**overrides: Any) -> NetworkLoaderParams:
     base: dict[str, Any] = {
         "feature_type_id": FEATURE_TYPE_ID,
         "target_crs": TARGET_CRS,
-        "builder_backend": LEGACY_FOLD_BACKEND,
         "legacy_fold": _FOLD,
     }
     return NetworkLoaderParams(**{**base, **overrides})
@@ -81,26 +72,6 @@ def test_the_fold_is_dumped_only_when_it_is_asked_for() -> None:
     assert '"legacy_fold"' in folded.model_dump_json()
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("overrides", "message"),
-    [
-        # Refused by a validator older than the fold; it pins how the fold combines
-        # with it, not the fold's own validator.
-        pytest.param(
-            {"fallback_to_legacy_on_compatibility_error": True},
-            "requires builder_backend='columnar_v1'",
-            id="fallback-on-the-oracle",
-        ),
-    ],
-)
-def test_the_fold_refuses_what_cannot_fold(
-    overrides: dict[str, Any], message: str
-) -> None:
-    with pytest.raises(ValidationError, match=message):
-        _params(**overrides)
-
-
 # ---------------------------------------------------------------------------
 # Cache identity
 # ---------------------------------------------------------------------------
@@ -108,7 +79,7 @@ def test_the_fold_refuses_what_cannot_fold(
 
 def _key(params: NetworkLoaderParams) -> tuple[str, dict[str, Any]]:
     with mock.patch(
-        "ghsci.loaders.builtins.network._installed_version",
+        "ghsci.loaders.builtins.network.version",
         lambda distribution: f"pin-{distribution}",
     ):
         return _network_artifact_key(
@@ -123,38 +94,18 @@ def _key(params: NetworkLoaderParams) -> tuple[str, dict[str, Any]]:
 
 
 @pytest.mark.unit
-def test_the_fold_is_part_of_the_cache_key_and_names_networkx_and_python() -> None:
+def test_the_fold_is_part_of_the_cache_key_under_its_own_builder_version() -> None:
     plain_key, plain = _key(_params(legacy_fold=None))
     key, manifest = _key(_params())
     assert key != plain_key
     assert "legacy_fold" not in plain
-    # Only that one key is added: nothing else about the manifest moves.
-    assert {k: v for k, v in manifest.items() if k != "legacy_fold"} == plain
-    assert manifest["legacy_fold"] == {
-        **_FOLD,
-        "networkx_version": "pin-networkx",
-        "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+    # Its own version, not ghsci's network builder's, so a change to that builder does
+    # not re-key the fold. Nothing else about the manifest moves.
+    assert manifest == {
+        **plain,
+        "builder_version": COLUMNAR_FOLD_VERSION,
+        "legacy_fold": _FOLD,
     }
-
-
-@pytest.mark.unit
-def test_the_fold_on_arrays_is_its_own_cache_entry_and_osmnx_keeps_its_key() -> None:
-    oracle_key, oracle = _key(_params())
-    arrays_key, arrays = _key(
-        _params(
-            builder_backend="columnar_v1",
-            fallback_to_legacy_on_compatibility_error=True,
-        )
-    )
-    assert arrays_key != oracle_key
-    # The engine names its own version, not the columnar network builder's, so a
-    # change to that builder does not re-key the fold; OSMnx's entry is as it was.
-    assert arrays["builder_versions"] == {
-        "requested": COLUMNAR_FOLD_VERSION,
-        "fallback": NETWORK_BUILDER_VERSION,
-    }
-    assert oracle["builder_versions"] == {"requested": NETWORK_BUILDER_VERSION}
-    assert arrays["legacy_fold"] == oracle["legacy_fold"]
 
 
 @pytest.mark.unit
@@ -180,8 +131,6 @@ def project_backend(tmp_path: Path) -> Iterator[Any]:
 def _network_params(
     backend: Any,
     *,
-    network_builder_backend: str | None = None,
-    legacy_fold_engine: Literal["auto", "oracle"] | None = None,
     street_network: StreetNetworkConfig | None = None,
     sample_points: SamplePointsConfig | None = None,
 ) -> dict[str, Any]:
@@ -197,12 +146,7 @@ def _network_params(
         ),
         **overrides,
     )
-    engine = (
-        {} if legacy_fold_engine is None else {"legacy_fold_engine": legacy_fold_engine}
-    )
-    args = resolve_apply_args(
-        cfg, backend, network_builder_backend=network_builder_backend, **engine
-    )
+    args = resolve_apply_args(cfg, backend)
     return dict(args.params_by_role["network"])
 
 
@@ -230,91 +174,6 @@ def test_no_prune_fraction_is_a_fold_without_pruning(
 
 
 @pytest.mark.unit
-def test_a_columnar_fallback_the_project_asked_for_is_dropped_with_the_builder(
-    project_backend: Any,
-) -> None:
-    network = _network_params(
-        project_backend,
-        street_network=StreetNetworkConfig(
-            fallback_to_legacy_on_compatibility_error=True
-        ),
-    )
-    assert network["fallback_to_legacy_on_compatibility_error"] is False
-    NetworkLoaderParams.model_validate(network)
-
-
-@pytest.mark.unit
-def test_the_array_engine_builds_the_fold_and_hands_osmnx_what_it_cannot_promise(
-    project_backend: Any,
-) -> None:
-    network = _network_params(project_backend, legacy_fold_engine="auto")
-    assert network["legacy_fold"] == _FOLD
-    assert network["builder_backend"] == "columnar_v1"
-    assert network["fallback_to_legacy_on_compatibility_error"] is True
-    NetworkLoaderParams.model_validate(network)
-
-
-@pytest.mark.unit
-def test_osmnx_is_kept_where_the_deployment_or_the_project_names_it(
-    project_backend: Any, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The engine setting turns the arrays on; a builder named by the box or the
-    project turns them off again, with nothing to warn about."""
-    with caplog.at_level(logging.WARNING, logger="ghsci.orchestration.resolver"):
-        network = _network_params(
-            project_backend,
-            legacy_fold_engine="auto",
-            network_builder_backend="legacy_osmnx_xml",
-        )
-    assert network["builder_backend"] == LEGACY_FOLD_BACKEND
-    assert network["fallback_to_legacy_on_compatibility_error"] is False
-    assert not [r for r in caplog.records if r.name == _RESOLVER_LOGGER]
-
-
-@pytest.mark.unit
-def test_the_oracle_engine_builds_every_fold_with_osmnx_even_when_columnar_is_forced(
-    project_backend: Any, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The way back to OSMnx for the fold alone: the box-wide columnar force that
-    every other project follows does not reach it, and the log says so."""
-    with caplog.at_level(logging.WARNING, logger="ghsci.orchestration.resolver"):
-        network = _network_params(
-            project_backend,
-            network_builder_backend="columnar_v1",
-            legacy_fold_engine="oracle",
-            street_network=StreetNetworkConfig(builder_backend="legacy_osmnx_xml"),
-        )
-    assert network["builder_backend"] == LEGACY_FOLD_BACKEND
-    assert network["fallback_to_legacy_on_compatibility_error"] is False
-    assert any("forced columnar_v1" in r.getMessage() for r in caplog.records)
-
-
-@pytest.mark.unit
-def test_the_default_engine_is_the_oracle(project_backend: Any) -> None:
-    """Until the arrays are certified and switched on, a fold is built as it was."""
-    assert _network_params(project_backend) == _network_params(
-        project_backend, legacy_fold_engine="oracle"
-    )
-    assert DeploymentConfig().executor.legacy_fold_engine == "oracle"
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("forced", [None, "columnar_v1"])
-def test_the_default_builder_and_a_matching_force_say_nothing(
-    project_backend: Any, caplog: pytest.LogCaptureFixture, forced: str | None
-) -> None:
-    """The workflow passes the configured builder through even when nothing forces
-    it, so the default columnar value is not a deployment decision to warn about."""
-    configured = StreetNetworkConfig(builder_backend="columnar_v1")
-    with caplog.at_level(logging.WARNING, logger="ghsci.orchestration.resolver"):
-        network = _network_params(
-            project_backend, network_builder_backend=forced, street_network=configured
-        )
-    assert network["builder_backend"] == LEGACY_FOLD_BACKEND
-    assert not [r for r in caplog.records if r.name == _RESOLVER_LOGGER]
-
-
-@pytest.mark.unit
 def test_the_projects_street_network_settings_reach_the_fold(
     project_backend: Any,
 ) -> None:
@@ -325,7 +184,6 @@ def test_the_projects_street_network_settings_reach_the_fold(
         ),
     )
     assert network["legacy_fold"] == _FOLD
-    assert network["builder_backend"] == LEGACY_FOLD_BACKEND
     assert network["profile"] == "walking"
     assert network["apply_osmnx_simplify"] is False
     assert network["connection_threshold"] == 5

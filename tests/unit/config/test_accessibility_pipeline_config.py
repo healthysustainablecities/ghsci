@@ -111,6 +111,8 @@ def test_stale_street_network_backend_fields_are_forward_migrated() -> None:
             "overpass_max_age_days": 30,
             "edge_filter_overrides": ["motorway"],
             "overpass_filter_override": '["highway"]["area"!="yes"]',
+            "builder_backend": "legacy_osmnx_xml",
+            "fallback_to_legacy_on_compatibility_error": False,
         }
     )
     stale["street_network"] = stale_network
