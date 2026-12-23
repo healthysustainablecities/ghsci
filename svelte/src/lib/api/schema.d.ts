@@ -2659,6 +2659,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/city-snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List City Snapshots
+         * @description The project's saved snapshots, newest first.
+         */
+        get: operations["list_city_snapshots"];
+        put?: never;
+        /**
+         * Save City Snapshot
+         * @description Keep the results on show, what they were made from, and their input files.
+         *
+         *     - 409 ``snapshot_not_ready`` without finished results of the current data.
+         *     - 409 ``snapshot_inputs_missing`` when input files are gone; nothing is saved.
+         *     - 409 ``project_in_use`` while an analysis runs.
+         */
+        post: operations["save_city_snapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete City Snapshot
+         * @description Delete one snapshot for good, with the files no other snapshot holds.
+         */
+        delete: operations["delete_city_snapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/capacity": {
         parameters: {
             query?: never;
@@ -3580,6 +3628,28 @@ export interface components {
             p50: number;
             /** P75 */
             p75: number;
+        };
+        /**
+         * CitySnapshot
+         * @description One saved snapshot, as lists show it.
+         */
+        CitySnapshot: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Saved At
+             * Format: date-time
+             */
+            saved_at: string;
+            /**
+             * Results At
+             * Format: date-time
+             */
+            results_at: string;
+            /** Size Bytes */
+            size_bytes: number;
         };
         /** CitySummaryResponse */
         CitySummaryResponse: {
@@ -5746,6 +5816,11 @@ export interface components {
             failed_steps: components["schemas"]["FailedStep"][];
             /** Incident Count */
             incident_count: number;
+        };
+        /** SaveCitySnapshotRequest */
+        SaveCitySnapshotRequest: {
+            /** Label */
+            label: string;
         };
         /** ServiceSpan */
         ServiceSpan: {
@@ -10444,6 +10519,95 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_city_snapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CitySnapshot"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    save_city_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCitySnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CitySnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    delete_city_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };

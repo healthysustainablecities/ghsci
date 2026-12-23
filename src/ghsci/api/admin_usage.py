@@ -338,6 +338,7 @@ def measure_one(
     huge file" from "runs a lot of analyses".
     """
 
+    from ghsci.api.city_snapshots import snapshots_dir
     from ghsci.api.maintenance_service import dir_size
     from ghsci.storage.project_lifecycle import ProjectLifecycle
     from ghsci.uploads import user_uploads_root
@@ -356,6 +357,7 @@ def measure_one(
         typed = ProjectId(uuid.UUID(project_id))
         project_data += dir_size(lifecycle.project_dir(typed))
         artifacts += dir_size(lifecycle.artifacts_dir(typed))
+        artifacts += dir_size(snapshots_dir(lifecycle.artifacts_dir(typed)))
 
     return UserStorageUsage(
         user_id=owner_id,
