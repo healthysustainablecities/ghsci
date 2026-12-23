@@ -60,11 +60,16 @@
 	);
 	/** The same number of rows in every topic, so that the card keeps its size. */
 	const held = $derived(Math.min(ROWS, Math.max(0, ...topics.map((one) => one.measures.length))));
-	const metricHref = $derived(
-		measure?.metric && measure.text
+	/** Analysis, opened on what the map shows: a metric, or the input layer it draws. */
+	const exploreHref = $derived.by(() => {
+		if (!measure?.text) return analysisHref;
+		const source = measure.map?.source;
+		if (source && 'layer' in source)
+			return `${analysisHref}?layer=${encodeURIComponent(source.layer)}`;
+		return measure.metric
 			? `${analysisHref}?metric=${encodeURIComponent(measure.metric)}`
-			: analysisHref
-	);
+			: analysisHref;
+	});
 	const shares = $derived(rows.some(({ residents }) => residents !== null));
 	const only = $derived(rows.every(({ text, residents }) => !text || residents !== null));
 
@@ -217,7 +222,7 @@
 
 	<div class="flex flex-wrap items-center gap-2 border-t pt-3">
 		<Button
-			href={metricHref}
+			href={exploreHref}
 			class="flex-auto px-2.5"
 			size="sm"
 			data-role={nextAction ? 'next-action' : undefined}

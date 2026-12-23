@@ -166,7 +166,6 @@
 	"citation_population": "인구 데이터",
 	"citation_boundaries": "도시 경계",
 	"citation_features": "도시 특징",
-	"citation_colour": "컬러 스케일",
 	"citation_word": "출처",
 	"executive_summary": "요약",
 	"summary_policy": "대상 도시에 대한 결과를 검토한 후, 지역 구성 파일 내 각 언어에 대한 \"summary_policy\" 텍스트를 수정하여 상황에 맞는 요약을 제공하십시오.",

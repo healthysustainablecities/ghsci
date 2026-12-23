@@ -168,7 +168,6 @@
 	"citation_population": "Dades de població",
 	"citation_boundaries": "Límits urbans",
 	"citation_features": "Característiques urbanes",
-	"citation_colour": "Escala de color",
 	"citation_word": "Cita",
 	"executive_summary": "Resum",
 	"summary_policy": "Després de revisar els resultats de la vostra ciutat, proporcioneu un resum contextualitzat modificant el text \"summary_policy\" per a cada idioma configurat dins del fitxer de configuració de la regió.",

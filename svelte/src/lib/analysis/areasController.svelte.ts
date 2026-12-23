@@ -19,7 +19,8 @@ import {
 	type AreaMeasure,
 	type AreaRow
 } from '#lib/components/analysis/areaModel.js';
-import { paletteRamp } from '#lib/components/layers/palettes.js';
+import { rangeOfMetric, scaleOfMetric } from '#lib/colours/index.js';
+import { mapRamp } from '#lib/components/layers/palettes.js';
 import * as msg from '#lib/paraglide/messages.js';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
@@ -54,12 +55,14 @@ export interface AreasController {
 	csv(): string;
 }
 
-/** `onOpen`: the project reports by its areas and they have just been opened, once.
+/** `onOpen`: the areas have just been opened, once, as `opens` asked.
  *  Call during component init. */
 export function createAreasController(
 	input: () => {
 		projectId: string;
 		workspace: ProjectWorkspaceManifest | undefined;
+		/** The page is to open on the areas. */
+		opens: boolean;
 		access: AccessController;
 	},
 	onOpen: () => void
@@ -88,7 +91,7 @@ export function createAreasController(
 
 	let opened = false; // not reactive: once per visit
 	$effect(() => {
-		if (opened || !projectStore.config?.custom_areas?.report_by_areas) return;
+		if (opened || !input().opens) return;
 		if (!summaryQuery.data?.features.length || !measures.length) return;
 		opened = true;
 		const first = items.find((item) => item.opens_areas)?.slug;
@@ -127,8 +130,9 @@ export function createAreasController(
 	const rows = $derived(areaRows(summary, measure?.slug ?? null));
 	const frame = $derived.by<AreaFrame | null>(() => {
 		if (!summary || !measure) return null;
-		const ramp = (classes: number) => paletteRamp(prefsStore.prefs.palette, classes);
-		return { summary, measure, scale: areaScale(rows, measure.unit, ramp) };
+		const { key, topic, unit } = measure;
+		const ramp = (classes: number) => mapRamp(prefsStore.prefs, scaleOfMetric(key, topic), classes);
+		return { summary, measure, scale: areaScale(rows, unit, ramp, rangeOfMetric(key)) };
 	});
 
 	return {

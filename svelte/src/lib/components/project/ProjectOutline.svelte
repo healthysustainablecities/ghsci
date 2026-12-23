@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { MapPin } from '@lucide/svelte';
-	import { AOI_COLOR } from '#lib/components/map/aoiColor.js';
+	import { STUDY_AREA } from '#lib/colours/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	// A project's study area drawn small: the outline the server draws once per
@@ -18,10 +18,10 @@
 	>
 		<path
 			d={path}
-			fill={AOI_COLOR}
+			fill={STUDY_AREA}
 			fill-opacity="0.14"
 			fill-rule="evenodd"
-			stroke={AOI_COLOR}
+			stroke={STUDY_AREA}
 			stroke-width="1.5"
 			stroke-linejoin="round"
 			vector-effect="non-scaling-stroke"

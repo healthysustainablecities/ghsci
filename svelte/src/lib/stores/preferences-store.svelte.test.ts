@@ -31,26 +31,26 @@ describe('PreferencesStore', () => {
 		expect(stored().layers.region).toEqual({ size: 4, color: '#abcdef' });
 	});
 
-	it('setZoomScaling and setPalette persist', () => {
+	it('setZoomScaling and setMapColours persist', () => {
 		store = new PreferencesStore();
 		store.setZoomScaling(false);
 		expect(store.prefs.zoomScaling).toBe(false);
 		expect(stored().zoomScaling).toBe(false);
 		store.setZoomScaling(true);
 		expect(stored().zoomScaling).toBe(true);
-		store.setPalette('magma');
-		expect(store.prefs.palette).toBe('magma');
-		expect(stored().palette).toBe('magma');
+		store.setMapColours('magma');
+		expect(store.prefs.mapColours).toBe('magma');
+		expect(stored().mapColours).toBe('magma');
 	});
 
-	it('loads a current-shape blob, and defaults palette to viridis without one', () => {
+	it('loads a current-shape blob, and colours by topic without a choice', () => {
 		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, layers: {} }));
-		expect(new PreferencesStore().prefs.palette).toBe('viridis');
+		expect(new PreferencesStore().prefs.mapColours).toBe('topic');
 
 		const layers = { region: { size: 4, color: '#abcdef' } };
-		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, palette: 'magma', layers }));
+		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, mapColours: 'magma', layers }));
 		const { prefs } = new PreferencesStore();
-		expect(prefs.palette).toBe('magma');
+		expect(prefs.mapColours).toBe('magma');
 		expect(plain(prefs.layers)).toEqual(layers);
 	});
 
@@ -68,24 +68,16 @@ describe('PreferencesStore', () => {
 		expect(stored()).toEqual(DEFAULT_PREFS);
 	});
 
-	it('migrates a legacy blob: layerColors → layers.*.color, drops old global scalars', () => {
-		localStorage.setItem(
-			KEY,
-			JSON.stringify({
-				lineWidth: 3, // legacy global — dropped
-				pointSize: 7, // legacy global — dropped
-				fillOpacity: 0.5, // legacy global — dropped
-				zoomScaling: false,
-				layerColors: { region: '#abcdef', poi: '#112233' }
-			})
-		);
-		store = new PreferencesStore();
-		expect(store.prefs.zoomScaling).toBe(false);
-		expect(plain(store.prefs.layers)).toEqual({
-			region: { color: '#abcdef' },
-			poi: { color: '#112233' }
-		});
-		// no legacy global keys leak into the model
-		expect('lineWidth' in store.prefs).toBe(false);
+	it('starts on colours by topic once, keeping the other settings', () => {
+		// `palette` cannot tell a choice of Viridis from its old default.
+		localStorage.setItem(KEY, JSON.stringify({ palette: 'viridis', zoomScaling: false }));
+		expect(plain(new PreferencesStore().prefs)).toEqual({ ...DEFAULT_PREFS, zoomScaling: false });
+	});
+
+	it('loads the defaults from a blob that is not one', () => {
+		for (const broken of ['"magma"', '7', '[]', 'null']) {
+			localStorage.setItem(KEY, broken);
+			expect(plain(new PreferencesStore().prefs)).toEqual(DEFAULT_PREFS);
+		}
 	});
 });

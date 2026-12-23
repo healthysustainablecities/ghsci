@@ -9,7 +9,6 @@ const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get }, apiFetch: vi.fn() }));
 
 import InClient from '#lib/test/InClient.svelte';
-import { projectStore } from '#lib/stores/project.svelte.js';
 import { createAreasController, type AreasController } from './areasController.svelte.js';
 
 // Two measures: a bar within reach (read at the reader's distance) and walkability,
@@ -78,6 +77,7 @@ const serve = (bar: number) =>
 
 const input = $state({
 	workspace: published(1),
+	opens: false,
 	/** The answered distance's figures, by area; null while none is answered. */
 	groups: null as { feature_id: string; value: number | null }[] | null
 });
@@ -93,7 +93,7 @@ async function open(onOpen = () => {}) {
 		client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 		setup: () =>
 			(areas = createAreasController(
-				() => ({ projectId: 'p1', workspace: input.workspace, access }),
+				() => ({ projectId: 'p1', workspace: input.workspace, opens: input.opens, access }),
 				onOpen
 			))
 	});
@@ -106,8 +106,7 @@ const values = (areas: AreasController) =>
 beforeEach(() => {
 	get.mockReset();
 	serve(7);
-	Object.assign(input, { workspace: published(1), groups: null });
-	projectStore.config = { ...projectStore.config, custom_areas: undefined };
+	Object.assign(input, { workspace: published(1), opens: false, groups: null });
 	flushSync();
 });
 
@@ -152,10 +151,7 @@ test('a new run’s figures replace the last one’s, on the same measure', asyn
 });
 
 test('a project that reports by its areas opens on the server’s measure, once', async () => {
-	projectStore.config = {
-		...projectStore.config,
-		custom_areas: { path: '/a.gpkg', report_by_areas: true }
-	};
+	input.opens = true;
 	const onOpen = vi.fn();
 	const areas = await open(onOpen);
 	await vi.waitFor(() => expect(areas.measure?.slug).toBe(WALKABILITY));
@@ -169,10 +165,7 @@ test('a project that reports by its areas opens on the server’s measure, once'
 });
 
 test('without that measure it opens on the first', async () => {
-	projectStore.config = {
-		...projectStore.config,
-		custom_areas: { path: '/a.gpkg', report_by_areas: true }
-	};
+	input.opens = true;
 	input.workspace = published(1, false);
 	const areas = await open();
 	await vi.waitFor(() => expect(areas.measure).not.toBeNull());

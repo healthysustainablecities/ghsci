@@ -7,8 +7,9 @@ them as text-free SVG plus template text, so each rule legacy got from
 matplotlib is reproduced here and checked against legacy's own matplotlib
 (parity step R0):
 
-- colours: the batlow colour map (Crameri 2018) looked up as matplotlib's
-  ``Colormap.__call__`` does, after a linear ``Normalize``;
+- colours: looked up as matplotlib's ``Colormap.__call__`` does, after a linear
+  ``Normalize``. The scales themselves are not legacy's: they are the ones the
+  web app draws the same measures on (``ghsci.colours``, ADR 0031);
 - colour-bar ticks: matplotlib's ``MaxNLocator`` tick choice and
   ``EngFormatter`` labels;
 - the scale bar's length and the map extents: legacy's own arithmetic.
@@ -32,6 +33,7 @@ from typing import Any
 import numpy as np
 import shapely
 
+from ghsci import colours
 from ghsci.reports.context import (
     ReportBasemap,
     ReportContext,
@@ -49,6 +51,7 @@ AUTO_LOCATOR_STEPS = (1.0, 2.0, 2.5, 5.0, 10.0)
 #: and it makes the output independent of the last bits PROJ and GEOS produce.
 SVG_GRID = 0.1
 _SEAM = 0.2  # the outline that closes the seams between map colours, pt
+_GREY12 = "#1f1f1f"
 _GREEN_SPACE = "#8ecc3c"  # legacy's large public green spaces (``_utils.py`` :1568)
 _CAPTION_LINE = 16.0  # a caption's line under a colour bar's labels, pt
 
@@ -57,22 +60,19 @@ _ENG_PREFIXES = {-24: "y", -21: "z", -18: "a", -15: "f", -12: "p", -9: "n",
                  12: "T", 15: "P", 18: "E", 21: "Z", 24: "Y"}  # fmt: skip
 
 
-@cache
-def batlow() -> tuple[tuple[float, float, float], ...]:
-    """The 256 batlow colours, verbatim from legacy's ``batlow.py``."""
-    text = resources.files(__package__).joinpath("batlow.json").read_text("utf-8")
-    return tuple(tuple(rgb) for rgb in json.loads(text)["rgb"])
+#: How many shades a continuous scale has, as matplotlib's colour maps do.
+_SHADES = 256
 
 
 def colour_index(value: float, vmin: float, vmax: float) -> int | None:
-    """The batlow entry matplotlib picks for ``value``; None for NaN (drawn
+    """The shade matplotlib picks for ``value``; None for NaN (drawn
     transparent). Below ``vmin`` takes the first colour, above ``vmax`` the last,
     as with no ``set_under`` / ``set_over``."""
     if math.isnan(value):
         return None
     span = vmax - vmin
     x = (value - vmin) / span if span else 0.0
-    n = len(batlow())
+    n = _SHADES
     x *= n
     if x == n:
         x = n - 1
@@ -83,15 +83,10 @@ def colour_index(value: float, vmin: float, vmax: float) -> int | None:
     return int(x)
 
 
-def batlow_hex(value: float, vmin: float, vmax: float) -> str | None:
-    """``value``'s colour as matplotlib's ``to_hex`` writes it ("#rrggbb")."""
+def scale_hex(scale: str, value: float, vmin: float, vmax: float) -> str | None:
+    """``value``'s colour on a scale of ``ghsci.colours``; None for NaN."""
     index = colour_index(value, vmin, vmax)
-    return None if index is None else _batlow_hex(index)
-
-
-@cache
-def _batlow_hex(index: int) -> str:
-    return "#" + "".join(f"{round(c * 255):02x}" for c in batlow()[index])
+    return None if index is None else colours.sample(scale, _SHADES)[index]
 
 
 def distribution_extent(
@@ -235,15 +230,16 @@ def map_svg(
     its fill colour or None for no fill) inside ``extent``, drawn ``width_pt``
     points wide, over an optional ``boundary`` outline in black at 50% opacity
     (legacy: line width 1, alpha 0.5), under the polygons ``on_top`` in legacy's
-    green space green. With ``outline`` (a colour) every polygon's edge is drawn
+    green space green, solid and with a thin dark edge: the access scale runs through
+    green, so a flat park would pass for a class. With ``outline`` (a colour) every polygon's edge is drawn
     in it over the fills: white keeps neighbours of one colour (areas, not cells)
     apart, a dark one draws polygons left unfilled; ``edges``, when given, is that outline already computed (``polygon_edges`` of
     the polygons in ``cells``, in their order), shared by every map of one report.
 
     Cells of one colour are drawn as one path, and ``fill_opacity`` applies to
     the cells as a whole (no seams, no double opacity where colours meet).
-    A polygon with no fill is only outlined (``report_map`` gives an area with
-    no value ``NO_DATA_FILL``, so it is painted like any other).
+    A polygon with no fill is only outlined, and one filled ``NO_DATA_FILL`` is
+    hatched.
     Coordinates are snapped to a 0.1 pt grid and normalised, so the same cells
     give the same bytes on any machine.
     """
@@ -278,10 +274,13 @@ def map_svg(
     # One group at the cells' opacity, each colour outlined in itself: where two
     # colours meet they overlap by the outline instead of leaving a hairline
     # seam, and the overlap is composited before the group's opacity applies.
+    if any(colour == NO_DATA_FILL for _, colour in fills):
+        parts.append(_NO_DATA_PATTERN)
     parts.append("<g>" if fill_opacity == 1 else f'<g opacity="{fill_opacity:g}">')
     for shape, colour in fills:
+        seam = "none" if colour == NO_DATA_FILL else colour
         parts.append(
-            f'<path fill="{colour}" stroke="{colour}" stroke-width="{_SEAM:g}" '
+            f'<path fill="{colour}" stroke="{seam}" stroke-width="{_SEAM:g}" '
             f'fill-rule="evenodd" d="{_path(to_svg(shape))}"/>'
         )
     parts.append("</g>")
@@ -292,7 +291,7 @@ def map_svg(
         )
     if len(on_top):
         parts.append(
-            f'<path fill="{_GREEN_SPACE}" fill-opacity="{fill_opacity:g}" '
+            f'<path fill="{_GREEN_SPACE}" stroke="{_GREY12}" stroke-width="0.2" '
             f'fill-rule="evenodd" d="{_path(to_svg(_merge(list(on_top))))}"/>'
         )
     parts.append("</svg>")
@@ -316,9 +315,16 @@ def polygon_edges(geometries: list[Any]) -> Any | None:
     return shapely.union_all([shapely.boundary(g) for g in geometries])
 
 
-NO_DATA_FILL = "#c8c8c8"
-"""The fill of an area with no value on a map by areas: a neutral grey, no colour
-any area map's scale can draw. A grid map leaves its cells with none unfilled."""
+NO_DATA_FILL = "url(#no-value)"
+"""The fill of an area with no value on a map by areas: hatched, as no grey is apart
+from every scale for a colour-blind reader. A grid map leaves its cells with none
+unfilled."""
+
+_NO_DATA_PATTERN = (
+    '<defs><pattern id="no-value" patternUnits="userSpaceOnUse" width="4" height="4">'
+    '<rect width="4" height="4" fill="#ffffff"/><path stroke="#5e5e5e" '
+    'stroke-width="0.6" d="M-1 1L1 -1M0 4L4 0M3 5L5 3"/></pattern></defs>'
+)
 
 _AREA_EDGE = 0.5
 """The width, in points, of the edge ``map_svg`` draws around each area."""
@@ -363,7 +369,6 @@ RADAR_ANGLES = tuple(
 RADAR_LABEL_GAP = 20.5
 _RADAR_BAR_WIDTH = 0.52
 _RADAR_DOT_RADIUS = math.sqrt(60) / 2  # scatter s=60: a 7.75 pt wide marker
-_GREY12 = "#1f1f1f"
 
 
 def radar_point(theta: float, r: float) -> tuple[float, float]:
@@ -385,9 +390,10 @@ def _polar(theta: float, distance: float) -> tuple[float, float]:
 
 def access_profile_svg(bars: Sequence[tuple[float | None, float, float, float]]) -> str:
     """The radar's shapes, text-free: grid circles at 0, 25, 50, 75 and 100;
-    one bar per ``(value, p25, p50, p75)`` from 0 to the value in its batlow
-    colour at 90% opacity (none for a missing value); the 25-city
-    interquartile range as a line and the median as a dot."""
+    one bar per ``(value, p25, p50, p75)`` from 0 to the value in its colour on
+    the access scale at 90% opacity (none for a missing value); the 25-city
+    interquartile range as a line and the median as a dot, both edged in white
+    to show on a dark bar."""
     if len(bars) != len(RADAR_ANGLES):
         raise ValueError(f"the radar has {len(RADAR_ANGLES)} bars, not {len(bars)}")
     cx, cy = RADAR_CENTRE
@@ -410,19 +416,20 @@ def access_profile_svg(bars: Sequence[tuple[float | None, float, float, float]])
             radar_point(t, 0) for t in edge[::-1]
         ]
         parts.append(
-            f'<path fill="{batlow_hex(value, 0, 100)}" fill-opacity="0.9" '
+            f'<path fill="{scale_hex("access", value, 0, 100)}" fill-opacity="0.9" '
             f'd="{_path(shapely.Polygon(ring))}"/>'
         )
     for theta, (_, p25, p50, p75) in zip(RADAR_ANGLES, bars, strict=True):
         (x1, y1), (x2, y2) = radar_point(theta, p25), radar_point(theta, p75)
-        parts.append(
-            f'<path fill="none" stroke="{_GREY12}" stroke-width="1.5" '
-            f'd="M{_n(x1)} {_n(y1)}L{_n(x2)} {_n(y2)}"/>'
-        )
+        for colour, width in (("#ffffff", 3), (_GREY12, 1.5)):
+            parts.append(
+                f'<path fill="none" stroke="{colour}" stroke-width="{width:g}" '
+                f'd="M{_n(x1)} {_n(y1)}L{_n(x2)} {_n(y2)}"/>'
+            )
         x, y = radar_point(theta, p50)
         parts.append(
             f'<circle cx="{_n(x)}" cy="{_n(y)}" r="{_n(_RADAR_DOT_RADIUS)}" '
-            f'fill="{_GREY12}" stroke="{_GREY12}" stroke-width="1"/>'
+            f'fill="{_GREY12}" stroke="#ffffff" stroke-width="1"/>'
         )
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
@@ -446,16 +453,16 @@ _NORTH_SIZE = 14.0
 
 @dataclass(frozen=True)
 class MapKind:
-    """How legacy draws one map."""
+    """How one map is drawn: as legacy does, but for its scale."""
 
     threshold: bool
     """A threshold map (``threshold_map``): opaque cells coloured over the
     data's own range, engineering tick labels, the target marked; otherwise a
     distribution map (``spatial_dist_map``): cells at 70% over a fixed range."""
+    scale: str
+    """Its colours, the scale of ``ghsci.colours`` its measure has on every page."""
     value_range: tuple[float, float] | None = None
     ticks: tuple[float, ...] = ()
-    ramp: tuple[str, str] | None = None
-    """The two ends of the colour scale; None for batlow."""
     empty_at_zero: bool = False
     """A value of 0 is not drawn, as a transparent end of a scale."""
     data_ends: bool = False
@@ -478,29 +485,24 @@ class MapKind:
 #: :171-208. Walkability is clipped to -6..6 with seven ticks (Low, Average,
 #: High under three of them); the access maps run 0 to 100 (No, Yes).
 MAP_KINDS: dict[str, MapKind] = {
-    "walkability": MapKind(False, (-6.0, 6.0), (-6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0)),
-    "public_transport": MapKind(False, (0.0, 100.0), (0.0, 100.0)),
-    "public_open_space": MapKind(False, (0.0, 100.0), (0.0, 100.0)),
-    "population_density": MapKind(True),
-    "intersection_density": MapKind(True),
+    "walkability": MapKind(
+        False, "midpoint", (-6.0, 6.0), (-6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0)
+    ),
+    "public_transport": MapKind(False, "access", (0.0, 100.0), (0.0, 100.0)),
+    "public_open_space": MapKind(False, "access", (0.0, 100.0), (0.0, 100.0)),
+    "population_density": MapKind(True, "amount"),
+    "intersection_density": MapKind(True, "amount"),
     # Legacy's map of annual mean NDVI at 50 m (``ee_overall_greenery_map``, :1352), as
-    # the share of each cell that is green, with its colours.
-    "green_cover": MapKind(
-        False, (0.0, 100.0), (0.0, 100.0), ramp=("#d1e97c", "#001d00")
-    ),
-    # Legacy's pink from transparent to solid (:1510): over a greyscale basemap, a
-    # scale from white with the cells of no access undrawn.
+    # the share of each cell that is green.
+    "green_cover": MapKind(False, "vegetation", (0.0, 100.0), (0.0, 100.0)),
+    # Legacy's scale starts transparent (:1510): the cells of no access are undrawn.
     "green_space_access": MapKind(
-        False,
-        (0.0, 100.0),
-        (0.0, 100.0),
-        ramp=("#ffffff", "#facdfa"),
-        empty_at_zero=True,
+        False, "access", (0.0, 100.0), (0.0, 100.0), empty_at_zero=True
     ),
-    "land_surface_temperature": MapKind(False, data_ends=True, captioned=True),
+    "land_surface_temperature": MapKind(False, "heat", data_ends=True, captioned=True),
     # Boxes 1 to 5 run from 1 to 6, with Low and High under the first and the last.
     "heat_vulnerability": MapKind(
-        False, (1.0, 6.0), (1.5, 5.5), classes=5, captioned=True
+        False, "heat", (1.0, 6.0), (1.5, 5.5), classes=5, captioned=True
     ),
 }
 
@@ -509,8 +511,10 @@ MAP_KINDS: dict[str, MapKind] = {
 #: share of residents in the most vulnerable class, 0 to 100 %, not five classes; and
 #: green space access draws 0 % rather than leaving it undrawn.
 AREA_MAP_KINDS: dict[str, MapKind] = {
-    "heat_vulnerability": MapKind(False, (0.0, 100.0), (0.0, 100.0), captioned=True),
-    # An area at 0 % is a value, the ramp's white end; one with none is grey.
+    "heat_vulnerability": MapKind(
+        False, "heat", (0.0, 100.0), (0.0, 100.0), captioned=True
+    ),
+    # An area at 0 % is a value, the scale's pale end; one with none is hatched.
     "green_space_access": replace(MAP_KINDS["green_space_access"], empty_at_zero=False),
 }
 
@@ -523,33 +527,19 @@ def map_kind(name: str, by_areas: bool) -> MapKind:
 
 def palette(kind: MapKind) -> list[str]:
     """The colours of a map's scale, lowest first."""
-    table = [_batlow_hex(i) for i in range(len(batlow()))]
-    if kind.classes:
-        last = len(table) - 1
-        return [table[i * last // (kind.classes - 1)] for i in range(kind.classes)]
-    if kind.ramp is None:
-        return table
-    low, high = (tuple(int(end[i : i + 2], 16) for i in (1, 3, 5)) for end in kind.ramp)
-    return [
-        "#"
-        + "".join(
-            f"{round(a + (b - a) * i / (len(table) - 1)):02x}"
-            for a, b in zip(low, high, strict=True)
-        )
-        for i in range(len(table))
-    ]
+    return colours.sample(kind.scale, kind.classes or _SHADES)
 
 
 def cell_colour(
-    kind: MapKind, value: float, vmin: float, vmax: float, colours: Sequence[str]
+    kind: MapKind, value: float, vmin: float, vmax: float, shades: Sequence[str]
 ) -> str | None:
     """A cell's colour on a map's scale; None to leave it undrawn."""
     if math.isnan(value) or (kind.empty_at_zero and value == 0):
         return None
     if kind.classes:
-        return colours[int(value) - 1]
+        return shades[int(value) - 1]
     index = colour_index(value, vmin, vmax)
-    return None if index is None else colours[index]
+    return None if index is None else shades[index]
 
 
 Box = tuple[float, float, float, float]
@@ -719,8 +709,8 @@ def map_overlay_svg(
     criteria: float | None = None,
     colour_bar: bool = True,
 ) -> str:
-    """A map's marks around the cells, text-free: the colour bar (256 batlow
-    bands in a black frame) and its ticks, the scale bar, the north arrowhead
+    """A map's marks around the cells, text-free: the colour bar (256 bands of its
+    scale in a black frame) and its ticks, the scale bar, the north arrowhead
     and, on a threshold map, the target's marker. Without ``colour_bar`` (a map
     of outlines only) neither the bar, its ticks nor the marker."""
     parts = [
@@ -742,7 +732,7 @@ def map_overlay_svg(
         cx = x + (criteria - vmin) / (vmax - vmin) * w
         cy = y + 0.3 * h
         parts.append(
-            f'<path fill="#000000" stroke="#000000" stroke-width="1" '
+            f'<path fill="#000000" stroke="#ffffff" stroke-width="1" '
             f'd="M{_n(cx - 4.5)} {_n(cy - 4.5)}L{_n(cx + 4.5)} {_n(cy - 4.5)}'
             f'L{_n(cx)} {_n(cy + 4.5)}Z"/>'
         )
@@ -759,11 +749,11 @@ def _colour_bar_svg(
     """The colour bar's SVG elements: its bands, frame and ticks."""
     x, y, w, h = layout.colour_bar
     parts: list[str] = []
-    colours = palette(kind)
-    band = w / len(colours)
-    for i, hexa in enumerate(colours):
+    bands = palette(kind)
+    band = w / len(bands)
+    for i, hexa in enumerate(bands):
         # each band overlaps the next by 0.1 pt, so no seam shows between them
-        width = band + (SVG_GRID if i < len(colours) - 1 else 0)
+        width = band + (SVG_GRID if i < len(bands) - 1 else 0)
         parts.append(
             f'<rect x="{_n(x + i * band)}" y="{_n(y)}" width="{_n(width)}" '
             f'height="{_n(h)}" fill="{hexa}"/>'
@@ -960,7 +950,7 @@ def report_map(
     edges: Any = None,
 ) -> ReportMap:
     """A map for the report: ``cells`` (projected polygons with their value;
-    NaN for none) coloured as legacy colours them, inside legacy's extent, with
+    NaN for none) coloured on the scale of what they show, inside legacy's extent, with
     the polygons ``on_top`` over them. ``by_areas``: the polygons are custom
     areas, drawn on their area kind (``map_kind``), an area with no value in
     ``NO_DATA_FILL``, outlined, and framed on the areas and ``boundary`` together;
@@ -989,7 +979,7 @@ def report_map(
         extent[3] - extent[1],
         kind.colour_bar_gap,
     )
-    colours = palette(kind)
+    shades = palette(kind)
     svg = map_svg(
         zip(
             geometries,
@@ -998,7 +988,7 @@ def report_map(
                 if overlapping
                 else NO_DATA_FILL
                 if by_areas and math.isnan(v)
-                else cell_colour(kind, v, vmin, vmax, colours)
+                else cell_colour(kind, v, vmin, vmax, shades)
                 for v in values
             ),
             strict=True,
@@ -1122,8 +1112,6 @@ __all__ = [
     "SVG_GRID",
     "access_profile_svg",
     "basemap_file",
-    "batlow",
-    "batlow_hex",
     "colour_index",
     "context_map_ax",
     "context_north_tip",
@@ -1146,6 +1134,7 @@ __all__ = [
     "report_map",
     "scale_bar",
     "scale_bar_at",
+    "scale_hex",
     "study_region_map",
     "text_widths",
     "study_region_extent",

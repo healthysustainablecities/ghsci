@@ -77,10 +77,6 @@ _SOFTWARE_CITATION = (
     "internationally. Environment and Planning B: Urban Analytics and City Science. "
     "2024;52(5):23998083241292102. https://doi.org/10.1177/23998083241292102."
 )
-_COLOUR_CITATION = (
-    "Crameri, F. (2018). Scientific colour-maps (3.0.4). Zenodo. "
-    "https://doi.org/10.5281/zenodo.1287763"
-)
 _SERIES_CITATION = (
     "Higgs, C., Resendiz, E., Lowe, M., Salvo, D., Hinckson, E., Adlakha, D., Liu, S., "
     "Boeing, G., Cerin, E., Schipperijn, J., Schifanella, R., Sallis, J., Heikinheimo, "
@@ -823,9 +819,8 @@ def _citations(cat: Catalogue, context: ReportContext, words: dict[str, str]) ->
         f"{cat.t('citation_series')}: {study}\n\n"
         f"{cat.t('citation_population')}: {c.population}\n\n"
         f"{cat.t('citation_boundaries')}: {c.boundaries}\n\n"
-        f"{cat.t('citation_features')}: {c.osm}\n\n"
-        + (f"{cat.t('citation_imagery')}: {c.imagery}\n\n" if c.imagery else "")
-        + f"{cat.t('citation_colour')}: {_COLOUR_CITATION}"
+        f"{cat.t('citation_features')}: {c.osm}"
+        + (f"\n\n{cat.t('citation_imagery')}: {c.imagery}" if c.imagery else "")
     )
     authors = cat.t("authors", author_names=_author_names(cat, context))
     translators = cat.messages.get("translation_names", "")
@@ -1006,8 +1001,8 @@ def _about(
 
 def _areas_note(cat: Catalogue, areas: ReportAreas, not_recorded: str) -> str:
     """Whether the areas' residents add up to the city's, and if not, why; only
-    their count while either total is unknown. Then what an area in grey means:
-    the maps by areas fill an area with no value in the no-data grey."""
+    their count while either total is unknown. Then what a hatched area
+    means: the maps by areas hatch an area with no value."""
 
     def people(residents: float | None) -> str:
         return not_recorded if residents is None else cat.number(residents)

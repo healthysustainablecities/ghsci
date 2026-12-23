@@ -144,3 +144,17 @@ describe('sampleRamp', () => {
 		expect(sampleRamp(RAMP, 20)).toEqual(RAMP);
 	});
 });
+
+describe('limits a metric sets itself', () => {
+	const RANGE = fixedScaleFor('percent_0_100', [-6, 6])!;
+	const breaks = (values: number[]) =>
+		choroplethScale(values, RANGE.classification, RAMP, RANGE.domain).breaks.map(
+			(b) => Math.round(b * 10) / 10
+		);
+
+	it('win over the unit, and stay put whatever the city has', () => {
+		for (const values of [[1, 2, 3], [-1, 8], [2, 2, 2], []])
+			expect(breaks(values)).toEqual([-3.6, -1.2, 1.2, 3.6]);
+		expect(fixedScaleFor('percent_0_100', null)!.domain).toEqual([0, 100]);
+	});
+});

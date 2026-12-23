@@ -5,6 +5,8 @@ import type { AreasController } from '#lib/analysis/areasController.svelte.js';
 import type { AreaMeasure, AreaRow } from '#lib/components/analysis/areaModel.js';
 
 const measure: AreaMeasure = {
+	key: 'food',
+	topic: 'access',
 	slug: 'area_pop_food',
 	label: 'Food market',
 	unit: 'percent_0_100',

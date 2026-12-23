@@ -166,7 +166,6 @@
 	"citation_population": "Podaci o stanovništvu",
 	"citation_boundaries": "Urbane granice",
 	"citation_features": "Urbanistička obilježja",
-	"citation_colour": "Skala boja",
 	"citation_word": "Citat",
 	"executive_summary": "Sažetak",
 	"summary_policy": "Nakon pregleda rezultata za vaš grad, pružite kontekstualizirani sažetak izmjenom teksta \"summary_policy\" za svaki konfigurirani jezik unutar konfiguracijske datoteke regije.",

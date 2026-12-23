@@ -64,8 +64,12 @@
 					value: raster.url,
 					none: raster.none,
 					title: measure.title,
-					label: m.measure_map_alt({ name, title: measure.title, count: classes.ramp.length }),
-					horizon: 'access' in measure.source ? raster.horizon : null,
+					label: m.measure_map_alt({
+						name,
+						title: measure.title,
+						count: classes.ramp.length + (raster.horizon === null ? 0 : 1)
+					}),
+					horizon: raster.horizon,
 					streets: !!measure.streets
 				}
 			: null

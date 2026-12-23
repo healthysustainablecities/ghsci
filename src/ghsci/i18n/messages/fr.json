@@ -166,7 +166,6 @@
 	"citation_population": "Données démographiques",
 	"citation_boundaries": "Limites urbaines",
 	"citation_features": "Caractéristiques urbaines",
-	"citation_colour": "Échelle de couleurs",
 	"citation_word": "Citation",
 	"executive_summary": "Résumé",
 	"summary_policy": "Après avoir examiné les résultats pour votre ville, fournissez un résumé contextualisé en modifiant le texte « summary_policy » pour chaque langue configurée dans le fichier de configuration de la région.",

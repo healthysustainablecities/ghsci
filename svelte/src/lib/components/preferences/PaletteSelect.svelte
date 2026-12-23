@@ -2,7 +2,8 @@
 	import { Check } from '@lucide/svelte';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
-	import { PALETTES, paletteRamp } from '#lib/components/layers/palettes.js';
+	import { SCALES, scaleColours } from '#lib/colours/index.js';
+	import { PALETTES } from '#lib/components/layers/palettes.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 	import PaletteSwatches from '#lib/components/layers/PaletteSwatches.svelte';
@@ -12,18 +13,25 @@
 	// meaningless inside a 256px popover.
 	let { class: className }: { class?: string } = $props();
 
-	const selected = $derived(prefsStore.prefs.palette);
+	const selected = $derived(prefsStore.prefs.mapColours);
 	const classes = $derived(prefsStore.prefs.classification.classes);
+	const options = $derived([
+		{
+			id: 'topic',
+			label: m.palette_by_topic(),
+			strips: SCALES.map((scale) => scaleColours(scale, classes))
+		},
+		...PALETTES.map(({ id, label, colours }) => ({ id, label, strips: [colours(classes)] }))
+	]);
 </script>
 
 <RadioGroup.Root
 	value={selected}
-	onValueChange={(value) => prefsStore.setPalette(value)}
+	onValueChange={(value) => prefsStore.setMapColours(value)}
 	aria-label={m.palette_label()}
 	class={className ?? 'grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3'}
 >
-	{#each PALETTES as p (p.id)}
-		{@const swatches = paletteRamp(p.id, classes)}
+	{#each options as p (p.id)}
 		<RadioGroup.Item value={p.id}>
 			{#snippet child({ props, checked })}
 				<button
@@ -42,10 +50,16 @@
 					<span class="min-w-0 space-y-1">
 						<span
 							data-testid={`palette-${p.id}-swatches`}
-							class="grid h-3 overflow-hidden rounded-sm border"
-							style={`grid-template-columns: repeat(${swatches.length}, minmax(0, 1fr));`}
+							class="block overflow-hidden rounded-sm border"
 						>
-							<PaletteSwatches colors={swatches} keyPrefix={`${p.id}-`} />
+							{#each p.strips as strip, index (index)}
+								<span
+									class={['grid', p.strips.length > 1 ? 'h-1.5' : 'h-3']}
+									style={`grid-template-columns: repeat(${strip.length}, minmax(0, 1fr));`}
+								>
+									<PaletteSwatches colors={strip} keyPrefix={`${p.id}-`} />
+								</span>
+							{/each}
 						</span>
 						<span
 							class="text-muted-foreground flex justify-between text-2xs leading-none max-sm:hidden"

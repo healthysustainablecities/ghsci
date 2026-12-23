@@ -153,3 +153,17 @@ test('stale marks the legend and explains itself inside the info popover', async
 		.element(screen.getByText(/these values are from before the last settings change/))
 		.toBeVisible();
 });
+
+test('a score that can pass its limits says so at both ends', async () => {
+	const { domain, classification, ends } = fixedScaleFor(null, [-6, 6])!;
+	const scale = { ...choroplethScale([0.5, 8], classification, RAMP, domain), ...ends };
+	const screen = await render(GraduatedLegend, { scale, label: 'Walkability', classes: null });
+	const names = screen.getByRole('table', { name: 'Walkability by class' }).getByRole('rowheader');
+	await expect.element(names.nth(0)).toHaveAccessibleName('Under -3.6');
+	await expect.element(names.nth(2)).toHaveAccessibleName('-1.2 to 1.2');
+	await expect.element(names.nth(4)).toHaveAccessibleName('3.6 or more');
+
+	await screen.getByRole('button', { name: 'Hide classes' }).click();
+	const strip = screen.getByTestId('legend-ends');
+	await expect.element(strip).toHaveTextContent('Under -3.6 3.6 or more');
+});

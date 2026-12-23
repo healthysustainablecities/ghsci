@@ -59,6 +59,7 @@ def test_english_texts_are_legacys() -> None:
     assert texts["citations"].endswith(
         "Global Observatory of Healthy and Sustainable Cities 2026"
     )
+    assert "Crameri" not in texts["citations"]  # legacy's colours, no longer used
 
 
 def _with_settings(distance: int, density: int) -> Any:
@@ -754,10 +755,10 @@ def _areas_note(tag: str, **fields: object) -> str | None:
     return labels.get("Áreas" if tag == "es" else "Areas")
 
 
-_GREY = {
-    "en": " Areas in grey have no value on a map, for example because no one lives "
+_HATCHED = {
+    "en": " Hatched areas have no value on a map, for example because no one lives "
     "there.",
-    "es": " Las áreas en gris no tienen valor en un mapa, por ejemplo porque nadie "
+    "es": " Las áreas rayadas no tienen valor en un mapa, por ejemplo porque nadie "
     "vive allí.",
 }
 
@@ -769,8 +770,8 @@ def _short(reason: str, population: float) -> dict[str, object]:
 def _areas_total(tag: str, **fields: object) -> str:
     """The areas note before its closing sentence on the grey areas."""
     note = _areas_note(tag, **fields)
-    assert note is not None and note.endswith(_GREY[tag])
-    return note.removesuffix(_GREY[tag])
+    assert note is not None and note.endswith(_HATCHED[tag])
+    return note.removesuffix(_HATCHED[tag])
 
 
 @pytest.mark.parametrize(

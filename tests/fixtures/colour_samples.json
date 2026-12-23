@@ -1,0 +1,22 @@
+[
+  {"scale": "access", "n": 1, "colours": ["#414487"]},
+  {"scale": "access", "n": 4, "colours": ["#fde725", "#5dc362", "#27888b", "#414487"]},
+  {"scale": "access", "n": 5, "colours": ["#fde725", "#7ad151", "#22a884", "#2a788e", "#414487"]},
+  {"scale": "access", "n": 9, "colours": ["#fde725", "#bcdc3b", "#7ad151", "#4ebd6b", "#22a884", "#269089", "#2a788e", "#365e8b", "#414487"]},
+  {"scale": "amount", "n": 1, "colours": ["#501f8c"]},
+  {"scale": "amount", "n": 4, "colours": ["#c9c9e2", "#9b98c8", "#7260ab", "#501f8c"]},
+  {"scale": "amount", "n": 5, "colours": ["#c9c9e2", "#a6a4ce", "#857fbb", "#6950a3", "#501f8c"]},
+  {"scale": "amount", "n": 9, "colours": ["#c9c9e2", "#b8b7d8", "#a6a4ce", "#9692c5", "#857fbb", "#7768af", "#6950a3", "#5d3898", "#501f8c"]},
+  {"scale": "vegetation", "n": 1, "colours": ["#004529"]},
+  {"scale": "vegetation", "n": 4, "colours": ["#b9e294", "#61b76b", "#1b8043", "#004529"]},
+  {"scale": "vegetation", "n": 5, "colours": ["#b9e294", "#76c477", "#379d54", "#0d713b", "#004529"]},
+  {"scale": "vegetation", "n": 9, "colours": ["#b9e294", "#98d386", "#76c477", "#57b166", "#379d54", "#228748", "#0d713b", "#075b32", "#004529"]},
+  {"scale": "heat", "n": 1, "colours": ["#96296d"]},
+  {"scale": "heat", "n": 4, "colours": ["#fbdc8f", "#f2964c", "#cd4c50", "#96296d"]},
+  {"scale": "heat", "n": 5, "colours": ["#fbdc8f", "#f7a94f", "#e86f45", "#c03a55", "#96296d"]},
+  {"scale": "heat", "n": 9, "colours": ["#fbdc8f", "#f9c36f", "#f7a94f", "#f08c4a", "#e86f45", "#d4554d", "#c03a55", "#ab3261", "#96296d"]},
+  {"scale": "midpoint", "n": 1, "colours": ["#2b5096"]},
+  {"scale": "midpoint", "n": 4, "colours": ["#8f4205", "#e0a861", "#9db6c5", "#2b5096"]},
+  {"scale": "midpoint", "n": 5, "colours": ["#8f4205", "#d98f3f", "#eedba6", "#74a3d4", "#2b5096"]},
+  {"scale": "midpoint", "n": 9, "colours": ["#8f4205", "#b46922", "#d98f3f", "#e4b573", "#eedba6", "#b1bfbd", "#74a3d4", "#507ab5", "#2b5096"]}
+]
