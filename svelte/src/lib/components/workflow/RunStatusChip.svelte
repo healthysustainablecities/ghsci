@@ -114,7 +114,7 @@
 			<button
 				type="button"
 				disabled={ask.disabled}
-				onclick={() => void source.onAction?.()}
+				onclick={() => void source.onAction?.(ask.kind)}
 				class={cn(
 					'flex shrink-0 items-center gap-1.5 text-xs font-medium disabled:opacity-50',
 					ask.kind === 'cancel'

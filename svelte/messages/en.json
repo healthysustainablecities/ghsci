@@ -1314,6 +1314,7 @@
 	"run_bar_partial": "Some indicators failed",
 	"run_bar_queued": "Waiting for a free slot",
 	"run_bar_ready": "Results ready",
+	"run_bar_report": "Report out of date",
 	"run_bar_setup": "Setup incomplete",
 	"run_bar_stopped": "Last run didn't finish",
 	"run_bar_update": "Needs an update",

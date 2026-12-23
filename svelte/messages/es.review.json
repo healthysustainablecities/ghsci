@@ -972,6 +972,7 @@
 	"run_bar_partial": "draft",
 	"run_bar_queued": "draft",
 	"run_bar_ready": "draft",
+	"run_bar_report": "draft",
 	"run_bar_setup": "draft",
 	"run_bar_stopped": "draft",
 	"run_bar_update": "draft",

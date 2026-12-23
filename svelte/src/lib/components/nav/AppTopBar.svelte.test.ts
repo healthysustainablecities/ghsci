@@ -256,6 +256,25 @@ test('away from Analysis the chip’s action and its Log lead to the Analysis pa
 	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?panel=workflow');
 });
 
+test('only the report out of date: the chip names it and leads to updating it alone', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/data';
+	analysisResponse = { ...CURRENT_ANALYSIS, reports: component('stale') };
+	const [phase] = RUNNING_WORKFLOW.phases;
+	workflowResponse = {
+		...RUNNING_WORKFLOW,
+		status: 'succeeded',
+		phases: [
+			{ ...phase, status: 'succeeded', freshness: 'current' },
+			{ ...phase, phase_key: 'report_generation', status: 'succeeded', freshness: 'stale' }
+		]
+	};
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	await expect.element(chip(screen)).toMatchTextContent(/Report out of date/);
+	await screen.getByRole('button', { name: 'Update report' }).click();
+	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?autorun=report');
+});
+
 test('Cancel on the chip cancels the run from any page', async () => {
 	await page.viewport(1280, 800);
 	pageState.url.pathname = '/projects/p1/data';

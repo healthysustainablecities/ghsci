@@ -52,15 +52,19 @@ export type RunStatusInput = {
 export type RunStatusSource = RunStatusInput & {
 	/** The "what the next run updates" line. */
 	affected: string;
-	/** Runs or cancels. */
-	onAction?: () => void | Promise<void>;
+	/** Does what the attached action (`RunStatus.ask`) says. */
+	onAction?: (kind: RunActionKind) => void | Promise<void>;
 	onCheckForUpdates?: () => void | Promise<void>;
 	onPhaseAction?: (phaseKey: string) => void | Promise<void>;
 	onOpenLog: () => void;
 };
 
+/** `report`: only the report is out of date, so only that step runs. */
+export type RunActionKind = WorkflowBarAction['kind'] | 'report';
+
 export type RunAsk =
-	(WorkflowBarAction & { href?: undefined }) | { label: string; kind: 'link'; href: string };
+	| (Omit<WorkflowBarAction, 'kind'> & { kind: RunActionKind; href?: undefined })
+	| { label: string; kind: 'link'; href: string };
 
 export type RunStatus = {
 	/** Dot colour. */
@@ -186,7 +190,19 @@ export function runStatus({
 	const compute = phases.find((phase) => phase.key === 'indicator_computation');
 	if (compute?.status === 'succeeded' && (compute.warningCount ?? 0) > 0)
 		return state('attention', m.run_bar_partial(), runAgain, { reasons: stepReasons });
-	if (conditions.has('attention')) return state('attention', m.run_bar_update(), action);
+	if (conditions.has('attention')) {
+		// Only the report: the project list calls this project up to date, as its results are.
+		const reportOnly = track.every(
+			(cell) => cell.condition === (cell.key === 'report_generation' ? 'attention' : 'ok')
+		);
+		return reportOnly
+			? state(
+					'attention',
+					m.run_bar_report(),
+					action && { ...action, label: m.download_update_report(), kind: 'report' }
+				)
+			: state('attention', m.run_bar_update(), action);
+	}
 	if (!conditions.has('ok')) return state('none', m.run_bar_never(), action);
 	return state('ok', m.run_bar_ready(), null);
 }

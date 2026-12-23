@@ -114,7 +114,10 @@ export function createGlobalRunStatus(projectId: () => string | null): RunStatus
 		get affected() {
 			return runAffected(analysis);
 		},
-		onAction: () => (action?.kind === 'cancel' ? cancel() : goto(analysisHref('autorun=1'))),
+		onAction: (kind) =>
+			kind === 'cancel'
+				? cancel()
+				: goto(analysisHref(kind === 'report' ? 'autorun=report' : 'autorun=1')),
 		onOpenLog: () => void goto(analysisHref('panel=workflow'))
 	};
 }

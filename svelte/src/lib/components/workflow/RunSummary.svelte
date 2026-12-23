@@ -112,7 +112,7 @@
 			class="w-full"
 			variant={primary.kind === 'cancel' ? 'outline' : 'default'}
 			disabled={primary.disabled}
-			onclick={() => void source.onAction?.()}
+			onclick={() => void source.onAction?.(primary.kind)}
 		>
 			{primary.label}
 		</Button>

@@ -1184,6 +1184,7 @@
 	"run_bar_partial": "Algunos indicadores fallaron",
 	"run_bar_queued": "Esperando un hueco libre",
 	"run_bar_ready": "Resultados listos",
+	"run_bar_report": "Informe desactualizado",
 	"run_bar_setup": "Configuración incompleta",
 	"run_bar_stopped": "La última ejecución no terminó",
 	"run_bar_update": "Necesita actualizarse",

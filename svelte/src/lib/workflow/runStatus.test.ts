@@ -148,6 +148,38 @@ describe('every state reads one headline, colour, icon and ask', () => {
 	});
 });
 
+describe('only the report is out of date', () => {
+	const RERUN = { label: 'Re-run workflow', kind: 'run' } as const;
+	const reportStale = (rest: Partial<WorkflowPhaseView> = {}) =>
+		phases({}).map((phase) =>
+			phase.key === 'report_generation' ? { ...phase, freshness: 'stale' } : { ...phase, ...rest }
+		);
+
+	test('it says so, and offers the report alone', () => {
+		const status = runStatus(input({ phases: reportStale(), action: RERUN }));
+		expect(status.headline).toBe('Report out of date');
+		expect(status.condition).toBe('attention');
+		expect(status.ask).toEqual({ label: 'Update report', kind: 'report' });
+	});
+
+	test('its button waits while a run is being started, and is absent where none can be', () => {
+		const starting = { ...RERUN, disabled: true };
+		expect(runStatus(input({ phases: reportStale(), action: starting })).ask).toMatchObject({
+			kind: 'report',
+			disabled: true
+		});
+		expect(runStatus(input({ phases: reportStale(), action: null })).ask).toBeNull();
+	});
+
+	test('an earlier step out of date or missing keeps the whole run', () => {
+		for (const freshness of ['stale', 'missing']) {
+			const status = runStatus(input({ phases: reportStale({ freshness }) }));
+			expect(status.headline).toBe('Needs an update');
+			expect(status.ask).toEqual(UPDATE);
+		}
+	});
+});
+
 test('setup links to the first missing setting', () => {
 	const status = runStatus(input({ setup: { label: 'Region', href: '/settings#region' } }));
 	expect(status.ask).toEqual({ label: 'Finish setup', kind: 'link', href: '/settings#region' });
