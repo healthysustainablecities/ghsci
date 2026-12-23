@@ -68,10 +68,9 @@ export const distance = (metres: number): string =>
 				maximumFractionDigits: 2
 			});
 
-/** The map's neutral ink per theme: MapLibre cannot read the app's tokens. The grey of
- *  a square with no result matches no class, colour-blind or not, nor the basemap; the
+/** The map's neutral ink per theme: MapLibre cannot read the app's tokens. The
  *  pin's halo keeps it apart from every class. */
 export const MAP_INK = {
-	light: { noResult: '#5e5e5e', outline: '#334155', pin: '#0f172a', pinHalo: '#ffffff' },
-	dark: { noResult: '#5e5e5e', outline: '#e2e8f0', pin: '#f8fafc', pinHalo: '#0f172a' }
+	light: { outline: '#334155', pin: '#0f172a', pinHalo: '#ffffff' },
+	dark: { outline: '#e2e8f0', pin: '#f8fafc', pinHalo: '#0f172a' }
 } as const;

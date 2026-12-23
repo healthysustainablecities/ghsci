@@ -272,12 +272,12 @@ test('a map is on the scale of what it measures, as on Analysis and in the repor
 	expect(scaleOf(SURFACE)).toBe(scaleOfLayer('heat_lst'));
 });
 
-test('the nearest squares are the darkest, also where the search ended early', () => {
+test('the nearest squares are the darkest and those past the search the palest, wherever it ended', () => {
 	const map = measure(FOOD).map!;
-	const near = scaleColours('access', 4).at(-1);
-	expect(classesOf(map, undefined)!.ramp).toEqual(scaleColours('access', 4, true));
-	expect(classesOf(map, undefined, 700)!.ramp).toEqual(scaleColours('access', 4, true).slice(0, 2));
-	expect(classesOf(map, undefined, 700)!.ramp[0]).toBe(near);
+	const [near, next, , , far] = scaleColours('access', 5, true);
+	const { ramp, beyond } = classesOf(map, undefined)!;
+	expect([...ramp, beyond]).toEqual(scaleColours('access', 5, true));
+	expect(classesOf(map, undefined, 700)).toMatchObject({ ramp: [near, next], beyond: far });
 });
 
 test('the legend marks the benchmark, unless the project set its own', () => {

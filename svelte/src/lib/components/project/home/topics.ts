@@ -370,7 +370,7 @@ export function classesOf(
 	map: MeasureMap,
 	sample: number[] | undefined,
 	horizon: number | null = null
-): Pick<MapFrame, 'breaks' | 'ramp' | 'bands' | 'mark'> | null {
+): Pick<MapFrame, 'breaks' | 'ramp' | 'beyond' | 'bands' | 'mark'> | null {
 	const { benchmark, format = (value: number) => formatNumber(value) } = map;
 	if (!map.breaks && !sample?.length) return null;
 	const breaks = map.breaks?.filter(
@@ -378,14 +378,14 @@ export function classesOf(
 	) ?? [
 		...new Set([0.2, 0.4, 0.6, 0.8].map((at) => Math.round(quantileSorted(sample!, at)! * 10) / 10))
 	];
+	// From the map's own count of classes, so that one keeps its colour when the search ended
+	// before the farthest. A walk past the search is a class too: the last.
+	const classes = (map.breaks?.length ?? 4) + ('access' in map.source ? 2 : 1);
+	const colours = scaleColours(map.scale, classes, map.reversed);
 	return {
 		breaks,
-		// From the map's own count of classes: the nearest keeps its colour when the search
-		// ended before the farthest.
-		ramp: scaleColours(map.scale, (map.breaks?.length ?? 4) + 1, map.reversed).slice(
-			0,
-			breaks.length + 1
-		),
+		ramp: colours.slice(0, breaks.length + 1),
+		beyond: colours[classes - 1],
 		bands: map.bands ?? [
 			...breaks.map((at) => `<${format(at)}`),
 			`≥${format(breaks[breaks.length - 1])}`

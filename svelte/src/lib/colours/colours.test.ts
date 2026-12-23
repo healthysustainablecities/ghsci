@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { MAP_INK } from '#lib/components/project/home/profile.js';
 import samples from '../../../../tests/fixtures/colour_samples.json';
 import {
 	rangeOfMetric,
@@ -83,19 +82,6 @@ describe('the shared scales', () => {
 			for (let n = 3; n <= 9; n += 1) expect(falls(scaleColours(scale, n)), scale).toBe(true);
 		const [low, , middle, , high] = scaleColours('midpoint', 5).map(lightness);
 		expect(Math.max(low, high)).toBeLessThan(middle);
-	});
-
-	it('leave the grey of no result to the squares without one', () => {
-		for (const [grey, basemap] of [
-			[MAP_INK.light.noResult, '#f2f3f0'],
-			[MAP_INK.dark.noResult, '#0e0e0e']
-		])
-			for (const matrix of readers) {
-				// Four classes of walking distance; fewer where the search ended sooner.
-				for (const colour of scaleColours('access', 4))
-					expect(apart(grey, colour, matrix)).toBeGreaterThan(0.07);
-				expect(apart(grey, basemap, matrix)).toBeGreaterThan(0.23);
-			}
 	});
 });
 

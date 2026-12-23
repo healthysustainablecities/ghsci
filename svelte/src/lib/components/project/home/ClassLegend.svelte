@@ -1,14 +1,14 @@
 <script lang="ts">
 	// The legend of the profile map: its classes, each named under its colour, and the
-	// squares whose search ended without a result.
+	// squares whose walk is past the search.
 	import * as m from '#lib/paraglide/messages.js';
-	import { themeStore } from '#lib/stores/theme.svelte.js';
-	import { distance, MAP_INK } from './profile.js';
+	import { distance } from './profile.js';
 
 	let {
 		title,
 		bands,
 		ramp,
+		beyond,
 		mark = null,
 		horizon = null,
 		streets = false
@@ -16,6 +16,7 @@
 		title: string;
 		bands: string[];
 		ramp: string[];
+		beyond: string;
 		/** The benchmark, over the start of the class it opens. */
 		mark?: { at: number; label: string } | null;
 		/** The map draws the squares with no result, whose search went this far (metres). */
@@ -30,7 +31,7 @@
 			: [
 					{
 						band: m.address_beyond({ distance: distance(horizon) }),
-						colour: MAP_INK[themeStore.resolved].noResult
+						colour: beyond
 					}
 				])
 	]);

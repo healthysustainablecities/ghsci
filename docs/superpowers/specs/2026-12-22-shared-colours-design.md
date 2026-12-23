@@ -53,7 +53,7 @@ Five colours each, low to high. Other class counts are read off the straight lin
 
 | Scale | Used for | Colours |
 |---|---|---|
-| `access` | access shares and scores, daily living, walking distance (reversed) | `#afd1e7 #70b0d6 #3988c1 #125ca4 #08306b` (ColorBrewer Blues, from 32 %) |
+| `access` | access shares and scores, daily living, walking distance (reversed) | `#fde725 #7ad151 #22a884 #2a788e #414487` (Viridis, without its darkest fifth) |
 | `amount` | densities, counts, people | `#c9c9e2 #a6a4ce #857fbb #6950a3 #501f8c` (Purples, 32 to 90 %) |
 | `vegetation` | green cover, NDVI | `#b9e294 #76c477 #379d54 #0d713b #004529` (YlGn, from 34 %) |
 | `heat` | temperature, heat vulnerability and its inputs | `#fbdc8f #f7a94f #e86f45 #c03a55 #96296d` (the Overview's, unchanged) |
@@ -63,19 +63,19 @@ Smallest colour difference (OKLab distance), taking the worst case of normal, re
 
 | Scale | Between any two of 5 classes | From either basemap |
 |---|---|---|
-| access | 0.107 | 0.112 |
+| access | 0.105 | 0.077 |
 | amount | 0.110 | 0.121 |
 | vegetation | 0.101 | 0.104 |
 | heat | 0.095 | 0.086 |
 | midpoint | 0.185 | 0.079 |
 
-**Where they come from.** Three are published ColorBrewer scales, already in the app through d3-scale-chromatic. Their palest part is cut, because it vanishes on a light map. No published midpoint scale tried (BrBG, PuOr, RdBu, RdYlBu) passes on both maps, as their middles are nearly white, so `midpoint` is our own. `heat` stays as the Overview has it: at seven classes its closest neighbours are 0.063 apart, against 0.034 for ColorBrewer's YlOrRd. An earlier draft tuned all five by hand; published scales pass the same checks and can be cited.
+**Where they come from.** `access` is Viridis and two are ColorBrewer scales, all already in the app through d3-scale-chromatic. The part a basemap swallows is cut: Viridis's darkest fifth, ColorBrewer's palest third. No published midpoint scale tried (BrBG, PuOr, RdBu, RdYlBu) passes on both maps, as their middles are nearly white, so `midpoint` is our own. `heat` stays as the Overview has it: at seven classes its closest neighbours are 0.063 apart, against 0.034 for ColorBrewer's YlOrRd. An earlier draft tuned all five by hand; published scales pass the same checks and can be cited.
 
-**A known weakness.** On the dark map the darkest class of `access`, `amount` and `vegetation` has little contrast with the background (1.5 to 1.8 to 1). The study-area outline and the legend carry it. Reversing the scales on the dark map would fix this, but one measure would then look different in light, dark and print.
+**A known weakness.** On the dark map the darkest class of `amount` and `vegetation` has little contrast with the background (under 2 to 1); on the light map the palest class of `access` has (1.1 to 1). The study-area outline and the legend carry it. Reversing the scales on the dark map would fix this, but one measure would then look different in light, dark and print.
 
 **More than five classes.** A reader can choose up to nine classes on Analysis, where the closest neighbours fall under 0.07. No scale of one hue family avoids this; Viridis falls to 0.057 at nine. So Analysis opens with **5 classes instead of 7**, as the Overview has, and the 0.07 rule holds for the default. A saved choice of 7 stays.
 
-**Why access stops being Viridis.** Viridis runs through green, which here means vegetation and parks. A blue scale leaves green one meaning.
+**Why access stays Viridis.** Blues were built first, to leave green to vegetation. On the finished pages the owner preferred Viridis (2026-12-23): both follow current guidance, and only the direction, which differed between pages, had to change. The cost is that green has two meanings, told apart by the title and legend.
 
 ## Which measure gets which scale
 
@@ -148,7 +148,7 @@ This fits the standing rule that display choices stay out of the data store: the
 
 - Each map names its scale. Population and intersection density: `amount`. Access maps and the access chart's bars: `access`. Walkability: `midpoint`. Green cover: `vegetation`. Temperature and vulnerability: `heat`.
 - The colour bar stays continuous, with legacy's range, ticks, opacity and layout. The web app shows classes. Hue and direction match; exact shades can differ slightly within a class, and grid maps are printed at 70 % opacity as today.
-- Green space access: squares with no access stay undrawn. Parks stay green on top, now solid with a 0.2 pt dark outline: some colour-blind readers cannot tell a flat park from the squares by colour alone (0.041 on the new scale, 0.035 on Viridis).
+- Green space access: squares with no access stay undrawn. Parks stay green on top, now solid with a 0.2 pt dark outline: some colour-blind readers cannot tell a flat park from the squares by colour alone (0.035 on Viridis, and the scale runs through green).
 - The 25-city marks on the access chart and the target triangle on the colour bar get a white edge, because high values are now dark under them.
 - Custom areas with no value are hatched instead of light grey `#c8c8c8`, which is nearly a colour of the midpoint scale (0.026 apart). No grey is safe from all five scales for colour-blind readers.
 - The credit for the batlow scale leaves the references page, as the report no longer uses it.
@@ -167,7 +167,7 @@ This fits the standing rule that display choices stay out of the data store: the
 
 1. Every scale: five classes at least 0.07 apart and from both basemaps, in four kinds of vision; one-way scales get steadily darker for every class count from 3 to 9.
 2. `midpoint`: both ends darker than the middle.
-3. Walking classes against the no-result grey: at least 0.07. Both themes use `#5e5e5e`, today the dark one's; the light one's `#a4a7ad` is 0.065 from the palest blue. In the PDF: areas with no value are hatched, every mark has its white edge and every park its outline.
+3. Walking maps have no grey: squares past the end of the search are the farthest class, at the scale's yellow end, as grey reads as no data. In the PDF: areas with no value are hatched, every mark has its white edge and every park its outline.
 4. Every published metric and every raster layer resolves to a scale.
 5. No indicator's code version differs from the main branch, so nothing recomputes.
 6. The report's map and its Analysis metric resolve to the same scale, for all nine report maps. The Overview's maps likewise.

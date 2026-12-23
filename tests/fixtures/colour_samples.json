@@ -1,8 +1,8 @@
 [
-  {"scale": "access", "n": 1, "colours": ["#08306b"]},
-  {"scale": "access", "n": 4, "colours": ["#afd1e7", "#5ea3cf", "#1f6bae", "#08306b"]},
-  {"scale": "access", "n": 5, "colours": ["#afd1e7", "#70b0d6", "#3988c1", "#125ca4", "#08306b"]},
-  {"scale": "access", "n": 9, "colours": ["#afd1e7", "#90c1df", "#70b0d6", "#559ccc", "#3988c1", "#2672b3", "#125ca4", "#0d4688", "#08306b"]},
+  {"scale": "access", "n": 1, "colours": ["#414487"]},
+  {"scale": "access", "n": 4, "colours": ["#fde725", "#5dc362", "#27888b", "#414487"]},
+  {"scale": "access", "n": 5, "colours": ["#fde725", "#7ad151", "#22a884", "#2a788e", "#414487"]},
+  {"scale": "access", "n": 9, "colours": ["#fde725", "#bcdc3b", "#7ad151", "#4ebd6b", "#22a884", "#269089", "#2a788e", "#365e8b", "#414487"]},
   {"scale": "amount", "n": 1, "colours": ["#501f8c"]},
   {"scale": "amount", "n": 4, "colours": ["#c9c9e2", "#9b98c8", "#7260ab", "#501f8c"]},
   {"scale": "amount", "n": 5, "colours": ["#c9c9e2", "#a6a4ce", "#857fbb", "#6950a3", "#501f8c"]},

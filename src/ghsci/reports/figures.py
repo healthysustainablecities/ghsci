@@ -230,8 +230,8 @@ def map_svg(
     its fill colour or None for no fill) inside ``extent``, drawn ``width_pt``
     points wide, over an optional ``boundary`` outline in black at 50% opacity
     (legacy: line width 1, alpha 0.5), under the polygons ``on_top`` in legacy's
-    green space green, solid and with a thin dark edge: on the access scale's blues
-    a flat green is no difference to some colour-blind readers. With ``outline`` (a colour) every polygon's edge is drawn
+    green space green, solid and with a thin dark edge: the access scale runs through
+    green, so a flat park would pass for a class. With ``outline`` (a colour) every polygon's edge is drawn
     in it over the fills: white keeps neighbours of one colour (areas, not cells)
     apart, a dark one draws polygons left unfilled; ``edges``, when given, is that outline already computed (``polygon_edges`` of
     the polygons in ``cells``, in their order), shared by every map of one report.

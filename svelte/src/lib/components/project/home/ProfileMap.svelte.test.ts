@@ -96,15 +96,18 @@ const rasters = () =>
 /** The rasters in sight: the next measure's load at no opacity. */
 const seen = () => rasters().filter(({ opacity }) => opacity > 0);
 
-test('draws the walk in fixed classes, and no result in a colour of its own', async () => {
+test('draws the walk in fixed classes, and one past the search as the farthest', async () => {
 	const screen = await mount();
 	await expect.poll(() => rasters().length, { timeout: 10_000 }).toBe(2);
 	const [none, walk] = rasters();
 	expect(walk.url).toBe(url('distance'));
 	expect(walk.scale.breaks).toEqual([500, 1000, 1500]);
-	expect(walk.scale.colors).toEqual(scaleColours('access', 4, true));
+	expect(walk.scale.colors).toEqual(scaleColours('access', 5, true).slice(0, 4));
 	expect(none.url).toBe(url('none'));
-	expect(none.scale).toMatchObject({ breaks: [], colors: [MAP_INK.light.noResult] });
+	expect(none.scale).toMatchObject({
+		breaks: [],
+		colors: scaleColours('access', 5, true).slice(4)
+	});
 	// Under the study-area line, which stays readable over every square.
 	expect(walk.beforeId).toBe('profile-region:casing');
 	const legend = screen.getByTestId('profile-legend');
@@ -177,7 +180,7 @@ test('has the controls of every map in the app, its label, and the credits', asy
 		.toBeVisible();
 	await expect
 		.poll(() => document.querySelector('canvas')!.getAttribute('aria-label'))
-		.toBe('Map of Parma. Walk to a food market, in 4 classes.');
+		.toBe('Map of Parma. Walk to a food market, in 5 classes.');
 	await expect.poll(() => document.body.textContent).toContain('© Data makers');
 	await expect.poll(() => document.body.textContent).toContain('Basemap credit');
 	expect(document.querySelector('.maplibregl-ctrl-zoom-in')).not.toBeNull();

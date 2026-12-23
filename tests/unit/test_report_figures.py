@@ -293,7 +293,7 @@ def test_large_green_spaces_lie_over_the_access_map() -> None:
     # colour-blind readers.
     edged = 'fill="#8ecc3c" stroke="#1f1f1f" stroke-width="0.2"'
     assert edged in drawn.svg and "#8ecc3c" not in plain.svg
-    assert drawn.svg.index("#08306b") < drawn.svg.index(edged)
+    assert drawn.svg.index("#414487") < drawn.svg.index(edged)
     assert "fill-opacity" not in drawn.svg
 
 
@@ -329,10 +329,10 @@ def test_area_green_space_access_draws_zero_as_the_scales_pale_end() -> None:
     assert grid.empty_at_zero
     assert not kind.empty_at_zero
     shades = F.palette(kind)
-    assert F.cell_colour(kind, 0.0, 0.0, 100.0, shades) == "#afd1e7"
+    assert F.cell_colour(kind, 0.0, 0.0, 100.0, shades) == "#fde725"
     assert F.cell_colour(kind, float("nan"), 0.0, 100.0, shades) is None
     assert F.cell_colour(grid, 0.0, 0.0, 100.0, F.palette(grid)) is None
-    assert F.cell_colour(grid, 100.0, 0.0, 100.0, F.palette(grid)) == "#08306b"
+    assert F.cell_colour(grid, 100.0, 0.0, 100.0, F.palette(grid)) == "#414487"
 
 
 def test_map_svg_outlines_areas() -> None:
@@ -411,7 +411,7 @@ def test_a_green_access_area_at_zero_and_one_with_no_value_differ() -> None:
         (shapely.box(100, 0, 200, 100), math.nan),
     ]
     drawn = F.report_map("green_space_access", areas, None, by_areas=True)
-    assert _fills(drawn.svg) == ["#afd1e7"]
+    assert _fills(drawn.svg) == ["#fde725"]
     assert drawn.svg.count(f'<path fill="{F.NO_DATA_FILL}"') == 1
     assert '<pattern id="no-value"' in drawn.svg
     assert 'stroke="#ffffff" stroke-width="0.5"' in drawn.svg  # still outlined

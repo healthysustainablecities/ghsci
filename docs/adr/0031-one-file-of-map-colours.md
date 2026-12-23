@@ -19,12 +19,13 @@ colours were written in several places, some of them unused.
    `svelte/src/lib/colours` for the web app, whose build inlines it. A shared set of
    samples (`tests/fixtures/colour_samples.json`) holds the two readers to the same
    answers.
-2. **A colour says what is measured.** `access` is blue, `amount` purple,
+2. **A colour says what is measured.** `access` is Viridis, `amount` purple,
    `vegetation` green, `heat` yellow to magenta. `midpoint` has two ends, and is used
    only where the middle means something: walkability scores, where 0 is average
    (of the 25 cities, or of the city itself).
 3. **Darker means more**, on light maps, dark maps and paper. For a walking distance
-   darker means closer, so darker always means better served.
+   darker means closer, so darker always means better served. Squares past the end of
+   the search are the farthest class, at the scale's yellow end: grey reads as no data.
 4. **A benchmark is a mark on the legend, not a colour.**
 5. **The reader may still choose a palette on Analysis.** "By topic" is the default,
    and every other palette also runs from light to dark. Five classes is the default.
@@ -34,8 +35,8 @@ colours were written in several places, some of them unused.
    Lines, points and areas keep the colours of `LAYER_REGISTRY`, which the server
    sends with each layer.
 
-Three scales are ColorBrewer's (Blues, Purples, YlGn) without the pale end that a
-light map swallows. No published two-ended scale we tried is visible on both
+`access` is Viridis without its darkest fifth, which a dark map swallows. Two scales
+are ColorBrewer's (Purples, YlGn) without the pale end that a light map swallows. No published two-ended scale we tried is visible on both
 basemaps, so `midpoint` is our own, as is `heat`.
 
 Any two of the five classes, and any class and either basemap, are at least 0.07
@@ -44,6 +45,9 @@ checks it.
 
 ## Considered
 
+- **Blues for access** (built first). They stand out more from the light map (0.112
+  against 0.077) and leave green to vegetation. The owner chose Viridis, a scale
+  readers of science know; the title and legend say which green is meant.
 - **Copy the scales into each program, with a test.** Three places to edit.
 - **The server sends the colours.** One more thing for each page to wait for, for
   values that change only with a release.
