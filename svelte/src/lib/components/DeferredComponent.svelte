@@ -8,13 +8,16 @@
 		props,
 		failureTitle,
 		loadingMessage = 'Loading…',
-		pending
+		pending,
+		failureClass
 	}: {
 		load: () => Promise<{ default: Component<Props> }>;
 		props: Props;
 		failureTitle: string;
 		loadingMessage?: string;
 		pending?: Snippet;
+		/** Where the failure is shown, for a component that places itself. */
+		failureClass?: string;
 	} = $props();
 
 	let implementation = $state<Promise<{ default: Component<Props> }> | null>(null);
@@ -25,6 +28,10 @@
 
 	onMount(activate);
 </script>
+
+{#snippet failure(error: unknown, reset: () => void)}
+	<div class={failureClass}><RenderFailure title={failureTitle} {error} {reset} /></div>
+{/snippet}
 
 {#if implementation}
 	{#await implementation}
@@ -40,11 +47,11 @@
 		<svelte:boundary onerror={(error) => console.error(`${failureTitle}:`, error)}>
 			<Implementation {...props} />
 			{#snippet failed(error, reset)}
-				<RenderFailure title={failureTitle} {error} {reset} />
+				{@render failure(error, reset)}
 			{/snippet}
 		</svelte:boundary>
 	{:catch error}
-		<RenderFailure title={failureTitle} {error} reset={activate} />
+		{@render failure(error, activate)}
 	{/await}
 {:else if pending}
 	{@render pending()}

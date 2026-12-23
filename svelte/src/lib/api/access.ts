@@ -2,7 +2,7 @@
 // read at a threshold, scoring and statistic, per region or per custom area of one
 // file. The server decides whether the request is the published method.
 import { browser } from '$app/env';
-import { createQuery, hashKey } from '@tanstack/svelte-query';
+import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { statusOf, unwrap } from '#lib/api/submit.js';
@@ -32,9 +32,6 @@ async function fetchAccessView(
 	return unwrap(result);
 }
 
-/** What the answers at every distance share: all of the key but the threshold. */
-const slot = (queryKey: readonly unknown[]) => hashKey(queryKey.slice(0, -1));
-
 type AccessGroup = AccessView['groups'][number];
 
 /** The views at one distance: the city's, and every area file's groups. */
@@ -45,9 +42,7 @@ export type AccessAnswer = {
 };
 
 /** `key`'s access at `threshold` metres (null: the published one), for the results
- *  `version` names; with `areas`, of the custom areas of every file too. While another
- *  distance is read, `data` is still the last one's; never another destination's, nor
- *  another version's. */
+ *  `version` names; with `areas`, of the custom areas of every file too. */
 export function accessAnswerQuery(
 	input: () => {
 		projectId: string;
@@ -63,8 +58,6 @@ export function accessAnswerQuery(
 		return {
 			queryKey,
 			enabled: browser && !!projectId && !!key && !!version,
-			placeholderData: (last, query) =>
-				query && slot(query.queryKey) === slot(queryKey) ? last : undefined,
 			queryFn: async ({ signal }): Promise<AccessAnswer | null> => {
 				const asked = threshold === null ? {} : { threshold_m: threshold };
 				const view = await fetchAccessView(projectId, key!, asked, signal);

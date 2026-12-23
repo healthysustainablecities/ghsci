@@ -135,16 +135,56 @@ test('a distance that cannot be read goes back to the answered one', async () =>
 	store.set(900);
 	await vi.waitFor(() => expect(store.failed).toBe(true));
 	await vi.waitFor(() => expect(store.current?.threshold).toBe(700));
-	expect(localStorage.getItem('ghsci:access-threshold:p1:bar')).toBe('700');
+	// What the reader chose is kept: the next visit asks for it again.
+	expect(localStorage.getItem('ghsci:access-threshold:p1:bar')).toBe('900');
 	get.mockImplementation(answers);
 	store.set(1000);
 	await vi.waitFor(() => expect(store.current?.threshold).toBe(1000));
 	expect(store.failed).toBe(false);
 });
 
+test('new results whose first read fails go to their published distance, and say so', async () => {
+	const { store } = await open();
+	await vi.waitFor(() => expect(store.current).not.toBeNull());
+	store.set(800);
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(800));
+	get.mockImplementation((path: string, init: { params: Asked }) =>
+		init.params.query.threshold_m ? Promise.reject(new Error('down')) : answers(path, init)
+	);
+	change({ version: 'v2' });
+	await vi.waitFor(() => expect(store.failed).toBe(true));
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(500));
+	expect(store.value).toBe(500);
+	// The failure was of those results, for that destination.
+	get.mockImplementation(answers);
+	change({ version: 'v3' });
+	await vi.waitFor(() => expect(store.current).not.toBeNull());
+	expect(store.failed).toBe(false);
+});
+
+test('a distance that failed is asked for again on coming back to its destination', async () => {
+	localStorage.setItem('ghsci:access-threshold:p1:bar', '900');
+	get.mockImplementation((path: string, init: { params: Asked }) =>
+		init.params.query.threshold_m ? Promise.reject(new Error('down')) : answers(path, init)
+	);
+	const { store } = await open();
+	await vi.waitFor(() => expect(store.failed).toBe(true));
+	expect(store.value).toBe(500);
+	change({ key: 'cafe' });
+	await vi.waitFor(() => expect(store.current).not.toBeNull());
+	expect(store.failed).toBe(false);
+	get.mockImplementation(answers);
+	store.set(600);
+	change({ key: 'bar' });
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(900));
+	expect(store.failed).toBe(false);
+});
+
 test('a distance a run holds back is waited for', async () => {
 	const { store } = await open();
 	await vi.waitFor(() => expect(store.current).not.toBeNull());
+	store.set(700);
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(700));
 	get.mockResolvedValue(refused('pipeline_running'));
 	const before = reads();
 	store.set(900);
@@ -153,6 +193,9 @@ test('a distance a run holds back is waited for', async () => {
 	expect(store.failed).toBe(false);
 	expect(store.value).toBe(900);
 	expect(store.current).toBeNull();
+	// The last answer stays on the map meanwhile, not the published one.
+	expect(shown(store)).toBe('bar-700');
+	expect(store.rasterUrl).toMatch(/bar-700/);
 });
 
 test('a failed first read is failed, with no answer; results without the view are not', async () => {

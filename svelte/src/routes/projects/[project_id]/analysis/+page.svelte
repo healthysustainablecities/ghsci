@@ -500,8 +500,8 @@
 					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
 				/>
 			{/if}
-			<!-- How the residents are spread over the painted metric's values. No message
-				 if it cannot load: the map does not need it. -->
+			<!-- How the residents are spread over the painted metric's values. It places
+				 itself, so its failure is placed here. -->
 			{#if distribution}
 				<DeferredComponent
 					load={() => import('#lib/components/results/MetricDistribution.svelte')}
@@ -516,6 +516,7 @@
 						class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
 					}}
 					failureTitle={msg.distribution_load_failed()}
+					failureClass="bg-card absolute inset-x-4 top-4 z-10 rounded-lg shadow-md max-sm:top-16"
 				>
 					{#snippet pending()}{/snippet}
 				</DeferredComponent>

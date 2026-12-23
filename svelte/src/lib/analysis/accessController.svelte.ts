@@ -64,27 +64,31 @@ export function createAccessController(
 		...input(),
 		threshold: value === limits?.published.threshold_m ? null : value
 	}));
-	const answer = $derived(query.data ?? publishedQuery.data ?? null);
+	/** What an answer is of, whatever its distance: another destination's, or another
+	 *  run's, is never shown for it. */
+	const scope = $derived(slot && [slot, input().version, input().areas].join('|'));
+	// Kept while another distance is read, or held back by a run (409).
+	let last = $state.raw<{ scope: string; answer: AccessAnswer } | null>(null);
+	$effect(() => {
+		if (scope && query.data) last = { scope, answer: query.data };
+	});
+	const answer = $derived(
+		query.data ?? (last?.scope === scope ? last.answer : null) ?? publishedQuery.data ?? null
+	);
 	const current = $derived(answer && answer.threshold === value ? answer : null);
 
-	const keep = (at: string, metres: number) => {
-		chosen = { slot: at, metres };
-		localStorage.setItem(at, String(metres));
-	};
-	/** Where a distance that could not be read goes back to. */
-	let answered: { slot: string; metres: number } | null = null; // not reactive
-	let failedSlot = $state<string | null>(null);
+	/** The distance that could not be read; the control then goes back to the answered
+	 *  one. The stored one stays, to be asked for at the next visit. */
+	let refused = $state<{ scope: string; metres: number } | null>(null);
 	$effect(() => {
-		if (slot && current) answered = { slot, metres: current.threshold };
-	});
-	$effect(() => {
-		if (!slot || !query.isError || query.data || !limits || isHeldByRun(query.error)) return;
-		failedSlot = slot;
-		keep(slot, answered?.slot === slot ? answered.metres : limits.published.threshold_m);
+		if (!slot || !scope || !query.isError || query.data || !answer || value === null) return;
+		if (isHeldByRun(query.error)) return;
+		refused = { scope, metres: value };
+		chosen = { slot, metres: answer.threshold };
 	});
 	const publishedFailure = lastFailure(publishedQuery);
 	const failed = $derived(
-		(slot !== null && failedSlot === slot) ||
+		(refused !== null && refused.scope === scope && refused.metres !== value) ||
 			(!limits && publishedFailure.current !== null && !isHeldByRun(publishedFailure.current))
 	);
 
@@ -123,8 +127,9 @@ export function createAccessController(
 		},
 		set(metres) {
 			if (!slot) return;
-			failedSlot = null;
-			keep(slot, metres);
+			refused = null;
+			chosen = { slot, metres };
+			localStorage.setItem(slot, String(metres));
 		},
 		get legendTitle() {
 			return (
