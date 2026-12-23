@@ -354,6 +354,10 @@ also reads the hashes in the record of the current data preparation, and of the 
 the current indicators were computed from. Records of older runs hold nothing, and
 "Clear downloads" still removes everything in Tier 1.
 
+**A saved snapshot does not depend on any of this**
+([ADR 0031](../adr/0031-saved-snapshots-of-a-city.md)): it holds its own copy of each
+file, outside the cache and the project's artifacts, and only its owner deletes it.
+
 The global `cache.enabled=false` switch disables loader reuse as well as small
 server caches; builds fall back to scratch, and pins are still written.
 

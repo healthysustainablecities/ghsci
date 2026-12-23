@@ -30,6 +30,7 @@ from tests._support.control_plane import seed_project
 
 psycopg = pytest.importorskip("psycopg", reason="the server extra is not installed")
 
+from ghsci.api.city_snapshots import snapshots_dir  # noqa: E402
 from ghsci.indicators.registry import indicator_registry  # noqa: E402
 from ghsci.orchestration.rasters import (  # noqa: E402
     attribute_raster_key,
@@ -381,6 +382,22 @@ def test_the_move_brings_the_satellite_images(
     moved = target.project_lifecycle.artifacts_dir(project_id) / "rasters" / name
     assert moved.is_file() == (image != "gone")
     assert ("ndvi_year" in "".join(said)) == (image == "gone")
+
+
+def test_the_move_brings_the_saved_snapshots(small_city: Any, target: Any) -> None:
+    deployment, project_id, *_ = small_city
+    here, there = (
+        snapshots_dir(files.artifacts_dir(project_id))
+        for files in (ProjectLifecycle(deployment), target.project_lifecycle)
+    )
+    (here / "sha256").mkdir(parents=True)
+    (here / "sha256" / "ab").write_bytes(b"kept")
+    (here / "s1.json").write_text("{}")
+
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    assert (there / "sha256" / "ab").read_bytes() == b"kept"
+    assert (there / "s1.json").read_text() == "{}"
 
 
 def test_a_map_that_cannot_be_made_does_not_undo_the_move(

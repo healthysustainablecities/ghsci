@@ -30,6 +30,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import CitySnapshots from '#lib/components/project/CitySnapshots.svelte';
 	import FamilyCard from '#lib/components/indicators/FamilyCard.svelte';
 	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
 	import type * as GeoJSON from 'geojson';
@@ -215,6 +216,8 @@
 			actionLabel="Analysis"
 		/>
 	{:else}
+		<CitySnapshots projectId={projectStore.id} />
+
 		<Input
 			bind:value={search}
 			placeholder="Search sources, files, providers, licenses…"
