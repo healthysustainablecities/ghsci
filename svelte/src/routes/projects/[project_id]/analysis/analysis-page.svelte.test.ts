@@ -2277,6 +2277,22 @@ test('arriving with the run intent starts the workflow once — no second click'
 	expect(screen.getByText('Setup incomplete').query()).toBeNull();
 });
 
+test('arriving to update the report runs the report step alone', async () => {
+	setUrl('/projects/p1/analysis?autorun=report');
+	wireGet(manifest({ has_data: true, layers: [gridLayer] }), { indicators: [densityItem] });
+
+	await render(Harness, { client: new QueryClient() });
+
+	await expect.poll(() => runCalls().length).toBe(1);
+	expect(runCalls()[0][1].body).toMatchObject({
+		scope: 'phase_only',
+		start_phase: 'report_generation',
+		target_phase: 'report_generation'
+	});
+	const [url] = goto.mock.calls.at(-1) as [URL];
+	expect(new URL(url).searchParams.has('autorun')).toBe(false);
+});
+
 test('the intent waits for the analysis state, then sends the plan that state implies', async () => {
 	// The race the gate exists for. `analysisState` resolves a tick after mount, so
 	// an ungated effect fires while `overall_status` is still undefined — which

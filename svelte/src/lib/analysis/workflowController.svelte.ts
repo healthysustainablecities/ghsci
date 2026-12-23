@@ -306,12 +306,9 @@ export function createAnalysisWorkflowController(options: {
 		navigation.navigate(url, { reset: false, replace: true });
 	}
 	$effect(() => {
-		if (
-			autorunConsumed ||
-			navigation.url().searchParams.get('autorun') !== '1' ||
-			options.resuming()
-		)
-			return;
+		// `1`: the run the project's state asks for; `report`: the report step alone.
+		const autorun = navigation.url().searchParams.get('autorun');
+		if (autorunConsumed || (autorun !== '1' && autorun !== 'report') || options.resuming()) return;
 		if (offline) {
 			consumeAutorun();
 			toast.error('Could not start the analysis — the project state is unavailable.');
@@ -322,7 +319,8 @@ export function createAnalysisWorkflowController(options: {
 		if (!stateKnown || projectWorkflow.data === undefined || options.workspace() === undefined)
 			return;
 		consumeAutorun();
-		if (readiness.complete && canLaunch && !running) untrack(() => void update());
+		if (readiness.complete && canLaunch && !running)
+			untrack(() => void (autorun === 'report' ? rerunPhase('report_generation') : update()));
 	});
 
 	const source: RunStatusSource = {
@@ -353,7 +351,8 @@ export function createAnalysisWorkflowController(options: {
 		get affected() {
 			return affected;
 		},
-		onAction: () => (barAction?.kind === 'cancel' ? cancel() : update()),
+		onAction: (kind) =>
+			kind === 'cancel' ? cancel() : kind === 'report' ? rerunPhase('report_generation') : update(),
 		onCheckForUpdates: () => checkForSourceUpdates(),
 		onPhaseAction: (phase: string) => rerunPhase(phase),
 		onOpenLog: () => setInspector(true)
