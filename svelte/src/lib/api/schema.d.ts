@@ -6614,6 +6614,13 @@ export interface components {
             /** Raster Url */
             raster_url?: string | null;
             distribution?: components["schemas"]["MetricDistribution"] | null;
+            /** Access Key */
+            access_key?: string | null;
+            /**
+             * Opens Areas
+             * @default false
+             */
+            opens_areas: boolean;
         };
         /** WorkspaceLayerArtifacts */
         WorkspaceLayerArtifacts: {

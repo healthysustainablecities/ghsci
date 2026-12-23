@@ -18221,6 +18221,22 @@
                 "type": "null"
               }
             ]
+          },
+          "access_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Key"
+          },
+          "opens_areas": {
+            "type": "boolean",
+            "title": "Opens Areas",
+            "default": false
           }
         },
         "additionalProperties": false,
