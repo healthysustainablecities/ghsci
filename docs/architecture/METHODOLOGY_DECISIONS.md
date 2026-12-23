@@ -131,7 +131,8 @@ lattice; areal weighting for other sources), and a boundary cell contributes the
 share of its people its source pixels put inside the analysis region
 (`POPULATION_SOURCES.md`).
 
-**Why.** It is the default a new project gets, its cells are fixed pieces of the
+**Why.** It is the backend default (projects created in the app start on
+Standard since 2026-12-23), its cells are fixed pieces of the
 earth whatever the population product, and 100 m is the source resolution of the
 default population product, which it reads with no resampling at all.
 
@@ -380,6 +381,11 @@ the cell containing them. The packaged Las Palmas example switches it on at one
 person, alongside the other v0 parity filters, because it reproduces published
 numbers whose origin set was gated.
 
+*Revisited 2026-12-23.* Projects created in the app start with the gate on, at one
+person, as part of legacy's settings (see "The default method is legacy GHSCI 4.16"). The
+reasoning below still holds and is why Custom keeps the gate off; the backend default
+stays off.
+
 **Why.** Accessibility is a property of a location. Whether a transit stop lies
 within a 500 m walk of a street does not depend on how many people currently
 sleep nearby. Population belongs one step later, as the weight in the
@@ -477,6 +483,9 @@ projects keep the method they had.
 by share. Whole-cell counting stays under `legacy_v4_16` (Settings › Aggregation ›
 Standard). Existing projects keep the method they had.
 
+*Revisited 2026-12-23.* Projects created in the app start on Standard, so they count border
+cells whole.
+
 ## The acquisition buffer is drawn with 16 segments per quarter circle
 
 **What we do.** `RegionLoader` buffers the analysis region by `buffer_m` (1,600 m by
@@ -534,6 +543,8 @@ rule; the default of 16 stays either way.
 
 *Revisited 2026-11-08.* `legacy_v0` is the project default again (ADR 0021), so a new
 project draws 16 segments; `legacy_v4_16` keeps 8.
+
+*Revisited 2026-12-23.* Projects created in the app start on `legacy_v4_16`: 8 segments.
 
 ## The default method is legacy GHSCI 4.16
 
@@ -608,8 +619,8 @@ city where people live is false, while overlaps or gaps where nobody lives do no
 in it. Existing projects keep what they ran on:
 storage migrations `global/0004` and Postgres `0025` write `legacy_v4_16` and
 `legacy_grid` into every draft that relied on the 2026-10-08 defaults, key by key, as
-`global/0003` did the other way. Settings › General › Restore default settings now puts a
-project on the GHSCI method and the canonical grid. The built-in Las Palmas example
+`global/0003` did the other way. Settings › General › Restore default settings put a
+project on the GHSCI method and the canonical grid (until 2026-12-23, below). The built-in Las Palmas example
 follows the defaults; the Las Palmas 2025 reference run, which exists to reproduce
 legacy's figures, states `legacy_v4_16` on legacy's grid.
 

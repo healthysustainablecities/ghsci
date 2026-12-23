@@ -207,12 +207,12 @@ test('each choice says what it is in plain words', async () => {
 	await expect
 		.element(screen.getByRole('radio', { exact: true, name: STANDARD }))
 		.toHaveAccessibleDescription(
-			'100 m cells and street points as in legacy GHSCI. Closest to its published results.'
+			'100 m cells and the method of legacy GHSCI. Closest to its published results.'
 		);
 	await expect
 		.element(screen.getByRole('radio', { exact: true, name: CUSTOM }))
 		.toHaveAccessibleDescription(
-			'100 m to 1 km cells on one worldwide grid. Your own areas add up to the city.'
+			'100 m to 1 km cells on one worldwide grid. Areas that cover the city add up to it.'
 		);
 
 	const text = screen.container.textContent ?? '';

@@ -1,7 +1,11 @@
 """The sweep's base config and its named variants.
 
-**The base is derived, never transcribed.** The config a beta tester actually
-gets is ``defaultProjectDraft()`` in
+**The base is the backend defaults: the Custom grid.** Projects created in the app
+start on Standard since 2026-12-23 (``applyGrid`` in the file below), a path this
+sweep does not run.
+
+**The base is derived, never transcribed.** Before that grid is applied, the
+config a beta tester gets is ``defaultProjectDraft()`` in
 ``svelte/src/lib/stores/project/defaults.ts``, and that file says outright that
 its values are "Backend defaults mirrored once". So the authoritative copy is
 already here in Python: construct ``ProjectConfig`` with only the fields that
@@ -48,7 +52,7 @@ def sweep_base(region: CorpusRegion, *, variant: str) -> ProjectConfig:
     """The baseline config for one corpus region.
 
     Every processing section is left to its model default, which is the whole
-    point: that is what a tester's project looks like.
+    point: that is what a tester's project on Custom looks like.
     """
     return ProjectConfig(
         name=f"Sweep {region.key} ({variant})",
