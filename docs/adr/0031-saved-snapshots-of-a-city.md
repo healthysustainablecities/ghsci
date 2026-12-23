@@ -51,5 +51,6 @@ the results and the input files must still be there.
   them: a snapshot's name, dates and size, its files by their path in the snapshot, and
   its inputs with the time each describes, its release and the day it was retrieved
   (`catalog/vintages.py`). Whatever shows or exports more must leave the paths out.
+- A snapshot can be computed again from its files (ADR 0033).
 - `CITY_SNAPSHOT_VERSION` names the shape. Fields may be added; a changed meaning raises
   it, and old snapshots must stay readable.

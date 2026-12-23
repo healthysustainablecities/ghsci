@@ -618,6 +618,22 @@ class SnapshotInputsMissingError(ProblemError):
         return {"missing": self.missing}
 
 
+class SnapshotUnusableError(ProblemError):
+    """A saved snapshot cannot be run again by this version. Maps to RFC 9457 409."""
+
+    http_status = 409
+    problem_code = "snapshot_unusable"
+    problem_title = "This snapshot cannot be run again"
+    problem_detail: ClassVar[str] = "{reason}"
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"reason": self.reason}
+
+
 class PayloadTooLargeError(ProblemError):
     """An upload exceeded its profile's ``max_size_bytes`` (enforced mid-stream,
     not from a spoofable ``Content-Length``). Maps to RFC 9457 413."""

@@ -13,6 +13,7 @@ from fastapi import APIRouter, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
+from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.city_snapshots import (
     CitySnapshot,
     CitySnapshotContents,
@@ -26,6 +27,7 @@ from ghsci.api.city_snapshots import (
 from ghsci.api.dependencies import DbGateDep, get_control_plane
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import assert_not_busy, open_project_backend_or_404
+from ghsci.api.snapshot_rerun import RerunState, SnapshotReruns, rerun_state
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.storage.ids import ProjectId
 
@@ -38,6 +40,13 @@ class SaveCitySnapshotRequest(BaseModel):
     label: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
     ]
+
+
+class CitySnapshotDetails(CitySnapshotContents):
+    """A saved snapshot, what its results were made from, and how running it again
+    came out."""
+
+    rerun: RerunState | None
 
 
 def _artifacts(request: Request, project_id: UUID) -> Path:
@@ -71,7 +80,7 @@ async def save_city_snapshot(
 
     - 409 ``snapshot_not_ready`` without finished results of the current data.
     - 409 ``snapshot_inputs_missing`` when input files are gone; nothing is saved.
-    - 409 ``project_in_use`` while an analysis runs.
+    - 409 ``conflict`` while an analysis runs.
     """
 
     def _plan() -> tuple[Path, SnapshotPlan]:
@@ -94,13 +103,61 @@ async def save_city_snapshot(
 )
 async def get_city_snapshot(
     project_id: UUID, snapshot_id: UUID, request: Request, gate: DbGateDep
-) -> CitySnapshotContents:
+) -> CitySnapshotDetails:
     """What one snapshot holds: each input with the time it describes, its release and
-    the day it was retrieved, and every file with its SHA-256."""
+    the day it was retrieved, and every file with its SHA-256. ``rerun`` is its re-run
+    under way, else its latest."""
     artifacts = await gate.run(
         lambda: _artifacts(request, project_id), label="city-snapshots:get"
     )
-    return await run_in_threadpool(read_snapshot, artifacts, snapshot_id)
+
+    def _read() -> CitySnapshotDetails:
+        held = read_snapshot(artifacts, snapshot_id)
+        return CitySnapshotDetails(
+            **held.model_dump(),
+            rerun=rerun_state(
+                get_control_plane(request),
+                ProjectId(project_id),
+                snapshot_id,
+                artifacts,
+            ),
+        )
+
+    return await run_in_threadpool(_read)
+
+
+def _reruns(request: Request) -> SnapshotReruns:
+    return request.app.state.snapshot_reruns  # type: ignore[no-any-return]
+
+
+@router.post(
+    "/{project_id}/city-snapshots/{snapshot_id}/rerun",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=problem_responses(409),
+)
+def rerun_city_snapshot(project_id: UUID, snapshot_id: UUID, request: Request) -> None:
+    """Compute the snapshot's results again from the files it keeps, with this
+    version of the software, and compare them with those it holds. Poll the
+    snapshot's ``rerun`` for the outcome. The project itself is not touched.
+
+    - 409 ``snapshot_unusable`` when a kept file is damaged, or this version cannot
+      read the snapshot's settings.
+    - 409 ``conflict`` while a snapshot of the project is being run again.
+    """
+    _reruns(request).start(
+        ProjectId(project_id), snapshot_id, by=request_owner_id(request) or "api"
+    )
+
+
+@router.delete(
+    "/{project_id}/city-snapshots/{snapshot_id}/rerun",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def stop_city_snapshot_rerun(
+    project_id: UUID, snapshot_id: UUID, request: Request
+) -> None:
+    """Stop the snapshot's re-run. 404 when there is none under way."""
+    _reruns(request).stop(ProjectId(project_id), snapshot_id)
 
 
 @router.delete(

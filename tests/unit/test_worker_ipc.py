@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci.loaders.builtins.kept_layers import KEPT_DIR, KEPT_NAME
 from ghsci.orchestration import worker_ipc
 from ghsci.orchestration.worker import _resolve_worker_apply_args
 from ghsci.orchestration.worker_adapters import (
@@ -300,8 +301,12 @@ def test_worker_threads_the_job_and_its_caches_into_resolve(
             "canonical_gtfs_params": gtfs_params,
             "canonical_custom_areas_params": areas_params,
             "gtfs_link_queries": {"link-1": "api_key=s3cr3t"},
+            "artifact_dir": str(tmp_path / "artifacts"),
         }
     )
+    kept = tmp_path / "artifacts" / KEPT_DIR
+    kept.mkdir(parents=True)
+    (kept / KEPT_NAME).write_text("{}")
     job = WorkerJob.model_validate_json(job.model_dump_json())
     captured: dict[str, Any] = {}
 
@@ -323,6 +328,8 @@ def test_worker_threads_the_job_and_its_caches_into_resolve(
     # they are read on every run
     assert captured["cache_root"] == deployment.cache.dir
     assert captured["gtfs_link_queries"] == {"link-1": "api_key=s3cr3t"}
+    # a snapshot's re-run: without it the worker would read satellite scenes
+    assert captured["kept_layers"] == kept
     assert captured["gtfs_link_deadline_s"] == 42.0
     static_config = captured["static_config"]
     assert static_config.canonical_pop_params == {"source_path": "pop.tif"}

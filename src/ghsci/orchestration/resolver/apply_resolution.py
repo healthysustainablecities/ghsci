@@ -124,6 +124,7 @@ def resolve_apply_args(
     transitland_api_key: str | None = None,
     gtfs_link_queries: Mapping[str, str] | None = None,
     gtfs_link_deadline_s: float | None = None,
+    kept_layers: Path | None = None,
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -147,6 +148,9 @@ def resolve_apply_args(
     ``feed_id`` (``GtfsLinkKeys.for_run``), and ``gtfs_link_deadline_s`` the
     deployment's deadline of a link's download; both reach the GTFS loader only
     when a feed is a link.
+
+    ``kept_layers`` is the folder of the snapshot this run is of
+    (``kept_layers.kept_folder``): its satellite layers are read, not made.
     """
     if static_config is None:
         static_config = validate_static_apply_config(
@@ -159,7 +163,7 @@ def resolve_apply_args(
     # Work so a mid-sequence failure leaves no partial feature-type/source rows.
     with project_backend.unit_of_work():
         provisioned = provision_apply(project_config, project_backend)
-    return _shape_apply_args(
+    args = _shape_apply_args(
         project_config,
         provisioned,
         static_config,
@@ -173,6 +177,12 @@ def resolve_apply_args(
         gtfs_link_deadline_s=gtfs_link_deadline_s,
         gtfs_link_project_id=str(project_backend.project_id),
     )
+    if kept_layers is None:
+        return args
+    from ghsci.loaders.builtins.kept_layers import use_kept
+
+    classes, params = use_kept(args.loader_classes, args.params_by_role, kept_layers)
+    return args.model_copy(update={"loader_classes": classes, "params_by_role": params})
 
 
 # Stand-ins for the project-DB ids a run provisions: they name no setting, so the

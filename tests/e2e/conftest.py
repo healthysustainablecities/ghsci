@@ -15,6 +15,7 @@ Tier-4 auto-fetch / real-chain tests.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +115,14 @@ def stub_apply_chain_optional_failing(
 
 @pytest.fixture
 def workflow_client(tmp_path: Path) -> Iterator[TestClient]:
+    with open_workflow_client(tmp_path) as client:
+        yield client
+
+
+@contextmanager
+def open_workflow_client(
+    tmp_path: Path, *, edition: str = "community", **storage: Any
+) -> Iterator[TestClient]:
     """A client whose app can actually run a workflow.
 
     ``create_app`` wires no phase registry or workflow engine — those are
@@ -124,15 +133,17 @@ def workflow_client(tmp_path: Path) -> Iterator[TestClient]:
 
     Entered as a context manager so the lifespan runs: the periodic
     reconciliation sweep it starts is what advances a workflow whose phase
-    completed while nothing was polling.
+    completed while nothing was polling. ``storage`` settings choose the engine.
     """
     from ghsci.api.app import create_app_from_deployment
 
     deployment = DeploymentConfig.model_validate(
         {
+            "edition": edition,
             "storage": {
                 "data_dir": str(tmp_path),
                 "uploads_dir": str(tmp_path / "uploads"),
+                **storage,
             },
             "cache": {"dir": str(tmp_path / "cache")},
             # ``stub_apply_chain`` forces these workflows onto the in-process

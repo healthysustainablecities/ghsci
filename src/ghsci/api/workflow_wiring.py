@@ -22,6 +22,8 @@ from fastapi import FastAPI
 from ghsci.api.account_deletion import AccountDeletionService
 from ghsci.api.deletion_service import DeletionReconciler
 from ghsci.api.region_thumbnails import record_region_thumbnail
+from ghsci.api.snapshot_rerun import SnapshotReruns
+from ghsci.api.workflow_service import cancel_workflow_run, create_workflow_run
 from ghsci.auth.key_ring import KeyRing
 from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.launch.run_launcher import should_use_worker
@@ -509,6 +511,30 @@ def install_workflow(
         except Exception:  # noqa: BLE001 - a probe must never break the sweep
             return False
 
+    maintenance = app.state.maintenance_backend
+    lifecycle = ProjectLifecycle(deployment)
+    app.state.snapshot_reruns = SnapshotReruns(
+        plane=control_plane,
+        deletions=app.state.deletion_service,
+        artifacts_dir=lifecycle.artifacts_dir,
+        open_project_backend=backend.open_project_backend,
+        create_run=partial(
+            create_workflow_run,
+            anchor=maintenance.project_anchor,
+            plane=control_plane,
+            registry=registry,
+            engine=app.state.workflow_engine,
+            deployment=deployment,
+            lifecycle=lifecycle,
+        ),
+        cancel_run=partial(
+            cancel_workflow_run,
+            plane=control_plane,
+            engine=app.state.workflow_engine,
+            supervisor=app.state.worker_supervisor,
+            event_bus=app.state.event_bus,
+        ),
+    )
     app.state.workflow_reconciler = WorkflowReconciler(
         workflows=control_plane.workflow,
         engine=app.state.workflow_engine,

@@ -27,6 +27,7 @@ from ghsci.storage.interfaces.project_config import (
     InstantiatedProject,
     ProjectInUseError,
     ProjectRecord,
+    SnapshotRerun,
     SnapshotSource,
     TemplateOrigin,
     UnknownProjectError,
@@ -52,6 +53,9 @@ _VISIBLE = (
     + ", ".join(f"'{stage}'" for stage in ACTIVE_DELETION_STAGES)
     + "))"
 )
+
+#: What a list of projects shows: not the hidden project of a snapshot's re-run.
+_LISTED = _VISIBLE + " AND rerun_of_project_id IS NULL"
 
 _SNAPSHOT_COLUMNS = (
     "id, project_id, config_version, config_hash, config_json, "
@@ -285,12 +289,13 @@ class SqliteProjectConfigRepository:
         return self._project_record(project_id) is not None
 
     def list_projects(self, *, visible: bool = True) -> list[ProjectRecord]:
-        """``visible=False`` includes projects whose deletion is active."""
+        """``visible=False`` includes projects whose deletion is active, and the
+        hidden ones snapshots are run again in."""
         rows = fetch_all(
             self._con,
             "SELECT id, codename, name, created_at, owner_id, origin_template_id "
             "FROM projects WHERE 1 = 1"
-            + (_VISIBLE if visible else "")
+            + (_LISTED if visible else "")
             + " ORDER BY created_at DESC",
         )
         return [_to_project(r) for r in rows]
@@ -298,12 +303,13 @@ class SqliteProjectConfigRepository:
     def list_projects_for_owner(
         self, owner_id: str, *, visible: bool = True
     ) -> list[ProjectRecord]:
-        """``visible=False`` includes projects whose deletion is active."""
+        """``visible=False`` includes projects whose deletion is active, and the
+        hidden ones snapshots are run again in."""
         rows = fetch_all(
             self._con,
             "SELECT id, codename, name, created_at, owner_id, origin_template_id "
             "FROM projects WHERE owner_id = ?"
-            + (_VISIBLE if visible else "")
+            + (_LISTED if visible else "")
             + " ORDER BY created_at DESC",
             (owner_id,),
         )
@@ -448,6 +454,57 @@ class SqliteProjectConfigRepository:
             return existing.model_copy(
                 update={"codename": new_codename, "name": name, "owner_id": owner}
             )
+
+    def create_rerun(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+        owner_id: str | None,
+        source_id: ProjectId,
+        snapshot_id: str,
+    ) -> ProjectRecord:
+        with atomic(self._con):
+            if any(rerun.source_id == source_id for rerun in self.list_reruns()):
+                raise ProjectInUseError(
+                    str(source_id), reason="a snapshot is already being run again"
+                )
+            record = self.save_draft(
+                project_id,
+                name=name,
+                codename=codename,
+                config=config,
+                create_if_absent=True,
+                owner_id=owner_id,
+            )
+            execute(
+                self._con,
+                "UPDATE projects SET rerun_of_project_id = ?, "
+                "rerun_of_snapshot_id = ? WHERE id = ?",
+                (to_uuid_text(source_id), snapshot_id, to_uuid_text(project_id)),
+            )
+        return record
+
+    def list_reruns(self) -> list[SnapshotRerun]:
+        # Any deletion, a failed one too: that one is the operator's, and the
+        # snapshot may be run again meanwhile.
+        rows = fetch_all(
+            self._con,
+            "SELECT id, codename, name, created_at, owner_id, rerun_of_project_id, "
+            "rerun_of_snapshot_id FROM projects WHERE rerun_of_project_id IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM project_deletion_operation d "
+            "WHERE d.project_id = projects.id) ORDER BY created_at",
+        )
+        return [
+            SnapshotRerun(
+                project=_to_project(row),
+                source_id=ProjectId(row["rerun_of_project_id"]),
+                snapshot_id=row["rerun_of_snapshot_id"],
+            )
+            for row in rows
+        ]
 
     def get_draft(
         self, project_id: ProjectId, *, visible: bool = True

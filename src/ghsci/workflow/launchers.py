@@ -21,16 +21,19 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 from ghsci.launch.run_launcher import (
+    ApplyPaths,
     LaunchContext,
     PhaseProgressBackend,
     owner_id_or_none,
     resolve_paths,
     should_use_worker,
 )
+from ghsci.loaders.builtins.kept_layers import kept_folder
 from ghsci.principal import acting_as, current_principal
 from ghsci.storage.ids import ProjectId
 from ghsci.workflow.engine import LaunchRequest
@@ -41,6 +44,15 @@ _log = logging.getLogger("ghsci.workflow.launchers")
 # rather than a class per phase: the difference between the two phases is which
 # thunks they build, and nothing else.
 ThunkFactory = Callable[..., tuple[Callable[[], Any], Callable[[], Any]]]
+
+
+def from_kept_files(paths: ApplyPaths) -> ApplyPaths:
+    """The folders of a run; the re-run of a snapshot reads the snapshot's files, and
+    no upload. Here and not in ``resolve_paths``, which every map tile asks."""
+    kept = kept_folder(paths.artifact_root)
+    if kept is None:
+        return paths
+    return replace(paths, uploads_dir=kept, uploads_max_size_bytes=None)
 
 
 class PhaseLaunchError(RuntimeError):
@@ -96,10 +108,12 @@ def make_launcher(
         # inside the subprocess too. Pre-cutover workflows carry the literal
         # "api"/"workflow", which is not an owner id: `owner_id_or_none`
         # returns None for those and the legacy flat root is used.
-        paths = resolve_paths(
-            context,
-            project_id,
-            current_principal() or owner_id_or_none(request.workflow.created_by),
+        paths = from_kept_files(
+            resolve_paths(
+                context,
+                project_id,
+                current_principal() or owner_id_or_none(request.workflow.created_by),
+            )
         )
         use_worker = should_use_worker(
             context.deployment, run_kind=request.phase.phase_key

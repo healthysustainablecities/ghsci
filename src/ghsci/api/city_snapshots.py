@@ -7,8 +7,9 @@ none of that reaches (ADR 0031).
 One folder per project, ``<data_dir>/artifacts/city_snapshots/<project>/``, beside the
 project's own files and not among them, so that nothing that tidies those comes here::
 
-    sha256/<hash>       every kept file once, under the hash of its bytes
-    <snapshot id>.json  what the snapshot holds, by those hashes
+    sha256/<hash>               every kept file once, under the hash of its bytes
+    <snapshot id>.json          what the snapshot holds, by those hashes
+    reruns/<snapshot id>.json   its latest re-run (ADR 0033), if it was run again
 
 The JSON file is the snapshot, and is written last. It says everything itself, so a
 folder restored from a backup needs no database to be read. Files are hard links
@@ -208,7 +209,8 @@ def _input_files(
                 )
             )
         for key, digest in entry["stored"].items():
-            if key.startswith("grid_layer:"):
+            # Without a digest the layer has no value anywhere, and no file.
+            if digest and key.startswith("grid_layer:"):
                 name = key.removeprefix("grid_layer:")
                 file = layer(digest)
                 wanted.append(
@@ -361,16 +363,25 @@ def _manifests(store: Path) -> dict[str, dict[str, Any]]:
 
 
 def _sweep(store: Path) -> None:
-    """Remove the files no snapshot names. An unreadable snapshot raises before
+    """Remove the files no snapshot or re-run names. An unreadable one raises before
     anything is removed: its files would look unused."""
     named = {
         file["sha256"]
-        for manifest in _manifests(store).values()
+        for folder in (store, store / "reruns")
+        for manifest in _manifests(folder).values()
         for file in manifest["files"]
     }
     for path in (store / "sha256").iterdir():
         if path.name not in named:
             path.unlink()
+
+
+def link_or_copy(source: Path, target: Path) -> None:
+    try:
+        durable_link(source, target)
+    except OSError:  # another disk
+        with staged_file(target) as staged:
+            shutil.copyfile(source, staged)
 
 
 def _keep(blobs: Path, wanted: _Wanted) -> dict[str, Any] | None:
@@ -386,11 +397,7 @@ def _keep(blobs: Path, wanted: _Wanted) -> dict[str, Any] | None:
             continue
         kept = blobs / sha256
         if not kept.is_file() or sha256_file(kept) != sha256:
-            try:
-                durable_link(source, kept)
-            except OSError:  # another disk
-                with staged_file(kept) as staged:
-                    shutil.copyfile(source, staged)
+            link_or_copy(source, kept)
             if sha256_file(kept) != sha256:
                 kept.unlink()
                 continue
@@ -438,6 +445,34 @@ def save_snapshot(artifacts: Path, plan: SnapshotPlan, *, label: str) -> CitySna
     return _summary(manifest)
 
 
+def save_rerun(
+    artifacts: Path, snapshot_id: UUID, record: dict[str, Any], plan: SnapshotPlan
+) -> None:
+    """Keep the outcome of a re-run beside its snapshot, with the result files of
+    ``plan``, in place of the one before. Nothing when the snapshot is gone."""
+    store = snapshots_dir(artifacts)
+    try:
+        with _locked(store):
+            if not _manifest_path(artifacts, snapshot_id).is_file():
+                return
+            kept = [_keep(store / "sha256", wanted) for wanted in plan.wanted]
+            path = store / "reruns" / f"{snapshot_id}.json"
+            path.parent.mkdir(exist_ok=True)
+            with staged_file(path) as staged:
+                staged.write_text(
+                    json.dumps(
+                        {**record, "files": [file for file in kept if file]},
+                        indent=1,
+                        sort_keys=True,
+                    ),
+                    encoding="utf-8",
+                )
+            _sweep(store)
+    except FileNotFoundError:
+        if store.is_dir():
+            raise
+
+
 def _summary(manifest: dict[str, Any]) -> CitySnapshot:
     sizes = {file["sha256"]: file["size_bytes"] for file in manifest["files"]}
     return CitySnapshot(
@@ -455,13 +490,31 @@ def list_snapshots(artifacts: Path) -> list[CitySnapshot]:
     return sorted(map(_summary, found), key=lambda s: s.saved_at, reverse=True)
 
 
+def read_manifest(artifacts: Path, snapshot_id: UUID) -> dict[str, Any]:
+    """All a snapshot says, for this server only: it names files by their paths."""
+    try:
+        manifest: dict[str, Any] = json.loads(
+            _manifest_path(artifacts, snapshot_id).read_text("utf-8")
+        )
+    except FileNotFoundError:
+        raise _not_found(snapshot_id) from None
+    return manifest
+
+
+def read_rerun(artifacts: Path, snapshot_id: UUID) -> dict[str, Any] | None:
+    """The snapshot's latest re-run; ``None`` when it was never run again."""
+    path = snapshots_dir(artifacts) / "reruns" / f"{snapshot_id}.json"
+    try:
+        record: dict[str, Any] = json.loads(path.read_text("utf-8"))
+    except FileNotFoundError:
+        return None
+    return record
+
+
 def read_snapshot(artifacts: Path, snapshot_id: UUID) -> CitySnapshotContents:
     """What one snapshot holds. Its record names files by paths of this server,
     so only what is picked here leaves it."""
-    try:
-        manifest = json.loads(_manifest_path(artifacts, snapshot_id).read_text("utf-8"))
-    except FileNotFoundError:
-        raise _not_found(snapshot_id) from None
+    manifest = read_manifest(artifacts, snapshot_id)
     settings, provenance = manifest["settings"], manifest["provenance"]
     computed = provenance["indicator_computation"]["results"].values()
     return CitySnapshotContents(
@@ -487,13 +540,14 @@ def _not_found(snapshot_id: UUID) -> NotFoundError:
 
 
 def delete_snapshot(artifacts: Path, snapshot_id: UUID) -> None:
-    """Remove one snapshot, and the files no other one names."""
+    """Remove one snapshot and its re-run, and the files no other one names."""
     path = _manifest_path(artifacts, snapshot_id)
     if not path.is_file():
         raise _not_found(snapshot_id)
     store = path.parent
     with _locked(store):
         path.unlink(missing_ok=True)
+        (store / "reruns" / path.name).unlink(missing_ok=True)
         _sweep(store)
 
 
@@ -503,9 +557,13 @@ __all__ = [
     "CitySnapshotContents",
     "SnapshotPlan",
     "delete_snapshot",
+    "link_or_copy",
     "list_snapshots",
     "plan_snapshot",
+    "read_manifest",
+    "read_rerun",
     "read_snapshot",
+    "save_rerun",
     "save_snapshot",
     "snapshots_dir",
 ]

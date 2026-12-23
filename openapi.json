@@ -7885,7 +7885,7 @@
           "city-snapshots"
         ],
         "summary": "Save City Snapshot",
-        "description": "Keep the results on show, what they were made from, and their input files.\n\n- 409 ``snapshot_not_ready`` without finished results of the current data.\n- 409 ``snapshot_inputs_missing`` when input files are gone; nothing is saved.\n- 409 ``project_in_use`` while an analysis runs.",
+        "description": "Keep the results on show, what they were made from, and their input files.\n\n- 409 ``snapshot_not_ready`` without finished results of the current data.\n- 409 ``snapshot_inputs_missing`` when input files are gone; nothing is saved.\n- 409 ``conflict`` while an analysis runs.",
         "operationId": "save_city_snapshot",
         "security": [
           {
@@ -7955,7 +7955,7 @@
           "city-snapshots"
         ],
         "summary": "Get City Snapshot",
-        "description": "What one snapshot holds: each input with the time it describes, its release and\nthe day it was retrieved, and every file with its SHA-256.",
+        "description": "What one snapshot holds: each input with the time it describes, its release and\nthe day it was retrieved, and every file with its SHA-256. ``rerun`` is its re-run\nunder way, else its latest.",
         "operationId": "get_city_snapshot",
         "security": [
           {
@@ -7995,7 +7995,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CitySnapshotContents"
+                  "$ref": "#/components/schemas/CitySnapshotDetails"
                 }
               }
             }
@@ -8030,6 +8030,132 @@
         "summary": "Delete City Snapshot",
         "description": "Delete one snapshot for good, with the files no other snapshot holds.",
         "operationId": "delete_city_snapshot",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "snapshot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Snapshot Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}/rerun": {
+      "post": {
+        "tags": [
+          "city-snapshots"
+        ],
+        "summary": "Rerun City Snapshot",
+        "description": "Compute the snapshot's results again from the files it keeps, with this\nversion of the software, and compare them with those it holds. Poll the\nsnapshot's ``rerun`` for the outcome. The project itself is not touched.\n\n- 409 ``snapshot_unusable`` when a kept file is damaged, or this version cannot\n  read the snapshot's settings.\n- 409 ``conflict`` while a snapshot of the project is being run again.",
+        "operationId": "rerun_city_snapshot",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "snapshot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Snapshot Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "city-snapshots"
+        ],
+        "summary": "Stop City Snapshot Rerun",
+        "description": "Stop the snapshot's re-run. 404 when there is none under way.",
+        "operationId": "stop_city_snapshot_rerun",
         "security": [
           {
             "APIKeyCookie": []
@@ -10506,7 +10632,7 @@
         "title": "CitySnapshot",
         "description": "One saved snapshot, as lists show it."
       },
-      "CitySnapshotContents": {
+      "CitySnapshotDetails": {
         "properties": {
           "id": {
             "type": "string",
@@ -10561,6 +10687,16 @@
             },
             "type": "array",
             "title": "Not Kept"
+          },
+          "rerun": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RerunState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -10575,10 +10711,11 @@
           "code_versions",
           "inputs",
           "files",
-          "not_kept"
+          "not_kept",
+          "rerun"
         ],
-        "title": "CitySnapshotContents",
-        "description": "A saved snapshot, and what its results were made from."
+        "title": "CitySnapshotDetails",
+        "description": "A saved snapshot, what its results were made from, and how running it again\ncame out."
       },
       "CitySummaryResponse": {
         "properties": {
@@ -13118,6 +13255,66 @@
         "title": "IndicatorValuesResponse",
         "description": "Per-feature numeric values of one computed indicator result_set."
       },
+      "IndicatorVerdict": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "network_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network Mode"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "identical",
+              "within_tolerance",
+              "different",
+              "missing"
+            ],
+            "title": "Verdict"
+          },
+          "values": {
+            "type": "integer",
+            "title": "Values"
+          },
+          "changed": {
+            "type": "integer",
+            "title": "Changed"
+          },
+          "max_difference": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Difference"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slug",
+          "network_mode",
+          "verdict",
+          "values",
+          "changed",
+          "max_difference"
+        ],
+        "title": "IndicatorVerdict",
+        "description": "One indicator of a re-run beside the snapshot's."
+      },
       "InputVintage": {
         "properties": {
           "role": {
@@ -13822,6 +14019,45 @@
           "layers"
         ],
         "title": "LayersManifestResponse"
+      },
+      "LibraryChange": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Now"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "before",
+          "now"
+        ],
+        "title": "LibraryChange",
+        "description": "A library the snapshot was computed with in another version."
       },
       "LoginRequest": {
         "properties": {
@@ -16386,6 +16622,79 @@
           "provenance"
         ],
         "title": "RegionSummary"
+      },
+      "RerunState": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "code_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Code Versions",
+            "default": []
+          },
+          "libraries": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryChange"
+            },
+            "type": "array",
+            "title": "Libraries",
+            "default": []
+          },
+          "indicators": {
+            "items": {
+              "$ref": "#/components/schemas/IndicatorVerdict"
+            },
+            "type": "array",
+            "title": "Indicators",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "started_at"
+        ],
+        "title": "RerunState",
+        "description": "A snapshot's re-run: the one under way, else the latest."
       },
       "RunDiagnosticsResponse": {
         "properties": {

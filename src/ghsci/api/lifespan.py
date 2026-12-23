@@ -36,6 +36,7 @@ _deletion_log = logging.getLogger("ghsci.deletion")
 _link_keys_log = logging.getLogger("ghsci.gtfs.link_keys")
 _recovery_log = logging.getLogger("ghsci.workflow.recovery")
 _thumbnail_log = logging.getLogger("ghsci.api.region_thumbnails")
+_rerun_log = logging.getLogger("ghsci.snapshot_rerun")
 _code_log = logging.getLogger("ghsci.api.code_identities")
 _fingerprint_log = logging.getLogger("ghsci.api.fingerprint_backfill")
 
@@ -196,6 +197,17 @@ def build_lifespan(
                     # down the API process.
                     _deletion_log.exception("deletion reconciliation pass failed")
 
+        async def _settle_snapshot_reruns() -> None:
+            """On its own task: comparing a large city's results takes minutes."""
+            while not await _stopped(stop):
+                try:
+                    async with app.state.maintenance.shared():
+                        await asyncio.to_thread(app.state.snapshot_reruns.settle)
+                except MaintenanceInProgressError:
+                    continue
+                except Exception:
+                    _rerun_log.exception("settling the snapshot re-runs failed")
+
         try:
             await _converge_at_startup(app, backend=backend, auth_store=auth_store)
             async with asyncio.TaskGroup() as tasks:
@@ -205,7 +217,8 @@ def build_lifespan(
                 tasks.create_task(
                     _reconcile_deletions(), name="deletion-reconciliation"
                 )
-                # Third child, same shape: it races `stop` rather than parking
+                tasks.create_task(_settle_snapshot_reruns(), name="snapshot-reruns")
+                # Same shape: it races `stop` rather than parking
                 # on its request event, because TaskGroup.__aexit__ awaits
                 # children and a task blocked forever would hang shutdown.
                 tasks.create_task(sweep_forever(app, stop), name="usage-sweep")

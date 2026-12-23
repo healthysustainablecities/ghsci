@@ -2678,7 +2678,7 @@ export interface paths {
          *
          *     - 409 ``snapshot_not_ready`` without finished results of the current data.
          *     - 409 ``snapshot_inputs_missing`` when input files are gone; nothing is saved.
-         *     - 409 ``project_in_use`` while an analysis runs.
+         *     - 409 ``conflict`` while an analysis runs.
          */
         post: operations["save_city_snapshot"];
         delete?: never;
@@ -2697,7 +2697,8 @@ export interface paths {
         /**
          * Get City Snapshot
          * @description What one snapshot holds: each input with the time it describes, its release and
-         *     the day it was retrieved, and every file with its SHA-256.
+         *     the day it was retrieved, and every file with its SHA-256. ``rerun`` is its re-run
+         *     under way, else its latest.
          */
         get: operations["get_city_snapshot"];
         put?: never;
@@ -2707,6 +2708,36 @@ export interface paths {
          * @description Delete one snapshot for good, with the files no other snapshot holds.
          */
         delete: operations["delete_city_snapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rerun City Snapshot
+         * @description Compute the snapshot's results again from the files it keeps, with this
+         *     version of the software, and compare them with those it holds. Poll the
+         *     snapshot's ``rerun`` for the outcome. The project itself is not touched.
+         *
+         *     - 409 ``snapshot_unusable`` when a kept file is damaged, or this version cannot
+         *       read the snapshot's settings.
+         *     - 409 ``conflict`` while a snapshot of the project is being run again.
+         */
+        post: operations["rerun_city_snapshot"];
+        /**
+         * Stop City Snapshot Rerun
+         * @description Stop the snapshot's re-run. 404 when there is none under way.
+         */
+        delete: operations["stop_city_snapshot_rerun"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3657,10 +3688,11 @@ export interface components {
             size_bytes: number;
         };
         /**
-         * CitySnapshotContents
-         * @description A saved snapshot, and what its results were made from.
+         * CitySnapshotDetails
+         * @description A saved snapshot, what its results were made from, and how running it again
+         *     came out.
          */
-        CitySnapshotContents: {
+        CitySnapshotDetails: {
             /** Id */
             id: string;
             /** Label */
@@ -3687,6 +3719,7 @@ export interface components {
             files: components["schemas"]["SnapshotFile"][];
             /** Not Kept */
             not_kept: string[];
+            rerun: components["schemas"]["RerunState"] | null;
         };
         /** CitySummaryResponse */
         CitySummaryResponse: {
@@ -4637,6 +4670,27 @@ export interface components {
             next_page_token?: string | null;
         };
         /**
+         * IndicatorVerdict
+         * @description One indicator of a re-run beside the snapshot's.
+         */
+        IndicatorVerdict: {
+            /** Slug */
+            slug: string;
+            /** Network Mode */
+            network_mode: string | null;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "identical" | "within_tolerance" | "different" | "missing";
+            /** Values */
+            values: number;
+            /** Changed */
+            changed: number;
+            /** Max Difference */
+            max_difference: number | null;
+        };
+        /**
          * InputVintage
          * @description One input of a run, and its dates.
          */
@@ -4895,6 +4949,18 @@ export interface components {
              */
             data_state: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             last_run?: components["schemas"]["LastRun"] | null;
+        };
+        /**
+         * LibraryChange
+         * @description A library the snapshot was computed with in another version.
+         */
+        LibraryChange: {
+            /** Name */
+            name: string;
+            /** Before */
+            before: string | null;
+            /** Now */
+            now: string | null;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -5882,6 +5948,41 @@ export interface components {
             estimated_grid_cells?: number | null;
             /** Grid Cell Warning */
             grid_cell_warning?: string | null;
+        };
+        /**
+         * RerunState
+         * @description A snapshot's re-run: the one under way, else the latest.
+         */
+        RerunState: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Code Versions
+             * @default []
+             */
+            code_versions: string[];
+            /**
+             * Libraries
+             * @default []
+             */
+            libraries: components["schemas"]["LibraryChange"][];
+            /**
+             * Indicators
+             * @default []
+             */
+            indicators: components["schemas"]["IndicatorVerdict"][];
         };
         /**
          * RunDiagnosticsResponse
@@ -10705,7 +10806,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CitySnapshotContents"];
+                    "application/json": components["schemas"]["CitySnapshotDetails"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -10718,6 +10819,63 @@ export interface operations {
         };
     };
     delete_city_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    rerun_city_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    stop_city_snapshot_rerun: {
         parameters: {
             query?: never;
             header?: never;

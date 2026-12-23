@@ -570,6 +570,7 @@ def data_preparation_thunks(
         from ghsci.launch.data_preparation import (
             prepare_data_preparation_inputs,
         )
+        from ghsci.loaders.builtins.kept_layers import kept_folder
         from ghsci.orchestration.resolver import resolve_apply_args
         from ghsci.orchestration.worker_ipc import WorkerJob
 
@@ -671,6 +672,7 @@ def data_preparation_thunks(
                     if context.deployment is not None
                     else None
                 ),
+                kept_layers=kept_folder(paths.artifact_root),
             )
             progress = WorkflowProgressBackend(
                 workflows=workflows,

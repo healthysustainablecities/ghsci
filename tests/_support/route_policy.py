@@ -390,6 +390,16 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
         RoutePolicy.PROJECT_WRITE,
     ),
     (
+        "POST",
+        "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}/rerun",
+        RoutePolicy.PROJECT_WRITE,
+    ),
+    (
+        "DELETE",
+        "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}/rerun",
+        RoutePolicy.PROJECT_WRITE,
+    ),
+    (
         "GET",
         "/api/v1/projects/{project_id}/snapshots/{snapshot_id}",
         RoutePolicy.PROJECT_READ,
