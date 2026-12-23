@@ -56,8 +56,6 @@
 	"low": "قليل",
 	"average": "متوسط",
 	"high": "عالي",
-	"no": "لا",
-	"yes": "نعم",
 	"percentage_of_population_with_access_to_public_transport": "يعيش {percent} من السكان في {city_name} على بعد {distance} متر من وسائل النقل العام",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "يعيش {percent} من السكان في {city_name} ضمن مسافة {distance} متر من وسائل النقل العام مع 20 دقيقة أو متوسط تردد أفضل خلال أيام الأسبوع",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "يعيش {percent} من السكان في {city_name} ضمن مسافة {distance} متر من المساحة العامة المفتوحة التي تبلغ مساحتها 1.5 هكتارًا على الأقل",

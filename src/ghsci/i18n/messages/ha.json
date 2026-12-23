@@ -56,8 +56,6 @@
 	"low": "Ƙananan",
 	"average": "Matsakaicin",
 	"high": "Babban",
-	"no": "A'a",
-	"yes": "Ee",
 	"percentage_of_population_with_access_to_public_transport": "{percent} na yawan jama'a a cikin {city_name} suna rayuwa tsakanin {distance}m na jigilar jama'a",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} na yawan jama'a a cikin {city_name} suna rayuwa tsakanin {distance}m na jigilar jama'a tare da mintuna 20 ko mafi kyawun mitar ranar mako",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} na yawan jama'a a cikin {city_name} suna zaune a tsakanin {distance}m na sararin fili na jama'a mai girman aƙalla hekta 1.5",

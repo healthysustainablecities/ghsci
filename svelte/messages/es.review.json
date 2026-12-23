@@ -469,6 +469,8 @@
 	"layers_search": "draft",
 	"legend_about": "draft",
 	"legend_benchmark": "draft",
+	"legend_benchmark_all_above": "draft",
+	"legend_benchmark_all_below": "draft",
 	"legend_city_reference": "draft",
 	"legend_classes_hide": "draft",
 	"legend_classes_show": "draft",

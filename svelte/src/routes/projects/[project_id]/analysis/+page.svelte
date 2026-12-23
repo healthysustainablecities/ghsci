@@ -915,6 +915,7 @@
 						counting={results.classesPending}
 						label={(gridAccessKey && accessTitle) || paintedLabel}
 						shareBar={gridAccessKey !== null}
+						benchmark={frame.item.distribution?.target?.value ?? null}
 						about={painted && !gridAccessKey
 							? {
 									summary: painted.summary,

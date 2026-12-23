@@ -720,6 +720,8 @@
 	"layers_search": "Search layers",
 	"legend_about": "About {label}",
 	"legend_benchmark": "Benchmark {value}",
+	"legend_benchmark_all_above": "Benchmark {value}: every square reaches it",
+	"legend_benchmark_all_below": "Benchmark {value}: no square reaches it",
 	"legend_city_reference": "Whole city: {value}",
 	"legend_classes_hide": "Hide classes",
 	"legend_classes_show": "Show classes",

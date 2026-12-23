@@ -22,12 +22,13 @@ import {
 	Wine,
 	Beer
 } from '@lucide/svelte';
-import { quantileSorted } from 'd3-array';
 import type { Component } from 'svelte';
 import type { CityFigure } from '#lib/api/citySummary.js';
 import { windowDays, type TimeWindow } from '#lib/api/gtfs.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
+import { choroplethScale, DEFAULT_CLASSIFICATION } from '#lib/choropleth/index.js';
 import { scaleColours, type ScaleName } from '#lib/colours/index.js';
+import { benchmarkMark } from '#lib/components/layers/benchmark.js';
 import * as m from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
@@ -40,17 +41,20 @@ export type MeasureMap = {
 	 *  input layer of the map. */
 	source: { access: string } | { grid: string } | { layer: string };
 	title: string;
-	/** Class breaks in the raster's unit; null: the city's own fifths. */
+	/** Class breaks in the raster's unit; null: the city's own fifths, which are the
+	 *  classes Analysis and the PDF report give the same values. */
 	breaks: number[] | null;
 	scale: ScaleName;
 	/** A low value is the scale's dark end: near is better served. */
 	reversed?: boolean;
-	/** The break the legend marks as the benchmark. */
+	/** The value the legend marks as the benchmark. */
 	benchmark?: number;
 	/** The classes' names, where they are not their breaks. */
 	bands?: string[];
 	/** A break as the legend writes it. */
 	format?: (value: number) => string;
+	/** The decimals its breaks are written with, at least. */
+	digits?: number;
 	/** Drawn from the streets' sample points: a square without one has no colour. */
 	streets?: boolean;
 };
@@ -151,7 +155,7 @@ function walkTo(
 const gridMap = (
 	grid: string,
 	title: () => string,
-	breaks: number[],
+	breaks: number[] | null,
 	scale: ScaleName,
 	more: (input: TopicInput) => Partial<MeasureMap> = () => ({})
 ): Row['map'] => {
@@ -231,7 +235,7 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				map: gridMap(
 					'local_nh_population_density',
 					m.measure_density_map,
-					[2850, 5700, 10_000, 15_000],
+					null,
 					'amount',
 					(input) => benchmarkOf(input, 'population')
 				)
@@ -249,7 +253,7 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				map: gridMap(
 					'local_nh_intersection_density',
 					m.measure_intersections_map,
-					[50, 100, 150, 200],
+					null,
 					'amount',
 					(input) => benchmarkOf(input, 'intersection')
 				)
@@ -300,7 +304,8 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 					source: { layer: 'heat_lst' },
 					title: m.measure_temperature_map(),
 					breaks: null,
-					scale: 'heat'
+					scale: 'heat',
+					digits: 1
 				})
 			},
 			{
@@ -363,6 +368,8 @@ export function topicViews(input: TopicInput): TopicView[] {
 	});
 }
 
+type Classes = Pick<MapFrame, 'breaks' | 'ramp' | 'beyond' | 'bands' | 'mark'>;
+
 /** The classes of `map` over a raster whose sorted sample of values is `sample`: null
  *  while a map classed by its own values waits for them. None starts past `horizon`,
  *  where the search for a walk ended. */
@@ -370,37 +377,50 @@ export function classesOf(
 	map: MeasureMap,
 	sample: number[] | undefined,
 	horizon: number | null = null
-): Pick<MapFrame, 'breaks' | 'ramp' | 'beyond' | 'bands' | 'mark'> | null {
-	const { benchmark, format = (value: number) => formatNumber(value) } = map;
-	if (!map.breaks && !sample?.length) return null;
-	const breaks =
-		map.breaks?.filter((at, index) => index === 0 || horizon === null || at < horizon) ??
-		// A break outside the values would leave a class with none.
-		[
-			...new Set(
-				[0.2, 0.4, 0.6, 0.8].map((at) => Math.round(quantileSorted(sample!, at)! * 10) / 10)
-			)
-		].filter((at) => at > sample![0] && at <= sample!.at(-1)!);
+): Classes | null {
+	if (!map.breaks) return sample?.length ? ownClasses(map, sample) : null;
+	const breaks = map.breaks.filter((at, index) => index === 0 || horizon === null || at < horizon);
 	// From the map's own count of classes, so that one keeps its colour when the search ended
 	// before the farthest. A walk past the search is a class too: the last.
-	const classes = (map.breaks?.length ?? 4) + ('access' in map.source ? 2 : 1);
+	const classes = map.breaks.length + ('access' in map.source ? 2 : 1);
 	const colours = scaleColours(map.scale, classes, map.reversed);
 	return {
 		breaks,
 		ramp: colours.slice(0, breaks.length + 1),
 		beyond: colours[classes - 1],
-		bands: map.bands ?? [
-			...breaks.map((at) => `<${format(at)}`),
-			breaks.length ? `≥${format(breaks[breaks.length - 1])}` : format(sample![0])
-		],
-		mark:
-			benchmark === undefined
-				? null
-				: {
-						at: breaks.indexOf(benchmark) + 1,
-						label: m.legend_benchmark({ value: format(benchmark) })
-					}
+		bands: map.bands ?? bandsOf(breaks, map.format ?? formatNumber),
+		mark: null
 	};
+}
+
+const bandsOf = (breaks: number[], format: (value: number) => string): string[] => [
+	...breaks.map((at) => `<${format(at)}`),
+	`≥${format(breaks[breaks.length - 1])}`
+];
+
+function ownClasses(map: MeasureMap, sample: number[]): Classes {
+	const { classes } = DEFAULT_CLASSIFICATION;
+	const { breaks, colors, min, max } = choroplethScale(
+		sample,
+		DEFAULT_CLASSIFICATION,
+		scaleColours(map.scale, classes, map.reversed)
+	);
+	const format = distinctly(breaks, map.digits);
+	return {
+		breaks,
+		ramp: colors,
+		beyond: colors[colors.length - 1],
+		bands: breaks.length ? bandsOf(breaks, format) : [format(min)],
+		mark: map.benchmark === undefined ? null : benchmarkMark(map.benchmark, { breaks, min, max })
+	};
+}
+
+/** A writer of `values` with as few decimals, from `digits` up, as tell them apart. */
+function distinctly(values: number[], digits = 0): (value: number) => string {
+	const writer = (places: number) => (value: number) =>
+		formatNumber(value, { minimumFractionDigits: places, maximumFractionDigits: places });
+	const tells = (places: number) => new Set(values.map(writer(places))).size === values.length;
+	return writer([digits, digits + 1, digits + 2].find(tells) ?? 3);
 }
 
 // --- how the figures are measured ---------------------------------------------------

@@ -56,8 +56,6 @@
 	"low": "Niska",
 	"average": "Prosjek",
 	"high": "visoko",
-	"no": "Ne",
-	"yes": "Da",
 	"percentage_of_population_with_access_to_public_transport": "{percent} stanovništva u gradu {city_name} živi unutar {distance} m od javnog prijevoza",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} stanovništva u gradu {city_name} živi unutar {distance} m od javnog prijevoza s prosječnom učestalošću radnim danom od 20 minuta ili bolje",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} stanovništva u gradu {city_name} živi unutar {distance} m javnog otvorenog prostora veličine najmanje 1,5 hektara",
