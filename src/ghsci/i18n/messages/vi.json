@@ -56,8 +56,6 @@
 	"low": "Thấp",
 	"average": "Trung bình",
 	"high": "Cao",
-	"no": "KHÔNG",
-	"yes": "Đúng (Có)",
 	"percentage_of_population_with_access_to_public_transport": "{percent} dân số ở {city_name} sống trong phạm vi {distance}m tới giao thông công cộng",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} dân số ở {city_name} sống trong phạm vi {distance}m tới giao thông công cộng với tần suất hoạt động trung bình các ngày trong tuần là 20 phút một chuyến hoặc cao hơn",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} dân số tại {city_name} sống trong phạm vi {distance}m tới không gian mở công cộng có diện tích ít nhất 1,5 ha",

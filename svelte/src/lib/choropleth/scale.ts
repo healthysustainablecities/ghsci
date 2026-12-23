@@ -62,6 +62,8 @@ export function choroplethScale(
 	}
 	const raw = classify(values, classification, domain);
 	const breaks = whole ? dedupeBreaks(raw.map(Math.ceil), min, max) : raw;
+	// Undivided values are one value and its float noise: named once.
+	if (!domain && breaks.length === 0) max = min;
 	const colors = sampleRamp(ramp, breaks.length + 1);
 	return { breaks, colors, min, max, whole };
 }

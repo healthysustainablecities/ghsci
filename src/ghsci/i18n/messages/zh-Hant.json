@@ -56,8 +56,6 @@
 	"low": "低",
 	"average": "中",
 	"high": "高",
-	"no": "不",
-	"yes": "是的",
 	"percentage_of_population_with_access_to_public_transport": "{city_name} 的 {percent} 人口居住在公共交通 {distance}m 範圍內",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{city_name} 的 {percent} 人口居住在公共交通 {distance}m 範圍內，工作日平均發車頻率為 20 分鐘或更短",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{city_name} 的 {percent} 人口居住在面積至少 1.5 公頃的公共開放空間 {distance}m 範圍內",

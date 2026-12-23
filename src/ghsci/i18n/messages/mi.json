@@ -56,8 +56,6 @@
 	"low": "Iti",
 	"average": "Toharite",
 	"high": "Tiketike",
-	"no": "Kao",
-	"yes": "Ae",
 	"percentage_of_population_with_access_to_public_transport": "{percent} o te taupori o {city_name} e noho ana i roto i te {distance}m o te waka tūmatanui",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} o te taupori o {city_name} e noho ana i roto i te {distance}m mai i nga waka tūmatanui me te 20 meneti, pai ake ranei te auau o ia ra wiki",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} o te taupori o {city_name} e noho ana i roto i te {distance}m o te waahi tuwhera tūmatanui 1.5 heketea te rahi.",

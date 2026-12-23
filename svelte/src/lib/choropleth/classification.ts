@@ -111,12 +111,14 @@ export function classify(
 	{ method, classes }: Classification,
 	domain?: readonly [number, number]
 ): number[] {
-	const sorted: number[] = [];
+	let sorted: number[] = [];
 	for (let index = 0; index < values.length; index += 1) {
 		const value = values[index];
 		if (Number.isFinite(value)) sorted.push(value);
 	}
 	sorted.sort((a, b) => a - b);
+	// Within a fixed domain the noise separates nothing.
+	if (!domain) sorted = mergeNoise(sorted);
 	const n = sorted.length;
 	if (classes < 2) return [];
 	if (n === 0 && !domain) return [];
@@ -124,4 +126,16 @@ export function classify(
 	const max = domain ? domain[1] : sorted[n - 1];
 	if (min === max) return [];
 	return dedupeBreaks(METHODS[method](sorted, classes, min, max), min, max);
+}
+
+/** Sorted values equal to about 6 significant digits are one value: a raster of one
+ *  value city-wide carries float32 noise, and that is not a class. Each value in a
+ *  run of near-equal ones becomes the run's first. A scale with one value is one
+ *  class, which paints every code (the last class runs to the top code). */
+function mergeNoise(sorted: number[]): number[] {
+	let first = sorted[0];
+	return sorted.map((v) => {
+		if (Math.abs(v - first) > 1e-6 * Math.max(Math.abs(v), Math.abs(first))) first = v;
+		return first;
+	});
 }

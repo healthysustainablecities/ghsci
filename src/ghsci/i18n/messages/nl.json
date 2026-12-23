@@ -56,8 +56,6 @@
 	"low": "Laag",
 	"average": "Gemiddeld",
 	"high": "Hoog",
-	"no": "Nee",
-	"yes": "Ja",
 	"percentage_of_population_with_access_to_public_transport": "{percent} van de bevolking in {city_name} woont binnen {distance} meter van het openbaar vervoer",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} van de bevolking in {city_name} woont binnen {distance} meter van het openbaar vervoer met een gemiddelde frequentie op weekdagen van 20 minuten of beter",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} van de bevolking in {city_name} woont binnen {distance} meter van de openbare ruimte van minimaal 1,5 hectare groot",

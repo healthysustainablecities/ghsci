@@ -56,8 +56,6 @@
 	"low": "Низький",
 	"average": "Середній",
 	"high": "Високий",
-	"no": "Немає",
-	"yes": "Так",
 	"percentage_of_population_with_access_to_public_transport": "{percent} населення міста {city_name} проживає в межах {distance} метрів від громадського транспорту",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} населення міста {city_name} живе в радіусі {distance} метрів від громадського транспорту, середня частота якого становить 20 хвилин або більше",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} населення міста {city_name} проживає в межах {distance} метрів від громадського простору площею щонайменше 1,5 гектара",
