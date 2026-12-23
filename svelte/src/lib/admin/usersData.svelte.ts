@@ -10,6 +10,7 @@ import { browser } from '$app/env';
 import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
 import type { UserRow, UserSummary } from '#lib/admin/usersTable.js';
 import { api } from '#lib/api/client.js';
+import { pollInterval } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { problemMessage, throwApiProblem } from '#lib/api/submit.js';
 
@@ -63,7 +64,7 @@ export function sweepStatusQuery(enabled: () => boolean) {
 			if (error) throwApiProblem(error, response, 'Could not read storage measurement progress.');
 			return (data as SweepStatus | undefined) ?? null;
 		},
-		refetchInterval: (query) => (query.state.data?.running ? 2000 : false)
+		refetchInterval: pollInterval<SweepStatus | null>((sweep) => (sweep?.running ? 2000 : false))
 	}));
 }
 

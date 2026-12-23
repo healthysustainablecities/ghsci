@@ -76,6 +76,7 @@ from ghsci.api.routes.assets import router as assets_router
 from ghsci.api.routes.attribution import router as attribution_router
 from ghsci.api.routes.auth import router as auth_router
 from ghsci.api.routes.catalog import router as catalog_router
+from ghsci.api.routes.city_snapshots import router as city_snapshots_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.custom_areas import router as custom_areas_router
 from ghsci.api.routes.gtfs import project_router as project_gtfs_router
@@ -519,6 +520,7 @@ def create_app(
     app.include_router(rasters_router, dependencies=project_scoped)
     app.include_router(workspace_router, dependencies=project_scoped)
     app.include_router(reports_router, dependencies=project_scoped)
+    app.include_router(city_snapshots_router, dependencies=project_scoped)
     app.include_router(system_router, dependencies=system_protected)
 
     # KEEP LAST among normal routes. Any router included below this point would be

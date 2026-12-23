@@ -66,8 +66,10 @@ from ghsci.settings.reporting import ReportImage
 from ghsci.storage.ids import IndicatorResultSetId
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
 
-Imagery = Callable[[tuple[float, float, float, float], str, bool], ReportBasemap | None]
-"""``(extent, crs, greyscale)`` -> the frozen imagery, or None without it."""
+Window = tuple[tuple[float, float, float, float], bool]
+"""The imagery a map is drawn on: its extent, and whether it is greyscale."""
+Imagery = Callable[[Sequence[Window], str], Sequence[ReportBasemap | None]]
+"""``(windows, crs)`` -> each window's frozen imagery, or None without it."""
 
 #: The access profile's bars, in legacy's order (``indicators.yml`` :134-170):
 #: each destination and the city-level share it draws.
@@ -244,8 +246,8 @@ def build_context(
         values = results.get(shown, {})
         if not any(i in shapes for i in values):
             continue
-        # every area, one without a value as NaN: filled in the no-data grey and
-        # outlined, not a hole in the city; a grid map draws only its valued cells
+        # every area, one without a value as NaN: hatched and outlined,
+        # not a hole in the city; a grid map draws only its valued cells
         valued = (
             [(shapes[i], values.get(i, math.nan)) for i in sorted(shapes)]
             if by_areas
@@ -269,10 +271,6 @@ def build_context(
             overlapping=overlapping,
             edges=edges,
         )
-        if imagery is not None:
-            drawn = drawn.model_copy(
-                update={"basemap": imagery(drawn.extent, crs, True)}
-            )
         maps[name] = drawn
 
     reporting = project.reporting
@@ -290,8 +288,14 @@ def build_context(
         region, layers.get("urban"), layers.get("administrative")
     )
     if imagery is not None:
-        frozen = imagery(study_region.extent, crs, False)
-        study_region = study_region.model_copy(update={"basemap": frozen})
+        # every window at once, so that they can be fetched together
+        windows = [(drawn.extent, True) for drawn in maps.values()]
+        *under_maps, under_region = imagery(
+            [*windows, (study_region.extent, False)], crs
+        )
+        for name, basemap in zip(maps, under_maps, strict=True):
+            maps[name] = maps[name].model_copy(update={"basemap": basemap})
+        study_region = study_region.model_copy(update={"basemap": under_region})
 
     population = resolve_source_selection(project.sources.population).metadata
     osm = resolve_source_selection(project.sources.osm).metadata
@@ -549,7 +553,7 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
         "methodology": project.methodology,
         "travel_mode": project.street_network.profile,
         "aggregation": dump(project.aggregation),
-        "version": 1,
+        "version": 2,
         # only when on: every other project's report stays as it is
         **({"custom_areas_report": True} if reports_by_areas(project) else {}),
     }
@@ -692,6 +696,7 @@ __all__ = [
     "GRID_LAYER_MAPS",
     "MAPS",
     "Imagery",
+    "Window",
     "build_context",
     "large_green_spaces",
     "reports_by_areas",

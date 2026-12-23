@@ -7,6 +7,7 @@ vi.mock('./RasterLegend.svelte', async () => ({
 }));
 
 import type { LayerManifestEntry } from '#lib/api/layers.js';
+import { scaleColours, scaleOfLayer } from '#lib/colours/index.js';
 import GroupedLayers from './GroupedLayers.svelte';
 
 type VisibleLayer = LayerManifestEntry & {
@@ -262,4 +263,23 @@ test('two bands of one composite are two rows, named by the manifest', async () 
 	const row = (id: string) => screen.getByTestId(`layer-row-${id}`);
 	await expect.element(row('heat_lst').getByTestId('map-layer')).toBeInTheDocument();
 	expect(row('heat_albedo').getByTestId('map-layer').query()).toBeNull();
+});
+
+test("a raster layer's symbol shows the scale its map is drawn on", async () => {
+	const layers = $state([
+		layer({ transport: 'raster' }),
+		layer({ id: 'heat_lst', name: 'Temperature', theme: 'urban_heat', transport: 'raster' })
+	]);
+	const screen = await render(GroupedLayers, { layers });
+	for (const id of ['population', 'heat_lst']) {
+		const row = screen.getByTestId(`layer-row-${id}`);
+		await expect.element(row).toBeInTheDocument();
+		const shades = [...row.element().querySelectorAll<HTMLElement>('span[style^="background"]')];
+		const wanted = scaleColours(scaleOfLayer(id), 5).map((colour) => {
+			const probe = document.createElement('span');
+			probe.style.background = colour;
+			return probe.style.background;
+		});
+		expect(shades.map((el) => el.style.background)).toEqual(wanted);
+	}
 });

@@ -275,31 +275,29 @@ def osmnx_build(
     connection_threshold: int | None = None,
     dangle_prune_m: float | None = 15.0,
 ) -> tuple[Any, Any, dict[str, int]]:
-    """The OSMnx build the fold stands for, run on ``pbf`` as the loader runs it, with
+    """The OSMnx build the fold stands for (``osmnx_reference``), run on ``pbf``, with
     the tables the artifact is written from."""
     from ghsci.loaders.builtins import network as net
-    from ghsci.spatial.network_io import write_network_parquet
+    from ghsci.loaders.builtins.osm_network_extract import PbfMetadata
+    from ghsci.testing.network_graph import write_network_parquet
+    from tests._support.osmnx_reference import build_reference
 
-    params = net.NetworkLoaderParams(
-        feature_type_id="network",
-        builder_backend="legacy_osmnx_xml",
-        apply_osmnx_simplify=simplify,
-        retain_all=retain_all,
-        connection_threshold=connection_threshold,
-        target_crs=target_crs,
-        legacy_fold=net.LegacyFoldSpec(dangle_prune_m=dangle_prune_m),
-    )
-    report: dict[str, int] = {}
-    graph, _ = net.NetworkLoader()._build_graph(  # noqa: SLF001
-        pbf_path=pbf,
-        region_polygon=region,
-        params=params,
+    graph, report = build_reference(
+        pbf,
+        region,
+        net.NetworkLoaderParams(
+            feature_type_id="network",
+            apply_osmnx_simplify=simplify,
+            retain_all=retain_all,
+            connection_threshold=connection_threshold,
+            target_crs=target_crs,
+            legacy_fold=net.LegacyFoldSpec(dangle_prune_m=dangle_prune_m),
+        ),
         target_crs=target_crs,
         work_dir=work,
-        source_metadata=net.PbfMetadata(
+        source_metadata=PbfMetadata(
             bounds=(-180.0, -90.0, 180.0, 90.0), replication_timestamp=None
         ),
-        fold_report=report,
     )
     nodes, edges = write_network_parquet(
         graph, work / "nodes.parquet", work / "edges.parquet", highway=True

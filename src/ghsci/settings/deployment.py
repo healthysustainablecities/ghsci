@@ -65,10 +65,11 @@ _RETIRED_SETTINGS: dict[str, frozenset[str]] = {
     "executor": frozenset(
         {
             "seed_builtin_examples",
-            # The columnar_v1 canary rollout finished; percent-based
-            # assignment retired with it.
+            # The street network has one builder, so nothing chooses between two.
             "network_backend_canary_percent",
             "network_backend_canary_salt",
+            "network_backend_rollout_mode",
+            "legacy_fold_engine",
             # Declared limits nothing ever enforced — the same hazard the
             # body_size_limit_mb fix closed: a knob that reads as a bound
             # and bounds nothing.
@@ -423,28 +424,6 @@ class ExecutorSettings(BaseModel):
     """
     resource_poll_interval_s: float = Field(default=2.0, ge=0.25, le=60.0)
     """Parent-side worker memory/scratch sampling interval."""
-    network_backend_rollout_mode: Literal[
-        "configured", "legacy_osmnx_xml", "columnar_v1"
-    ] = "configured"
-    """Deployment override for the street-network backend.
-
-    ``configured`` respects each project. The two backend names force a box-wide
-    emergency choice; changing this environment setting and restarting is the
-    rollback. (The percent-based ``canary`` mode retired with the finished
-    columnar_v1 rollout.)
-    """
-    legacy_fold_engine: Literal["auto", "oracle"] = "oracle"
-    """Which builder makes the street network of a project whose methodology folds it
-    the legacy way (``legacy_v4_16``).
-
-    ``auto`` builds it on arrays (the same network, bit for bit, in a fraction of
-    the time and memory) and hands OSMnx the few networks the arrays cannot promise
-    an equal result for. ``oracle`` builds every one with OSMnx and networkx, the
-    code the fold is defined by. Changing this environment setting and restarting is
-    the way back to OSMnx; it touches no other project. A project that sets
-    ``street_network.builder_backend`` to ``legacy_osmnx_xml`` gets OSMnx whatever this
-    says.
-    """
     indicator_workers: int = 1
     """Max indicator kernels computed concurrently within one indicator run
     (the orchestrator's thread pool). ``1`` (sequential) is the measured
@@ -1193,7 +1172,7 @@ class ReportingSettings(BaseModel):
     basemap_timeout_s: int = 30
     """Seconds to wait for each imagery request before the report goes ahead
     without a basemap; a connection not made within 5 s gives up sooner, and
-    after one failure the report's other maps don't try again."""
+    when the first map's fetch fails the report's other maps don't try."""
     fonts_dir: Path | None = None
     """A directory of fonts the reports use beside the shipped ones: the
     Chinese and Japanese ones (Noto Sans SC / TC / JP), which

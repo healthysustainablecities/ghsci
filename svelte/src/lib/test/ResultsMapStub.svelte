@@ -40,7 +40,10 @@
 	data-raster-url={frame?.rasterUrl ?? ''}
 	data-transparent-below={frame?.transparentBelow ?? ''}
 	data-region-loading={regionLoading ? 'true' : 'false'}
+	data-colors={frame?.scale.colors.join() ?? ''}
 	data-staged-url={staged?.rasterUrl ?? ''}
+	data-staged-colors={staged?.scale.colors.join() ?? ''}
+	data-staged-ends={staged ? `${staged.scale.min} ${staged.scale.max}` : ''}
 	data-visible={visible ? 'true' : 'false'}
 	data-opacity={layerOpacity}
 >

@@ -162,10 +162,10 @@ const FRESH_FOOD = 'Access to fresh food';
 const TRANSIT = 'Access to public transport';
 type Cell = (typeof GRID_FIXTURE.cells)[number];
 
-/** The class a value falls in: the fixture's summary is 0 to 100, so its seven
- *  quantile classes break at every 100/7, and a value at a break is in the class
+/** The class a value falls in: the fixture's summary is 0 to 100, so its five
+ *  quantile classes break at every 20, and a value at a break is in the class
  *  above it. */
-const classOf = (value: number) => [1, 2, 3, 4, 5, 6].filter((k) => (k * 100) / 7 <= value).length;
+const classOf = (value: number) => [20, 40, 60, 80].filter((stop) => stop <= value).length;
 
 /** Every third cell with a value: 20 of them, across every row of the grid. */
 const SAMPLED = GRID_FIXTURE.cells
@@ -181,7 +181,7 @@ test('a grid indicator paints its classes and hover shows the cell value', async
 	// Each cell is painted its value's class colour (`openGrid` waits for that),
 	// and the cell outside the reporting scope is not painted at all.
 	expect(SAMPLED).toHaveLength(20);
-	expect(new Set(SAMPLED.map((cell) => classOf(cell.values.access_to_fresh_food))).size).toBe(7);
+	expect(new Set(SAMPLED.map((cell) => classOf(cell.values.access_to_fresh_food))).size).toBe(5);
 	const at = await openGrid(page);
 	const centre = (cell: Cell) => at(gridPoint(cell.col + 0.5, cell.row + 0.5));
 	const colours = await legendColours(page, FRESH_FOOD);
@@ -1258,9 +1258,23 @@ test('the Data page lists a satellite dataset as a source, with what was read', 
 			}
 		})
 	);
+	await page.route('**/api/v1/projects/*/city-snapshots', (route) =>
+		route.fulfill({
+			json: [
+				{
+					id: '01a1110f-0000-7000-8000-000000000001',
+					label: 'City in 2026',
+					saved_at: '2026-12-22T10:00:00Z',
+					results_at: '2026-12-20T10:00:00Z',
+					size_bytes: 38_000_000
+				}
+			]
+		})
+	);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/data`);
 
 	await expect(page.getByText('2 of 2 sources')).toBeVisible();
+	await expect(page.getByText('City in 2026', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: /Sentinel-2 L2A/ }).click();
 	await expect(page.getByText('NDVI, year')).toBeVisible();
 	await expect(page.getByText('120 scenes')).toBeVisible();

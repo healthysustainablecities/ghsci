@@ -464,6 +464,28 @@ def test_a_grid_file_the_store_lost_fails_the_drill_by_name(host: Path) -> None:
     assert f"{PROJECT}/{GONE}" in check["detail"] and KEPT not in check["detail"]
 
 
+def test_a_saved_snapshot_the_store_lost_fails_the_drill_by_name(host: Path) -> None:
+    """The database does not name them: the snapshots on this disk do."""
+    folder = Path("city_snapshots", PROJECT)
+    live = host / "data" / "artifacts" / folder
+    live.mkdir(parents=True)
+    old, new = live / "aa11.json", live / "bb22.json"
+    old.write_text(json.dumps({"files": [{"sha256": "c1"}, {"sha256": "c2"}]}))
+    new.write_text(json.dumps({"files": [{"sha256": "d1"}]}))
+    os.utime(old, (NOW - 7200, NOW - 7200))
+    os.utime(new, (NOW - 600, NOW - 600))  # may not be copied yet
+    runner = FakeRunner()
+
+    runner.grid_files = [KEPT, GONE, "aa11", "c1", "c2"]
+    check = _drill(host, runner)["checks"]["grid_files_restored"]
+    assert check["ok"] is True, check
+
+    runner.grid_files = [KEPT, GONE, "aa11", "c1"]
+    check = _drill(host, runner)["checks"]["grid_files_restored"]
+    assert check["ok"] is False
+    assert str(folder / "sha256" / "c2") in check["detail"]
+
+
 def test_a_grid_file_newer_than_the_objective_may_not_be_copied_yet(
     host: Path,
 ) -> None:

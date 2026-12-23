@@ -70,6 +70,8 @@ export const queryKeys = {
 	layersAll: () => ['layers'] as const,
 	layerGeojson: (projectId: string, typeSlug: string, generation: string | null) =>
 		['layer-geojson', projectId, typeSlug, generation] as const,
+	/** The study region's outline, of every generation. */
+	regionLayers: (projectId: string) => ['layer-geojson', projectId, 'region'] as const,
 	rasterTileJson: (url: string | null) => ['raster-tilejson', url] as const,
 
 	runDiagnostics: (runId: string | null) => ['run-diagnostics', runId] as const,
@@ -96,7 +98,9 @@ export const queryKeys = {
 	cityCompare: (projectIds: readonly string[]) => ['city-compare', ...projectIds] as const,
 	areaSummary: (projectId: string, version: string) =>
 		['area-summary', projectId, version] as const,
+	areaSummaries: (projectId: string) => ['area-summary', projectId] as const,
 
+	citySnapshots: (projectId: string) => ['city-snapshots', projectId] as const,
 	projectAssets: (projectId: string) => ['project-assets', projectId] as const,
 	// `generation` names the published map whose data the credits are of.
 	projectAttributions: (projectId: string) => ['project-attribution', projectId] as const,

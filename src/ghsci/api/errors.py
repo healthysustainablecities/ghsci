@@ -586,6 +586,38 @@ class UploadStorageFullError(ProblemError):
         super().__init__(self.problem_detail)
 
 
+class SnapshotNotReadyError(ProblemError):
+    """The project has no results that can be saved whole. Maps to RFC 9457 409."""
+
+    http_status = 409
+    problem_code = "snapshot_not_ready"
+    problem_title = "Nothing to save yet"
+    problem_detail = (
+        "a snapshot needs finished results of the project's current data; "
+        "run the analysis, then save"
+    )
+
+
+class SnapshotInputsMissingError(ProblemError):
+    """Input files behind the results are gone, so the snapshot could never be run
+    again. Maps to RFC 9457 409."""
+
+    http_status = 409
+    problem_code = "snapshot_inputs_missing"
+    problem_title = "Some input files are missing"
+    problem_detail: ClassVar[str] = (
+        "the server no longer has {missing}; reset the project's data, run the "
+        "analysis, then save"
+    )
+
+    def __init__(self, missing: list[str]) -> None:
+        self.missing = ", ".join(missing)
+        super().__init__(self.problem_detail.format(missing=self.missing))
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"missing": self.missing}
+
+
 class PayloadTooLargeError(ProblemError):
     """An upload exceeded its profile's ``max_size_bytes`` (enforced mid-stream,
     not from a spoofable ``Content-Length``). Maps to RFC 9457 413."""

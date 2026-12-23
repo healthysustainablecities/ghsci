@@ -11,7 +11,8 @@ It copies rows, not behaviour: every table the Postgres edition scopes by
 ``project_id`` with row ids preserved so every
 foreign key survives. The values on the grid are files (ADR 0028): each one a row
 names is checked, and copied when the server's data folder (``--target-data-dir``) is
-another one; so are the satellite images the map shows. No other artifact moves: they
+another one; so are the satellite images the map shows and the snapshots people
+saved. No other artifact moves: they
 are made from the data, and both editions look for them under their ``data_dir``.
 
 Why a table-level copy rather than replaying writes through the repositories:
@@ -70,6 +71,7 @@ from uuid import UUID
 
 import duckdb
 
+from ghsci.api.city_snapshots import snapshots_dir
 from ghsci.orchestration.rasters import (
     composite_sources,
     publish_rasters,
@@ -670,6 +672,17 @@ def migrate_project(
             "disagrees with the source; delete the target project and report "
             "this:\n  " + "\n  ".join(problems)
         )
+    saved, place = (
+        snapshots_dir(files.artifacts_dir(project_id))
+        for files in (ProjectLifecycle(deployment), lifecycle)
+    )
+    if saved.is_dir() and saved.resolve() != place.resolve():
+        try:
+            shutil.copytree(saved, place, dirs_exist_ok=True)
+        except OSError as error:
+            report(
+                f"  moved without all its snapshots ({error}): copy {saved} to {place}"
+            )
     # A project that is up to date asks for no run, so what its map reads is made here.
     # The move stands without it, and a second one would be refused.
     try:

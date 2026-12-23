@@ -870,12 +870,13 @@ recovered. What follows closes that against the pilot objectives in
 | Proof that WAL reaches the store | `pgbackrest check` (`ghsci-pg-archive-check.timer`) | every 15 minutes | — |
 | `auth.sqlite` and `global.sqlite` | Litestream v0.3.13 to the same store, age-encrypted (`ghsci-litestream.service`) | continuously, within 10 s | 14 days of snapshots and WAL |
 | The same two, on the box | `ghsci-auth-backup.timer`, unchanged | hourly | 14 generations |
-| The grid files, `artifacts/<project>/grid/`, and the map's records and masks beside them in `rasters/` | rclone to the same store, encrypted before they leave the box with a passphrase of their own (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
+| The grid files, `artifacts/<project>/grid/`, the map's records and masks beside them in `rasters/`, and the snapshots people saved, `artifacts/city_snapshots/` | rclone to the same store, encrypted before they leave the box with a passphrase of their own (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
 | Proof that a backup restores | `deploy/restore_drill.py` (`ghsci-restore-drill.timer`) | monthly, once a first drill has passed by hand | `/var/lib/ghsci-backup/drills/` |
 
 The values on the grid are in those files, and the database only names them, so a
 restored database needs both. The map draws them by its records and masks, which only a
-run writes, so they are copied too. A file never changes once written, and the copy
+run writes, so they are copied too. A saved snapshot cannot be made again at all, and no
+database lists it. A file never changes once written, and the copy
 replaces and deletes nothing. A file a project dropped is therefore still there when
 the database goes back to a moment of the last 14 days. **Do not give `grid/` a
 lifecycle rule that expires objects by age**: it counts from the day a file was sent, so
@@ -1099,8 +1100,9 @@ sudo /opt/ghsci/deploy/backup-run.sh rclone copy --ignore-existing grid: data:
 
 The next run of each project removes the files it does not name. A deleted project has
 no next run: remove its folder in `data/artifacts/` by hand when the database no longer
-lists it. A file that is in
-neither place is made again by running the project.
+lists it, and in `data/artifacts/city_snapshots/`. A snapshot its owner had deleted is
+back too, and can be deleted again. A grid file that is in neither place is made again by
+running the project; a saved snapshot is not.
 
 **The identity databases**, from Litestream. Stop the API and Litestream, restore
 into the archive directory under a new stamp, and let `ghsci.auth.restore` do the
@@ -1683,8 +1685,6 @@ non-destructive parent-death recovery drill without contacting external services
 | `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `25769803776` | Hard process-tree RSS limit, 24 GiB. Deliberately loose: it exists to stop a runaway process taking down a shared host, not to police normal work. Raised twice after a real city exceeded it — Rome hit the 12 GiB ceiling at 12.02 GiB. `0` disables. |
 | `GHSCI_EXECUTOR__HOST_MEMORY_RESERVE_BYTES` | `2147483648` | Held for API/OS. Installed RAM derives a stricter worker-slot limit automatically. |
 | `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `42949672960` | Hard allocated scratch growth per worker, 40 GiB. The columnar reader spills up to 20x the PBF, more as its memory limit falls, so this trades against the memory ceiling. Free space also limits live worker slots; `0` disables both controls. |
-| `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `configured` | `configured` runs each project's own backend; `legacy_osmnx_xml` is the emergency rollback. The retired `canary` value stops the API from starting. |
-| `GHSCI_EXECUTOR__LEGACY_FOLD_ENGINE` | `oracle` | Builder of the `legacy_v4_16` street network: `auto` builds it on arrays (same network bit for bit, far less time and memory) and hands OSMnx what the arrays cannot promise an equal result for; `oracle` builds it with OSMnx. Fold-only: the way back to OSMnx without sending other projects to the slow builder. |
 
 The immutable-release switch applies narrow migrations to the persistent host
 `.env` before restarting the API. It upgrades only the retired shipped defaults

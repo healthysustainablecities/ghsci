@@ -10,10 +10,8 @@ import {
 	type PaintTheme,
 	type ResolvedLayerStyle
 } from '#lib/components/layers/paint.js';
-import { AOI_COLOR } from './aoiColor';
+import { STUDY_AREA } from '#lib/colours/index.js';
 import { featureCollectionBounds, type LngLatBBox } from './bounds';
-
-export { AOI_COLOR };
 
 const REGION_WIDTH = 2; // px at the reference zoom (the prominent boundary)
 const BUFFER_DASH: [number, number] = [2, 2];
@@ -48,11 +46,11 @@ export function aoiBounds(
 
 type LinePaint = NonNullable<LineLayerSpecification['paint']>;
 
-/** The AOI defaults, as a style — identical to the `region` catalog entry, so a
+/** The AOI defaults, as a style — identical to the `region` layer's own, so a
  *  caller that resolves the layer's preference override lands here when there is
  *  none. */
 const AOI_REGION_STYLE: ResolvedLayerStyle = {
-	color: AOI_COLOR,
+	color: STUDY_AREA,
 	size: REGION_WIDTH,
 	opacity: 1
 };
@@ -89,5 +87,5 @@ export function aoiBufferLinePaint(
  *  map draws outlines only (a filled region would obscure the layers under it). */
 const AOI_FILL_OPACITY = 0.12;
 export function aoiRegionFillPaint() {
-	return { 'fill-color': AOI_COLOR, 'fill-opacity': AOI_FILL_OPACITY };
+	return { 'fill-color': STUDY_AREA, 'fill-opacity': AOI_FILL_OPACITY };
 }

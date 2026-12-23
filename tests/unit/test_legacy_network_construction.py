@@ -32,25 +32,22 @@ from ghsci.loaders.builtins import network as network_module
 from ghsci.loaders.builtins._legacy_network import (
     legacy_network_sha256,
     legacy_single_overpass_request,
-    merged_distinct_ways,
-    prune_short_dangles,
 )
 from ghsci.loaders.builtins.network import (
-    LEGACY_FOLD_BACKEND,
     NetworkLoader,
     NetworkLoaderParams,
+    _guard_polygon,
 )
-from ghsci.loaders.builtins.network_profiles import resolve_profile
-from ghsci.loaders.builtins.osm_network_extract import (
-    NetworkExtractionError,
-    extract_network_xml,
-)
-from ghsci.spatial.network_io import highway_text, write_network_parquet
+from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionError
+from ghsci.spatial.columnar_fold_build import ColumnarFoldResult
+from ghsci.testing.network_graph import highway_text
+from tests._support.osmnx_reference import merged_distinct_ways, prune_short_dangles
 from tests.unit.test_network_identity_pins import (
     _META_KEYS_COMMON,
     _SENTINEL_KEYS_COMMON,
 )
 from tests.unit.test_network_loader import (
+    _SYNTHETIC_FOLD_REPORT,
     _make_ctx,
     _make_osm_upstream,
     _make_region_upstream,
@@ -191,59 +188,6 @@ def test_the_way_kind_is_one_string_the_same_on_every_run(
 # ---------------------------------------------------------------------------
 
 
-def _unsorted_pbf(path: Path) -> None:
-    """Nodes with ids descending: the PBF format asks for ascending."""
-    nodes = [(2, 0.101, 0.100), (1, 0.100, 0.100)]
-    ways = [(10, [1, 2], {"highway": "residential"})]
-    _write_pbf(path, nodes=nodes, ways=ways)
-
-
-def _ways_first_pbf(path: Path) -> None:
-    """A way written before the nodes it uses: not type-then-id order either."""
-    import osmium
-
-    header = osmium.io.Header()
-    header.add_box(
-        osmium.osm.Box(osmium.osm.Location(0.0, 0.0), osmium.osm.Location(1.0, 1.0))
-    )
-    with osmium.SimpleWriter(str(path), header=header, overwrite=True) as writer:
-        writer.add_way(
-            osmium.osm.mutable.Way(id=10, nodes=[1, 2], tags={"highway": "residential"})
-        )
-        writer.add_node(osmium.osm.mutable.Node(id=1, location=(0.100, 0.100)))
-        writer.add_node(osmium.osm.mutable.Node(id=2, location=(0.101, 0.100)))
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("write", "first_out_of_order"),
-    [
-        pytest.param(_unsorted_pbf, ["node 1"], id="ids-descending"),
-        pytest.param(_ways_first_pbf, ["node 1", "node 2"], id="ways-before-nodes"),
-    ],
-)
-def test_an_unsorted_pbf_is_refused_only_when_the_order_matters(
-    tmp_path: Path, write: Any, first_out_of_order: list[str]
-) -> None:
-    pbf = tmp_path / "unsorted.osm.pbf"
-    write(pbf)
-    profile = resolve_profile("ghsci_pedestrian")
-    bounds = (0.09, 0.09, 0.11, 0.11)
-    extract_network_xml(
-        source_pbf=pbf, required_bounds=bounds, profile=profile, work_dir=tmp_path / "a"
-    )  # the ordinary build never cared
-    with pytest.raises(NetworkExtractionError) as caught:
-        extract_network_xml(
-            source_pbf=pbf,
-            required_bounds=bounds,
-            profile=profile,
-            work_dir=tmp_path / "b",
-            require_sorted=True,
-        )
-    assert caught.value.error_code == "osm_pbf_unsorted"
-    assert caught.value.context["first_out_of_order"] == first_out_of_order
-
-
 # ---------------------------------------------------------------------------
 # The build, on networks small enough to read
 # ---------------------------------------------------------------------------
@@ -259,11 +203,27 @@ def _params(
     return NetworkLoaderParams(
         feature_type_id=str(uuid4()),
         target_crs=crs,
-        builder_backend=LEGACY_FOLD_BACKEND,
         retain_all=retain_all,
         legacy_fold={"dangle_prune_m": dangle},
         **settings,
     )
+
+
+def _build(
+    pbf: Path, region: Any, params: NetworkLoaderParams, work: Path
+) -> ColumnarFoldResult:
+    """The loader's build of the fold, without the artifact around it."""
+    assert params.target_crs is not None
+    built = NetworkLoader()._build_network(
+        pbf_path=pbf,
+        region_polygon=region,
+        guarded_polygon=_guard_polygon(region),
+        params=params,
+        target_crs=params.target_crs,
+        work_dir=work / "work",
+    )
+    assert isinstance(built, ColumnarFoldResult)
+    return built
 
 
 def _fold(
@@ -274,22 +234,13 @@ def _fold(
     dangle: float | None = 15.0,
     retain_all: bool = False,
     **settings: Any,
-) -> tuple[nx.MultiDiGraph, dict[str, int], pd.DataFrame, pd.DataFrame]:
+) -> tuple[dict[str, int], pd.DataFrame, pd.DataFrame]:
     pbf = tmp_path / "net.osm.pbf"
     _write_pbf(pbf, nodes=nodes, ways=ways)
-    report: dict[str, int] = {}
-    graph, _ = NetworkLoader()._build_graph(
-        pbf_path=pbf,
-        region_polygon=_REGION,
-        params=_params(dangle, retain_all=retain_all, **settings),
-        target_crs=_CRS,
-        work_dir=tmp_path / "work",
-        fold_report=report,
+    built = _build(
+        pbf, _REGION, _params(dangle, retain_all=retain_all, **settings), tmp_path
     )
-    nodes_flat, edges_flat = write_network_parquet(
-        graph, tmp_path / "nodes.parquet", tmp_path / "edges.parquet", highway=True
-    )
-    return graph, report, nodes_flat, edges_flat
+    return built.fold_report, built.nodes, built.edges
 
 
 def _chain(tags: dict[str, str], *, first: int = 1, last: int = 2) -> Any:
@@ -320,13 +271,8 @@ def test_a_two_way_street_is_one_edge_stored_the_way_networkx_last_visited_it(
             "lanes": "2",
         }
     )
-    graph, report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways)
-    assert isinstance(graph, nx.MultiDiGraph)
+    report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways)
     assert report["arcs_read"] == 2 and report["streets_folded"] == 1
-    # Only the tags the fold reads are kept on the edges it copies: the way kind (and
-    # the direction OSMnx derived from the tags), nothing that changes the shape.
-    kept = set(graph.edges[1, 2, 0]) - {"osmid", "length", "geometry", "reversed"}
-    assert kept == {"highway", "oneway"}
     assert report["merged_distinct_ways"] == 0
     assert len(edges_flat) == 1
     edge = edges_flat.iloc[0]
@@ -348,7 +294,7 @@ def test_a_one_way_street_keeps_the_direction_it_is_driven(
     nodes, ways, _ = _chain(
         {"highway": "residential", "oneway": "yes"}, first=first, last=last
     )
-    _, report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways)
+    report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways)
     assert report["arcs_read"] == 1 and report["streets_folded"] == 1
     assert (edges_flat.iloc[0].u, edges_flat.iloc[0].v) == (1, 2)
     assert _first_vertex(edges_flat) == _node_xy(nodes_flat, starts_at)
@@ -363,16 +309,10 @@ def test_two_ways_meeting_on_one_key_are_one_street_and_the_last_arc_wins(
         (10, [1, 2], {"highway": "residential", "oneway": "yes"}),
         (11, [2, 1], {"highway": "service", "oneway": "yes"}),
     ]
-    graph, report, _, edges_flat = _fold(tmp_path, nodes, ways)
+    report, _, edges_flat = _fold(tmp_path, nodes, ways)
     assert report["arcs_read"] == 2 and report["streets_folded"] == 1
     assert report["merged_distinct_ways"] == 1
     assert len(edges_flat) == 1
-    # networkx's own fold of the same two arcs, in the order they were added
-    directed = nx.MultiDiGraph()
-    directed.add_edge(1, 2, key=0, osmid=10)
-    directed.add_edge(2, 1, key=0, osmid=11)
-    expected = directed.to_undirected().edges[1, 2, 0]["osmid"]
-    assert graph.edges[1, 2, 0]["osmid"] == expected == 11
     assert edges_flat.iloc[0].highway == "service"
 
 
@@ -397,7 +337,7 @@ def test_short_stubs_go_after_simplification_and_longer_ones_stay(
         (12, [2, 5], {"highway": "residential"}),
         (13, [2, 6, 7], {"highway": "residential"}),
     ]
-    _, report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways)
+    report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways)
     assert report["edges_pruned"] == report["nodes_pruned"] == 1
     assert 4 not in set(nodes_flat.osmid)
     assert {5, 7} <= set(nodes_flat.osmid)
@@ -441,7 +381,7 @@ def test_the_fold_builds_with_the_projects_own_street_network_settings(
 ) -> None:
     """Legacy's network is the fold with the default settings; a project that changes
     them still gets the fold, of the network it asked for."""
-    _, report, _, edges_flat = _fold(tmp_path, *_spurs(), **settings)
+    report, _, edges_flat = _fold(tmp_path, *_spurs(), **settings)
     assert report["streets_folded"] == len(edges_flat) + report["edges_pruned"]
     kept = {tuple(sorted((int(r.u), int(r.v)))) for r in edges_flat.itertuples()}
     assert kept == {(1, 2), (2, 3), (2, 5), (2, 7)}
@@ -453,7 +393,7 @@ def test_an_unsimplified_fold_keeps_the_chain_nodes_and_prunes_what_is_then_shor
 ) -> None:
     """Without simplification the spur stays two 10 m edges, so its far end is a short
     dead end the prune drops: a different network, as asked."""
-    _, report, nodes_flat, edges_flat = _fold(
+    report, nodes_flat, edges_flat = _fold(
         tmp_path, *_spurs(), apply_osmnx_simplify=False
     )
     assert 6 in set(nodes_flat.osmid)
@@ -479,7 +419,7 @@ def test_the_prune_counts_dropped_edges_and_dropped_nodes_apart(tmp_path: Path) 
         (10, [1, 2, 3], {"highway": "residential"}),
         (11, [4, 5], {"highway": "residential"}),
     ]
-    _, report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways, retain_all=True)
+    report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways, retain_all=True)
     assert report["edges_pruned"] == 1 and report["nodes_pruned"] == 2
     assert set(nodes_flat.osmid) == {1, 3} and len(edges_flat) == 1
 
@@ -497,7 +437,7 @@ def test_without_a_prune_length_nothing_is_dropped(tmp_path: Path) -> None:
         (10, [1, 2, 3], {"highway": "residential"}),
         (11, [2, 4], {"highway": "residential"}),
     ]
-    _, report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways, dangle=None)
+    report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways, dangle=None)
     assert report["edges_pruned"] == 0
     assert 4 in set(nodes_flat.osmid) and len(edges_flat) == 3
 
@@ -512,26 +452,9 @@ def test_a_prune_that_leaves_no_street_is_an_error_not_an_empty_network(
     with pytest.raises(NetworkExtractionError) as caught:
         _fold(tmp_path, nodes, ways)  # 15 m prune: both ends are dead ends
     assert caught.value.error_code == "osm_network_graph_empty"
-    assert caught.value.context == {"dangle_prune_m": 15.0}
     (tmp_path / "shorter").mkdir()
-    _, report, _, edges_flat = _fold(tmp_path / "shorter", nodes, ways, dangle=5.0)
+    report, _, edges_flat = _fold(tmp_path / "shorter", nodes, ways, dangle=5.0)
     assert report["edges_pruned"] == 0 and len(edges_flat) == 1
-
-
-@pytest.mark.unit
-def test_the_fold_reads_an_unsorted_pbf_as_an_error_not_a_different_network(
-    tmp_path: Path,
-) -> None:
-    pbf = tmp_path / "unsorted.osm.pbf"
-    _unsorted_pbf(pbf)
-    with pytest.raises(NetworkExtractionError, match="not ordered"):
-        NetworkLoader()._build_graph(
-            pbf_path=pbf,
-            region_polygon=_REGION,
-            params=_params(),
-            target_crs=_CRS,
-            work_dir=tmp_path / "work",
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -540,25 +463,6 @@ def test_the_fold_reads_an_unsorted_pbf_as_an_error_not_a_different_network(
 
 _GOLDEN_REGION = sg.box(-15.428, 28.105, -15.418, 28.114)
 _GOLDEN_CRS = "EPSG:32628"
-
-
-def _build_bundled(
-    work: Path,
-) -> tuple[dict[str, int], pd.DataFrame, pd.DataFrame, Path, Path]:
-    report: dict[str, int] = {}
-    graph, _ = NetworkLoader()._build_graph(
-        pbf_path=_BUNDLED_PBF,
-        region_polygon=_GOLDEN_REGION,
-        params=_params(crs=_GOLDEN_CRS),
-        target_crs=_GOLDEN_CRS,
-        work_dir=work / "work",
-        fold_report=report,
-    )
-    nodes_path, edges_path = work / "nodes.parquet", work / "edges.parquet"
-    nodes_flat, edges_flat = write_network_parquet(
-        graph, nodes_path, edges_path, highway=True
-    )
-    return report, nodes_flat, edges_flat, nodes_path, edges_path
 
 
 def _canonical(
@@ -595,12 +499,11 @@ def _canonical(
 @pytest.mark.unit
 def test_the_bundled_extract_builds_the_network_it_always_has(tmp_path: Path) -> None:
     """A golden master of the whole build on real data (a 1 km square of Las Palmas in
-    the 2025 extract bundled with ghsci). It pins what a columnar port must reproduce
-    without OSMnx: the same ids and keys, the same ends in the same order, the same
-    direction of every edge. Regenerate on purpose with GHSCI_REGENERATE_PARITY=1.
+    the 2025 extract bundled with ghsci), written by OSMnx's own build: the same ids and
+    keys, the same ends in the same order, the same direction of every edge. Regenerate on purpose with GHSCI_REGENERATE_PARITY=1.
 
-    The fold runs OSMnx's graph code on the PBF ghsci already holds, so the build
-    makes no network request."""
+    The fold reads the PBF ghsci already holds, so the build makes no network
+    request."""
     boom = AssertionError("the legacy build touched the network")
     with (
         mock.patch("socket.socket.connect", side_effect=boom),
@@ -608,8 +511,8 @@ def test_the_bundled_extract_builds_the_network_it_always_has(tmp_path: Path) ->
         mock.patch("requests.sessions.Session.send", side_effect=boom),
         mock.patch("httpx.Client.send", side_effect=boom),
     ):
-        report, nodes, edges, *_ = _build_bundled(tmp_path)
-    actual = _canonical(report, nodes, edges)
+        built = _build(_BUNDLED_PBF, _GOLDEN_REGION, _params(crs=_GOLDEN_CRS), tmp_path)
+    actual = _canonical(built.fold_report, built.nodes, built.edges)
     golden_path = _FIXTURES / "las_palmas_2025_fold_golden.json"
     if _REGENERATE:
         golden_path.write_text(json.dumps(actual, separators=(",", ":")) + "\n")
@@ -628,22 +531,21 @@ def test_the_bundled_extract_builds_the_network_it_always_has(tmp_path: Path) ->
 @pytest.mark.unit
 @pytest.mark.pipeline
 def test_the_network_is_the_same_bytes_under_every_hash_seed(tmp_path: Path) -> None:
-    """OSMnx lists merged way kinds in set order, which follows PYTHONHASHSEED, and
-    networkx iterates sets when it folds. The artifact must not depend on either."""
+    """Merged way kinds are a set, whose order follows PYTHONHASHSEED. The artifact must
+    not depend on it."""
     code = (
         "import sys, hashlib, pathlib\n"
         "import shapely.geometry as sg\n"
-        "from ghsci.loaders.builtins.network import NetworkLoader, NetworkLoaderParams\n"
-        "from ghsci.spatial.network_io import write_network_parquet\n"
+        "from ghsci.loaders.builtins import network as net\n"
+        "from ghsci.spatial.network_io import write_network_tables_parquet\n"
         "out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True)\n"
-        "params = NetworkLoaderParams(feature_type_id='00000000-0000-0000-0000-0000000000a1',"
-        " target_crs='EPSG:32628', builder_backend='legacy_osmnx_xml',"
-        " legacy_fold={'dangle_prune_m': 15.0})\n"
+        "params = net.NetworkLoaderParams(feature_type_id='00000000-0000-0000-0000-0000000000a1',"
+        " target_crs='EPSG:32628', legacy_fold={'dangle_prune_m': 15.0})\n"
         f"region = sg.box{tuple(_GOLDEN_REGION.bounds)!r}\n"
-        f"graph, _ = NetworkLoader()._build_graph(pbf_path=pathlib.Path({str(_BUNDLED_PBF)!r}),"
-        " region_polygon=region, params=params, target_crs='EPSG:32628', work_dir=out / 'work',"
-        " fold_report={})\n"
-        "write_network_parquet(graph, out / 'n.parquet', out / 'e.parquet', highway=True)\n"
+        f"built = net.NetworkLoader()._build_network(pbf_path=pathlib.Path({str(_BUNDLED_PBF)!r}),"
+        " region_polygon=region, guarded_polygon=net._guard_polygon(region), params=params,"
+        " target_crs='EPSG:32628', work_dir=out / 'work')\n"
+        "write_network_tables_parquet(built.nodes, built.edges, out / 'n.parquet', out / 'e.parquet', highway=True)\n"
         "print(hashlib.sha256((out / 'n.parquet').read_bytes() + (out / 'e.parquet').read_bytes()).hexdigest())\n"
     )
     src = os.pathsep.join(
@@ -676,8 +578,7 @@ def test_the_network_is_the_same_bytes_under_every_hash_seed(tmp_path: Path) -> 
 def _derive(
     tmp_path: Path, loader: NetworkLoader, *, fold: bool = True
 ) -> tuple[dict[str, Any], dict[str, Any], Path]:
-    """Derive a network with the builder patched out, folded or the ordinary OSMnx
-    one: the sentinel's attributes, the artifact's meta.json and where it landed."""
+    """Derive a network with the builder patched out, folded or not: the sentinel's attributes, the artifact's meta.json and where it landed."""
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     osm_upstream.raw_asset.path.touch()
@@ -702,65 +603,31 @@ def test_the_folded_artifact_says_how_it_was_built(
     tmp_path: Path,
     patched_loader: NetworkLoader,  # noqa: F811
 ) -> None:
-    """The ordinary OSMnx build's sentinel and meta.json, plus the fold's block and
-    its table hash in place of the whole-graph one, and the way kind on every edge."""
+    """The ordinary build's sentinel and meta.json, plus the fold's block and its
+    own table hash in place of the ordinary one, and the way kind on every edge."""
     import geopandas as gpd
 
     attrs, meta, landing = _derive(tmp_path, patched_loader)
     extra = ["legacy_fold", "semantic_legacy_network_sha256"]
     assert sorted(attrs) == sorted([*_SENTINEL_KEYS_COMMON, *extra])
     assert sorted(meta) == sorted([*_META_KEYS_COMMON, *extra])
-    assert "semantic_graph_sha256" not in meta
+    assert "semantic_network_sha256" not in meta
     # the hash is that of the tables on disk
     assert meta["semantic_legacy_network_sha256"] == legacy_network_sha256(
         gpd.read_parquet(landing / "nodes.parquet"),
         gpd.read_parquet(landing / "edges.parquet"),
     )
-    # The patched builder reports no counts; what is always there is the request and
-    # whether legacy could have fetched the region in one go.
+    # The request, the counts the builder reported, and whether legacy could have
+    # fetched the region in one go.
     assert meta["legacy_fold"] == {
         "version": "legacy-fold-v1",
         "dangle_prune_m": 15.0,
+        **_SYNTHETIC_FOLD_REPORT,
         "single_overpass_request": True,
     }
     assert attrs["legacy_fold"] == meta["legacy_fold"]
     assert attrs["profile_bidirectional"] is True  # the artifact is read as symmetric
     assert "highway" in gpd.read_parquet(landing / "edges.parquet").columns
-
-
-@pytest.mark.unit
-def test_the_fold_block_is_the_request_the_counts_the_build_reported_and_the_flag(
-    tmp_path: Path,
-    patched_loader: NetworkLoader,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Whatever the builder puts in its report reaches meta.json and the sentinel
-    unchanged, beside the request and the one-request flag."""
-    synthetic_build = NetworkLoader._build_graph
-    counts = {
-        "arcs_read": 8,
-        "merged_distinct_ways": 1,
-        "streets_folded": 5,
-        "edges_pruned": 2,
-        "nodes_pruned": 2,
-    }
-
-    def reporting(
-        self: NetworkLoader, *, fold_report: dict[str, int], **kwargs: Any
-    ) -> Any:
-        fold_report.update(counts)
-        return synthetic_build(self, **kwargs)
-
-    monkeypatch.setattr(NetworkLoader, "_build_graph", reporting)
-    attrs, meta, _ = _derive(tmp_path, patched_loader)
-    expected = {
-        "version": "legacy-fold-v1",
-        "dangle_prune_m": 15.0,
-        **counts,
-        "single_overpass_request": True,
-    }
-    assert meta["legacy_fold"] == expected
-    assert attrs["legacy_fold"] == expected
 
 
 @pytest.mark.unit

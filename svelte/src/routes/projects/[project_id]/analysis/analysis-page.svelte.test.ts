@@ -4,10 +4,17 @@ import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { QueryClient } from '@tanstack/svelte-query';
 import { tick } from 'svelte';
+import { toast } from 'svelte-sonner';
 
 // Controllable GET/POST (hoisted so the mock factory can see it).
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const { get, post, apiFetch } = vi.hoisted(() => ({
+	get: vi.fn(),
+	post: vi.fn(),
+	apiFetch: vi.fn()
+}));
 vi.mock('#lib/api/client.js', () => ({
+	// The rasters' TileJSON.
+	apiFetch,
 	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
 // The value summary is a raw-fetch module, not the openapi client — mock it at the
@@ -40,7 +47,10 @@ vi.mock('#lib/components/results/ResultsMap.svelte', async () => ({
 }));
 
 import Harness from './AnalysisPageTestHarness.svelte';
+import { scaleColours } from '#lib/colours/index.js';
 import { setUrl } from '../pageMock.svelte';
+import { createAppQueryClient } from '#lib/api/queryClient.js';
+import { ApiProblemError } from '#lib/api/submit.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 
 /** Run launches only. The page also POSTs `/regions/preview` for the study-area
@@ -469,6 +479,8 @@ const cityItem: ListItem = {
 beforeEach(() => {
 	localStorage.clear();
 	get.mockReset();
+	apiFetch.mockReset();
+	apiFetch.mockImplementation(() => Promise.resolve(Response.json({ tiles: [] })));
 	post.mockReset();
 	post.mockResolvedValue({
 		data: {
@@ -1212,11 +1224,37 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 	await expect.element(map).toHaveAttribute('data-pending', 'false');
 });
 
+test('the next metric waits on its own scale while the first keeps its colours', async () => {
+	const walkability: ListItem = {
+		...densityItem,
+		slug: 'all_cities_walkability',
+		name: 'Walkability',
+		category: 'walkability',
+		result_set_id: 'rs-2'
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		// The fake catalogue puts both under access; walkability has a scale of its own.
+		indicators: [densityItem, walkability],
+		valuesByRsid: { 'rs-1': { c0: 1, c1: 2, c2: 3, c3: 4, c4: 5 }, 'rs-2': { c0: 1, c1: 2 } }
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	const access = scaleColours('access', 5).join();
+	await expect.element(map).toHaveAttribute('data-colors', access);
+
+	await screen.getByTestId('indicators-panel').getByRole('option', { name: 'Walkability' }).click();
+	await expect
+		.element(map)
+		.toHaveAttribute('data-staged-colors', scaleColours('midpoint', 5).join());
+	await expect.element(map).toHaveAttribute('data-staged-ends', '-6 6');
+	await expect.element(map).toHaveAttribute('data-colors', access);
+});
+
 /** Population density's distribution cannot be read; every other metric's can. */
-function rejectPopulationSummary() {
+function rejectPopulationSummary(error: Error = new Error('unreadable')) {
 	const answer = fetchSummary.getMockImplementation()!;
 	fetchSummary.mockImplementation((projectId: string, rsid: string, ...rest: unknown[]) =>
-		rsid === 'rs-1' ? Promise.reject(new Error('unreadable')) : answer(projectId, rsid, ...rest)
+		rsid === 'rs-1' ? Promise.reject(error) : answer(projectId, rsid, ...rest)
 	);
 }
 
@@ -1275,13 +1313,106 @@ test('a summary a run is holding back is waiting, not a failed indicator', async
 	await expect.element(screen.getByTestId('map-failed')).not.toBeInTheDocument();
 });
 
-test('a summary a run held back is read again when the run ends', async () => {
+test('with the indicator list unread, the map says so, and Try again reads it', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1, c1: 2 }
+	});
+	const answer = get.getMockImplementation()!;
+	let unread = true;
+	get.mockImplementation((path: string, init?: unknown) =>
+		unread && path.endsWith('/metrics')
+			? Promise.reject(new TypeError('Failed to fetch'))
+			: answer(path, init)
+	);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const screen = await render(Harness, { client });
+	const alert = screen.getByTestId('map-failed');
+	await expect.element(alert).toMatchTextContent(/Could not load the indicator list/);
+
+	unread = false;
+	await alert.getByRole('button', { name: 'Try again' }).click();
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-raster-url', painted(densityItem.slug as string));
+	await expect.element(alert).not.toBeInTheDocument();
+});
+
+test('a map chosen while the server is away paints by itself once it is back', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1, c1: 2 }
+	});
+	let away = true;
+	apiFetch.mockImplementation(() =>
+		away
+			? Promise.reject(new TypeError('Failed to fetch'))
+			: Promise.resolve(Response.json({ tiles: [] }))
+	);
+	const screen = await render(Harness, { client: createAppQueryClient() });
+	const alert = screen.getByTestId('map-failed');
+	await expect.element(alert).toBeVisible();
+	away = false;
+	await expect.element(alert).not.toBeInTheDocument();
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-raster-url', painted(densityItem.slug as string));
+});
+
+test('a raster the map cannot read says so, and Try again reads it', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1, c1: 2 }
+	});
+	apiFetch.mockImplementation(() => Promise.resolve(new Response('', { status: 502 })));
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const screen = await render(Harness, { client });
+	const alert = screen.getByTestId('map-failed');
+	await expect.element(alert).toMatchTextContent(/Could not load this indicator/);
+
+	// Trying again and failing again does not take the message away meanwhile.
+	let answerNow = (_: Response) => {};
+	apiFetch.mockImplementation(() => new Promise((resolve) => (answerNow = resolve)));
+	await alert.getByRole('button', { name: 'Try again' }).click();
+	await expect.poll(() => apiFetch.mock.calls.length).toBeGreaterThan(1);
+	await tick();
+	await expect.element(alert).toBeVisible();
+	answerNow(Response.json({ tiles: [] }));
+	await expect.element(alert).not.toBeInTheDocument();
+});
+
+test.each([
+	['Run', 'Update analysis', { running: false }, '/workflow-runs', 'Could not start the analysis.'],
+	['Cancel', 'Cancel', { running: true }, '/cancel', 'Could not cancel']
+])(
+	'%s without an answer says so, and the button works again',
+	async (_, name, { running }, path, said) => {
+		wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+			indicators: [densityItem],
+			values: { c0: 1, c1: 2 },
+			...(running ? { workflow: indicatorRunState('w1', 'running') } : { resultsStatus: 'stale' })
+		});
+		const answer = post.getMockImplementation()!;
+		post.mockImplementation((url: string, init?: unknown) =>
+			url.endsWith(path) ? Promise.reject(new TypeError('Failed to fetch')) : answer(url, init)
+		);
+		const error = vi.spyOn(toast, 'error');
+		onTestFinished(() => error.mockRestore());
+		const screen = await render(Harness, { client: new QueryClient() });
+		const button = topChip(screen).getByRole('button', { name, exact: true });
+		await button.click();
+		await expect.poll(() => error.mock.calls[0]?.[0]).toMatch(said);
+		await expect.element(button).toBeEnabled();
+	}
+);
+
+test('a summary a run held back is read again by itself', async () => {
 	// A set the run took from cache keeps its id, so no new key would ask again.
 	const published = { indicators: [densityItem], values: { c0: 1, c1: 2 } };
 	const opened = manifest({ has_data: true, data_state: 'current', layers: [gridLayer] });
 	wireGet(opened, { ...published, resultsStatus: 'running' });
-	rejectPopulationSummary();
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	rejectPopulationSummary(new ApiProblemError({ code: 'pipeline_running' }, 409));
+	const client = createAppQueryClient();
 	const screen = await render(Harness, { client });
 	await expect.poll(() => summaryFailed(client)).toBe(true);
 
@@ -1427,6 +1558,32 @@ test('an unknown ?metric= falls back to the normal default', async () => {
 	await expect
 		.element(screen.getByTestId('results-map'))
 		.toHaveAttribute('data-raster-url', painted('walkability'));
+});
+
+test('?layer= opens Analysis on that input layer, and a pick brings the indicators back', async () => {
+	const lst = {
+		...gridLayer,
+		id: 'heat_lst',
+		type_slug: 'landsat_hot_season',
+		name: 'Land surface temperature',
+		theme: 'urban_heat',
+		surface: true
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer, lst] }), {
+		indicators: [densityItem]
+	});
+	setUrl('/projects/p1/analysis?layer=heat_lst');
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-visible', 'false');
+	await expect
+		.element(screen.getByRole('dialog').getByRole('checkbox', { name: /Land surface temperature/ }))
+		.toBeChecked();
+	await screen
+		.getByTestId('indicators-panel')
+		.getByRole('option', { name: 'Population density' })
+		.click();
+	await expect.element(map).toHaveAttribute('data-visible', 'true');
 });
 
 test('a pick made after ?metric= sticks, and a later link to another metric still applies', async () => {
@@ -2642,6 +2799,10 @@ test('paints the square map from the view raster_key at the chosen threshold', a
 	// The city figure at 800 m is the readout.
 	await expect.element(screen.getByRole('button', { name: '80.0 %' })).toBeVisible();
 	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '800');
+
+	// It speaks of the squares, so it goes when they are hidden.
+	await screen.getByRole('button', { name: 'Hide indicator layer' }).click();
+	await expect.element(screen.getByRole('slider')).not.toBeInTheDocument();
 });
 
 test('legend reads "People within 800 m of a bar" with a 0–100 % bar and nothing else', async () => {

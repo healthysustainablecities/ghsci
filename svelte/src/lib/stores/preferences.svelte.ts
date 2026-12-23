@@ -20,35 +20,14 @@ import { readJson, writeJson } from './_localStore';
 
 const PREFS_KEY = 'ghsci_map_prefs';
 
-/** An older blob may carry the pre-Rev3 shape (global scalars + a flat
- *  `layerColors` map). We only carry colors forward; the old global sizes/opacities
- *  are dropped (they become per-layer catalog defaults). */
-interface LegacyPrefs {
-	zoomScaling?: boolean;
-	palette?: string;
-	classification?: MapPrefs['classification'];
-	layerColors?: Record<string, string>;
-	layers?: Record<string, LayerStyleOverride>;
-}
-
-/** Normalize any stored blob (current or legacy) into the current shape. */
-function migrate(parsed: LegacyPrefs): MapPrefs {
-	const layers: Record<string, LayerStyleOverride> = {};
-	// Legacy: a flat per-layer color map → per-layer style with just a color.
-	for (const [slug, color] of Object.entries(parsed.layerColors ?? {})) {
-		layers[slug] = { color };
-	}
-	// Current: full per-layer overrides (merge over any migrated color).
-	for (const [slug, style] of Object.entries(parsed.layers ?? {})) {
-		layers[slug] = { ...layers[slug], ...style };
-	}
-	return {
-		zoomScaling: parsed.zoomScaling ?? DEFAULT_PREFS.zoomScaling,
-		palette: parsed.palette ?? DEFAULT_PREFS.palette,
-		classification: parsed.classification ?? DEFAULT_PREFS.classification,
-		layers
-	};
-}
+/** A stored blob with today's defaults for what it lacks. The colours were `palette`
+ *  once, which could not tell a choice of Viridis from the default: it is not read. */
+const restore = (stored: Partial<MapPrefs>): MapPrefs => ({
+	zoomScaling: stored.zoomScaling ?? DEFAULT_PREFS.zoomScaling,
+	mapColours: stored.mapColours ?? DEFAULT_PREFS.mapColours,
+	classification: stored.classification ?? DEFAULT_PREFS.classification,
+	layers: { ...stored.layers }
+});
 
 export class PreferencesStore {
 	/** The live preferences. Components read these directly; the map's layers
@@ -58,9 +37,9 @@ export class PreferencesStore {
 	constructor() {
 		// SSR render + a missing/corrupt blob: keep defaults; persistence is
 		// browser-only. `readJson` returns null on SSR/missing/parse-error, so we
-		// only migrate a blob that actually parsed.
-		const stored = readJson<LegacyPrefs | null>(PREFS_KEY, null);
-		if (stored) this.prefs = migrate(stored);
+		// only restore a blob that actually parsed.
+		const stored = readJson<Partial<MapPrefs> | null>(PREFS_KEY, null);
+		if (stored) this.prefs = restore(stored);
 	}
 
 	/** Toggle zoom-scaling (geometry grows with zoom vs. a fixed pixel size). */
@@ -69,9 +48,9 @@ export class PreferencesStore {
 		this.persist();
 	}
 
-	/** Set the choropleth colour palette id (see `palettes.ts`). */
-	setPalette(id: string): void {
-		this.prefs.palette = id;
+	/** Set the maps' colours: `topic`, or a palette id (see `palettes.ts`). */
+	setMapColours(id: string): void {
+		this.prefs.mapColours = id;
 		this.persist();
 	}
 

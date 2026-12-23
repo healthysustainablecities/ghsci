@@ -18,7 +18,12 @@
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import { conditionDotClass } from '#lib/components/ui/status-pill/index.js';
-	import { legendClasses, type ChoroplethScale, type ClassTally } from '#lib/choropleth/index.js';
+	import {
+		legendClasses,
+		type ChoroplethScale,
+		type ClassTally,
+		type LegendClass
+	} from '#lib/choropleth/index.js';
 	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { compact, formatHeadline, WIDE_SCREEN } from '#lib/utils.js';
@@ -67,6 +72,13 @@
 	} = $props();
 
 	const rows = $derived(legendClasses(scale, classes));
+	const openText = ({ open, low, high }: LegendClass) =>
+		open === 'below'
+			? m.distribution_under({ value: formatHeadline(high) })
+			: m.distribution_from({ value: formatHeadline(low) });
+	/** An end of the folded strip. */
+	const endText = (row: LegendClass) =>
+		row.open ? openText(row) : compact(row === rows[0] ? row.low : row.high);
 	// Tailwind's `sm`, the width the analysis page stops being a phone at.
 	// svelte-ignore state_referenced_locally
 	let expanded = $state(!collapsed && window.matchMedia(`(${WIDE_SCREEN})`).matches);
@@ -159,9 +171,12 @@
 			<div class="flex h-2 overflow-hidden rounded-sm border">
 				<PaletteSwatches colors={scale.colors} layout="flex" />
 			</div>
-			<div class="text-muted-foreground flex justify-between text-2xs tabular-nums">
-				<span>{compact(scale.min)}</span>
-				<span>{compact(scale.max)}</span>
+			<div
+				class="text-muted-foreground flex justify-between text-2xs tabular-nums"
+				data-testid="legend-ends"
+			>
+				<span>{endText(rows[0])}</span>
+				<span>{endText(rows[rows.length - 1])}</span>
 			</div>
 		</div>
 	{/if}
@@ -186,8 +201,8 @@
 			</thead>
 			<tbody>
 				{#each rows as row, index (index)}
-					{@const low = 'low' in row ? formatHeadline(row.low) : ''}
-					{@const high = 'high' in row ? formatHeadline(row.high) : ''}
+					{@const low = formatHeadline(row.low)}
+					{@const high = formatHeadline(row.high)}
 					<tr>
 						<th scope="row" class="py-px text-left font-normal">
 							<span class="flex items-center gap-1.5">
@@ -196,8 +211,8 @@
 									style:background-color={row.color}
 									aria-hidden="true"
 								></span>
-								{#if 'text' in row}
-									{row.text}
+								{#if row.open}
+									{openText(row)}
 								{:else if low === high}
 									{low}
 								{:else}
@@ -207,9 +222,9 @@
 							</span>
 						</th>
 						<td class="py-px text-right">
-							{'cells' in row && row.cells !== null ? compact(row.cells) : ''}
+							{row.cells !== null ? compact(row.cells) : ''}
 						</td>
-						<td class="py-px pl-2 text-right">{'share' in row ? shareText(row.share) : ''}</td>
+						<td class="py-px pl-2 text-right">{shareText(row.share)}</td>
 					</tr>
 				{/each}
 			</tbody>

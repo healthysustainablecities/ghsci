@@ -280,18 +280,25 @@ def test_public_transport_falls_back_to_any_stop(tmp_path: Path) -> None:
 def test_imagery_comes_from_the_caller(tmp_path: Path) -> None:
     calls = []
 
-    def imagery(extent: tuple[float, ...], crs: str, greyscale: bool) -> ReportBasemap:
-        calls.append((crs, greyscale))
-        return ReportBasemap(jpeg=b"\xff\xd8 frozen", attribution="Imagery")
+    def imagery(windows: Any, crs: str) -> list[ReportBasemap]:
+        calls.append((crs, [greyscale for _, greyscale in windows]))
+        return [
+            ReportBasemap(jpeg=b"\xff\xd8 %d" % i, attribution="Imagery")
+            for i in range(len(windows))
+        ]
 
     context = build_context(
         open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES)),
         las_palmas_template(),
         imagery=imagery,
     )
-    assert calls == [("EPSG:5635", True)] * 5 + [("EPSG:5635", False)]
-    assert all(m.basemap is not None for m in context.maps.values())
-    assert context.study_region is not None and context.study_region.basemap is not None
+    # every window asked for at once: the maps' in grey, the study region's in colour
+    assert calls == [("EPSG:5635", [True] * 5 + [False])]
+    assert context.study_region is not None
+    drawn = [*context.maps.values(), context.study_region]
+    assert [m.basemap.jpeg for m in drawn if m.basemap] == [
+        b"\xff\xd8 %d" % i for i in range(6)
+    ]
 
 
 def test_the_values_are_those_of_the_projects_network(tmp_path: Path) -> None:
@@ -708,9 +715,8 @@ def _edges(svg: str) -> str:
     return svg[start : svg.index("/>", start)]
 
 
-def test_an_area_without_a_value_is_outlined_and_filled_grey(tmp_path: Path) -> None:
-    """An area with no value is no hole in the city: outlined and filled in the
-    no-data grey, and outside the map's data range."""
+def test_an_area_without_a_value_is_outlined_and_hatched(tmp_path: Path) -> None:
+    """An area with no value is no hole in the city: outlined and hatched, and outside the map's data range."""
     full = build_context(
         open_generation_snapshot(_with_areas(tmp_path / "full")), _by_areas()
     ).maps["population_density"]
@@ -722,7 +728,7 @@ def test_an_area_without_a_value_is_outlined_and_filled_grey(tmp_path: Path) -> 
     )
     drawn = build_context(snapshot, _by_areas()).maps["population_density"]
     assert _edges(drawn.svg) == _edges(full.svg)
-    assert drawn.svg.count('<path fill="#') == 2  # the valued area's, and the grey
+    assert drawn.svg.count('<path fill="#') == 1  # the valued area's
     assert f'<path fill="{F.NO_DATA_FILL}"' in drawn.svg
     alone = F.report_map(
         "population_density",
@@ -882,6 +888,8 @@ def test_one_predicate_decides_a_report_by_areas(
 
     monkeypatch.setattr(build, "reports_by_areas", lambda _project: False)
     assert "custom_areas_report" not in report_settings_identity(project)
+    # Every report is drawn again in the shared colours.
+    assert report_settings_identity(project)["version"] == 2
     assert not any(
         drawn.by_areas for drawn in build_context(snapshot, project).maps.values()
     )

@@ -47,7 +47,6 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 
 if TYPE_CHECKING:
     from ghsci.indicators.methodology import MethodologyPolicy
-    from ghsci.orchestration.network_rollout import LegacyFoldEngine
 
 _LOG = logging.getLogger(__name__)
 
@@ -125,8 +124,6 @@ def resolve_apply_args(
     transitland_api_key: str | None = None,
     gtfs_link_queries: Mapping[str, str] | None = None,
     gtfs_link_deadline_s: float | None = None,
-    network_builder_backend: str | None = None,
-    legacy_fold_engine: LegacyFoldEngine = "oracle",
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -175,8 +172,6 @@ def resolve_apply_args(
         gtfs_link_queries=gtfs_link_queries,
         gtfs_link_deadline_s=gtfs_link_deadline_s,
         gtfs_link_project_id=str(project_backend.project_id),
-        network_builder_backend=network_builder_backend,
-        legacy_fold_engine=legacy_fold_engine,
     )
 
 
@@ -279,7 +274,6 @@ def _settings_only_args(project_config: ProjectConfig) -> ResolvedApplyArgs:
         gtfs_cache_dir="<cache>",
         cache_root="<cache>",
         transitland_api_key=None,
-        network_builder_backend=None,
     )
 
 
@@ -297,8 +291,6 @@ def _shape_apply_args(
     gtfs_link_queries: Mapping[str, str] | None = None,
     gtfs_link_deadline_s: float | None = None,
     gtfs_link_project_id: str | None = None,
-    network_builder_backend: str | None,
-    legacy_fold_engine: LegacyFoldEngine = "oracle",
 ) -> ResolvedApplyArgs:
     """Pure: ``(config, provisioned ids, canonical params) → ResolvedApplyArgs``."""
     from ghsci.indicators.methodology import resolve_methodology
@@ -500,8 +492,6 @@ def _shape_apply_args(
         gtfs_link_queries=gtfs_link_queries,
         gtfs_link_deadline_s=gtfs_link_deadline_s,
         gtfs_link_project_id=gtfs_link_project_id,
-        network_builder_backend=network_builder_backend,
-        legacy_fold_engine=legacy_fold_engine,
     )
 
     return ResolvedApplyArgs(
@@ -568,8 +558,6 @@ def _shape_osm_chain(
     gtfs_link_queries: Mapping[str, str] | None = None,
     gtfs_link_deadline_s: float | None = None,
     gtfs_link_project_id: str | None = None,
-    network_builder_backend: str | None = None,
-    legacy_fold_engine: LegacyFoldEngine = "oracle",
 ) -> None:
     """Extend ``loader_classes`` + ``params_by_role`` with the OSM-dependent
     chain (OsmLoader, NetworkLoader, accessibility chain, optional GtfsLoader).
@@ -580,7 +568,7 @@ def _shape_osm_chain(
     OSM is mandatory, so this always runs; only the GTFS sub-block is
     conditional (on ``static_config.canonical_gtfs_params``).
     """
-    from ghsci.loaders.builtins.network import LEGACY_FOLD_BACKEND, NetworkLoader
+    from ghsci.loaders.builtins.network import NetworkLoader
     from ghsci.loaders.builtins.open_space import OpenSpaceLoader
     from ghsci.loaders.builtins.osm import OsmLoader
     from ghsci.loaders.builtins.poi import PoiLoader
@@ -610,38 +598,11 @@ def _shape_osm_chain(
     # ``metric_crs`` — no baked-in EPSG:3857). The network always consumes the
     # fingerprinted raw PBF produced by OsmLoader.
     sn = project_config.street_network
-    backend = network_builder_backend or sn.builder_backend
-    fallback = sn.fallback_to_legacy_on_compatibility_error
-    legacy_fold: dict[str, Any] | None = None
-    if policy.network_construction == "legacy_directed_fold":
-        legacy_fold = _legacy_fold_params(project_config, policy)
-        # The fold is built on arrays (``columnar_v1``) unless OSMnx is asked for,
-        # by the deployment's ``legacy_fold_engine`` (the fold-only way back) or by
-        # the builder in force, the project's own or a box-wide one. The default
-        # builder is columnar, which is not a request for the arrays: the engine
-        # setting is what turns them on. Where the arrays refuse a network they
-        # cannot promise OSMnx's exact result for, the loader builds it with OSMnx.
-        if legacy_fold_engine == "auto" and backend != LEGACY_FOLD_BACKEND:
-            backend, fallback = "columnar_v1", True
-        else:
-            # Say so when a deployment-wide force (not the project's setting) is what
-            # the fold-only setting overrides. The callers pass the project's own
-            # builder when nothing forces one, so a force equal to it cannot be told
-            # apart here and loses silently too.
-            if backend != LEGACY_FOLD_BACKEND and network_builder_backend not in (
-                None,
-                sn.builder_backend,
-            ):
-                _LOG.warning(
-                    "methodology %s builds the street network with %s while the "
-                    "deployment's legacy_fold_engine is %s; its forced %s builder "
-                    "is not used for this project",
-                    policy.version,
-                    LEGACY_FOLD_BACKEND,
-                    legacy_fold_engine,
-                    network_builder_backend,
-                )
-            backend, fallback = LEGACY_FOLD_BACKEND, False
+    legacy_fold = (
+        _legacy_fold_params(project_config, policy)
+        if policy.network_construction == "legacy_directed_fold"
+        else None
+    )
     # ``policy`` (the project's science version) decides the loader-side shape
     # policies (junction dedup, the legacy fold).
     # Resolver-owned keys, spread after the typed sections so they always win.
@@ -657,11 +618,6 @@ def _shape_osm_chain(
         "apply_osmnx_simplify": sn.simplify,
         "retain_all": sn.retain_all,
         "connection_threshold": sn.connection_threshold,
-        # A deployment rollout override is resolved at execution time. It is
-        # present in the ordinary loader params, so manifests/cache identity
-        # remain truthful and a rollback cannot reuse candidate artifacts.
-        "builder_backend": backend,
-        "fallback_to_legacy_on_compatibility_error": fallback,
         # Only under a methodology that builds the network the legacy way, so every
         # other project's network params stay as they were.
         **({"legacy_fold": legacy_fold} if legacy_fold is not None else {}),

@@ -39,6 +39,7 @@ _NOT_BACKEND = ("svelte/", "docs/")
 _FRONTEND = (
     "svelte/",
     "openapi.json",
+    "src/ghsci/colours.json",
     "src/ghsci/i18n/",
     "src/ghsci/loaders/data/who_destinations.yaml",
     "tests/fixtures/",
@@ -61,6 +62,7 @@ _DELIVERY = (
     "src/ghsci/reports/",
     "src/ghsci/templates/",
     "src/ghsci/i18n/",
+    "src/ghsci/colours",
 )
 _MARK = "mark.pipeline"
 

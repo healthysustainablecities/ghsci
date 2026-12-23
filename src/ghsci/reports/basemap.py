@@ -19,7 +19,7 @@ window itself, by the scenes' own classification (``scl``: cloud, cirrus or
 cloud shadow): the first day under 0.5% of the window is drawn, or, of the
 first ten, the least cloudy. The scenes' true-colour asset (``visual``) is
 warped into the window, the clearest first. One day for the whole report: a
-window takes the day another window chose when that day covers it too.
+window takes the day the report's first one shows when that day covers it too.
 
 The maps take it in grey, as legacy shows it: ``0.299 R + 0.587 G +
 0.114 B``, at 70% over white (composited here, so the PDF needs no image
@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import math
 import tempfile
+import threading
 import warnings
 from collections import defaultdict
 from collections.abc import Sequence
@@ -52,6 +53,9 @@ _DAYS_CHECKED = 10
 # scene classification (Sentinel-2 L2A): cloud shadow, cloud medium and high
 # probability, thin cirrus
 _CLOUD_CLASSES = (3, 8, 9, 10)
+# ``warnings.catch_warnings`` changes the whole process's filters, and windows
+# are frozen on several threads
+_ENCODING = threading.Lock()
 
 
 class BasemapUnavailable(RuntimeError):
@@ -341,6 +345,7 @@ def _jpeg(pixels: np.ndarray) -> bytes:
 
     count, height, width = pixels.shape
     with (
+        _ENCODING,
         tempfile.TemporaryDirectory(prefix="ghsci-basemap-") as tmp,
         warnings.catch_warnings(),
     ):

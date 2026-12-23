@@ -173,7 +173,6 @@
 	"citation_boundaries": "Límites urbanos",
 	"citation_features": "Características urbanas",
 	"citation_imagery": "Imágenes de satélite y datos de calor",
-	"citation_colour": "Escala de colores",
 	"citation_word": "Cita bibliográfica",
 	"executive_summary": "Resumen",
 	"summary_policy": "Después de revisar los resultados de su ciudad, proporcione un resumen contextualizado modificando el texto de \"summary_policy\" para cada idioma configurado dentro del archivo de configuración de la región.",
@@ -303,7 +302,7 @@
 			}
 		}
 	],
-	"about_areas_no_value": "Las áreas en gris no tienen valor en un mapa, por ejemplo porque nadie vive allí.",
+	"about_areas_no_value": "Las áreas rayadas no tienen valor en un mapa, por ejemplo porque nadie vive allí.",
 	"about_credits": "Créditos y licencias de los datos",
 	"about_licence": "Licencia: {licence}",
 	"licence_not_stated": "Licencia no indicada"

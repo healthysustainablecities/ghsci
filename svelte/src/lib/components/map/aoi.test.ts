@@ -1,7 +1,7 @@
+import { STUDY_AREA } from '#lib/colours/index.js';
 import { describe, expect, it } from 'vitest';
 import {
 	AOI_BUFFER_FILTER,
-	AOI_COLOR,
 	AOI_REGION_FILTER,
 	BUFFER_PROP,
 	aoiBounds,
@@ -61,8 +61,8 @@ describe('AOI filters split the region collection by buffered_from', () => {
 describe('AOI line paint', () => {
 	it('region line is the canonical AOI colour, solid (no dash)', () => {
 		const paint = aoiRegionLinePaint(true);
-		// linePaint wraps colour in a feature-state hover `case`; base is AOI_COLOR.
-		expect(JSON.stringify(paint['line-color'])).toContain(AOI_COLOR);
+		// linePaint wraps colour in a feature-state hover `case`; base is STUDY_AREA.
+		expect(JSON.stringify(paint['line-color'])).toContain(STUDY_AREA);
 		expect(paint).not.toHaveProperty('line-dasharray');
 	});
 

@@ -7,7 +7,8 @@
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { CATALOG_BY_ID, layerDisplayName, resolveLayerStyle } from './layerCatalog';
-	import { paletteRamp } from './palettes';
+	import { scaleOfLayer } from '#lib/colours/index.js';
+	import { mapRamp } from './palettes';
 	import LayerSymbol from './LayerSymbol.svelte';
 	import LayerStyleMenu from './LayerStyleMenu.svelte';
 	import RasterLegend from './RasterLegend.svelte';
@@ -90,7 +91,9 @@
 							color={style.color}
 							opacity={style.opacity}
 							size={style.size}
-							ramp={raster ? paletteRamp(prefs.palette, prefs.classification.classes) : null}
+							ramp={raster
+								? mapRamp(prefs, scaleOfLayer(layer.id), prefs.classification.classes)
+								: null}
 						/>
 						<span class="min-w-0 truncate" title={label}>{label}</span>
 					</span>

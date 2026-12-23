@@ -27,29 +27,26 @@ import type { Component } from 'svelte';
 import type { CityFigure } from '#lib/api/citySummary.js';
 import { windowDays, type TimeWindow } from '#lib/api/gtfs.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
+import { scaleColours, type ScaleName } from '#lib/colours/index.js';
 import * as m from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { formatNumber } from '#lib/utils.js';
-import {
-	BENCHMARK_RAMP,
-	distance,
-	GREEN_RAMP,
-	HEAT_RAMP,
-	share,
-	visibleFigures,
-	WALK_RAMP
-} from './profile.js';
+import { distance, share, visibleFigures } from './profile.js';
+import type { MapFrame } from './profileMap.js';
 
 export type MeasureMap = {
 	/** Where its raster comes from: a destination's access view, a grid result, or an
 	 *  input layer of the map. */
 	source: { access: string } | { grid: string } | { layer: string };
 	title: string;
-	/** Class breaks in the raster's unit, one fewer than colours; null: the city's own
-	 *  fifths. */
+	/** Class breaks in the raster's unit; null: the city's own fifths. */
 	breaks: number[] | null;
-	ramp: string[];
+	scale: ScaleName;
+	/** A low value is the scale's dark end: near is better served. */
+	reversed?: boolean;
+	/** The break the legend marks as the benchmark. */
+	benchmark?: number;
 	/** The classes' names, where they are not their breaks. */
 	bands?: string[];
 	/** A break as the legend writes it. */
@@ -98,7 +95,7 @@ type Row = {
 	score?: (walk: Walk) => boolean;
 	statement: (input: TopicInput, walk: Walk) => string;
 	note?: (input: TopicInput) => string;
-	map: (walk: Walk) => MeasureMap;
+	map: (walk: Walk, input: TopicInput) => MeasureMap;
 };
 
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
@@ -142,7 +139,8 @@ function walkTo(
 				source: { access: key },
 				title: m.measure_walk_map({ place: place() }),
 				breaks: [near, 2 * near, 3 * near],
-				ramp: WALK_RAMP,
+				scale: 'access',
+				reversed: true,
 				format: distance,
 				streets: true
 			};
@@ -154,10 +152,10 @@ const gridMap = (
 	grid: string,
 	title: () => string,
 	breaks: number[],
-	ramp: string[],
-	more: Partial<MeasureMap> = {}
+	scale: ScaleName,
+	more: (input: TopicInput) => Partial<MeasureMap> = () => ({})
 ): Row['map'] => {
-	return () => ({ source: { grid }, title: title(), breaks, ramp, ...more });
+	return (_, input) => ({ source: { grid }, title: title(), breaks, scale, ...more(input) });
 };
 
 const TOPICS: readonly { id: string; title: () => string; icon: Component; rows: Row[] }[] = [
@@ -234,8 +232,8 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 					'local_nh_population_density',
 					m.measure_density_map,
 					[2850, 5700, 10_000, 15_000],
-					BENCHMARK_RAMP,
-					{ streets: true }
+					'amount',
+					(input) => benchmarkOf(input, 'population')
 				)
 			},
 			{
@@ -252,8 +250,8 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 					'local_nh_intersection_density',
 					m.measure_intersections_map,
 					[50, 100, 150, 200],
-					BENCHMARK_RAMP,
-					{ streets: true }
+					'amount',
+					(input) => benchmarkOf(input, 'intersection')
 				)
 			}
 		]
@@ -276,7 +274,12 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				name: m.measure_vegetation,
 				text: share,
 				statement: () => m.measure_vegetation_statement(),
-				map: gridMap('grid_green_cover_pct', m.measure_vegetation_map, [20, 40, 60, 80], GREEN_RAMP)
+				map: gridMap(
+					'grid_green_cover_pct',
+					m.measure_vegetation_map,
+					[20, 40, 60, 80],
+					'vegetation'
+				)
 			},
 			{
 				slug: TEMPERATURE,
@@ -297,7 +300,7 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 					source: { layer: 'heat_lst' },
 					title: m.measure_temperature_map(),
 					breaks: null,
-					ramp: HEAT_RAMP
+					scale: 'heat'
 				})
 			},
 			{
@@ -310,8 +313,8 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 					'urban_heat_guhvi_class',
 					m.measure_heat_map,
 					[1.5, 2.5, 3.5, 4.5],
-					HEAT_RAMP,
-					{ bands: HEAT_RAMP.map((_, index) => String(index + 1)) }
+					'heat',
+					() => ({ bands: ['1', '2', '3', '4', '5'] })
 				)
 			}
 		]
@@ -352,7 +355,7 @@ export function topicViews(input: TopicInput): TopicView[] {
 					residents: row.text || row.score?.(walk) ? null : value,
 					statement: row.statement(input, walk),
 					note: row.note?.(input) ?? '',
-					map: row.map(walk)
+					map: row.map(walk, input)
 				}
 			];
 		});
@@ -367,21 +370,36 @@ export function classesOf(
 	map: MeasureMap,
 	sample: number[] | undefined,
 	horizon: number | null = null
-): { breaks: number[]; ramp: string[]; bands: string[] } | null {
-	const { ramp, format = (value: number) => formatNumber(value) } = map;
+): Pick<MapFrame, 'breaks' | 'ramp' | 'beyond' | 'bands' | 'mark'> | null {
+	const { benchmark, format = (value: number) => formatNumber(value) } = map;
 	if (!map.breaks && !sample?.length) return null;
-	const breaks = map.breaks?.filter(
-		(at, index) => index === 0 || horizon === null || at < horizon
-	) ?? [
-		...new Set([0.2, 0.4, 0.6, 0.8].map((at) => Math.round(quantileSorted(sample!, at)! * 10) / 10))
-	];
+	const breaks =
+		map.breaks?.filter((at, index) => index === 0 || horizon === null || at < horizon) ??
+		// A break outside the values would leave a class with none.
+		[
+			...new Set(
+				[0.2, 0.4, 0.6, 0.8].map((at) => Math.round(quantileSorted(sample!, at)! * 10) / 10)
+			)
+		].filter((at) => at > sample![0] && at <= sample!.at(-1)!);
+	// From the map's own count of classes, so that one keeps its colour when the search ended
+	// before the farthest. A walk past the search is a class too: the last.
+	const classes = (map.breaks?.length ?? 4) + ('access' in map.source ? 2 : 1);
+	const colours = scaleColours(map.scale, classes, map.reversed);
 	return {
 		breaks,
-		ramp: ramp.slice(0, breaks.length + 1),
+		ramp: colours.slice(0, breaks.length + 1),
+		beyond: colours[classes - 1],
 		bands: map.bands ?? [
 			...breaks.map((at) => `<${format(at)}`),
-			`≥${format(breaks[breaks.length - 1])}`
-		]
+			breaks.length ? `≥${format(breaks[breaks.length - 1])}` : format(sample![0])
+		],
+		mark:
+			benchmark === undefined
+				? null
+				: {
+						at: breaks.indexOf(benchmark) + 1,
+						label: m.legend_benchmark({ value: format(benchmark) })
+					}
 	};
 }
 
@@ -406,6 +424,15 @@ function publishedThreshold(
 	const published = PUBLISHED_THRESHOLD[density];
 	return !outdated && Number(set ?? published) === published;
 }
+
+/** A density map, with its benchmark where the figure beside it counts from that. */
+const benchmarkOf = (
+	input: TopicInput,
+	density: keyof typeof PUBLISHED_THRESHOLD
+): Partial<MeasureMap> => ({
+	streets: true,
+	benchmark: publishedThreshold(input, density) ? PUBLISHED_THRESHOLD[density] : undefined
+});
 
 function hundredMetreGrid({ aggregation: grid }: ProjectDraftConfig): boolean {
 	switch (grid?.method) {

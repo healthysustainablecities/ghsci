@@ -315,7 +315,7 @@ def test_a_pinned_project_reruns_from_its_clip_after_the_extract_is_evicted(
         hashlib.sha256(first.standardized_asset.path.read_bytes()).hexdigest()
     )
     # The street network reads the clip as it did on Monday.
-    network_pbf, _ = _network_pbf_from_upstream(
+    network_pbf = _network_pbf_from_upstream(
         second,
         raw_sha256=second.raw_asset.content_sha256,
         required_bounds=(7.41, 43.72, 7.43, 43.74),

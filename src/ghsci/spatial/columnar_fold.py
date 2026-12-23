@@ -8,18 +8,18 @@ parallel street gets), so a faster build has to reproduce those details, not jus
 the topology. This module is that build: no graph object, no Shapely geometry per
 edge, no DuckDB import (the reader hands it ``RawWayTables``).
 
-The stages, in the order ``network.py::_build_osmnx_graph`` runs them, each a pure
-function from a :class:`FoldGraph` to another:
+The stages, in the order ``columnar_fold_build.py`` runs them, each a pure function
+from a :class:`FoldGraph` to another:
 
 ``build_arcs`` (the directed arcs OSMnx creates) -> ``truncate_to_polygon`` ->
 ``largest_component`` -> ``simplify`` -> ``count_streets`` -> ``truncate_to_polygon``
 -> ``largest_component`` -> [``keep_components``] -> ``fold`` -> ``prune``.
 
-Where networkx's behaviour cannot be reproduced from the arrays alone (it iterates a
-set instead of the nodes in order when a subgraph keeps under half of them) the
-stage raises :class:`FoldUnsupported`, and the caller builds the network with
-OSMnx itself. Each rule the stages reproduce is pinned by a test against OSMnx's and
-networkx's own code (``tests/unit/test_columnar_fold_*.py``).
+Each rule the stages reproduce is pinned by a test against OSMnx's and networkx's own
+code (``tests/unit/test_columnar_fold_*.py``). One is ghsci's own: a subgraph keeps its
+nodes in the graph's order. So does networkx, unless the subgraph has under half the
+nodes, when it lists them in the order of a Python set; the streets are the same, but
+which end some of them are stored from is then an accident of that set.
 """
 
 from __future__ import annotations
@@ -50,11 +50,6 @@ ONEWAY_VALUES = frozenset({"yes", "true", "1", "-1", "reverse", "T", "F"})
 REVERSED_ONEWAY_VALUES = frozenset({"-1", "reverse", "T"})
 
 NO_PATH = -1
-
-
-class FoldUnsupported(ColumnarNetworkBuildError):
-    """The engine cannot promise OSMnx's exact result for this input; build the
-    network with OSMnx. ``error_code`` says why."""
 
 
 @dataclass(slots=True)
@@ -257,13 +252,7 @@ def _weak_components(graph: FoldGraph) -> tuple[int, Int64]:
     return int(count), labels.astype(np.int64)
 
 
-def _keeps_order(kept: int, nodes: int) -> bool:
-    """Whether networkx lists a subgraph's nodes in the graph's order. It iterates the
-    kept set instead when that set holds under half the nodes (``FilterAtlas``)."""
-    return 2 * kept >= nodes
-
-
-def largest_component(graph: FoldGraph, stage: str) -> FoldGraph:
+def largest_component(graph: FoldGraph) -> FoldGraph:
     """``ox.truncate.largest_component(strongly=False)``: the graph unchanged if it is
     connected, else its largest weakly connected component, the first in node order
     among equals (``max(key=len)``)."""
@@ -277,12 +266,6 @@ def largest_component(graph: FoldGraph, stage: str) -> FoldGraph:
     candidates = np.flatnonzero(sizes == sizes.max())
     chosen = candidates[np.argmin(first_node[candidates])]
     keep = labels == chosen
-    if not _keeps_order(int(keep.sum()), nodes):
-        raise FoldUnsupported(
-            f"The {stage} component keeps under half the nodes, so networkx lists "
-            "them in set order.",
-            error_code="columnar_fold_set_order",
-        )
     return subgraph(graph, keep)
 
 
@@ -295,12 +278,6 @@ def keep_components(graph: FoldGraph, minimum: int) -> FoldGraph:
         raise ColumnarNetworkBuildError(
             "The connection threshold removed every network component.",
             error_code="osm_network_graph_empty",
-        )
-    if not _keeps_order(int(keep.sum()), graph.nodes):
-        raise FoldUnsupported(
-            "The components over the threshold are under half the nodes, so "
-            "networkx lists them in set order.",
-            error_code="columnar_fold_set_order",
         )
     return subgraph(graph, keep)
 
@@ -392,7 +369,7 @@ def simplify(graph: FoldGraph) -> FoldGraph:
 
     bad = walk(fill=False, ptr=empty_i, nodes_out=empty_i, hops=empty_i, total=empty_f)
     if bad >= 0:
-        raise FoldUnsupported(
+        raise ColumnarNetworkBuildError(
             "OSMnx would stop at an impossible simplify pattern.",
             error_code="columnar_fold_impossible_pattern",
         )

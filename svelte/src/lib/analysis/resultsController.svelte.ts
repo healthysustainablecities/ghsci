@@ -1,4 +1,6 @@
+import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
+import { isHeldByRun } from '#lib/api/queryClient.js';
 import { resultClassesQuery, resultSummaryQuery } from '#lib/api/results.js';
 import type { ClassCounts, ValueSummary } from '#lib/api/valuesTransport.js';
 import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
@@ -14,7 +16,8 @@ import {
 	buildPickableMetrics,
 	type PickableMetric
 } from '#lib/components/analysis/indicatorModel.js';
-import { paletteRamp } from '#lib/components/layers/palettes.js';
+import { mapRamp } from '#lib/components/layers/palettes.js';
+import { rangeOfMetric, scaleOfMetric } from '#lib/colours/index.js';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { ResultsSelection } from '#lib/stores/resultsSelection.svelte.js';
@@ -61,6 +64,8 @@ interface AnalysisResultsController {
 	readonly switching: boolean;
 	/** The selected metric's distribution could not be read, so nothing will paint. */
 	readonly failed: boolean;
+	/** The metrics' names could not be read, so there is none to choose. */
+	readonly listFailed: boolean;
 	/** The metric the committed frame paints — what the legend describes. */
 	readonly paintedMetric: PickableMetric | null;
 	readonly paintedLabel: string;
@@ -91,6 +96,10 @@ export function createAnalysisResultsController(
 		savedDisplay: savedDisplay(projectStore.lastSavedJson),
 		enabled: published.length > 0
 	}));
+	const metricsFailure = lastFailure(metricsQuery);
+	const listFailed = $derived(
+		published.length > 0 && !metricsQuery.data && !!metricsFailure.current
+	);
 	const metrics = $derived(buildPickableMetrics(metricsQuery.data?.items ?? [], published));
 	const metricByKey = $derived(new SvelteMap(metrics.map((metric) => [metric.key, metric])));
 
@@ -167,31 +176,37 @@ export function createAnalysisResultsController(
 		() => emptyBelowFor(selectedItem)
 	);
 	const frame = $derived(heldFrame.current);
-	const paintedMetric = $derived(
-		frame ? (metrics.find((metric) => metric.paint.item.slug === frame.item.slug) ?? null) : null
-	);
+	const metricOf = (frame: ResultFrame | null) =>
+		metrics.find((metric) => metric.paint.item.slug === frame?.item.slug) ?? null;
+	const paintedMetric = $derived(metricOf(frame));
 	const paintedLabel = $derived(paintedMetric?.label ?? frame?.item.name ?? '');
 	const paintedUnit = $derived(paintedMetric?.paint.unitLabel ?? '');
-	/** The one classification of a frame's summary: the legend's, and the map's. */
-	function scaleOf(summary: ValueSummary | undefined, unit: string | null | undefined) {
-		const fixed = fixedScaleFor(unit);
+	/** The one scale of a frame: the legend's, and the map's. */
+	function scaleOf(frame: ResultFrame | null): ChoroplethScale {
+		const unit = frame?.item.unit;
+		// The frame's own metric: the next frame is painted while another is on screen.
+		const { key = '', topic = '' } = metricOf(frame) ?? {};
+		const fixed = fixedScaleFor(unit, rangeOfMetric(key));
 		const classification = fixed?.classification ?? prefsStore.prefs.classification;
-		return choroplethScale(
-			summary?.values ?? new Float64Array(),
-			classification,
-			paletteRamp(prefsStore.prefs.palette, classification.classes),
-			fixed?.domain,
-			isCount(unit)
-		);
+		return {
+			...choroplethScale(
+				frame?.summary.values ?? new Float64Array(),
+				classification,
+				mapRamp(prefsStore.prefs, scaleOfMetric(key, topic), classification.classes),
+				fixed?.domain,
+				isCount(unit)
+			),
+			...fixed?.ends
+		};
 	}
-	const paintOf = ({ item, summary }: ResultFrame): PaintFrame => ({
-		rasterUrl: item.raster_url ?? null,
-		scale: scaleOf(summary, item.unit),
-		transparentBelow: emptyBelowFor(item)
+	const paintOf = (frame: ResultFrame): PaintFrame => ({
+		rasterUrl: frame.item.raster_url ?? null,
+		scale: scaleOf(frame),
+		transparentBelow: emptyBelowFor(frame.item)
 	});
 	const paintFrame = $derived(frame && paintOf(frame));
 
-	const scale = $derived(paintFrame?.scale ?? scaleOf(undefined, undefined));
+	const scale = $derived(paintFrame?.scale ?? scaleOf(null));
 	// Counted once the frame's scale is built: its breaks are what is counted.
 	const classesQuery = resultClassesQuery(
 		projectId,
@@ -231,7 +246,13 @@ export function createAnalysisResultsController(
 		return 'absent' as const;
 	});
 	// A run answers reads 409 while it owns the project database. That is a wait.
-	const failed = $derived(!target && summaryQuery.isError && indicatorStatus !== 'updating');
+	const summaryFailure = lastFailure(summaryQuery);
+	const failed = $derived(
+		!target &&
+			!!summaryFailure.current &&
+			!isHeldByRun(summaryFailure.current) &&
+			indicatorStatus !== 'updating'
+	);
 
 	// A run is recomputing the indicators, so the frame on screen is showing
 	// values that are being replaced. `HeldFrame` holds the last frame on
@@ -256,9 +277,6 @@ export function createAnalysisResultsController(
 		const ids = published.map((item) => item.result_set_id);
 		if (ids.length && (status !== 'updating' || !replaced)) replaced = ids;
 		if (status !== lastIndicatorStatus) {
-			// A set from cache keeps its id, so no new key asks again for a read the
-			// run refused.
-			if (lastIndicatorStatus === 'updating' && summaryQuery.isError) void summaryQuery.refetch();
 			lastIndicatorStatus = status;
 			if (status === 'updating') heldFrame.reset();
 		}
@@ -313,6 +331,9 @@ export function createAnalysisResultsController(
 		},
 		get failed() {
 			return failed;
+		},
+		get listFailed() {
+			return listFailed;
 		},
 		get paintedMetric() {
 			return paintedMetric;

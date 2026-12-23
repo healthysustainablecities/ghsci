@@ -1,0 +1,41 @@
+{
+  "scales": {
+    "access": ["#fde725", "#7ad151", "#22a884", "#2a788e", "#414487"],
+    "amount": ["#c9c9e2", "#a6a4ce", "#857fbb", "#6950a3", "#501f8c"],
+    "vegetation": ["#b9e294", "#76c477", "#379d54", "#0d713b", "#004529"],
+    "heat": ["#fbdc8f", "#f7a94f", "#e86f45", "#c03a55", "#96296d"],
+    "midpoint": ["#8f4205", "#d98f3f", "#eedba6", "#74a3d4", "#2b5096"]
+  },
+  "topics": {
+    "access": "access",
+    "walkability": "access",
+    "density": "amount",
+    "city_profile": "amount",
+    "green_space": "vegetation",
+    "urban_heat": "heat"
+  },
+  "metrics": {
+    "sp_walkability_index": { "scale": "midpoint", "range": [-6, 6] },
+    "all_cities_walkability": { "scale": "midpoint", "range": [-6, 6] },
+    "z_local_daily_living": { "scale": "midpoint", "range": [-3, 3] },
+    "z_local_nh_population_density": { "scale": "midpoint", "range": [-3, 3] },
+    "z_local_nh_intersection_density": { "scale": "midpoint", "range": [-3, 3] },
+    "urban_heat_guhvi_class": { "scale": "heat", "range": [0.5, 5.5] },
+    "pct_urban_heat_guhvi_measured": { "scale": "amount" }
+  },
+  "layers": {
+    "population": "amount",
+    "heat_pop_density": "amount",
+    "heat_albedo": "amount",
+    "heat_ndbi": "amount",
+    "ndvi_year": "vegetation",
+    "heat_ndvi": "vegetation",
+    "heat_lst": "heat",
+    "heat_lcz_rank": "heat",
+    "heat_vulnerable_pct": "heat",
+    "heat_child_dependency": "heat",
+    "heat_hdi_deprivation": "heat",
+    "heat_infant_mortality": "heat"
+  },
+  "study_area": "#0ea5e9"
+}

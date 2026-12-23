@@ -66,12 +66,16 @@
 		type AreaFrame
 	} from '#lib/components/analysis/areaModel.js';
 	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
-	import { paletteRamp } from '#lib/components/layers/palettes.js';
+	import { mapRamp } from '#lib/components/layers/palettes.js';
+	import { nextShown } from '#lib/components/layers/surfaces.js';
+	import { rangeOfMetric, scaleOfMetric } from '#lib/colours/index.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { cn, formatHeadline, formatNumber, WIDE_SCREEN } from '#lib/utils.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { useRasterTileJson } from '#lib/api/layers.js';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
+	import { refetchFailedReads } from '#lib/api/queryClient.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
 
 	const projectId = () => projectStore.id;
@@ -91,13 +95,15 @@
 		config: () => projectStore.config,
 		resuming: () => projectStore.resuming,
 		workspace: () => projectWorkspace.data,
-		workspaceUnavailable: () => projectWorkspace.isError,
+		workspaceUnavailable: () => workspaceFailure.current !== null,
 		navigation: {
 			url: () => page.url,
 			navigate: (url, options) => void goto(url, options)
 		}
 	});
 	const analysisState = workflow.analysisState;
+	const workspaceFailure = lastFailure(projectWorkspace);
+	const analysisFailure = lastFailure(analysisState);
 	// The top bar's chip reads this page's controller while it is mounted.
 	$effect(() => {
 		const source = workflow.source;
@@ -119,6 +125,20 @@
 	// the project DB. Without this the map would trade an empty surface for a wall of
 	// failed requests.
 	const ready = $derived(layerState.ready);
+	// `?layer=` opens the page on an input layer, once: alone on the map, with the
+	// list that holds its legend open where there is room for both.
+	let layersOpen = $state(false);
+	let openedLayer: string | null = null;
+	$effect(() => {
+		const id = page.url.searchParams.get('layer');
+		const layer = id === openedLayer ? null : layerState.layers.find((one) => one.id === id);
+		if (!layer) return;
+		openedLayer = id;
+		layer.visible = true;
+		layer.shownAt = nextShown();
+		results.setIndicatorVisible(false);
+		layersOpen = wide.current;
+	});
 
 	// --- input layers -------------------------------------------------------
 	// The workspace draws the pipeline's produced layers UNDER the indicator
@@ -195,7 +215,7 @@
 	let openedOnAreas = $state<string | null>(null);
 	$effect(() => {
 		const id = projectId();
-		if (!id || openedOnAreas === id) return;
+		if (!id || openedOnAreas === id || page.url.searchParams.has('layer')) return;
 		if (!projectStore.config?.custom_areas?.report_by_areas) return;
 		if (!areaSummary.data?.features.length || !measures.length) return;
 		openedOnAreas = id;
@@ -278,6 +298,10 @@
 			? { ...results.paintFrame, rasterUrl: shownViewUrl }
 			: results.paintFrame
 	);
+	/** Nothing will paint for the chosen metric: its distribution, or the raster the map
+	 *  is given, could not be read. */
+	const paintedTileJson = useRasterTileJson(() => paintFrame?.rasterUrl ?? null);
+	const mapFailed = $derived(results.failed || paintedTileJson.failed);
 	const stagedFrame = $derived(
 		results.stagedFrame ??
 			(results.paintFrame && viewUrl && viewUrl !== paintFrame?.rasterUrl
@@ -337,15 +361,20 @@
 	const areaFrame = $derived.by<AreaFrame | null>(() => {
 		const summary = shownAreaSummary;
 		if (!summary || !areaMeasure) return null;
-		const ramp = (classes: number) => paletteRamp(prefsStore.prefs.palette, classes);
-		return { summary, measure: areaMeasure, scale: areaScale(rows, areaMeasure.unit, ramp) };
+		const { key, topic, unit } = areaMeasure;
+		const ramp = (classes: number) => mapRamp(prefsStore.prefs, scaleOfMetric(key, topic), classes);
+		return {
+			summary,
+			measure: areaMeasure,
+			scale: areaScale(rows, unit, ramp, rangeOfMetric(key))
+		};
 	});
 	/** The threshold control is on the map: an access metric is painted. */
 	const showAccessControl = $derived(
 		access !== null &&
 			answer !== null &&
 			access.value != null &&
-			(!!areaFrame || (!!frame && !areaSlug))
+			(!!areaFrame || (!!frame && !areaSlug && results.indicatorVisible))
 	);
 	const areaReference = $derived(
 		areaMeasure?.cityValue != null
@@ -385,6 +414,8 @@
 			// The phone's sheet closes once a pick lands.
 			pickerOpen = false;
 			results.selectFamily(key);
+			// A pick is shown, whatever was hidden before it.
+			results.setIndicatorVisible(true);
 		},
 		get areaMeasures() {
 			return measures;
@@ -508,9 +539,9 @@
 	<h1 class="sr-only">{msg.analysis_page_heading()}</h1>
 	{#if !projectStore.id}
 		<!-- redirecting to the selector -->
-	{:else if projectWorkspace.isPending || analysisState.isPending}
+	{:else if (projectWorkspace.isPending && !workspaceFailure.current) || (analysisState.isPending && !analysisFailure.current)}
 		<LoadingState message="Loading results…" />
-	{:else if projectWorkspace.isError && !projectWorkspace.data}
+	{:else if !projectWorkspace.data}
 		<!-- Only when there is nothing to show. A poll that fails with results
 			 already on screen keeps them: the chip says it is reconnecting. -->
 		<div class="text-destructive flex h-full items-center justify-center text-sm">
@@ -617,7 +648,7 @@
 
 {#snippet layersControl()}
 	{#if workspace.layers.length}
-		<Popover.Root>
+		<Popover.Root bind:open={layersOpen}>
 			<Popover.Trigger
 				class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
 				aria-label={msg.analysis_tool_layers()}
@@ -804,15 +835,22 @@
 						{msg.map_not_yet()}
 					</p>
 				{/if}
-				{#if results.failed && !areaFrame && results.indicatorVisible}
-					<p
+				{#if results.listFailed || (mapFailed && !areaFrame && results.indicatorVisible)}
+					<div
 						role="alert"
 						data-testid="map-failed"
 						class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
 					>
 						<TriangleAlert class="text-destructive size-4" aria-hidden="true" />
-						{msg.map_failed()}
-					</p>
+						{results.listFailed ? msg.indicator_list_failed() : msg.map_failed()}
+						<button
+							type="button"
+							class="pointer-events-auto font-medium underline underline-offset-2"
+							onclick={() => void refetchFailedReads(queryClient)}
+						>
+							{msg.try_again()}
+						</button>
+					</div>
 				{/if}
 				{#if showAccessControl && access?.failed}
 					<p

@@ -157,7 +157,6 @@ def _run_keys(config: ProjectConfig) -> dict[str, Any]:
         population_cache_dir="<cache>",
         gtfs_cache_dir="<cache>",
         transitland_api_key=None,
-        network_builder_backend=None,
     )
     keys = {}
     for cls in args.loader_classes:

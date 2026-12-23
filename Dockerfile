@@ -51,13 +51,15 @@
 FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS web
 
 # The repository's layout, not svelte/ alone: vite.config.ts reads the UI
-# languages from ../src/ghsci/i18n/languages.json.
+# languages from ../src/ghsci/i18n/languages.json and the map colours from
+# ../src/ghsci/colours.json.
 WORKDIR /build/svelte
 # .npmrc first: it sets ignore-scripts, which only applies if it is there when
 # `npm ci` runs. Copied after, every dependency's install scripts ran.
 COPY svelte/package.json svelte/package-lock.json svelte/.npmrc ./
 RUN npm ci
 COPY src/ghsci/i18n/languages.json /build/src/ghsci/i18n/languages.json
+COPY src/ghsci/colours.json /build/src/ghsci/colours.json
 COPY svelte/ ./
 RUN npm run build
 

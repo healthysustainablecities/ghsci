@@ -4,7 +4,13 @@ import { QueryClient } from '@tanstack/svelte-query';
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({
-	api: { GET: get, POST: vi.fn(), PUT: vi.fn().mockResolvedValue({ error: undefined }) }
+	api: {
+		// The snapshots card has its own tests.
+		GET: (path: string, ...rest: unknown[]) =>
+			path.endsWith('/city-snapshots') ? { data: [] } : get(path, ...rest),
+		POST: vi.fn(),
+		PUT: vi.fn().mockResolvedValue({ error: undefined })
+	}
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 // WebGL is unavailable in the browser runner; the map is stubbed everywhere.

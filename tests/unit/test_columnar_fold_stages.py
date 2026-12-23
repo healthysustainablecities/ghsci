@@ -20,13 +20,8 @@ from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 from osmnx._errors import GraphSimplificationError
 
-from ghsci.loaders.builtins._legacy_network import (
-    merged_distinct_ways,
-    prune_short_dangles,
-)
 from ghsci.spatial.columnar_fold import (
     FoldGraph,
-    FoldUnsupported,
     count_streets,
     fold,
     keep_components,
@@ -49,6 +44,7 @@ from tests._support.fold_oracle import (
     ways_strategy,
     without_ways,
 )
+from tests._support.osmnx_reference import merged_distinct_ways, prune_short_dangles
 
 pytestmark = pytest.mark.unit
 
@@ -62,14 +58,27 @@ def _same_graph(mine: FoldGraph, expected: Any) -> None:
     assert fold_edges(mine) == osmnx_edges(expected)
 
 
+def _same_part(mine: FoldGraph, kept: Any, whole: Any) -> None:
+    """``mine`` keeps the nodes and edges OSMnx kept of ``whole``, listed in the order
+    of ``whole``. networkx lists them so too, unless it kept under half of them: then
+    it follows a Python set, which the engine does not."""
+    if 2 * len(kept) >= len(whole):
+        _same_graph(mine, kept)
+        return
+    assert mine.node_id.tolist() == [node for node in whole.nodes if node in kept]
+    ends = lambda edges: {frozenset(key[:2]) for key in edges}  # noqa: E731
+    assert ends(fold_edges(mine)) == ends(osmnx_edges(kept))
+    assert len(fold_edges(mine)) == len(osmnx_edges(kept))
+
+
 def _simplified(nodes: list[Node], ways: list[Way]) -> tuple[FoldGraph, Any] | None:
     """The engine's simplified graph and OSMnx's, or None where OSMnx refuses (and the
-    engine must hand the network back to it)."""
+    engine must too)."""
     graph, directed = both(nodes, ways)
     try:
         expected = ox.simplification.simplify_graph(directed)
     except GraphSimplificationError:
-        with pytest.raises(FoldUnsupported) as caught:
+        with pytest.raises(ColumnarNetworkBuildError) as caught:
             simplify(graph)
         assert caught.value.error_code == "columnar_fold_impossible_pattern"
         return None
@@ -100,15 +109,7 @@ def test_largest_component_gives_what_osmnx_gives(
     listing = listed(ways)
     graph, directed = both(used_nodes(grid(12), listing), listing)
     expected = ox.truncate.largest_component(directed, strongly=False)
-    kept = len(expected)
-    try:
-        mine = largest_component(graph, "test")
-    except FoldUnsupported as caught:
-        assert caught.error_code == "columnar_fold_set_order"
-        assert 2 * kept < len(directed), "refused although networkx keeps the order"
-        return
-    assert 2 * kept >= len(directed) or kept == len(directed)
-    _same_graph(mine, expected)
+    _same_part(largest_component(graph), expected, directed)
 
 
 def test_equal_components_keep_the_first_in_node_order() -> None:
@@ -117,7 +118,7 @@ def test_equal_components_keep_the_first_in_node_order() -> None:
         (2, [4, 5, 6], {"highway": "residential"}),
     ]
     graph, directed = both(used_nodes(grid(8), ways), ways)
-    _same_graph(largest_component(graph, "x"), ox.truncate.largest_component(directed))
+    _same_graph(largest_component(graph), ox.truncate.largest_component(directed))
 
 
 @_PROPERTY
@@ -136,12 +137,7 @@ def test_keep_components_gives_what_the_osmnx_build_gives(
             keep_components(graph, minimum)
         return
     expected = directed.subgraph(kept_nodes).copy()
-    try:
-        mine = keep_components(graph, minimum)
-    except FoldUnsupported:
-        assert 2 * len(kept_nodes) < len(directed)
-        return
-    _same_graph(mine, expected)
+    _same_part(keep_components(graph, minimum), expected, directed)
 
 
 # --------------------------------------------------------------------- polygons
@@ -268,7 +264,7 @@ def test_a_dead_end_exactly_as_long_as_the_threshold_stays() -> None:
 def test_the_walk_reports_the_impossible_pattern_osmnx_raises_on() -> None:
     """A node that is not an endpoint with two unvisited successors cannot arise from
     a real graph (it would have three neighbours, so it would be an endpoint), but the
-    kernel answers it as OSMnx does: with the node, so the build is handed back."""
+    kernel answers it as OSMnx does: with the node, so the build fails."""
     from ghsci.spatial._fold_kernels import walk_paths
 
     # 0 (endpoint) -> 1 -> 2 -> {3, 4}: node 2 is no endpoint but has two ways on

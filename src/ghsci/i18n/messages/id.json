@@ -166,7 +166,6 @@
 	"citation_population": "Data populasi",
 	"citation_boundaries": "Batas kota",
 	"citation_features": "Fitur perkotaan",
-	"citation_colour": "Skala warna",
 	"citation_word": "Kutipan",
 	"executive_summary": "Ringkasan",
 	"summary_policy": "Setelah meninjau hasil untuk kota Anda, berikan ringkasan kontekstual dengan memodifikasi teks “summary_policy” untuk setiap bahasa yang dikonfigurasi dalam file konfigurasi wilayah.",

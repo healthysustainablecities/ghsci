@@ -26,6 +26,9 @@ const EQUAL_BANDS: Classification = { method: 'equal', classes: 5 };
 
 export type AreaMeasure = {
 	slug: string;
+	/** The published metric it is the areas' figure of: what it is coloured as. */
+	key: string;
+	topic: string;
 	label: string;
 	unit: string | null;
 	unitLabel: string;
@@ -74,6 +77,8 @@ export function areaMeasures(
 			return [
 				{
 					slug: area.slug,
+					key: metric.key,
+					topic: metric.topic,
 					label: metric.label,
 					unit: area.unit ?? null,
 					unitLabel: grain.unit_label,
@@ -100,16 +105,21 @@ export function areaRows(summary: AreaSummary | undefined, slug: string | null):
 	return slug ? rows.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity)) : rows;
 }
 
-/** The classes of a measure over the areas; `ramp` of `classes` colours. */
+/** The classes of a measure over the areas; `ramp` of `classes` colours, `range` the
+ *  limits the metric sets itself. */
 export function areaScale(
 	rows: readonly AreaRow[],
 	unit: string | null | undefined,
-	ramp: (classes: number) => readonly string[]
+	ramp: (classes: number) => readonly string[],
+	range: readonly [number, number] | null = null
 ): ChoroplethScale {
-	const fixed = fixedScaleFor(unit);
+	const fixed = fixedScaleFor(unit, range);
 	const classification = fixed?.classification ?? EQUAL_BANDS;
 	const values = rows.flatMap((row) => (row.value === null ? [] : [row.value]));
-	return choroplethScale(values, classification, ramp(classification.classes), fixed?.domain);
+	return {
+		...choroplethScale(values, classification, ramp(classification.classes), fixed?.domain),
+		...fixed?.ends
+	};
 }
 
 /** The areas and people in each class. The map's `step`: a value at a break is in

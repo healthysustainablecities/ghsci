@@ -1,15 +1,9 @@
 """The legacy fold, start to finish, on arrays.
 
-:func:`build_columnar_fold` is ``network.py::_build_osmnx_graph`` with
-``legacy_fold`` set, without a graph object: the same steps in the same order
-(``columnar_fold`` has each of them and the tests compare each with OSMnx), then the
-projection and the two tables the network artifact is written from. Its tables are
-the ones ``write_network_parquet(graph, ..., highway=True)`` writes for the OSMnx
-build, so ``legacy_network_sha256`` is the same.
-
-When the arrays cannot promise OSMnx's exact result it raises
-:class:`~ghsci.spatial.columnar_fold.FoldUnsupported`, and the caller builds the
-network with OSMnx.
+:func:`build_columnar_fold` runs the steps of ``columnar_fold`` in the order legacy
+GHSCI's OSMnx build has them, then projects the result and gives the two tables the
+network artifact is written from. ``tests/_support/osmnx_reference.py`` is that OSMnx
+build; the tests compare tables and counts with it.
 """
 
 from __future__ import annotations
@@ -40,6 +34,8 @@ from ghsci.spatial.columnar_fold import (
 )
 from ghsci.spatial.columnar_network import (
     ColumnarNetworkBuildError,
+    ColumnarNetworkOptions,
+    ColumnarNetworkResult,
     NetworkStageCount,
     process_peak_rss_bytes,
     validate_finite_network_tables,
@@ -47,7 +43,6 @@ from ghsci.spatial.columnar_network import (
 from ghsci.spatial.geo import reproject_coordinates
 from ghsci.storage.interfaces.osm_network import (
     OsmNetworkReadSpec,
-    OsmNetworkReadStats,
     OsmPbfWayReader,
 )
 
@@ -55,33 +50,19 @@ STORAGE_CRS = "EPSG:4326"
 
 
 @dataclass(frozen=True, slots=True)
-class ColumnarFoldOptions:
-    """What the fold takes from the project's street-network settings."""
+class ColumnarFoldOptions(ColumnarNetworkOptions):
+    """The street-network settings, and the fold's own dead-end prune."""
 
-    simplify: bool = True
-    retain_all: bool = False
-    connection_threshold: int | None = None
     dangle_prune_m: float | None = None
 
 
 @dataclass(slots=True)
-class ColumnarFoldResult:
-    """The folded network as the artifact is written from it, and what building it did.
+class ColumnarFoldResult(ColumnarNetworkResult):
+    """The folded network, whose ``edges`` also carry ``key`` and ``highway`` (sorted by
+    ``u, v, key``), and the counts of what folding it did (``arcs_read``,
+    ``merged_distinct_ways``, ``streets_folded``, ``edges_pruned``, ``nodes_pruned``)."""
 
-    ``nodes`` has ``osmid, x, y, street_count, geometry`` (sorted by ``osmid``) and
-    ``edges`` ``u, v, key, length, geometry, highway`` (sorted by ``u, v, key``), both
-    in ``target_crs``. ``fold_report`` holds the counts the OSMnx build reports
-    (``arcs_read``, ``merged_distinct_ways``, ``streets_folded``, ``edges_pruned``,
-    ``nodes_pruned``).
-    """
-
-    nodes: gpd.GeoDataFrame
-    edges: gpd.GeoDataFrame
     fold_report: dict[str, int]
-    read_stats: OsmNetworkReadStats
-    stage_counts: dict[str, NetworkStageCount]
-    stage_seconds: dict[str, float]
-    peak_rss_bytes: int
 
 
 class _Stages:
@@ -110,7 +91,7 @@ def build_columnar_fold(
     target_crs: str,
     options: ColumnarFoldOptions,
 ) -> ColumnarFoldResult:
-    """``_build_osmnx_graph(legacy_fold=...)`` and the artifact's tables, on arrays.
+    """The folded network and the artifact's tables.
 
     ``region_polygon`` and ``guarded_polygon`` are in EPSG:4326, the guard being the
     region buffered by the 500 m OSMnx gives its Overpass query. The read is always
@@ -132,7 +113,7 @@ def build_columnar_fold(
     graph = truncate_to_polygon(graph, guarded_polygon)
     stages.done("guarded_truncated", graph)
     if not options.retain_all:
-        graph = largest_component(graph, "guarded")
+        graph = largest_component(graph)
     stages.done("guarded_component", graph)
     if options.simplify:
         graph = simplify(graph)
@@ -145,7 +126,7 @@ def build_columnar_fold(
     graph = truncate_to_polygon(graph, region_polygon)
     stages.done("final_truncated", graph)
     if not options.retain_all:
-        graph = largest_component(graph, "region")
+        graph = largest_component(graph)
     if options.connection_threshold is not None:
         graph = keep_components(graph, options.connection_threshold)
     stages.done("final_component", graph)
@@ -161,8 +142,6 @@ def build_columnar_fold(
             error_code="osm_network_graph_empty",
         )
     if folded.streets == 0:
-        # OSMnx's ``project_graph`` raises "Graph contains no edges" here, which the
-        # loader does not catch; this is the same refusal, with a code the user sees.
         raise ColumnarNetworkBuildError(
             "The network has no street.", error_code="osm_network_graph_empty"
         )

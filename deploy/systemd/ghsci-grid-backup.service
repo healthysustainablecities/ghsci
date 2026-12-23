@@ -3,7 +3,8 @@
 # off-host store, encrypted. They hold the values on the grid, which the database
 # only names, so a restored database is not whole without them. The small records and
 # masks the map draws them by (rasters/) go too: without them a restored map has no
-# grid layer, and no project asks for the run that writes them.
+# grid layer, and no project asks for the run that writes them. So do the snapshots
+# people saved (city_snapshots/<project>/): nothing can make one again.
 #
 # A file never changes once written: only new ones are sent, and nothing in the
 # store is replaced or deleted. A file a project dropped is thus still there when
@@ -27,7 +28,7 @@ LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
 # database backups.
 LoadCredential=ghsci-backup-grid-pass:/etc/credstore/ghsci-backup-grid-pass
 StateDirectory=ghsci-backup/grid
-ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/rclone copy --config=/etc/ghsci-backup/rclone.conf --ignore-existing --include=/*/grid/*.tif --include=/*/rasters/*.json --include=/*/rasters/*.scope.tif data: grid:
+ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/rclone copy --config=/etc/ghsci-backup/rclone.conf --ignore-existing --include=/*/grid/*.tif --include=/*/rasters/*.json --include=/*/rasters/*.scope.tif --include=/city_snapshots/*/[0-9a-f]*.json --include=/city_snapshots/*/sha256/[0-9a-f]* data: grid:
 ExecStartPost=/usr/bin/touch /var/lib/ghsci-backup/grid/copy.ok
 TimeoutStartSec=12h
 Nice=10

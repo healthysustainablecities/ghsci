@@ -19,8 +19,9 @@ export interface Classification {
 }
 
 /** The app-wide default applied to every choropleth until a per-layer override is
- *  set (see `MapPrefs`). 7 quantile classes read well for a city grid. */
-export const DEFAULT_CLASSIFICATION: Classification = { method: 'quantile', classes: 7 };
+ *  set (see `MapPrefs`). Five quantile classes: more, and
+ *  neighbours on the shared colour scales get hard to tell apart. */
+export const DEFAULT_CLASSIFICATION: Classification = { method: 'quantile', classes: 5 };
 
 /** Allowed class-count range (d3 ColorBrewer `scheme*` arrays exist for 3..9). */
 export const MIN_CLASSES = 3;

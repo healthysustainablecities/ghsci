@@ -3,7 +3,7 @@
 import '../../../app.css';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import { AJAXError, type Map as MlMap } from 'maplibre-gl';
+import { AJAXError, type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import { afterEach, expect, test, vi } from 'vitest';
 import { expectConsoleOutput } from '#lib/test/consoleGuard.js';
 
@@ -114,4 +114,35 @@ test('a layer a run holds back is waited for in silence', async () => {
 	refuse(map, 'open_space', 'pipeline_running');
 	await new Promise((resolve) => setTimeout(resolve, 200));
 	await expect.element(page.getByRole('status')).not.toBeInTheDocument();
+});
+
+test('a layer that failed says so until it draws, or leaves the map', async () => {
+	expectConsoleOutput(/Map source .* failed/);
+	const { getMap } = await mount({});
+	const map = await getMap();
+	await vi.waitUntil(() => map.isStyleLoaded(), { timeout: 10_000 });
+	addSource(map, 'poi');
+	addSource(map, 'network');
+	await vi.waitUntil(() => map.isSourceLoaded('poi') && map.isSourceLoaded('network'));
+	const message = page.getByText(/layer could not be loaded/);
+	const fail = (sourceId: string) => {
+		const url = `${window.location.origin}/api/v1/projects/p/layers/${sourceId}/geojson`;
+		map.fire('error', { error: new AJAXError(403, 'Forbidden', url, new Blob([])), sourceId });
+	};
+	const load = (id: string) =>
+		map.getSource<GeoJSONSource>(id)!.setData({ type: 'FeatureCollection', features: [] });
+
+	fail('poi');
+	await expect.element(message).toBeVisible();
+	const other = new Promise((resolve) => map.once('idle', resolve));
+	load('network');
+	await other;
+	await expect.element(message).toBeVisible();
+	load('poi');
+	await expect.element(message).not.toBeInTheDocument();
+
+	fail('poi');
+	await expect.element(message).toBeVisible();
+	map.removeSource('poi');
+	await expect.element(message).not.toBeInTheDocument();
 });

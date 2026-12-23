@@ -22,7 +22,6 @@ from ghsci.spatial.network_io import (
     load_network_tables_from_feature,
     network_crs,
     require_target_crs,
-    write_network_parquet,
 )
 
 __all__ = [
@@ -31,5 +30,4 @@ __all__ = [
     "NetworkTables",
     "reproject",
     "require_target_crs",
-    "write_network_parquet",
 ]

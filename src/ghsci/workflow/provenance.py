@@ -246,7 +246,7 @@ def data_preparation_provenance(
                 "standardized_asset": manifest.standardized_asset_json
                 if manifest
                 else None,
-                # What the loader stored: grid layers by the hash of their file,
+                # What the loader stored: grid layers by the digest of their values,
                 # features by the id of their generation in this database.
                 "stored": manifest.feature_digests if manifest else {},
                 "artifacts": [

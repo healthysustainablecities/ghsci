@@ -173,7 +173,6 @@
 	"citation_boundaries": "Urban boundaries",
 	"citation_features": "Urban features",
 	"citation_imagery": "Satellite imagery and heat data",
-	"citation_colour": "Colour scale",
 	"citation_word": "Citation",
 	"executive_summary": "Summary",
 	"summary_policy": "After reviewing results for your city, provide a contextualised summary by modifying \nthe “summary_policy” text for each configured language within the region configuration file.",
@@ -303,7 +302,7 @@
 			}
 		}
 	],
-	"about_areas_no_value": "Areas in grey have no value on a map, for example because no one lives there.",
+	"about_areas_no_value": "Hatched areas have no value on a map, for example because no one lives there.",
 	"about_credits": "Data credits and licences",
 	"about_licence": "Licence: {licence}",
 	"licence_not_stated": "Licence not stated"
