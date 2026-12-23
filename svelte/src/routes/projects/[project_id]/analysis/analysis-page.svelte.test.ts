@@ -2695,6 +2695,10 @@ test('paints the square map from the view raster_key at the chosen threshold', a
 	// The city figure at 800 m is the readout.
 	await expect.element(screen.getByRole('button', { name: '80.0 %' })).toBeVisible();
 	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '800');
+
+	// It speaks of the squares, so it goes when they are hidden.
+	await screen.getByRole('button', { name: 'Hide indicator layer' }).click();
+	await expect.element(screen.getByRole('slider')).not.toBeInTheDocument();
 });
 
 test('legend reads "People within 800 m of a bar" with a 0–100 % bar and nothing else', async () => {

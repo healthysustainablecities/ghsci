@@ -366,7 +366,7 @@
 		access !== null &&
 			answer !== null &&
 			access.value != null &&
-			(!!areaFrame || (!!frame && !areaSlug))
+			(!!areaFrame || (!!frame && !areaSlug && results.indicatorVisible))
 	);
 	const areaReference = $derived(
 		areaMeasure?.cityValue != null
