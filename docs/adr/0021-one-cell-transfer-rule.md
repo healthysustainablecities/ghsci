@@ -125,6 +125,9 @@ population-weighted centroid (ONS best-fit, LODES).
 3. **This is the default.** New projects default to
    Settings › Aggregation › Custom (the canonical grid, `legacy_v0`), whose
    `population_border_cells` is already `"share"`. This reverses the 2026-10-08 default.
+   *Amended 2026-12-23:* projects created in the app start on Standard with legacy's
+   sample-point filters, to continue the legacy series first; the backend default is
+   unchanged. See METHODOLOGY_DECISIONS.md, "The default method is legacy GHSCI 4.16".
 
 4. **Legacy GHSCI 4.16 stays, opt-in, for parity only.** Settings › Aggregation › Standard
    keeps `legacy_v4_16` and its whole-cell city figures bit for bit, so published legacy

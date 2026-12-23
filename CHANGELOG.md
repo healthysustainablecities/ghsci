@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- New projects start on **Standard**, legacy GHSCI's grid and method, so their results continue the published ones. Standard now also leaves out the street points legacy leaves out: outside the grid cells, in open space and where nobody lives; the open-space choice has its own switch in Settings, Street network. Existing projects keep their settings. Choosing a grid in Settings, Aggregation sets these three with it, and **Restore default settings** puts a project on Standard, except one whose population raster is an upload, which keeps its grid.
 - Analysis map: beside the distribution chart, a metric with a target now shows only the share, such as "99.5 %", without "meet the target". Hover or tap it for the full sentence.
 - New projects start on WorldPop population (constrained) instead of GHSL, whose server is down until 3 January 2027. Existing projects keep their source; change it in Settings, Population.
 - When the GHSL population server is down, the run log says "The population data service is unavailable." It used to say "File is not a zip file", because the server answers with a web page in place of the data.

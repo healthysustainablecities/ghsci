@@ -613,6 +613,21 @@ project on the GHSCI method and the canonical grid. The built-in Las Palmas exam
 follows the defaults; the Las Palmas 2025 reference run, which exists to reproduce
 legacy's figures, states `legacy_v4_16` on legacy's grid.
 
+*Revisited 2026-12-23.* Decided (Rossano): projects created in the app start on Standard
+again, so that the first published results continue the legacy series; the move to
+Custom comes later, project by project and then for new projects. Standard now also
+carries the three sample-point filters legacy applies, which it did not before:
+`clip_to_grid_cells: true`, `exclude_open_space: true` and `origin_pop_threshold:
+{enabled: true, value: 1, on_missing: drop}`. The app's `applyGrid`
+(`svelte/src/lib/stores/project/defaults.ts`) sets grid, method and filters together when
+a project is created, when a grid is chosen and when the defaults are restored; each
+filter can still be changed afterwards. `NEW_PROJECT_GRID` in the same file names the grid
+new projects start on: `'canonical'` moves the default to Custom. The backend's own
+defaults (a config that states nothing, the built-in Las Palmas example) stay the
+canonical grid under `legacy_v0`, so no migration is needed and existing projects keep
+their settings. On Standard, areas of a file that tiles the region need not add up to it
+(ADR 0021).
+
 ## The street network keeps one edge per street, in the direction legacy GHSCI stored it
 
 **What we do.** The network loader builds the walkable network with a graph-free
