@@ -30,6 +30,7 @@ _SYNC_DB_NAMES = {
     "audit_curated_integrity",
     "repair_curated_integrity",
     "build_layers_manifest",
+    "materialized_manifest",
     "resolve_current_map_generation",
     "generation_was_built",
     "published_snapshot",

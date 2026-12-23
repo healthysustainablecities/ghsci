@@ -21,7 +21,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.attribution import published_generation
-from ghsci.api.dependencies import get_db_gate
+from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import ensure_project_readable, open_project_backend_or_404
 from ghsci.api.vocabulary import LocaleDep, translate
@@ -105,13 +105,17 @@ class AccessViewResponse(BaseModel):
 
 
 @lru_cache(maxsize=4)
-def _inputs(project_id: UUID, data_preparation: str) -> RunScopedInputCache:
-    """The canonical reads of a project's views, kept while its data preparation is
-    the published one: a reader moving the threshold pays only the scoring and the
-    weighting. A new data preparation is a new key.
+def _inputs(
+    project_id: UUID, data_preparation: str, results_version: str | None
+) -> RunScopedInputCache:
+    """The canonical reads of a project's views, kept while its data preparation and
+    its results are the published ones: a reader moving the threshold pays only the
+    scoring and the weighting. Either published anew is a new key: an entry never
+    holds more than one run's results, and the least recently used one goes.
 
-    ponytail: four projects' grids in memory (a London grid is ~100 MB); a size-
-    aware bound when more readers browse views of more cities at once."""
+    ponytail: four grids in memory, a project's last runs among them (a London grid
+    is ~100 MB); a size-aware bound when more readers browse views of more cities
+    at once."""
     return RunScopedInputCache()
 
 
@@ -192,7 +196,12 @@ async def get_access_view(
         area_name = (
             config.custom_areas.original_filename if config.custom_areas else None
         )
-        cache = _inputs(project_id, generation)
+        results = get_control_plane(request).phase_output.get_current(
+            str(project_id), "", "indicator_computation"
+        )
+        cache = _inputs(
+            project_id, generation, results.current_output_id if results else None
+        )
         area_file = unit.removeprefix("area:") if unit != "region" else None
         share = access_share_slug(scored_key(key))
         slug = share if area_file is None else area_slug(share)

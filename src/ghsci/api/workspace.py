@@ -27,10 +27,7 @@ from ghsci.api.analysis_state import (
 from ghsci.api.indicator_service import IndicatorListItem, build_indicator_list
 from ghsci.api.layers_service import (
     LayerManifestEntry,
-    MaterializedLayersManifest,
-    build_layers_manifest,
-    composite_unlisted,
-    manifest_cache_miss,
+    materialized_manifest,
     raster_tilejson_url,
     served_manifest,
 )
@@ -38,9 +35,8 @@ from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.api.metric_distribution import MetricDistribution, metric_distributions
 from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
 from ghsci.indicators.builtins.composites import published_thresholds
-from ghsci.orchestration.rasters import grid_raster_keys, published_composites
+from ghsci.orchestration.rasters import grid_raster_keys
 from ghsci.settings import ProjectConfig
-from ghsci.spatial.pmtiles import published_archives
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.storage.interfaces.feature import block_rule
@@ -225,48 +221,21 @@ def _layers(
     control_plane: Any,
     project_id: ProjectId,
     component: AnalysisComponentState,
-    project_backend_factory: Callable[[], ProjectBackend] | None,
+    map_backend: Callable[[], ProjectBackend | None],
     artifact_root: Path,
 ) -> WorkspaceLayerArtifacts:
     generation = resolve_current_map_generation(control_plane, project_id)
-    # The archives the generation really serves. The cache is keyed by
-    # generation, and archives land under it one layer at a time: this is what
-    # tells a complete manifest from a partial one.
-    published = (
-        published_archives(artifact_root / "tiles" / generation.data_generation)
+    manifest = (
+        materialized_manifest(
+            backend,
+            project_id,
+            generation,
+            artifact_root=artifact_root,
+            open_project=map_backend,
+        )
         if generation is not None
         else None
     )
-    composites = published_composites(artifact_root)
-    manifest: MaterializedLayersManifest | None = None
-    news = False
-    if generation is not None:
-        cached = backend.project_layers_manifest.get(project_id)
-        if (
-            cached is not None
-            and manifest_cache_miss(cached, generation, published) is None
-        ):
-            manifest = MaterializedLayersManifest.model_validate(cached)
-            news = composite_unlisted(cached, composites)
-
-    if (
-        (manifest is None or news)
-        and generation is not None
-        and project_backend_factory is not None
-    ):
-        manifest = build_layers_manifest(
-            project_backend_factory(),
-            project_id=project_id,
-            generation=generation,
-            data_state=component.status,
-            tile_revisions=published,
-            composites=composites,
-        )
-        backend.project_layers_manifest.put(
-            project_id=project_id,
-            version=generation.version,
-            manifest_json=manifest.model_dump(mode="json"),
-        )
 
     status = _artifact_status(component)
     if status == "available" and generation is not None and manifest is None:
@@ -372,10 +341,12 @@ def build_workspace_manifest(
     registry: PhaseRegistry,
     project_id: ProjectId,
     project_backend_factory: Callable[[], ProjectBackend] | None,
+    map_backend: Callable[[], ProjectBackend | None],
     artifact_root: Path,
 ) -> ProjectWorkspaceManifest:
     """Compose one workspace response from existing authoritative projections.
 
+    ``map_backend`` opens the project for its layers (``map_backend_or_none``).
     ``artifact_root`` is the project's serving-artifact directory, read only to
     check which tile archives and value rasters are published."""
     state = AnalysisStateService(backend, control_plane, registry).get_state(project_id)
@@ -459,7 +430,7 @@ def build_workspace_manifest(
             control_plane=control_plane,
             project_id=project_id,
             component=state.map_layers,
-            project_backend_factory=project_backend_factory,
+            map_backend=map_backend,
             artifact_root=artifact_root,
         ),
         map_indicators=indicator_artifacts(map_items),

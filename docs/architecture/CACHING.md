@@ -95,6 +95,21 @@ hand. In CI,
 `tests/unit/api/test_tile_cache_off_loop.py` holds the lag relative to cachelib measured in the same
 test, and checks that no cache call runs on the loop thread.
 
+### The layers manifest and the access views' reads
+
+**One layers manifest per map generation.** Listing a project's layers opens its database and takes
+seconds on a large city, so the list is stored in the global database (`project_layers_manifest`).
+`materialized_manifest` (`ghsci.api.layers_service`) is the only code that reads or writes it, for both
+`/layers` and `/workspace`: it serves the stored row while the row names the current generation, has the
+current shape and lists the archives and composites on disk, and builds it again otherwise. One build
+runs at a time per project; requests that arrive meanwhile wait for it and get its result. While a run
+holds the project database, or a data preparation is not published yet, nothing is built: a row that only lacks a new composite is still served, and
+without a usable row there is nothing to list yet. The row holds no run state; each endpoint adds its own.
+
+**The reads behind an access view** (`GET /access/{key}/view`) stay in memory, so moving the walking
+distance pays only for the scoring. An entry belongs to one project, one published data preparation and
+one published set of results. The four most recently used are kept.
+
 ### Image blocks — a second store of the same kind
 
 `cache.dir/imagery/blocks.sqlite` keeps the Sentinel-2 and Landsat blocks a run has downloaded, for every

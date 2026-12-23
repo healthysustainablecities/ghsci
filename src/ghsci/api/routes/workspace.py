@@ -9,7 +9,11 @@ from starlette.responses import Response
 
 from ghsci.api.dependencies import BackendDep, DbGateDep
 from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
-from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
+from ghsci.api.project_db import (
+    map_backend_or_none,
+    open_project_backend_or_404,
+    project_db_locked,
+)
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.api.workspace import ProjectWorkspaceManifest, build_workspace_manifest
 from ghsci.launch.run_launcher import resolve_paths
@@ -46,6 +50,7 @@ async def get_workspace_manifest(
                 if locked
                 else lambda: open_project_backend_or_404(request, project_id)
             ),
+            map_backend=lambda: map_backend_or_none(request, project_id),
             artifact_root=resolve_paths(request, ProjectId(project_id)).artifact_root,
         )
         payload = manifest.model_dump(mode="json")
