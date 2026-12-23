@@ -135,6 +135,31 @@ describe('ProjectStore autosave resilience', () => {
 		expect(defaultProjectDraft().methodology).toBeUndefined();
 	});
 
+	it('create() starts on WorldPop; a stored draft with no sources does not switch to it', async () => {
+		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
+		const worldpop = {
+			loader: 'raster_grid_loader',
+			preset: 'worldpop_r2025a',
+			params: { fetch: { provider: 'worldpop', variant: 'constrained' } }
+		};
+
+		await projectStore.create('By name');
+		await projectStore.create({ name: 'Turin', countryCode: 'IT', targetYear: 2026 });
+		for (const [, { body }] of put.mock.calls) {
+			expect(body.sources.population).toEqual(worldpop);
+			expect(body.sources.osm.loader).toBe('osm_loader');
+		}
+		expect(put).toHaveBeenCalledTimes(2);
+
+		get.mockResolvedValue({
+			data: { name: 'Old', codename: 'old' },
+			error: undefined,
+			response: { status: 200 }
+		});
+		await projectStore.open('proj-old', { name: 'Old', codename: 'old' });
+		expect(projectStore.config.sources.population.preset).toBe('ghsl_ghs_pop_r2023a');
+	});
+
 	it("create() starts the report in its creator's language", async () => {
 		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
 
