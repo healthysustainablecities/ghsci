@@ -65,13 +65,13 @@ fi
 
 # Identity databases first: local, fast, and needs no off-host configuration.
 # Best effort: Litestream (when configured) can also restore to any moment.
-if printf '%s\n' "$new" | grep -qE '^embedded/(auth|control_sqlite)/'; then
+if grep -qE '^embedded/(auth|control_sqlite)/' <<<"$new"; then
 	say "new identity migrations: taking a verified local identity snapshot"
 	sudo -n systemctl start ghsci-auth-backup.service \
 		|| warn "the local identity snapshot (ghsci-auth-backup.service) failed; see journalctl -u ghsci-auth-backup"
 fi
 
-if ! printf '%s\n' "$new" | grep -q '^postgres/'; then
+if ! grep -q '^postgres/' <<<"$new"; then
 	say "no new Postgres migrations; nothing to snapshot off-host"
 	exit 0
 fi
