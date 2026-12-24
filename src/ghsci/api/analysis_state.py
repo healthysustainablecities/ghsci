@@ -676,16 +676,17 @@ class AnalysisStateService:
             else indicator_state
         )
 
+        # A report that failed to render is the report's own verdict (``reports``):
+        # the map and the results it was to be rendered from are untouched.
+        analysis_failed = (
+            last_failed_phase_run_id is not None and last_failed_phase != _REPORT_PHASE
+        )
         reasons = list(
             dict.fromkeys(
                 map_state.reason_codes
                 + indicator_state.reason_codes
                 + results_state.reason_codes
-                + (
-                    ["previous_run_failed"]
-                    if last_failed_phase_run_id is not None
-                    else []
-                )
+                + (["previous_run_failed"] if analysis_failed else [])
             )
         )
         return AnalysisState(
@@ -699,7 +700,7 @@ class AnalysisStateService:
                 if active is not None
                 else (
                     "failed"
-                    if last_failed_phase_run_id is not None
+                    if analysis_failed
                     else self._overall(
                         map_state.status, indicator_state.status, results_state.status
                     )
