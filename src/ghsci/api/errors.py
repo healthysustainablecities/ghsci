@@ -619,11 +619,12 @@ class SnapshotInputsMissingError(ProblemError):
 
 
 class SnapshotUnusableError(ProblemError):
-    """A saved snapshot cannot be run again by this version. Maps to RFC 9457 409."""
+    """A saved snapshot is damaged, or this version cannot run it again. Maps to RFC
+    9457 409."""
 
     http_status = 409
     problem_code = "snapshot_unusable"
-    problem_title = "This snapshot cannot be run again"
+    problem_title = "This snapshot cannot be used"
     problem_detail: ClassVar[str] = "{reason}"
 
     def __init__(self, reason: str) -> None:

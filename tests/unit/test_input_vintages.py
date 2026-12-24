@@ -169,6 +169,7 @@ def test_urban_heat_is_listed_by_the_datasets_it_read() -> None:
                     "grdi": _source("/srv/grdi", metadata={"missing_files": ["x"]}),
                     "water": _source(metadata={"downloaded_on": "2026-11-02"}),
                 },
+                details={"method": "legacy_open"},
             )
         )
     }
@@ -177,6 +178,8 @@ def test_urban_heat_is_listed_by_the_datasets_it_read() -> None:
         "Global map of local climate zones",
         "OpenStreetMap water polygons",
     }  # what does not exist was not read
+    # Each by its own licence, not by all those of urban heat.
+    assert {v.licence for v in found.values()} == {"CC-BY-4.0", "ODbL-1.0"}
     ages = found["WorldPop age structure (ESP)"]
     assert (ages.describes, ages.release) == ("2026", "R2025A")
     water = found["OpenStreetMap water polygons"]

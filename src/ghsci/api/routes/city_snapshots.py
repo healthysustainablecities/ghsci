@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, StringConstraints
+from starlette.responses import StreamingResponse
 
 from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.city_snapshots import (
@@ -25,9 +26,11 @@ from ghsci.api.city_snapshots import (
     save_snapshot,
 )
 from ghsci.api.dependencies import DbGateDep, get_control_plane
-from ghsci.api.openapi import problem_responses
+from ghsci.api.downloads import content_disposition
+from ghsci.api.openapi import content, problem_responses
 from ghsci.api.project_db import assert_not_busy, open_project_backend_or_404
 from ghsci.api.snapshot_comparison import CityComparison, SnapshotComparisons
+from ghsci.api.snapshot_export import export_snapshot
 from ghsci.api.snapshot_rerun import RerunState, SnapshotReruns, rerun_state
 from ghsci.api.vocabulary import LocaleDep, localized_poi_category
 from ghsci.launch.run_launcher import resolve_paths
@@ -126,6 +129,39 @@ async def get_city_snapshot(
         )
 
     return await run_in_threadpool(_read)
+
+
+@router.get(
+    "/{project_id}/city-snapshots/{snapshot_id}/export",
+    status_code=status.HTTP_200_OK,
+    response_class=StreamingResponse,
+    responses={
+        200: content("application/zip", binary=True),
+        **problem_responses(409),
+    },
+)
+async def export_city_snapshot(
+    project_id: UUID, snapshot_id: UUID, request: Request, gate: DbGateDep
+) -> StreamingResponse:
+    """The snapshot as one zip: its results, input files, settings and record, with a
+    description of each file in RO-Crate 1.3. A timetable or a population file without
+    a known open licence is listed with its SHA-256 and left out.
+
+    - 409 ``snapshot_unusable`` when a kept file is missing or damaged.
+    """
+    artifacts = await gate.run(
+        lambda: _artifacts(request, project_id), label="city-snapshots:export"
+    )
+    name, chunks = await run_in_threadpool(export_snapshot, artifacts, snapshot_id)
+    return StreamingResponse(
+        chunks,
+        media_type="application/zip",
+        # Compressed already.
+        headers={
+            "Content-Disposition": content_disposition(name),
+            "Content-Encoding": "identity",
+        },
+    )
 
 
 def _reruns(request: Request) -> SnapshotReruns:

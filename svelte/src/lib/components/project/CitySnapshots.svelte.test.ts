@@ -54,6 +54,17 @@ test('says why nothing was saved, and keeps the name', async () => {
 	await expect.element(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('2026');
 });
 
+test('offers a snapshot as a file, and says what it leaves out', async () => {
+	GET.mockResolvedValue({ data: [snapshot], error: undefined });
+	const screen = await open();
+	const link = screen.getByRole('link', { name: 'Download “City in 2026”' });
+	await expect
+		.element(link)
+		.toHaveAttribute('href', '/api/v1/projects/p1/city-snapshots/s1/export');
+	await expect.element(link).toHaveAttribute('download');
+	await expect.element(screen.getByText(/without an open licence/)).toBeVisible();
+});
+
 test('deletes a snapshot only once confirmed', async () => {
 	GET.mockResolvedValue({ data: [snapshot], error: undefined });
 	DELETE.mockResolvedValue({ error: undefined, response: { status: 204 } });

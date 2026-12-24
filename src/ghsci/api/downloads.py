@@ -20,6 +20,15 @@ from starlette.responses import FileResponse
 from ghsci.api.etag import PRIVATE_IMMUTABLE, not_modified
 
 
+def content_disposition(filename: str, disposition: str = "attachment") -> str:
+    """The header that names a download. Filenames use the same RFC 5987 encoding as
+    Starlette's disk downloads, including Unicode and header metacharacters."""
+    encoded = quote(filename)
+    if encoded != filename:
+        return f"{disposition}; filename*=utf-8''{encoded}"
+    return f'{disposition}; filename="{filename}"'
+
+
 def file_response(
     content: bytes | str,
     *,
@@ -29,19 +38,12 @@ def file_response(
     headers: dict[str, str] | None = None,
 ) -> Response:
     """``content`` as a file named ``filename``: saved (``attachment``) or shown
-    in the browser (``inline``). Filenames use the same RFC 5987 encoding as
-    Starlette's disk downloads, including Unicode and header metacharacters."""
-    encoded = quote(filename)
-    content_disposition = (
-        f"{disposition}; filename*=utf-8''{encoded}"
-        if encoded != filename
-        else f'{disposition}; filename="{filename}"'
-    )
+    in the browser (``inline``)."""
     return Response(
         content=content,
         media_type=media_type,
         headers={
-            "Content-Disposition": content_disposition,
+            "Content-Disposition": content_disposition(filename, disposition),
             **(headers or {}),
         },
     )
@@ -77,4 +79,4 @@ def immutable_file(
     return not_modified(request, response.headers) or response
 
 
-__all__ = ["file_response", "geojson_file", "immutable_file"]
+__all__ = ["content_disposition", "file_response", "geojson_file", "immutable_file"]

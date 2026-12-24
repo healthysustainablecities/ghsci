@@ -7996,6 +7996,85 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}/export": {
+      "get": {
+        "tags": [
+          "city-snapshots"
+        ],
+        "summary": "Export City Snapshot",
+        "description": "The snapshot as one zip: its results, input files, settings and record, with a\ndescription of each file in RO-Crate 1.3. A timetable or a population file without\na known open licence is listed with its SHA-256 and left out.\n\n- 409 ``snapshot_unusable`` when a kept file is missing or damaged.",
+        "operationId": "export_city_snapshot",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "snapshot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Snapshot Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}/rerun": {
       "post": {
         "tags": [
@@ -13698,6 +13777,30 @@
           "title": {
             "type": "string",
             "title": "Title"
+          },
+          "attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution",
+            "description": "The credit its publisher asks for."
+          },
+          "licence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence",
+            "description": "An SPDX identifier, the licence's address or the source's own words. None when\nthe source states none."
           },
           "describes": {
             "anyOf": [

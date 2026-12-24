@@ -1315,6 +1315,8 @@
 	"snapshots_description": "Conserva estos resultados y los archivos con los que se hicieron, para que ninguna ejecución posterior los cambie.",
 	"snapshots_details": "Con qué se hizo",
 	"snapshots_details_failed": "No se pudieron cargar los detalles.",
+	"snapshots_download": "Descargar «{label}»",
+	"snapshots_download_note": "La descarga contiene los resultados y los archivos con los que se hicieron. Los horarios y los archivos de población sin una licencia abierta se enumeran, pero no se incluyen.",
 	"snapshots_files": [
 		{
 			"declarations": ["input count", "local countPlural = count: plural"],

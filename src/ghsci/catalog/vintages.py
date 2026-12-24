@@ -44,6 +44,11 @@ class InputVintage(BaseModel):
 
     role: str
     title: str
+    attribution: str | None = None
+    """The credit its publisher asks for."""
+    licence: str | None = None
+    """An SPDX identifier, the licence's address or the source's own words. None when
+    the source states none."""
     describes: str | None = None
     """The time the data is about, in ISO 8601: a year, a day, or the first and
     the last of several (``2026-05-01/2026-08-31``). None when the source does not say."""
@@ -72,20 +77,43 @@ def _texts(value: Any) -> set[str]:
     return {str(item) for items in lists for item in items}
 
 
-def _timetables(settings: dict[str, Any]) -> dict[str, str]:
-    """Each timetable's title by its source part, as the GTFS loader names the parts."""
-    titles: dict[str, str] = {}
+def _credit(dataset: dict[str, Any]) -> dict[str, Any]:
+    """The credit and the licence in a dataset's metadata."""
+    from ghsci.catalog.attribution import licence_of
+
+    licence, stated, _ = licence_of(dataset.get("license"))
+    return {
+        "attribution": dataset.get("attribution"),
+        "licence": licence if stated else None,
+    }
+
+
+def _heat_credit(name: str, method: Any) -> dict[str, Any]:
+    """The credit of one dataset of urban heat, whose own names them all."""
+    from ghsci.catalog.imagery_datasets import HEAT_DATASETS, HEAT_METHOD_DATASETS
+
+    title = dataset_name("urban_heat", name)
+    for key in HEAT_METHOD_DATASETS.get(method, ()):
+        if (dataset := HEAT_DATASETS[key]).title == title:
+            return _credit(
+                {"attribution": dataset.attribution, "license": dataset.licence}
+            )
+    return {}
+
+
+def _timetables(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Each timetable's metadata by its source part, as the GTFS loader names the
+    parts."""
+    named: dict[str, dict[str, Any]] = {}
     uploads = 0
     for feed in settings.get("gtfs") or []:
-        title = (feed.get("metadata") or {}).get("title")
         fetch = feed["params"].get("fetch")
         if fetch:
             part = feed_source(fetch).part
         else:
             part, uploads = f"upload:{uploads}", uploads + 1
-        if title:
-            titles[part] = title
-    return titles
+        named[part] = feed.get("metadata") or {}
+    return named
 
 
 def _specific(
@@ -107,18 +135,23 @@ def _specific(
     if role == "raster_grid":
         fetch = (details.get("population_source") or {}).get("fetch") or {}
         configured = (settings.get("population") or {}).get("metadata") or {}
+        certified = population_certification(details)
+        declared = certified.get("certification_kind") == "operator_declared"
         return {
-            "title": population_certification(details).get("title")
+            "title": certified.get("title")
             or configured.get("title")
             or entry["dataset"]["title"],
+            **_credit(configured if declared or not certified else certified),
             "describes": str(fetch["year"]) if fetch.get("year") else None,
             "projection": bool(fetch.get("projection")),
             "release": fetch.get("release"),
         }
     if role == "gtfs":
         days = entry["parameters"].get("date_range")
+        feed = _timetables(settings).get(part, {})
         return {
-            "title": _timetables(settings).get(part, dataset_name(role, part)),
+            "title": feed.get("title") or dataset_name(role, part),
+            **_credit(feed),
             # The days whose service was counted, as GTFS writes them.
             "describes": "/".join(str(date.fromisoformat(day)) for day in days)
             if days
@@ -138,6 +171,7 @@ def _specific(
         )
         updates = (metadata.get("versions") or {}).values()
         said: dict[str, Any] = {
+            **_heat_credit(name, details.get("method")),
             "title": dataset_name(role, part) + (f" ({country})" if country else ""),
             "describes": str(year) if year else None,
             "release": metadata.get("release")
@@ -173,7 +207,7 @@ def _of(entry: dict[str, Any], settings: dict[str, Any]) -> Iterator[InputVintag
         )
         return
     if entry["sources"] is None:  # kept from a run that left no record
-        yield InputVintage(role=role, title=title)
+        yield InputVintage(role=role, title=title, **_credit(entry["dataset"]))
         return
     for part, source in sorted(entry["sources"].items()):
         uri = str(source.get("source_uri") or "")
@@ -183,6 +217,7 @@ def _of(entry: dict[str, Any], settings: dict[str, Any]) -> Iterator[InputVintag
                 {
                     "role": role,
                     "title": title,
+                    **_credit(entry["dataset"]),
                     "retrieved_at": source.get("resolved_at"),
                     # Not a path of the server's.
                     "url": uri if uri.startswith("https://") else None,

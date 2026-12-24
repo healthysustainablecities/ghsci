@@ -239,6 +239,8 @@ def test_sentinel_and_meta_key_sets_are_pinned(
     meta = json.loads((Path(attrs["nodes_path"]).parent / "meta.json").read_text())
     assert sorted(attrs) == sorted([*_SENTINEL_KEYS_COMMON, "semantic_network_sha256"])
     assert sorted(meta) == sorted([*_META_KEYS_COMMON, "semantic_network_sha256"])
+    # A saved snapshot's download holds this file, so no path of the server is in it.
+    assert str(tmp_path) not in json.dumps(meta)
     assert attrs["profile_bidirectional"] is True
     # The way-kind column belongs to the legacy fold alone.
     assert "highway" not in pd.read_parquet(attrs["edges_path"]).columns
