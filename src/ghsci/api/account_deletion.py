@@ -194,6 +194,10 @@ class AccountDeletionService:
         remainder = self._backend.verify_project_absent(
             ProjectId(UUID(entry.project_id))
         )
+        if result.stage != "done":
+            # The project tier can be empty while the control plane still holds
+            # the project; only the finished ledger says both are gone.
+            remainder.append(f"project deletion {result.stage}")
         with self._auth.repository() as repo:
             repo.record_captured_project(
                 operation.id,
