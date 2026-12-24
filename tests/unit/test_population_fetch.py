@@ -67,21 +67,17 @@ def test_bbox_key_stable_and_distinct() -> None:
 
 
 @pytest.mark.unit
-def test_worldpop_url_templates() -> None:
-    assert worldpop_url("constrained", "ESP", 2024) == (
+def test_worldpop_url() -> None:
+    assert worldpop_url("ESP", 2024) == (
         "https://data.worldpop.org/GIS/Population/Global_2015_2030/R2025A/"
         "2024/ESP/v1/100m/constrained/esp_pop_2024_CN_100m_R2025A_v1.tif"
-    )
-    assert worldpop_url("unconstrained", "ESP", 2020) == (
-        "https://data.worldpop.org/GIS/Population/Global_2000_2020/"
-        "2020/ESP/esp_ppp_2020_UNadj.tif"
     )
 
 
 @pytest.mark.unit
 def test_fetch_spec_defaults_and_strict() -> None:
     s = PopulationFetchSpec(provider="worldpop")
-    assert s.variant == "constrained" and s.year is None and s.force_refetch is False
+    assert s.year is None and s.force_refetch is False
     with pytest.raises(Exception):  # noqa: B017 - pydantic ValidationError
         PopulationFetchSpec(provider="worldpop", bogus=1)  # type: ignore[call-arg]
     with pytest.raises(Exception):  # noqa: B017
@@ -112,7 +108,7 @@ def test_fetch_worldpop_windows_cached_country_file(tmp_path: Path) -> None:
     src.parent.mkdir(parents=True, exist_ok=True)
     write_population_raster(src, **_COUNTRY_KW)
 
-    spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
     out = _wp(spec, "ESP", _AOI, cache)
     assert out.exists() and out.is_relative_to(cache / "clip")
     with rasterio.open(out) as r:
@@ -122,7 +118,7 @@ def test_fetch_worldpop_windows_cached_country_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_fetch_worldpop_clamps_year_to_variant_range(
+def test_fetch_worldpop_clamps_year_to_the_published_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     urls: list[str] = []
@@ -133,11 +129,10 @@ def test_fetch_worldpop_clamps_year_to_variant_range(
         write_population_raster(dest, **_COUNTRY_KW)
 
     monkeypatch.setattr(pf, "download_to_file", fake_download)
-    # Unconstrained covers 2000-2020; a 2030 request clamps to 2020.
-    spec = PopulationFetchSpec(provider="worldpop", year=2030, variant="unconstrained")
+    spec = PopulationFetchSpec(provider="worldpop", year=2010)
     out = _wp(spec, "ESP", _AOI, tmp_path / "c")
-    assert "Global_2000_2020" in urls[0] and "2020" in urls[0]
-    assert "2020" in out.name
+    assert "/2015/ESP/" in urls[0]
+    assert "_2015_" in out.name
 
 
 @pytest.mark.unit
@@ -149,7 +144,7 @@ def test_fetch_worldpop_no_overlap_raises(
         write_population_raster(dest, **_COUNTRY_KW)
 
     monkeypatch.setattr(pf, "download_to_file", fake_download)
-    spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
     with pytest.raises(ValueError, match="do not overlap the project AOI"):
         _wp(spec, "ESP", (10.0, 40.0, 11.0, 41.0), tmp_path / "c")
 
@@ -632,7 +627,7 @@ def _resolve(
     monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
     params = {
         "feature_type_id": "x",
-        "fetch": {"provider": "worldpop", "year": 2024, "variant": "constrained"},
+        "fetch": {"provider": "worldpop", "year": 2024},
         "fetch_cache_dir": str(tmp_path),
         **extra,
     }
@@ -714,7 +709,7 @@ def test_worldpop_bytes_land_in_the_bound_catalog(
 
     monkeypatch.setattr(pf, "download_to_file", fake_download)
     catalog = tmp_path / "global.sqlite"
-    spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
 
     out = _fetch_worldpop(
         spec,
@@ -992,14 +987,6 @@ def test_a_download_in_another_crs_is_refused(
             "worldpop_r2025a",
             None,
         ),
-        # Unconstrained stops at 2020 and is a different release, cited as itself.
-        (
-            {"provider": "worldpop", "year": 2026, "variant": "unconstrained"},
-            2020,
-            "2000-2020 UN-adjusted",
-            "worldpop_unadj_2000_2020",
-            None,
-        ),
         (
             {"provider": "worldpop", "year": 1990},
             2015,
@@ -1024,10 +1011,7 @@ def test_a_fetch_request_resolves_to_the_vintage_it_will_return(
     assert (product["dataset_id"], product["projection"]) == (dataset_id, projection)
     # The fetch downloads exactly the year it reports.
     if request_spec["provider"] == "worldpop":
-        url = pf.worldpop_url(
-            request_spec.get("variant", "constrained"), "ESP", int(product["year"])
-        )
-        assert str(year) in url
+        assert f"/{year}/" in pf.worldpop_url("ESP", int(product["year"]))
 
 
 @pytest.mark.unit
@@ -1039,9 +1023,9 @@ def test_a_request_without_a_year_cannot_be_resolved() -> None:
 def _fetch_params(tmp_path: Path, **extra: Any) -> dict[str, Any]:
     return {
         "feature_type_id": "x",
-        "fetch": {"provider": "worldpop", "year": 2026, "variant": "unconstrained"},
+        "fetch": {"provider": "worldpop", "year": 2040},
         "fetch_cache_dir": str(tmp_path),
-        "dataset_id": "worldpop_r2025a",  # what the preset carries
+        "dataset_id": "ghsl_ghs_pop_r2023a",  # what the preset carries
         **extra,
     }
 
@@ -1050,9 +1034,8 @@ def _fetch_params(tmp_path: Path, **extra: Any) -> dict[str, Any]:
 def test_a_fetch_records_the_product_it_resolved_to_and_is_certified_as_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """WorldPop's "unconstrained" is the 2000-2020 UN-adjusted release. The preset
-    says R2025A, so without this the run was certified and cited as the wrong
-    release and recorded the requested 2026 as its vintage."""
+    """The preset says GHSL and the fetch asks WorldPop for 2040: the run is certified
+    and cited as WorldPop, of its last year, not as either request."""
     from ghsci.loaders.builtins.raster_grid import (
         RasterGridLoader,
         RasterGridLoaderParams,
@@ -1067,16 +1050,16 @@ def test_a_fetch_records_the_product_it_resolved_to_and_is_certified_as_it(
     )
 
     assert resolved["source_path"] == str(clip)
-    assert resolved["dataset_id"] == "worldpop_unadj_2000_2020"
-    assert resolved["fetch_resolved"]["year"] == 2020
+    assert resolved["dataset_id"] == "worldpop_r2025a"
+    assert resolved["fetch_resolved"]["year"] == 2030
     source = RasterGridLoader._population_source(  # noqa: SLF001
         RasterGridLoaderParams.model_validate(resolved), None
     )
     # What was read, not what was asked for (the request is the project's own and is
     # not recorded: a reused run would keep a stale one).
-    assert source["fetch"]["year"] == 2020
+    assert source["fetch"]["year"] == 2030
     assert "requested_year" not in source["fetch"]
-    assert source["dataset_id"] == "worldpop_unadj_2000_2020"
+    assert source["dataset_id"] == "worldpop_r2025a"
     assert source["certified"] is True
     assert source["warnings"] == []
 
@@ -1434,7 +1417,7 @@ def _fake_downloads_with_a_gap(
 ) -> list[str]:
     """Like ``_fake_national_downloads``, but the server has no file for ``missing``:
     WorldPop publishes no 100 m raster for some codes (the Vatican, inside every Rome
-    region; no UN-adjusted 2000-2020 one for Kosovo or Jersey)."""
+    region)."""
     from ghsci.loaders._download import DownloadHTTPError
 
     requested = _fake_national_downloads(monkeypatch)
@@ -1482,9 +1465,7 @@ def test_the_projects_own_country_without_a_published_raster_is_an_error(
     _fake_downloads_with_a_gap(monkeypatch, missing="ESP")
     spec = PopulationFetchSpec(provider="worldpop", year=2024)
 
-    with pytest.raises(
-        ValueError, match="publishes no constrained 2024 raster for ESP"
-    ):
+    with pytest.raises(ValueError, match="publishes no 2024 raster for ESP"):
         fetch_population_raster(spec, (0.40, 0.40, 0.60, 0.60), "ES", tmp_path)
 
 
@@ -1556,7 +1537,6 @@ def test_provenance_names_a_neighbour_that_had_no_raster() -> None:
             "dataset_id": "worldpop_r2025a",
             "fetch_resolved": {
                 "provider": "worldpop",
-                "variant": "constrained",
                 "year": 2026,
                 "release": "R2025A (2015-2030)",
                 "dataset_id": "worldpop_r2025a",
@@ -1596,7 +1576,6 @@ def test_a_fetch_certifies_only_the_dataset_it_fetched() -> None:
                 "dataset_id": dataset_id,
                 "fetch_resolved": {
                     "provider": "worldpop",
-                    "variant": "constrained",
                     "year": 2026,
                     "release": "R2025A (2015-2030)",
                     "dataset_id": "worldpop_r2025a",

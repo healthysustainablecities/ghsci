@@ -86,13 +86,21 @@ is how they are read, allocated and used. This is the contract, and what each pr
 
 ## The products (checked 2026-10-07)
 
+WorldPop has one version here, the **constrained** estimates of R2025A, which place
+people on built-up land only. Until 2026-12 a project could choose the unconstrained
+ones, which spread them over all land. They were dropped because this app works at
+100 m: spread over parks, water edges and fields, they understate density where people
+live. R2025A publishes no unconstrained 100 m raster, so that choice meant a release
+that ends in 2020. The weak point of the constrained ones is a settlement the
+building data misses, which gets nobody.
+
 | | GHS-POP R2023A | WorldPop R2025A | Upload |
 |---|---|---|---|
 | Native grid | ESRI:54009, 100 m, 1,000 km tiles R1-R18 x C1-C36 (375 hold data; the last column, C36, is 1,082 km wide) | EPSG:4326, 3 arc-second (0.00083333333 deg), one file per country | the file's own |
-| Epochs | 1975-2030 every 5 years (the nearest is used); 2025 and 2030 are projections | constrained 2015-2030; the unconstrained variant is a separate 2000-2020 UN-adjusted release | |
+| Epochs | 1975-2030 every 5 years (the nearest is used); 2025 and 2030 are projections | 2015-2030, every year | |
 | Finest published | 100 m (GHS-POP has no finer grid; GHS-WUP-POP R2025A is 1 km only) | 100 m (global); 1 km mosaics only | |
-| Certified as | `ghsl_ghs_pop_r2023a` | `worldpop_r2025a` / `worldpop_unadj_2000_2020` | `ghs_pop_2023a` (ESRI:54009, 100 m) or `custom:<sha256>` |
-| Cited as | Schiavina, Freire, MacManus (2023), doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE | constrained: Bondarenko et al. (2025), doi:10.5258/SOTON/WP00839; unconstrained: WorldPop (2018), doi:10.5258/SOTON/WP00645 | as declared |
+| Certified as | `ghsl_ghs_pop_r2023a` | `worldpop_r2025a` | `ghs_pop_2023a` (ESRI:54009, 100 m) or `custom:<sha256>` |
+| Cited as | Schiavina, Freire, MacManus (2023), doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE | Bondarenko et al. (2025), doi:10.5258/SOTON/WP00839 | as declared |
 | Borders | seamless | one raster per country, and one for each overseas department or territory (French Guiana, Reunion, Svalbard, Bonaire...): a region that reaches a border also gets the neighbours' rasters (bundled Natural Earth map-unit outlines, so each such unit has its own) | |
 
 The canonical grid defaults to the 100 m level, the finest of the ladder; every coarser
@@ -152,11 +160,9 @@ locally (the result is cached and shared across projects):
   allocated, and its boundary cells apportioned, assuming uniformity inside a source
   pixel (WorldPop's 3 arc-second pixel is about 0.75 ha). GHS-POP on the canonical grid
   has no such assumption.
-- WorldPop publishes no raster for some codes (measured for 2020: 7 in the constrained
-  product, among them the Vatican; 16 in the unconstrained one, among them Kosovo,
-  Jersey, Guernsey, Aland and Svalbard). A neighbour without one reads as unpopulated,
-  and the run's warnings name it; a project in such a country must use the other
-  variant or GHSL.
+- WorldPop publishes no raster for some codes (measured for 2020: 7, among them the
+  Vatican). A neighbour without one reads as unpopulated, and the run's warnings name
+  it; a project in such a country must use GHSL.
 - Each neighbouring country's whole national file is downloaded (the server ignores
   `Range`) before its window is cut, and the outlines that choose the neighbours are
   generalised (about a kilometre) with 2 km of slack: a border town beside a large country

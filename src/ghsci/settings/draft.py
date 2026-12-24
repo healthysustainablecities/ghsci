@@ -87,6 +87,16 @@ _AGGREGATION_VARIANT_KEYS: dict[object, tuple[str, ...]] = {
 }
 
 
+def _drop_worldpop_variant(draft: dict[str, object]) -> None:
+    """WorldPop is one product now: its constrained estimates. A project that had
+    chosen the other release moves to it at its next run."""
+    fetch: object = draft
+    for key in ("sources", "population", "params", "fetch"):
+        fetch = fetch.get(key) if isinstance(fetch, dict) else None
+    if isinstance(fetch, dict):
+        fetch.pop("variant", None)
+
+
 def _migrate_population_grid(draft: dict[str, object]) -> None:
     population = draft.get("population")
     if not isinstance(population, dict):
@@ -138,6 +148,7 @@ def normalize_draft(draft: dict[str, object]) -> dict[str, object]:
                 stored.pop(key, None)
 
     _migrate_population_grid(draft)
+    _drop_worldpop_variant(draft)
 
     return draft
 

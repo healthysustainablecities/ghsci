@@ -119,7 +119,7 @@ export function newProjectPopulation(): ProjectDraftConfig['sources']['populatio
 	return {
 		loader: 'raster_grid_loader',
 		preset: 'worldpop_r2025a',
-		params: { fetch: { provider: 'worldpop', variant: 'constrained' } }
+		params: { fetch: { provider: 'worldpop' } }
 	};
 }
 

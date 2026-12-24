@@ -29,6 +29,9 @@ each. In print most maps were also 70 % opaque over a grey satellite picture.
    rather than a hole in the map.
 6. **Custom areas are classed as Analysis classes them**: shares as above, density and
    temperature in five equal bands from the lowest area to the highest.
+7. **The reader cannot choose others.** Analysis had a palette, a classification method
+   and a number of classes to pick. Any choice made its map differ from the Overview and
+   the report, and put a one-way palette on a scale with a middle. They are gone.
 
 Two maps still differ. The Overview's access maps show the walk in metres, not the
 share of a square's points within reach. Walkability runs from -6 to 6 everywhere, in
@@ -47,6 +50,4 @@ five classes on the web and as a continuous scale in print.
 
 - A colour is a rank within the city: a small difference can look large, and the same
   shade in two cities is not the same value. The legend gives the numbers.
-- A reader who picks other classes or colours on Analysis sees a map that differs from
-  the other two.
 - Every report shows as out of date once, until its project is updated.

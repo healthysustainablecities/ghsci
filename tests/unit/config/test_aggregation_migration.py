@@ -140,3 +140,16 @@ def test_malformed_population_section_passes_through_untouched() -> None:
     assert draft["population"] == "not-a-dict"
     with pytest.raises(ValidationError):
         ProjectConfig.model_validate(draft)
+
+
+def test_a_stored_worldpop_variant_is_dropped() -> None:
+    """Every WorldPop project ever saved names one; the fetch no longer takes it."""
+    fetch = {"provider": "worldpop", "variant": "unconstrained"}
+    draft = {"sources": {"population": {"params": {"fetch": fetch}}}}
+    healed = normalize_draft(draft)
+    assert healed == {
+        "sources": {"population": {"params": {"fetch": {"provider": "worldpop"}}}}
+    }
+    assert normalize_draft({"sources": {"population": None}}) == {
+        "sources": {"population": None}
+    }

@@ -453,8 +453,8 @@ def emit_canonical_grid_columnar(
             )
         )
         # The vintage of the data, not the year the project asked for: a GHSL request
-        # for 2026 returns epoch 2025, and an unconstrained WorldPop one is clamped to
-        # 2020. A raster that was not fetched has no vintage to claim.
+        # for 2026 returns epoch 2025, and a WorldPop one for 2010 its first year,
+        # 2015. A raster that was not fetched has no vintage to claim.
         vintage = (
             params.fetch_resolved["year"] if params.fetch_resolved is not None else None
         )

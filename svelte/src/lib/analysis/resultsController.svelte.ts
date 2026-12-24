@@ -7,6 +7,7 @@ import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#li
 import { HeldFrame } from '#lib/async/heldFrame.svelte.js';
 import { rasterReady } from '#lib/async/rasterReady.svelte.js';
 import {
+	DEFAULT_CLASSIFICATION,
 	choroplethScale,
 	emptyBelowFor,
 	fixedScaleFor,
@@ -17,9 +18,7 @@ import {
 	buildPickableMetrics,
 	type PickableMetric
 } from '#lib/components/analysis/indicatorModel.js';
-import { mapRamp } from '#lib/components/layers/palettes.js';
-import { rangeOfMetric, scaleOfMetric } from '#lib/colours/index.js';
-import { prefsStore } from '#lib/stores/preferences.svelte.js';
+import { rangeOfMetric, scaleColours, scaleOfMetric } from '#lib/colours/index.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -158,12 +157,12 @@ export function createAnalysisResultsController(
 		// The frame's own metric: the next frame is painted while another is on screen.
 		const { key = '', topic = '' } = metricOf(frame) ?? {};
 		const fixed = fixedScaleFor(unit, rangeOfMetric(key));
-		const classification = fixed?.classification ?? prefsStore.prefs.classification;
+		const classification = fixed?.classification ?? DEFAULT_CLASSIFICATION;
 		return {
 			...choroplethScale(
 				frame?.summary.values ?? new Float64Array(),
 				classification,
-				mapRamp(prefsStore.prefs, scaleOfMetric(key, topic), classification.classes),
+				scaleColours(scaleOfMetric(key, topic), classification.classes),
 				fixed?.domain,
 				isCount(unit)
 			),

@@ -858,7 +858,7 @@ test('the notes: how it is measured, the run and the credits', async () => {
 	await expect
 		.element(
 			notes.getByText(
-				/Analysis run of Oct 11, 2026\. Page, city card and full spatial report use the same analysis run\./
+				/Analysis run of Oct 11, 2026\. This page and the full spatial report use the same analysis run\./
 			)
 		)
 		.toBeVisible();

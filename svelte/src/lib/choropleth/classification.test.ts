@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import shared from '../../../../tests/fixtures/class_breaks.json';
-import { classify, dedupeBreaks, DEFAULT_CLASSIFICATION, type ClassMethod } from './classification';
+import { classify, dedupeBreaks, DEFAULT_CLASSIFICATION } from './classification';
 
 const SEQ = Array.from({ length: 100 }, (_, i) => i + 1); // 1..100
 
@@ -18,7 +18,7 @@ describe('dedupeBreaks — isolated, swappable break post-processing', () => {
 });
 
 describe('classify — common invariants across methods', () => {
-	const methods: ClassMethod[] = ['quantile', 'equal', 'natural'];
+	const methods = ['quantile', 'equal'] as const;
 	for (const method of methods) {
 		it(`${method}: yields classes-1 strictly-increasing interior breaks`, () => {
 			const breaks = classify(SEQ, { method, classes: 7 });
@@ -86,8 +86,8 @@ describe('classify — a top value that holds a class of its own', () => {
 	// Five food courts in 13,447 cells: 0s, and a 1 at the very top of the summary.
 	const presence = [...Array.from({ length: 100 }, () => 0), 1];
 
-	it.each(['quantile', 'natural'] as const)('%s keeps the class of the top value', (method) => {
-		expect(classify(presence, { method, classes: 7 })).toEqual([1]);
+	it('keeps the class of the top value', () => {
+		expect(classify(presence, { method: 'quantile', classes: 7 })).toEqual([1]);
 	});
 });
 
@@ -118,19 +118,6 @@ describe('classify — method-specific behaviour', () => {
 		const [e] = classify(skew, { method: 'equal', classes: 2 });
 		expect(q).toBeLessThan(e);
 		expect(e).toBeGreaterThan(100);
-	});
-
-	it('natural (ckmeans) break is the lower edge of the next cluster', () => {
-		// Two tight clusters {1,2,3} and {100,101,102} → one break at 100.
-		const breaks = classify([1, 2, 3, 100, 101, 102], { method: 'natural', classes: 2 });
-		expect(breaks).toEqual([100]);
-	});
-
-	it('natural clamps k to the distinct-value count (never throws)', () => {
-		// Only 3 distinct values but 7 classes requested.
-		const breaks = classify([1, 1, 2, 2, 3, 3], { method: 'natural', classes: 7 });
-		expect(breaks.length).toBeLessThanOrEqual(2);
-		for (let i = 1; i < breaks.length; i++) expect(breaks[i]).toBeGreaterThan(breaks[i - 1]);
 	});
 });
 

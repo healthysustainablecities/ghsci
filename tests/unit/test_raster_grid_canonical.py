@@ -1578,7 +1578,6 @@ def test_the_manifest_records_the_vintage_that_was_fetched_not_the_year_asked_fo
     request would go stale at the next target-year change."""
     resolved = {
         "provider": "ghsl",
-        "variant": None,
         "year": 2025,
         "release": "R2023A",
         "dataset_id": "ghs_pop_2023a",

@@ -1,14 +1,14 @@
 <script lang="ts">
-	// The inner colour-swatch strip shared by every palette renderer (Preferences
-	// PaletteSelect, the layer panel's LayerSymbol, and the GraduatedLegend). Each call site keeps its OWN container (grid vs flex, tokens vs
+	// The inner colour-swatch strip shared by the layer panel's LayerSymbol and
+	// the GraduatedLegend. Each call site keeps its OWN container (grid vs flex, tokens vs
 	// dark) — this component only renders the row of `<span>` swatches so the colours
 	// and per-swatch markup stay in one place and can never drift.
 	//
 	// `layout`:
 	//   'grid' (default) — bare `<span>` per colour; the container is a CSS grid whose
 	//                      `grid-template-columns: repeat(n, …)` sizes them. Uses
-	//                      `background:` shorthand and `aria-hidden` (decorative
-	//                      picker swatches). This is the palette-picker idiom.
+	//                      `background:` shorthand and `aria-hidden` (decorative).
+	//                      This is the LayerSymbol idiom.
 	//   'flex'           — each swatch is `flex-1` inside a flex container, coloured via
 	//                      `background-color:`. This is the GraduatedLegend idiom.
 	let {

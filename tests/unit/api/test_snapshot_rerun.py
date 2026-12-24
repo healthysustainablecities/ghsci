@@ -122,7 +122,7 @@ def _snapshot(tmp_path: Path, **config: Any) -> _Snapshot:
             sources={
                 "": {
                     "content_sha256": pop,
-                    "metadata": {"dataset_id": "worldpop_r2025a_unconstrained"},
+                    "metadata": {"dataset_id": "worldpop_unadj_2000_2020"},
                 }
             },
         ),
@@ -151,7 +151,7 @@ def test_downloads_are_read_from_the_kept_files(tmp_path: Path) -> None:
     assert Path(osm["source_path"]).is_relative_to(saved.kept)
     assert _read(population.pop("source_path")) == b"people"
     assert population == {
-        "dataset_id": "worldpop_r2025a_unconstrained",
+        "dataset_id": "worldpop_unadj_2000_2020",
         "value_semantics": "count",
         "validate_as_cog": False,
     }

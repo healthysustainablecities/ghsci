@@ -40,7 +40,7 @@
 	>
 		<nav
 			aria-label={m.settings_next_step_label()}
-			class="text-muted-foreground mx-auto flex min-h-11 max-w-6xl flex-wrap items-center justify-end gap-x-4 gap-y-1 px-6 text-sm"
+			class="text-muted-foreground mx-auto flex min-h-11 max-w-6xl flex-wrap items-center justify-end gap-x-4 gap-y-1 px-4 text-sm sm:px-6"
 		>
 			{#if next}
 				<a

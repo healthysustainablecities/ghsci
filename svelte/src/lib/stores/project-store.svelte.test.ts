@@ -150,7 +150,7 @@ describe('ProjectStore autosave resilience', () => {
 		const worldpop = {
 			loader: 'raster_grid_loader',
 			preset: 'worldpop_r2025a',
-			params: { fetch: { provider: 'worldpop', variant: 'constrained' } }
+			params: { fetch: { provider: 'worldpop' } }
 		};
 
 		await projectStore.create('By name');

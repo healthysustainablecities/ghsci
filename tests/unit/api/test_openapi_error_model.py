@@ -180,10 +180,6 @@ _MEDIA_TYPES: dict[tuple[str, str], dict[str, dict[str, Any] | None]] = {
         "GET",
         "/api/v1/projects/{project_id}/tile-archives/{type_slug}.pmtiles",
     ): {"application/vnd.pmtiles": _BINARY},
-    ("GET", "/api/v1/projects/{project_id}/city-card"): {
-        "image/png": _BINARY,
-        "application/pdf": _BINARY,
-    },
     ("GET", "/api/v1/projects/{project_id}/reports/{report_run_id}"): {
         "application/pdf": _BINARY
     },

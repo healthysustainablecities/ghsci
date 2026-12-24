@@ -27,7 +27,8 @@ colours were written in several places, some of them unused.
    darker means closer, so darker always means better served. Squares past the end of
    the search are the farthest class, at the scale's yellow end: grey reads as no data.
 4. **A benchmark is a mark on the legend, not a colour.**
-5. **The reader may still choose a palette on Analysis.** "By topic" is the default,
+5. *(Dropped by [ADR 0032](0032-one-set-of-classes-per-map.md), point 7.)*
+   **The reader may still choose a palette on Analysis.** "By topic" is the default,
    and every other palette also runs from light to dark. Five classes is the default.
 6. **The colours stay out of the indicator code.** Nothing under `indicators/` or
    `spatial/` may import `ghsci.colours`: that code is part of what a result's

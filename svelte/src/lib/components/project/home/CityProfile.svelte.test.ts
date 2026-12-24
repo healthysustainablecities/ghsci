@@ -49,7 +49,6 @@ const reports: WorkspaceReports = {
 	]
 };
 const props = {
-	projectId: 'p1',
 	name: 'Parma',
 	facts: factTexts(FIGURES),
 	topics,
@@ -149,9 +148,8 @@ test('a topic of more than six measures ends in a link to the rest', async () =>
 	await expect.element(screen.getByRole('link', { name: '3 more in Analysis' })).toBeVisible();
 });
 
-test('share, report and Analysis; Analysis is the next action unless a banner has one', async () => {
+test('report and Analysis; Analysis is the next action unless a banner has one', async () => {
 	const screen = await render(CityProfile, props);
-	await expect.element(screen.getByRole('button', { name: 'Share city card' })).toBeVisible();
 	await expect
 		.element(screen.getByRole('button', { name: 'Full spatial report (PDF)' }))
 		.toBeVisible();

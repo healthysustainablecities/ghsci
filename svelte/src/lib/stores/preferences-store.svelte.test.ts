@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS } from '#lib/components/layers/paint.js';
 import { PreferencesStore } from './preferences.svelte';
 
 const KEY = 'ghsci_map_prefs';
@@ -20,7 +19,7 @@ describe('PreferencesStore', () => {
 
 	it('starts at defaults when nothing is stored', () => {
 		store = new PreferencesStore();
-		expect(plain(store.prefs)).toEqual(DEFAULT_PREFS);
+		expect(plain(store.prefs)).toEqual({ layers: {} });
 	});
 
 	it('setLayerStyle merges per-key and persists synchronously', () => {
@@ -31,27 +30,11 @@ describe('PreferencesStore', () => {
 		expect(stored().layers.region).toEqual({ size: 4, color: '#abcdef' });
 	});
 
-	it('setZoomScaling and setMapColours persist', () => {
-		store = new PreferencesStore();
-		store.setZoomScaling(false);
-		expect(store.prefs.zoomScaling).toBe(false);
-		expect(stored().zoomScaling).toBe(false);
-		store.setZoomScaling(true);
-		expect(stored().zoomScaling).toBe(true);
-		store.setMapColours('magma');
-		expect(store.prefs.mapColours).toBe('magma');
-		expect(stored().mapColours).toBe('magma');
-	});
-
-	it('loads a current-shape blob, and colours by topic without a choice', () => {
-		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, layers: {} }));
-		expect(new PreferencesStore().prefs.mapColours).toBe('topic');
-
+	it('reads the layers of a stored blob, and nothing an older version kept there', () => {
 		const layers = { region: { size: 4, color: '#abcdef' } };
-		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, mapColours: 'magma', layers }));
-		const { prefs } = new PreferencesStore();
-		expect(prefs.mapColours).toBe('magma');
-		expect(plain(prefs.layers)).toEqual(layers);
+		const old = { zoomScaling: false, mapColours: 'magma', classification: { classes: 7 } };
+		localStorage.setItem(KEY, JSON.stringify({ ...old, layers }));
+		expect(plain(new PreferencesStore().prefs)).toEqual({ layers });
 	});
 
 	it('resetLayer reverts one layer, reset() reverts everything', () => {
@@ -64,20 +47,14 @@ describe('PreferencesStore', () => {
 		expect(plain(store.prefs.layers.network)).toEqual({ color: '#000000' });
 
 		store.reset();
-		expect(plain(store.prefs)).toEqual(DEFAULT_PREFS);
-		expect(stored()).toEqual(DEFAULT_PREFS);
-	});
-
-	it('starts on colours by topic once, keeping the other settings', () => {
-		// `palette` cannot tell a choice of Viridis from its old default.
-		localStorage.setItem(KEY, JSON.stringify({ palette: 'viridis', zoomScaling: false }));
-		expect(plain(new PreferencesStore().prefs)).toEqual({ ...DEFAULT_PREFS, zoomScaling: false });
+		expect(plain(store.prefs)).toEqual({ layers: {} });
+		expect(stored()).toEqual({ layers: {} });
 	});
 
 	it('loads the defaults from a blob that is not one', () => {
 		for (const broken of ['"magma"', '7', '[]', 'null']) {
 			localStorage.setItem(KEY, broken);
-			expect(plain(new PreferencesStore().prefs)).toEqual(DEFAULT_PREFS);
+			expect(plain(new PreferencesStore().prefs)).toEqual({ layers: {} });
 		}
 	});
 });

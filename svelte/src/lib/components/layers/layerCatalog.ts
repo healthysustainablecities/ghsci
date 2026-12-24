@@ -1,8 +1,6 @@
 // Static catalog of the map layers, with each layer's default style. This is the
 // SINGLE frontend source of per-layer metadata (name, render kind) and defaults
-// (size, opacity) — it lets the app-level Preferences page render one
-// section per layer WITHOUT a project open (a project manifest is only available
-// on the Analysis page).
+// (size, opacity).
 //
 // The urban-heat inputs are not here: the manifest has their name, unit and colour,
 // translated, and as surfaces they need nothing else.
@@ -12,12 +10,11 @@
 // and live only here.
 import { poiColorExpression } from './poiCategories';
 import { circlePaint, densityPaint, fillPaint, linePaint } from './paint';
-import { mapRamp } from './palettes';
-import { scaleOfLayer, STUDY_AREA } from '#lib/colours/index.js';
+import { scaleColours, scaleOfLayer, STUDY_AREA } from '#lib/colours/index.js';
 import {
 	choroplethScale,
+	DEFAULT_CLASSIFICATION,
 	fixedScaleFor,
-	type Classification,
 	type ChoroplethScale
 } from '#lib/choropleth/index.js';
 import type {
@@ -270,13 +267,6 @@ export function tooltipFor(layer: LayerManifestEntry): TooltipDescriptor | null 
 	return null;
 }
 
-/** The effective classification for a layer = the global default merged with any
- *  per-layer override (a sparse `{method?, classes?}`). The single resolver shared
- *  by the map paint + the legend so they classify identically. */
-function resolveClassification(id: string, prefs: MapPrefs): Classification {
-	return { ...prefs.classification, ...(prefs.layers[id]?.classification ?? {}) };
-}
-
 /** Generic fallbacks for a layer not in the catalog, so resolution never returns
  *  undefined. */
 const FALLBACK_SIZE = 2;
@@ -308,9 +298,7 @@ export function resolveLayerStyle(
 
 /** What "size" means for a render kind, and the bounds an editor may offer.
  *
- *  One definition because there are two editors — the Preferences route's wide row
- *  and the layer panel's popover — and a slider that clamps differently from the
- *  one next to it is a bug the user only finds by comparing them. */
+ *  Next to the paint it bounds. */
 export function layerSizeSpec(renderAs: RenderKind): {
 	min: number;
 	max: number;
@@ -340,18 +328,17 @@ export function clampLayerSize(raw: string | number, renderAs: RenderKind): numb
 }
 
 /** The scale a raster layer is painted and keyed with: the unit's fixed ruler when
- *  it has one (NDVI), else the reader's classification of the band's own values.
+ *  it has one (NDVI), else fifths of the band's own values.
  *  `null` for a band with no value at all. */
 export function rasterScale(
 	id: string,
 	unit: string | null | undefined,
-	prefs: MapPrefs,
 	values: number[]
 ): ChoroplethScale | null {
 	if (values.length === 0) return null;
 	const fixed = fixedScaleFor(unit);
-	const cls = fixed?.classification ?? resolveClassification(id, prefs);
-	return choroplethScale(values, cls, mapRamp(prefs, scaleOfLayer(id), cls.classes), fixed?.domain);
+	const cls = fixed?.classification ?? DEFAULT_CLASSIFICATION;
+	return choroplethScale(values, cls, scaleColours(scaleOfLayer(id), cls.classes), fixed?.domain);
 }
 
 /** What a raster layer paints: the scale of its TileJSON's `percentiles` once its
@@ -360,12 +347,11 @@ export function rasterScale(
 export function rasterLayerPaint(
 	layer: LayerManifestEntry,
 	percentiles: number[],
-	prefs: MapPrefs,
 	config: ProjectDraftConfig
 ): { scale: ChoroplethScale | null; transparentBelow: number | null } {
 	const cutoff = resolveDisplayCutoff(layer, config);
 	return {
-		scale: rasterScale(layer.id, layer.value_unit, prefs, displayedValues(percentiles, cutoff)),
+		scale: rasterScale(layer.id, layer.value_unit, displayedValues(percentiles, cutoff)),
 		transparentBelow: cutoff?.min ?? null
 	};
 }
@@ -442,10 +428,10 @@ export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, theme: Pa
 	const style = resolveLayerStyle(layer.id, layer.color, prefs);
 	return {
 		density: layer.detail_minzoom != null ? densityPaint(style, layer.detail_minzoom) : undefined,
-		fill: fillPaint(style, prefs.zoomScaling, theme),
-		line: linePaint(style, prefs.zoomScaling, theme),
+		fill: fillPaint(style, theme),
+		line: linePaint(style, theme),
 		circle: {
-			...circlePaint(style, prefs.zoomScaling, theme),
+			...circlePaint(style, theme),
 			// A layer with categories (the POIs) is coloured by category, not one colour.
 			...(layer.categories?.length ? { 'circle-color': poiColorExpression(layer.categories) } : {})
 		}

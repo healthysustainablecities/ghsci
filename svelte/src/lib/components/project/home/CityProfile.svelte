@@ -10,13 +10,11 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 	import type { Snippet } from 'svelte';
-	import CityCardShare from './CityCardShare.svelte';
 	import CityReportMenu from './CityReportMenu.svelte';
 	import { distance, minutes } from './profile.js';
 	import type { Measure, TopicView } from './topics.js';
 
 	let {
-		projectId,
 		name,
 		facts,
 		topics,
@@ -28,7 +26,6 @@
 		nextAction = true,
 		about
 	}: {
-		projectId: string;
 		name: string;
 		facts: string[];
 		topics: TopicView[];
@@ -232,7 +229,6 @@
 			<ArrowRight class="ml-auto max-[23.75rem]:hidden md:max-lg:hidden" aria-hidden="true" />
 		</Button>
 		{#if !pending}
-			<CityCardShare {projectId} {name} short />
 			{#if reports?.items?.length}
 				<CityReportMenu {reports} short />
 			{/if}

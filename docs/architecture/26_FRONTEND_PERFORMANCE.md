@@ -231,8 +231,7 @@ legend, and TanStack Query cancellation reaches the values reads through `AbortS
 
 The map enforces the second by keying the raster's source and layer on its TileJSON
 URL: another metric is another source, so its tiles are only ever drawn with its own
-stops. A recolour on the same metric (palette, classes) is a paint change with no
-request. There is no double buffer: a switch keeps the old frame, dimmed, until the
+stops. There is no double buffer: a switch keeps the old frame, dimmed, until the
 new summary is in, then the new raster's tiles stream in.
 
 Fixture dimensions and browser flags are part of the report. Results without the

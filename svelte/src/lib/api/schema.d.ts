@@ -2180,31 +2180,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/city-card": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get City Card
-         * @description The city's shareable card (``ghsci.reports.card``): the city summary's
-         *     headline figures and the study area's outline, as PNG or PDF.
-         *
-         *     - 404 ``not_found`` for an unknown project, or one with no whole-city
-         *       results yet.
-         *     - 409 ``pipeline_running`` while a run holds the project DB.
-         */
-        get: operations["get_city_card"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/indicator-results": {
         parameters: {
             query?: never;
@@ -3536,7 +3511,7 @@ export interface components {
          * @description Which vintage of a fetched product the run actually read.
          *
          *     The project asks for a year; the product has the vintages it has (GHSL's 5-year
-         *     epochs, WorldPop's per-variant year range), so the two can differ, and the
+         *     epochs, WorldPop's 2015 to 2030), so the two can differ, and the
          *     source's ``coverage_temporal_*`` only says what the product spans. The year asked
          *     for is not recorded here (a run is reused when the same product recurs, so it would
          *     go stale): the page compares ``year`` with the project's own target year.
@@ -3550,8 +3525,6 @@ export interface components {
             projection?: boolean | null;
             /** Release */
             release?: string | null;
-            /** Variant */
-            variant?: string | null;
             /**
              * Warnings
              * @default []
@@ -10033,38 +10006,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AreaSummaryResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            429: components["responses"]["TooManyRequests"];
-            503: components["responses"]["ServiceUnavailable"];
-            default: components["responses"]["Problem"];
-        };
-    };
-    get_city_card: {
-        parameters: {
-            query?: {
-                format?: "png" | "pdf";
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/png": string;
-                    "application/pdf": string;
                 };
             };
             400: components["responses"]["BadRequest"];

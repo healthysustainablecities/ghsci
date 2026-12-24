@@ -1,7 +1,6 @@
 """``GET /api/v1/projects/{project_id}/indicators`` — the catalog listing,
-``GET …/city-summary`` — the city's whole-city figures, ``GET …/area-summary`` — the
-same for each custom area, and ``GET …/city-card`` — the city's figures as a
-shareable card.
+``GET …/city-summary`` — the city's whole-city figures, and ``GET …/area-summary`` —
+the same for each custom area.
 
 The catalog listing joins the unified indicator catalog with this project's
 computed status. Indicator computation itself is launched through the workflow
@@ -10,11 +9,9 @@ surface (`POST /workflows`); the former ``POST …/indicators/run`` is gone.
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
 from uuid import UUID
 
-import shapely.geometry
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 
 from ghsci.api.area_summary import AreaSummaryResponse, area_summary
 from ghsci.api.city_summary import (
@@ -25,9 +22,7 @@ from ghsci.api.city_summary import (
     region_value,
 )
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_control_plane, get_db_gate
-from ghsci.api.downloads import file_response
 from ghsci.api.indicator_service import IndicatorListResponse, build_indicator_list
-from ghsci.api.openapi import content
 from ghsci.api.project_db import (
     ensure_project_readable,
     open_project_backend_or_404,
@@ -43,8 +38,6 @@ from ghsci.indicators.metrics import (
     published_metrics,
 )
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
-from ghsci.reports.card import card_view, outline_svg, render_card
-from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.project_config import ProjectConfigRepository
@@ -204,71 +197,6 @@ async def get_area_summary(
     return await get_db_gate(request).run(_build, label="indicators:area-summary")
 
 
-@router.get(
-    "/{project_id}/city-card",
-    status_code=status.HTTP_200_OK,
-    response_class=Response,
-    responses={200: content("image/png", "application/pdf", binary=True)},
-)
-async def get_city_card(
-    project_id: UUID,
-    repo: ProjectConfigRepoDep,
-    request: Request,
-    fmt: Annotated[Literal["png", "pdf"], Query(alias="format")] = "png",
-) -> Response:
-    """The city's shareable card (``ghsci.reports.card``): the city summary's
-    headline figures and the study area's outline, as PNG or PDF.
-
-    - 404 ``not_found`` for an unknown project, or one with no whole-city
-      results yet.
-    - 409 ``pipeline_running`` while a run holds the project DB.
-    """
-    ensure_project_readable(request, project_id)
-
-    def _render() -> Response:
-        backend = open_project_backend_or_404(request, project_id)
-        scope = reporting_scope_feature_ids(backend, "region")
-        summary = _city_summary(request, repo, project_id, backend, scope)
-        if not summary.figures:
-            raise NotFoundError(
-                "no whole-city results to put on a card yet",
-                context={"project_id": str(project_id)},
-            )
-        pid = ProjectId(project_id)
-        project = repo.get_project(pid)
-        view = card_view(
-            name=project.name,
-            country=_country_name(repo.get_draft(pid)),
-            values={figure.slug: figure.value for figure in summary.figures},
-            labels={
-                grain.slug: metric.label
-                for metric in published_metrics()
-                for grain in metric.grains
-                if grain.grain == "region"
-            },
-            computed_at=summary.computed_at,
-        )
-        region = next(
-            (
-                shapely.geometry.shape(row.geometry)
-                for row in backend.feature.list_current_features_geojson(
-                    feature_type_slug="region"
-                )
-                if scope is None or row.id in scope
-            ),
-            None,
-        )
-        content = render_card(view, outline_svg(region) if region else None, fmt)
-        return file_response(
-            content,
-            media_type="image/png" if fmt == "png" else "application/pdf",
-            filename=f"{project.codename}-city-card.{fmt}",
-            disposition="inline",
-        )
-
-    return await get_db_gate(request).run(_render, label="indicators:city-card")
-
-
 def _city_summary(
     request: Request,
     repo: ProjectConfigRepository,
@@ -309,15 +237,6 @@ def _listing(
         control_plane=get_control_plane(request),
         project_backend_factory=lambda: backend,
     )
-
-
-def _country_name(draft: dict[str, Any] | None) -> str | None:
-    """The settings' country, by its English name (Babel's CLDR names)."""
-    from babel import Locale
-
-    country = (draft or {}).get("country")
-    code = country.get("code") if isinstance(country, dict) else None
-    return Locale("en").territories.get(code) if isinstance(code, str) else None
 
 
 __all__ = ["router"]

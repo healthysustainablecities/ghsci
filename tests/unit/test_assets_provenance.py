@@ -146,7 +146,6 @@ def test_the_vintage_is_what_was_fetched_and_says_if_it_is_a_projection() -> Non
                 "certified": True,
                 "fetch": {
                     "provider": "ghsl",
-                    "variant": None,
                     "year": 2025,
                     "release": "R2023A",
                     "projection": True,

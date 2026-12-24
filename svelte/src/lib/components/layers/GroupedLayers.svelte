@@ -7,8 +7,8 @@
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { CATALOG_BY_ID, layerDisplayName, resolveLayerStyle } from './layerCatalog';
-	import { scaleOfLayer } from '#lib/colours/index.js';
-	import { mapRamp } from './palettes';
+	import { DEFAULT_CLASSIFICATION } from '#lib/choropleth/index.js';
+	import { scaleColours, scaleOfLayer } from '#lib/colours/index.js';
 	import LayerSymbol from './LayerSymbol.svelte';
 	import LayerStyleMenu from './LayerStyleMenu.svelte';
 	import RasterLegend from './RasterLegend.svelte';
@@ -92,7 +92,7 @@
 							opacity={style.opacity}
 							size={style.size}
 							ramp={raster
-								? mapRamp(prefs, scaleOfLayer(layer.id), prefs.classification.classes)
+								? scaleColours(scaleOfLayer(layer.id), DEFAULT_CLASSIFICATION.classes)
 								: null}
 						/>
 						<span class="min-w-0 truncate" title={label}>{label}</span>
@@ -101,15 +101,19 @@
 						{raster || layer.categories ? '' : formatNumber(layer.count)}
 					</span>
 				</label>
-				<LayerStyleMenu
-					id={layer.id}
-					{label}
-					{renderAs}
-					{style}
-					choropleth={raster}
-					overridden={!!prefs.layers[layer.id]}
-					class="transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100 sm:data-[state=open]:opacity-100"
-				/>
+				{#if raster}
+					<!-- Its colours say what is measured (ADR 0032): nothing to style. -->
+					<span class="size-6 shrink-0"></span>
+				{:else}
+					<LayerStyleMenu
+						id={layer.id}
+						{label}
+						{renderAs}
+						{style}
+						overridden={!!prefs.layers[layer.id]}
+						class="transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100 sm:data-[state=open]:opacity-100"
+					/>
+				{/if}
 			</div>
 			{#if raster && layer.visible && !layer.raster_url && !covered}
 				<p

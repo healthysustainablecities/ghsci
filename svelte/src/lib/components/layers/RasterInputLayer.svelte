@@ -26,8 +26,7 @@
 
 	const tileJson = useRasterTileJson(() => url);
 	const paint = $derived(
-		tileJson.data &&
-			rasterLayerPaint(layer, tileJson.data.percentiles, prefsStore.prefs, projectStore.config)
+		tileJson.data && rasterLayerPaint(layer, tileJson.data.percentiles, projectStore.config)
 	);
 	const tooltip = $derived(rasterTooltip(layer));
 	const opacity = $derived(

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS, type MapPrefs } from './paint';
+import type { MapPrefs } from './paint';
 import {
 	formatRasterValue,
 	rasterLayerPaint,
@@ -24,7 +24,7 @@ import type { LayerManifestEntry } from '#lib/api/layers.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ThresholdCfg } from '#lib/stores/project/types.js';
 
-const prefs = (layers: MapPrefs['layers'] = {}): MapPrefs => ({ ...DEFAULT_PREFS, layers });
+const prefs = (layers: MapPrefs['layers'] = {}): MapPrefs => ({ layers });
 
 /** A full valid draft config with an optional population threshold set. */
 const cfg = (threshold?: ThresholdCfg) => ({
@@ -80,16 +80,16 @@ describe('LAYER_CATALOG', () => {
 	});
 
 	it('rules NDVI the same in every city and the other bands by their own values', () => {
-		const ndvi = rasterScale('ndvi_year', 'ndvi', prefs(), [0.31, 0.32, 0.33]);
+		const ndvi = rasterScale('ndvi_year', 'ndvi', [0.31, 0.32, 0.33]);
 		expect(ndvi?.breaks.map((b) => Number(b.toFixed(6)))).toEqual([0.2, 0.4, 0.6, 0.8]);
 		expect([ndvi?.min, ndvi?.max]).toEqual([0, 1]);
-		const heat = rasterScale('heat_lst', 'celsius', prefs(), [20, 25, 30, 35, 40]);
+		const heat = rasterScale('heat_lst', 'celsius', [20, 25, 30, 35, 40]);
 		expect([heat?.min, heat?.max]).toEqual([20, 40]);
 		expect(ndvi?.colors).toEqual(scaleColours('vegetation', 5));
 		expect(heat?.colors.at(-1)).toBe(scaleColours('heat', 5).at(-1));
 		// a band with no value has nothing to key, fixed ruler or not
-		expect(rasterScale('heat_ndbi', 'index', prefs(), [])).toBeNull();
-		expect(rasterScale('ndvi_year', 'ndvi', prefs(), [])).toBeNull();
+		expect(rasterScale('heat_ndbi', 'index', [])).toBeNull();
+		expect(rasterScale('ndvi_year', 'ndvi', [])).toBeNull();
 	});
 
 	it('says a value in its unit', () => {
@@ -111,19 +111,14 @@ describe('LAYER_CATALOG', () => {
 
 	it("paints Population's raster above its threshold, classed on what shows", () => {
 		const grid = manifestLayer('population', 'population_total');
-		const shown = rasterLayerPaint(grid, [0, 0, 5, 10, 20], prefs(), cfg());
+		const shown = rasterLayerPaint(grid, [0, 0, 5, 10, 20], cfg());
 		expect(shown.transparentBelow).toBe(0);
-		const floored = rasterLayerPaint(
-			grid,
-			[0, 0, 5, 10, 20],
-			prefs(),
-			cfg({ enabled: true, value: 6 })
-		);
+		const floored = rasterLayerPaint(grid, [0, 0, 5, 10, 20], cfg({ enabled: true, value: 6 }));
 		expect(floored.transparentBelow).toBe(6);
 		expect(floored.scale?.min).toBe(10);
 		// A composite has no cutoff.
 		const ndvi = { ...manifestLayer('ndvi_year'), value_unit: 'ndvi' as const };
-		expect(rasterLayerPaint(ndvi, [0.1, 0.5], prefs(), cfg()).transparentBelow).toBeNull();
+		expect(rasterLayerPaint(ndvi, [0.1, 0.5], cfg()).transparentBelow).toBeNull();
 	});
 
 	it("cards a raster's value under its name, in its unit", () => {
@@ -167,17 +162,17 @@ describe('LAYER_CATALOG', () => {
 
 describe('resolveLayerStyle', () => {
 	it('draws the study area in its own blue where no layer is loaded', () => {
-		const s = resolveLayerStyle('region', undefined, DEFAULT_PREFS);
+		const s = resolveLayerStyle('region', undefined, prefs());
 		expect(s).toEqual({ color: STUDY_AREA, size: 2, opacity: 1 }); // line ⇒ fallback opacity 1
 	});
 
 	it('takes catalog size + opacity for fill/circle layers', () => {
-		expect(resolveLayerStyle('population', '#6366f1', DEFAULT_PREFS)).toEqual({
+		expect(resolveLayerStyle('population', '#6366f1', prefs())).toEqual({
 			color: '#6366f1',
 			size: 1,
 			opacity: 0.85 // choropleth fill is near-opaque (a low overlay opacity washes the ramp out)
 		});
-		expect(resolveLayerStyle('poi', '#e15759', DEFAULT_PREFS)).toEqual({
+		expect(resolveLayerStyle('poi', '#e15759', prefs())).toEqual({
 			color: '#e15759',
 			size: 5,
 			opacity: 0.85
@@ -193,18 +188,18 @@ describe('resolveLayerStyle', () => {
 
 	it('takes the colour the reader chose, else the one the layer comes with', () => {
 		// The server's colour, not a copy here: a layer without one is grey.
-		expect(resolveLayerStyle('poi', undefined, DEFAULT_PREFS).color).toBe('#888888');
-		expect(resolveLayerStyle('region', '#abcdef', DEFAULT_PREFS).color).toBe('#abcdef');
+		expect(resolveLayerStyle('poi', undefined, prefs()).color).toBe('#888888');
+		expect(resolveLayerStyle('region', '#abcdef', prefs()).color).toBe('#abcdef');
 		expect(
 			resolveLayerStyle('region', '#abcdef', prefs({ region: { color: '#111111' } })).color
 		).toBe('#111111');
 	});
 
 	it('falls back gracefully for a layer not in the catalog', () => {
-		const s = resolveLayerStyle('mystery', '#020202', DEFAULT_PREFS);
+		const s = resolveLayerStyle('mystery', '#020202', prefs());
 		expect(s).toEqual({ color: '#020202', size: 2, opacity: 1 });
 		// One that paints the whole city is near-opaque, as Population is.
-		expect(resolveLayerStyle('heat_lst', '#020202', DEFAULT_PREFS, true).opacity).toBe(0.85);
+		expect(resolveLayerStyle('heat_lst', '#020202', prefs(), true).opacity).toBe(0.85);
 	});
 });
 
@@ -412,12 +407,7 @@ describe("map cards in the reader's language", () => {
 describe('float noise in a raster scale', () => {
 	it('paints one class that reaches both ends of the noise', () => {
 		const grid = { ...manifestLayer('heat_vulnerable_pct', 'popv_pct'), unit_label: '% of people' };
-		const { scale } = rasterLayerPaint(
-			grid,
-			[30.44742774963379, 30.447429656982422],
-			prefs(),
-			cfg()
-		);
+		const { scale } = rasterLayerPaint(grid, [30.44742774963379, 30.447429656982422], cfg());
 		expect(scale?.colors).toHaveLength(1);
 		expect(scale?.breaks).toEqual([]);
 		// Every pixel is painted: the codes of values a hair either side of the noise,

@@ -126,7 +126,7 @@ class RasterGridLoaderParams(BaseModel):
 
     fetch_resolved: dict[str, Any] | None = None
     """Injected by ``resolve_runtime_params`` after a fetch: the product the request
-    resolved to (provider, variant, the vintage actually fetched, release, certified
+    resolved to (provider, the vintage actually fetched, release, certified
     dataset, projection flag — see ``resolve_fetch_product``). Provenance records
     this rather than the request, and the loader identity follows it, so requests
     that resolve to the same product are the same input."""
@@ -887,8 +887,8 @@ class RasterGridLoader:
             "source_path": str(local_path),
             "validate_as_cog": False,
             "fetch_resolved": product,
-            # The product the fetch chose is what the run is certified and cited as
-            # (WorldPop's "unconstrained" is a different release than the preset's).
+            # The product fetched is what the run is certified and cited as, whatever
+            # preset the source carries.
             **(
                 {"dataset_id": product["dataset_id"]}
                 if params.get("dataset_id") in _FETCH_DATASET_ID_SET

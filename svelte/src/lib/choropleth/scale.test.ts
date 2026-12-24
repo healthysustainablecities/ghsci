@@ -31,7 +31,7 @@ describe('choroplethScale — the one canonical builder', () => {
 	});
 
 	it('empty input → degenerate single-colour scale', () => {
-		const s = choroplethScale([], { method: 'natural', classes: 7 }, RAMP);
+		const s = choroplethScale([], { method: 'quantile', classes: 7 }, RAMP);
 		expect(s.colors).toHaveLength(1);
 		expect(s.breaks).toEqual([]);
 	});

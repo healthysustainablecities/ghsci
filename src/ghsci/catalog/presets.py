@@ -104,23 +104,21 @@ for _preset in (
         id="worldpop_r2025a",
         loader="raster_grid_loader",
         # Auto-fetch the population raster for the project AOI (Mode B). The
-        # ``fetch`` default is COMPLETE (provider + variant) because preset/user
+        # ``fetch`` default is COMPLETE because preset/user
         # params shallow-merge. The resolver injects ``year`` (from target_year);
         # the loader downloads the per-country raster + windows the AOI at run
-        # time. Constrained R2025A (2015-2030, 100 m); unconstrained falls back
-        # to the 2000-2020 product (R2025A has no unconstrained 100 m).
+        # time.
         #
         # nodata_policy="zero": WorldPop's per-country population-count rasters carry
         # NoData wherever they place nobody: the sea, the ground beyond the national
-        # boundary, and (in the constrained product) every unsettled pixel on land:
+        # boundary, and (R2025A places people on built-up land only) every unsettled pixel on land:
         # Spain's file holds a value in 2.8% of its pixels. Unpopulated by
         # construction rather than unmeasured.
-        # Cited as the constrained R2025A release (DOI 10.5258/SOTON/WP00839); an
-        # unconstrained run is certified and cited as the 2000-2020 release instead.
+        # Cited: DOI 10.5258/SOTON/WP00839.
         default_params={
             "dataset_id": "worldpop_r2025a",
             "value_semantics": "count",
-            "fetch": {"provider": "worldpop", "variant": "constrained"},
+            "fetch": {"provider": "worldpop"},
             "nodata_policy": "zero",
         },
         metadata=DatasetMetadata(
@@ -138,7 +136,7 @@ for _preset in (
             attribution="© WorldPop, University of Southampton",
             license="CC-BY-4.0",
             coverage_temporal=DateRange.model_validate(
-                {"from": date(2000, 1, 1), "to": date(2030, 12, 31)}
+                {"from": date(2015, 1, 1), "to": date(2030, 12, 31)}
             ),
             coverage_spatial="Global (per-country)",
             upstream_version="WorldPop-R2025A",

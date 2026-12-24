@@ -49,6 +49,8 @@ const REGION_FC: GeoJSON.FeatureCollection = {
 	]
 };
 
+import { STROKE_SHAPE, zoomWidth } from '#lib/components/layers/paint.js';
+
 describe('AOI filters split the region collection by buffered_from', () => {
 	it('region filter keeps only the real boundary (no buffered_from)', () => {
 		expect(AOI_REGION_FILTER).toEqual(['!', ['has', BUFFER_PROP]]);
@@ -60,23 +62,17 @@ describe('AOI filters split the region collection by buffered_from', () => {
 
 describe('AOI line paint', () => {
 	it('region line is the canonical AOI colour, solid (no dash)', () => {
-		const paint = aoiRegionLinePaint(true);
+		const paint = aoiRegionLinePaint();
 		// linePaint wraps colour in a feature-state hover `case`; base is STUDY_AREA.
 		expect(JSON.stringify(paint['line-color'])).toContain(STUDY_AREA);
 		expect(paint).not.toHaveProperty('line-dasharray');
 	});
 
-	it('respects the zoom-scaling toggle (flat width when off)', () => {
-		expect(aoiBufferLinePaint(false)['line-width']).toBe(2);
-		expect(Array.isArray(aoiBufferLinePaint(true)['line-width'])).toBe(true);
-	});
-
-	// Regression: the region is offered a colour, width and opacity by both the
-	// Preferences route and the layer panel's styling menu, and the paint used to
-	// ignore all three — the boundary stayed 2px sky-blue whatever was set.
+	// Regression: the region is offered a colour, width and opacity by the layer
+	// panel's styling menu, and the paint used to ignore all three — the boundary stayed 2px sky-blue whatever was set.
 	it('honours the resolved region style, so an override reaches the map', () => {
-		const paint = aoiRegionLinePaint(false, { color: '#ff0000', size: 6, opacity: 0.4 });
-		expect(paint['line-width']).toBe(6);
+		const paint = aoiRegionLinePaint({ color: '#ff0000', size: 6, opacity: 0.4 });
+		expect(paint['line-width']).toEqual(zoomWidth(STROKE_SHAPE, 6));
 		expect(JSON.stringify(paint['line-color'])).toContain('#ff0000');
 		expect(JSON.stringify(paint['line-opacity'])).toContain('0.4');
 	});
@@ -85,10 +81,10 @@ describe('AOI line paint', () => {
 	// set there must land on BOTH lines — same colour, same width, same opacity.
 	it('buffer follows the region style exactly, dash aside', () => {
 		const style = { color: '#ff0000', size: 6, opacity: 0.4 };
-		const { 'line-dasharray': dash, ...rest } = aoiBufferLinePaint(false, style);
+		const { 'line-dasharray': dash, ...rest } = aoiBufferLinePaint(style);
 		expect(dash).toEqual([2, 2]);
-		expect(rest).toEqual(aoiRegionLinePaint(false, style));
-		expect(rest['line-width']).toBe(6);
+		expect(rest).toEqual(aoiRegionLinePaint(style));
+		expect(rest['line-width']).toEqual(zoomWidth(STROKE_SHAPE, 6));
 	});
 });
 
