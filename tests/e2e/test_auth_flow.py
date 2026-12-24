@@ -236,3 +236,19 @@ def test_a_new_account_starts_with_no_projects(
     listing = client.get("/api/v1/projects")
     assert listing.status_code == 200, listing.text
     assert listing.json() == []
+
+
+def test_bootstrap_refuses_an_address_sign_in_would_refuse(
+    app_root: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`LoginRequest.email` is an ``EmailStr``. An administrator bootstrapped
+    with an address it refuses could accept the invite and enrol TOTP, and then
+    never sign in."""
+
+    monkeypatch.setenv("GHSCI_STORAGE__DATA_DIR", str(app_root))
+    with pytest.raises(SystemExit) as stopped:
+        bootstrap_main(["--email", "boss@intranet.test"])
+    assert stopped.value.code == 2
+    assert "special-use" in capsys.readouterr().err
