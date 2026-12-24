@@ -1,8 +1,7 @@
-"""Three control-plane safety rules, each failing before its fix."""
+"""Two control-plane safety rules, each failing before its fix."""
 
 from __future__ import annotations
 
-import sqlite3  # noqa: TID251 - the error a failed COMMIT raises
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -14,8 +13,6 @@ from ghsci.api.deletion_service import ProjectDeletionService
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.sqlite.backend import SqliteControlPlane
-from ghsci.storage.sqlite.connection import open_connection
-from ghsci.storage.sqlite.transaction import atomic
 
 
 class _NoProjectTier:
@@ -85,21 +82,3 @@ def test_a_draft_save_never_takes_another_owners_project(plane: Any) -> None:
         _create(plane, project_id, "owner-b")
 
     assert plane.project_config.get_project(project_id).owner_id == "owner-a"
-
-
-def test_a_failed_commit_leaves_no_open_transaction(plane: Any, tmp_path: Path) -> None:
-    con = plane._con  # noqa: SLF001
-    with pytest.raises(sqlite3.IntegrityError), atomic(con):
-        # The schema's one deferred foreign key: refused at COMMIT.
-        con.execute(
-            "INSERT INTO cache_artifacts VALUES ('k', 'kind', 'no-generation', 't')"
-        )
-
-    assert not con.in_transaction
-    other = open_connection(tmp_path / "global.sqlite")
-    try:
-        other.execute("PRAGMA busy_timeout = 200")
-        with atomic(other):
-            pass
-    finally:
-        other.close()

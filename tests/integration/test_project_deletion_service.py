@@ -435,4 +435,4 @@ def test_the_owner_can_delete_again_after_a_failed_deletion(
     reconcile()
 
     assert service.get_operation(again.id).stage == "done"
-    assert not control.project_config.exists_unfiltered(ProjectId(project_id))
+    assert not control.project_config.exists_unfiltered(project_id)

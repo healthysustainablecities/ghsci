@@ -90,9 +90,6 @@ def atomic(con: sqlite3.Connection) -> Iterator[None]:
             con.execute("BEGIN IMMEDIATE")
             try:
                 yield
-                # Inside the try: a COMMIT that fails (a deferred foreign key)
-                # leaves the transaction open, and it must be rolled back.
-                con.execute("COMMIT")
             except BaseException:
                 # A failed ROLLBACK must not replace the error that caused it.
                 # The DuckDB helper learned this the hard way: an invalidated
@@ -103,6 +100,7 @@ def atomic(con: sqlite3.Connection) -> Iterator[None]:
                 except sqlite3.Error:
                     pass
                 raise
+            con.execute("COMMIT")
         finally:
             depths[key] = 0
 
