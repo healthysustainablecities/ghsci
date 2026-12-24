@@ -29,6 +29,7 @@ from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import assert_not_busy, open_project_backend_or_404
 from ghsci.api.snapshot_comparison import CityComparison, SnapshotComparisons
 from ghsci.api.snapshot_rerun import RerunState, SnapshotReruns, rerun_state
+from ghsci.api.vocabulary import LocaleDep, localized_poi_category
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.storage.ids import ProjectId
 
@@ -184,13 +185,21 @@ def _comparisons(request: Request) -> SnapshotComparisons:
 
 @router.get(_COMPARISON, status_code=status.HTTP_200_OK)
 def get_city_comparison(
-    project_id: UUID, older_id: UUID, newer_id: UUID, request: Request
+    project_id: UUID,
+    older_id: UUID,
+    newer_id: UUID,
+    request: Request,
+    locale: LocaleDep,
 ) -> CityComparison | None:
     """How the city changed between two snapshots: each figure as published, on the
-    terms both were put on, and which part of the difference is revision. ``null``
-    when they were never compared."""
+    terms both were put on, and which part of the difference is revision; and what was
+    added to and removed from OpenStreetMap. ``null`` when they were never compared."""
     _artifacts(request, project_id)
-    return _comparisons(request).state(ProjectId(project_id), older_id, newer_id)
+    found = _comparisons(request).state(ProjectId(project_id), older_id, newer_id)
+    for row in (found.osm if found else None) or []:
+        if row.label is not None:
+            row.label = localized_poi_category(row.layer, row.label, locale)
+    return found
 
 
 @router.post(

@@ -2728,8 +2728,8 @@ export interface paths {
         /**
          * Get City Comparison
          * @description How the city changed between two snapshots: each figure as published, on the
-         *     terms both were put on, and which part of the difference is revision. ``null``
-         *     when they were never compared.
+         *     terms both were put on, and which part of the difference is revision; and what was
+         *     added to and removed from OpenStreetMap. ``null`` when they were never compared.
          */
         get: operations["get_city_comparison"];
         put?: never;
@@ -3726,6 +3726,8 @@ export interface components {
              * @default []
              */
             figures: components["schemas"]["ChangeFigure"][];
+            /** Osm */
+            osm?: components["schemas"]["OsmLayerChange"][] | null;
         };
         /** CityFigure */
         CityFigure: {
@@ -5062,6 +5064,41 @@ export interface components {
             /** City Slug */
             city_slug: string;
             target?: components["schemas"]["DistributionTarget"] | null;
+        };
+        /**
+         * OsmLayerChange
+         * @description How much of one kind of thing OpenStreetMap has at both dates.
+         */
+        OsmLayerChange: {
+            /**
+             * Layer
+             * @description ``streets``, ``open_space``, or the id of a kind of destination.
+             */
+            layer: string;
+            /**
+             * Label
+             * @description The name of the kind of destination.
+             */
+            label?: string | null;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "km" | "count" | "ha";
+            /** Older */
+            older: number;
+            /** Newer */
+            newer: number;
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /**
+             * Redrawn
+             * @description In both, with another shape or position. None for open space, which is
+             *     compared as ground covered.
+             */
+            redrawn: number | null;
         };
         /**
          * OwnedProject
@@ -11006,7 +11043,10 @@ export interface operations {
     };
     get_city_comparison: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
+            };
             header?: never;
             path: {
                 project_id: string;

@@ -62,6 +62,8 @@
 	const metrics = $derived(
 		(catalog.data?.items ?? []).filter((metric) => metric.default_display !== 'hidden')
 	);
+	// What neither date has says nothing.
+	const mapped = $derived((result?.osm ?? []).filter((row) => row.older || row.newer));
 	const areas = $derived(areaNames(figures));
 	let chosenArea = $state('');
 	const area = $derived(areas.includes(chosenArea) ? chosenArea : null);
@@ -95,7 +97,10 @@
 				})
 			);
 		if (terms.newer_recomputed) lines.push(m.compare_snapshots_recomputed({ newer: newer.label }));
-		lines.push(m.compare_snapshots_osm());
+		// Empty: one extract. (Null: not said.)
+		lines.push(
+			result?.osm?.length === 0 ? m.compare_snapshots_osm_same() : m.compare_snapshots_osm()
+		);
 		return lines;
 	});
 
@@ -135,6 +140,21 @@
 		const text = formatHeadline(Math.abs(value), row.unit);
 		const sign = !/[1-9]/.test(text) ? '' : value > 0 ? '+' : '−';
 		return `${sign}${text}${row.unit.startsWith('%') ? ` ${m.compare_snapshots_points()}` : ''}`;
+	};
+
+	type Mapped = (typeof mapped)[number];
+	const mappedNames: Record<string, () => string> = {
+		streets: m.compare_snapshots_osm_streets,
+		open_space: m.compare_snapshots_osm_open_space
+	};
+	const mappedName = (row: Mapped) => row.label ?? mappedNames[row.layer]?.() ?? row.layer;
+	const amount = (row: Mapped, value: number) => {
+		const digits = row.unit === 'count' ? 0 : 1;
+		return formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+	};
+	const part = (row: Mapped, value: number, sign: string) => {
+		const text = amount(row, value);
+		return /[1-9]/.test(text) ? sign + text : text;
 	};
 
 	function exportCsv() {
@@ -300,5 +320,53 @@
 				{/each}
 			</table>
 		</div>
+
+		{#if mapped.length}
+			<div>
+				<h4 id="compare-osm-title" class="text-sm font-semibold">
+					{m.compare_snapshots_osm_title()}
+				</h4>
+				<p class="text-muted-foreground text-sm">{m.compare_snapshots_osm_description()}</p>
+			</div>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scroll area needs the keyboard) -->
+			<div
+				class="overflow-x-auto rounded-lg border"
+				role="region"
+				tabindex="0"
+				aria-labelledby="compare-osm-title"
+			>
+				<table class="w-full text-sm" aria-labelledby="compare-osm-title">
+					<thead class="text-xs">
+						<tr>
+							<th scope="col" class="px-3 py-2 text-left font-medium">
+								{m.compare_snapshots_osm_mapped()}
+							</th>
+							{#each [older.label, m.compare_snapshots_osm_added(), m.compare_snapshots_osm_removed(), m.compare_snapshots_osm_redrawn(), newer.label] as heading, column (column)}
+								<th scope="col" class="px-3 py-2 text-right font-medium">{heading}</th>
+							{/each}
+						</tr>
+					</thead>
+					<tbody>
+						{#each mapped as row (row.layer)}
+							<tr class="border-t tabular-nums">
+								<th scope="row" class="px-3 py-2 text-left font-normal">
+									{mappedName(row)}
+									{#if row.unit !== 'count'}
+										<span class="text-muted-foreground block text-xs">{row.unit}</span>
+									{/if}
+								</th>
+								<td class="px-3 py-2 text-right">{amount(row, row.older)}</td>
+								<td class="px-3 py-2 text-right">{part(row, row.added, '+')}</td>
+								<td class="px-3 py-2 text-right">{part(row, row.removed, '−')}</td>
+								<td class="text-muted-foreground px-3 py-2 text-right">
+									{row.redrawn === null ? '—' : amount(row, row.redrawn)}
+								</td>
+								<td class="px-3 py-2 text-right">{amount(row, row.newer)}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
 	{/if}
 </section>
