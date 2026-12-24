@@ -145,7 +145,6 @@ export function defaultSamplePoints(): NonNullable<ProjectDraftConfig['sample_po
 	return {
 		interval_m: 30.0,
 		clip_to_grid_cells: false,
-		dedup_coincident: false,
 		// Off, like every other ingestion filter: accessibility is a property
 		// of location. `defaultsContract.test.ts` pins this against the backend.
 		origin_pop_threshold: disabledThreshold()

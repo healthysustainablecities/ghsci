@@ -73,3 +73,78 @@ def test_explicit_db_path_overrides_data_dir_derivation() -> None:
     s = StorageSettings(data_dir=Path("/foo"), global_db_path=Path("/bar/g.duckdb"))
     assert s.global_db_path == Path("/bar/g.duckdb")  # explicit wins
     assert s.project_db_dir == Path("/foo/projects")  # still derived from data_dir
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("payload", "match"),
+    [
+        ({"storage": {"pool": {"min_size": 12, "max_size": 4}}}, "min_size"),
+        (
+            {
+                "server": {
+                    "db_max_pending_requests": 4,
+                    "db_max_concurrent_execution": 8,
+                }
+            },
+            "db_max_concurrent_execution",
+        ),
+        (
+            {
+                "auth": {
+                    "session_idle_ttl_s": 1000,
+                    "session_absolute_ttl_s": 500,
+                }
+            },
+            "session_idle_ttl_s",
+        ),
+        (
+            {
+                "auth": {
+                    "admin_session_idle_ttl_s": 1000,
+                    "admin_session_absolute_ttl_s": 500,
+                }
+            },
+            "admin_session_idle_ttl_s",
+        ),
+        ({"server": {"body_size_limit_mb": 0}}, "body_size_limit_mb"),
+        ({"mail": {"port": 70000}}, "port"),
+        ({"auth": {"argon2_max_concurrency": 0}}, "argon2_max_concurrency"),
+    ],
+)
+def test_deployment_cross_field_and_bound_validators(
+    payload: dict[str, object], match: str
+) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match=match):
+        DeploymentConfig.model_validate(payload)
+
+
+@pytest.mark.unit
+def test_empty_env_strings_coerce_to_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GHSCI_STORAGE__UPLOADS_DIR", "")
+    monkeypatch.setenv("GHSCI_AUTH__PUBLIC_BASE_URL", "")
+    monkeypatch.setenv("GHSCI_REPORTING__FONTS_DIR", "")
+    cfg = DeploymentConfig()
+    assert cfg.storage.uploads_dir is None
+    assert cfg.auth.public_base_url is None
+    assert cfg.reporting.fonts_dir is None
+
+
+@pytest.mark.unit
+def test_server_edition_validator_does_not_mutate_input_dict() -> None:
+    raw: dict[str, object] = {"edition": "server", "storage": {}}
+    cfg = DeploymentConfig.model_validate(raw)
+    assert cfg.storage.backend == "postgres"
+    assert raw == {"edition": "server", "storage": {}}
+
+
+@pytest.mark.unit
+def test_dataset_metadata_is_frozen() -> None:
+    from pydantic import ValidationError
+
+    from ghsci.settings.metadata import OSM_DATASET_METADATA
+
+    with pytest.raises(ValidationError):
+        OSM_DATASET_METADATA.title = "mutated"  # type: ignore[misc]

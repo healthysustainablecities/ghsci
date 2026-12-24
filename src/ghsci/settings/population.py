@@ -11,19 +11,16 @@ pure display filter, deliberately NOT threaded — see its docstring).
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
+from ghsci.settings._base import SettingsModel
 from ghsci.settings.threshold import Threshold
 
-_CONFIG = ConfigDict(extra="forbid")
 
-
-class PopulationConfig(BaseModel):
+class PopulationConfig(SettingsModel):
     """Operator-facing population value knobs. The dataset source is configured
     separately on ``sources.population``; the analysis lattice on the
     project-level ``aggregation`` section."""
-
-    model_config = _CONFIG
 
     round_value: bool = Field(
         default=False, json_schema_extra={"x-ui": {"advanced": True}}

@@ -382,7 +382,13 @@ def test_save_draft_refuses_to_create_without_explicit_intent(repo: Any) -> None
     assert all(p.id != pid for p in repo.list_projects())
 
 
-def _rerun(repo: Any, source: Any, owner: str, snapshot: str = "s1") -> Any:
+def _rerun(
+    repo: Any,
+    source: Any,
+    owner: str,
+    snapshot: str = "s1",
+    comparison: str | None = None,
+) -> Any:
     pid = uuid4()
     codename = f"rerun-{pid.hex}"
     repo.create_rerun(
@@ -393,6 +399,7 @@ def _rerun(repo: Any, source: Any, owner: str, snapshot: str = "s1") -> Any:
         owner_id=owner,
         source_id=source,
         snapshot_id=snapshot,
+        comparison=comparison,
     )
     return pid
 
@@ -436,3 +443,31 @@ def test_one_snapshot_of_a_project_is_run_again_at_a_time(repo: Any) -> None:
         _rerun(repo, source, owner, "s2")
     assert [r.project.id for r in repo.list_reruns()] == [hidden]
     _rerun(repo, uuid4(), owner)  # another project's is its own affair
+
+
+@pytest.mark.contract
+def test_only_the_two_runs_of_one_comparison_are_under_way_together(repo: Any) -> None:
+    source, owner = uuid4(), str(uuid4())
+    repo.save_draft(
+        source,
+        name="Atlas",
+        codename="atlas",
+        config={"codename": "atlas"},
+        create_if_absent=True,
+        owner_id=owner,
+    )
+    _rerun(repo, source, owner, "s1", "s1_s2")
+    for snapshot, comparison in (
+        ("s1", "s1_s2"),  # that run again
+        ("s2", None),
+        ("s2", "s2_s3"),
+    ):
+        with pytest.raises(ProjectInUseError):
+            _rerun(repo, source, owner, snapshot, comparison)
+
+    _rerun(repo, source, owner, "s2", "s1_s2")
+
+    assert sorted((r.snapshot_id, r.comparison) for r in repo.list_reruns()) == [
+        ("s1", "s1_s2"),
+        ("s2", "s1_s2"),
+    ]

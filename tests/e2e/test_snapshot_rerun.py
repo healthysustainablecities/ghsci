@@ -11,6 +11,7 @@ import os
 import socket
 import time
 from collections.abc import Iterator
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -20,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from ghsci._hashing import sha256_file
 from ghsci.api.city_snapshots import snapshots_dir
+from ghsci.api.deletion_service import BLOCKED_POLL_SECONDS
 from ghsci.settings import RegionFromBounds
 from ghsci.settings.examples import las_palmas_2025_reference_template
 from tests._support.backends import POSTGRES_DSN_ENV, open_backend
@@ -55,6 +57,13 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
         "ghsci.workflow.launchers.should_use_worker", lambda *_a, **_k: False
     )
     yield asked
+
+
+@pytest.fixture(autouse=True)
+def _retry_a_busy_deletion_soon(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deletion that finds its project busy waits 30 s, most of the time
+    :func:`_wait_until_deleted` allows."""
+    monkeypatch.setattr("ghsci.api.deletion_service.BLOCKED_POLL_SECONDS", 1.0)
 
 
 @pytest.fixture
@@ -131,8 +140,9 @@ def _files(folder: Path) -> dict[str, str]:
 
 
 def _wait_until_deleted(client: TestClient) -> None:
-    """Until the hidden projects are gone."""
-    deadline = time.monotonic() + 40
+    """Until the hidden projects are gone. A deletion that finds the run still
+    stopping looks again only after ``BLOCKED_POLL_SECONDS``."""
+    deadline = time.monotonic() + BLOCKED_POLL_SECONDS + 60
     while _hidden(client):
         assert time.monotonic() < deadline, _hidden(client)
         time.sleep(0.1)
@@ -253,4 +263,175 @@ def test_a_rerun_that_fails_says_so(
 
     assert (rerun["status"], rerun["indicators"]) == ("failed", [])
     assert "no such loader" in rerun["error"]
+    _wait_until_deleted(client)
+
+
+# ---- Two snapshots compared ------------------------------------------------
+
+
+def _pair_url(pid: str, older: dict[str, Any], newer: dict[str, Any]) -> str:
+    return f"{_url(pid)}/{older['id']}/compared-with/{newer['id']}"
+
+
+def _run_with(client: TestClient, pid: str, **changes: Any) -> None:
+    """Change the project's settings and compute it."""
+    draft = client.get(f"/api/v1/projects/{pid}/draft").json()
+    seed_draft(client, pid, draft | changes)
+    state = run_workflow(client, pid, timeout_s=WAIT_S)
+    assert state["status"] == "succeeded", state
+
+
+def _compared(
+    client: TestClient, pid: str, older: dict[str, Any], newer: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    url = _pair_url(pid, older, newer)
+    response = client.post(url)
+    assert response.status_code == 202, response.text
+    deadline = time.monotonic() + WAIT_S
+    while (compared := client.get(url).json())["status"] == "running":
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
+    assert compared["status"] == "succeeded", compared
+    return compared, {f["slug"]: f for f in compared["figures"] if f["area"] is None}
+
+
+@pytest.mark.parametrize("client", ["duckdb", "postgres"], indirect=True)
+def test_the_same_results_saved_twice_have_not_changed(
+    client: TestClient, pid: str, tmp_path: Path, offline: list[Any]
+) -> None:
+    older, newer = _save(client, pid, "then"), _save(client, pid, "now")
+    assert client.get(_pair_url(pid, older, newer)).json() is None
+    live = tmp_path / "artifacts" / pid
+    before = _files(live)
+
+    compared, figures = _compared(client, pid, older, newer)
+
+    assert offline == []
+    assert compared["terms"] == {
+        "population": "same_release",
+        "population_years": [None, None],
+        "population_projected": False,
+        "shared_area_pct": 100.0,
+        "settings": [],
+        "broken": [],
+        "newer_recomputed": False,
+    }
+    assert len(figures) > 25
+    for row in figures.values():
+        assert row["revision"] == pytest.approx(0, abs=1e-6), row
+        assert row["change"] == pytest.approx(0, abs=1e-6), row
+    assert _files(live) == before
+    _wait_until_deleted(client)
+    # Kept until either snapshot is deleted.
+    store = snapshots_dir(live)
+    assert list((store / "comparisons").iterdir())
+    assert client.delete(f"{_url(pid)}/{older['id']}").status_code == 204
+    assert not list((store / "comparisons").iterdir())
+    assert client.get(_pair_url(pid, older, newer)).status_code == 404
+
+
+def test_a_new_method_is_all_revision_and_a_new_timetable_all_change(
+    client: TestClient, pid: str
+) -> None:
+    first = _save(client, pid, "first")
+    draft = client.get(f"/api/v1/projects/{pid}/draft").json()
+    streets = {**draft["street_network"], "intersection_count_tolerance_m": 30.0}
+    _run_with(client, pid, street_network=streets)
+    method = _save(client, pid, "method")
+
+    compared, figures = _compared(client, pid, first, method)
+
+    assert compared["terms"]["settings"] == ["street_network"]
+    row = figures["intersection_count"]
+    assert row["revision"] < 0
+    assert row["revision"] == row["newer_published"] - row["older_published"]
+    assert {f["slug"] for f in figures.values() if abs(f["change"]) > 1e-6} == set()
+
+    _run_with(
+        client, pid, street_network=streets, sources=draft["sources"] | {"gtfs": []}
+    )
+    without = _save(client, pid, "no timetable")
+    _, figures = _compared(client, pid, method, without)
+    row = figures["pop_pct_access_500m_pt_gtfs_any_score"]
+    assert (row["older_published"] is not None, row["newer"]) == (True, None)
+    assert row["change"] is None
+    assert figures["intersection_count"]["change"] == 0
+
+
+def test_a_city_that_grew_is_compared_over_the_area_both_cover(
+    client: TestClient, pid: str
+) -> None:
+    small = _save(client, pid, "small")
+    draft = client.get(f"/api/v1/projects/{pid}/draft").json()
+    region = {**draft["region"], "bbox": [-15.436, 28.126, -15.428, 28.136]}
+    _run_with(client, pid, region=region)
+    grown = _save(client, pid, "grown")
+
+    compared, figures = _compared(client, pid, small, grown)
+
+    assert compared["terms"]["shared_area_pct"] == 100.0
+    assert compared["terms"]["newer_recomputed"] is True
+    people = figures["region_population"]
+    assert people["newer_published"] > people["newer"]
+    assert {f["slug"] for f in figures.values() if abs(f["change"] or 0) > 1e-6} == (
+        set()
+    )
+
+    # The other way round it is the older that is cut.
+    compared, figures = _compared(client, pid, grown, small)
+
+    assert 75 < compared["terms"]["shared_area_pct"] < 85
+    assert compared["terms"]["newer_recomputed"] is False
+    people = figures["region_population"]
+    assert people["revision"] < 0
+    assert people["change"] == pytest.approx(0, abs=1e-6)
+
+
+def test_another_population_release_breaks_the_series(
+    client: TestClient, pid: str
+) -> None:
+    older = _save(client, pid, "2025")
+    draft = client.get(f"/api/v1/projects/{pid}/draft").json()
+    other = "las_palmas_ghs_pop_e2020_r2022a.tif"
+    raster = Path(str(files("ghsci.loaders.data") / other))
+    population = draft["sources"]["population"]
+    population["params"]["source_path"] = (
+        f"package://ghsci.loaders.data/{other}@sha256:{sha256_file(raster)}"
+    )
+    _run_with(client, pid, sources=draft["sources"] | {"population": population})
+    newer = _save(client, pid, "another release")
+
+    compared, figures = _compared(client, pid, older, newer)
+
+    assert compared["terms"]["population"] == "break"
+    assert compared["terms"]["broken"] == ["population"]
+    people = figures["region_population"]
+    assert (people["broken"], people["older"], people["change"]) == (
+        "population",
+        None,
+        None,
+    )
+    assert people["older_published"] > 0
+    assert people["newer"] > 0
+    assert figures["region_area_sqkm"]["change"] == 0
+
+
+def test_a_comparison_is_one_at_a_time_and_can_be_stopped(
+    client: TestClient, pid: str
+) -> None:
+    older, newer = _save(client, pid, "then"), _save(client, pid, "now")
+    url = _pair_url(pid, older, newer)
+    itself = client.post(_pair_url(pid, older, older))
+    assert (itself.status_code, itself.json()["code"]) == (409, "snapshot_unusable")
+    assert client.post(url).status_code == 202
+    assert client.get(f"{_url(pid)}/{older['id']}").json()["rerun"] is None
+    for busy in (client.post(url), client.post(_rerun_url(pid, newer["id"]))):
+        assert (busy.status_code, busy.json()["code"]) == (409, "conflict")
+    assert client.delete(url).status_code == 204
+    assert client.get(url).json() is None
+    assert client.delete(url).status_code == 404
+    _wait_until_deleted(client)
+    # One whose snapshot goes stops itself.
+    assert client.post(url).status_code == 202
+    assert client.delete(f"{_url(pid)}/{older['id']}").status_code == 204
     _wait_until_deleted(client)

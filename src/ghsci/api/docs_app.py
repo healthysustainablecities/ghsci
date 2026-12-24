@@ -52,7 +52,7 @@ def documentation_auth_settings(sentinel_path: Path) -> AuthSettings:
     return AuthSettings(
         mode="enforced",
         secret_key=SecretStr(_DOCS_SECRET),
-        totp_encryption_keys=_DOCS_TOTP_RING,
+        totp_encryption_keys=SecretStr(_DOCS_TOTP_RING),
         sentinel_path=sentinel_path,
         cookie_secure=False,
     )

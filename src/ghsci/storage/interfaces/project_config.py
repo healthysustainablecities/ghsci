@@ -42,6 +42,9 @@ class SnapshotRerun(BaseModel):
     source_id: ProjectId
     """The project whose snapshot it is."""
     snapshot_id: str
+    comparison: str | None = None
+    """The comparison this run is for (``<older id>_<newer id>``, ADR 0034), or
+    ``None`` when the snapshot is run again for itself."""
 
 
 class TemplateOrigin(BaseModel):
@@ -310,9 +313,11 @@ class ProjectConfigRepository(Protocol):
         owner_id: str | None,
         source_id: ProjectId,
         snapshot_id: str,
+        comparison: str | None = None,
     ) -> ProjectRecord:
         """Create the hidden project a snapshot of ``source_id`` is run again in.
-        Raises ``ProjectInUseError`` while another of its snapshots is."""
+        Raises ``ProjectInUseError`` while another is, other than the second run of
+        the same ``comparison``."""
 
     def list_reruns(self) -> list[SnapshotRerun]:
         """The hidden projects whose deletion nobody has asked for yet."""

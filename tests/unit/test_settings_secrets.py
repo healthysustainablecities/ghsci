@@ -18,26 +18,31 @@ pytestmark = pytest.mark.unit
 
 _SENTINELS = {
     "auth.secret_key": "hmac-key-sentinel-0123456789abcdef-0123456789abcdef",
+    "auth.totp_encryption_keys": "v1:totp-key-sentinel-0123456789abcdef",
     "auth.google_client_secret": "google-secret-sentinel",
     "auth.github_client_secret": "github-secret-sentinel",
     "storage.dsn": "postgresql://ghsci:dsn-password-sentinel@db.example/ghsci",
+    "storage.maintenance_dsn": "postgresql://ghsci_maint:maint-secret-sentinel@db.example/ghsci",
 }
 
 
 def _configured() -> DeploymentConfig:
-    # mail.password (the pre-existing SecretStr) is deliberately absent:
-    # mail.mode="manual" rejects a password by design, and this test pins the
-    # four fields this change converted, not the one that was already secret.
+    # mail.password is also plain SecretStr (tested separately below because
+    # mail.mode="manual" rejects a password by design).
     return DeploymentConfig.model_validate(
         {
             "auth": {
                 "secret_key": _SENTINELS["auth.secret_key"],
+                "totp_encryption_keys": _SENTINELS["auth.totp_encryption_keys"],
                 "google_client_id": "google-id",
                 "google_client_secret": _SENTINELS["auth.google_client_secret"],
                 "github_client_id": "github-id",
                 "github_client_secret": _SENTINELS["auth.github_client_secret"],
             },
-            "storage": {"dsn": _SENTINELS["storage.dsn"]},
+            "storage": {
+                "dsn": _SENTINELS["storage.dsn"],
+                "maintenance_dsn": _SENTINELS["storage.maintenance_dsn"],
+            },
         }
     )
 
@@ -62,22 +67,25 @@ def test_env_loading_coerces_to_secret_types(
     """The `GHSCI_*` env path — how production actually sets these — must land
     on the secret types too, not only explicit model construction."""
     monkeypatch.setenv("GHSCI_AUTH__SECRET_KEY", _SENTINELS["auth.secret_key"])
+    monkeypatch.setenv(
+        "GHSCI_AUTH__TOTP_ENCRYPTION_KEYS", _SENTINELS["auth.totp_encryption_keys"]
+    )
     monkeypatch.setenv("GHSCI_STORAGE__DSN", _SENTINELS["storage.dsn"])
 
     deployment = DeploymentConfig()
 
     assert isinstance(deployment.auth.secret_key, SecretStr)
+    assert isinstance(deployment.auth.totp_encryption_keys, SecretStr)
     assert isinstance(deployment.storage.dsn, SecretStr)
     assert _SENTINELS["storage.dsn"] not in repr(deployment)
+    assert _SENTINELS["auth.totp_encryption_keys"] not in repr(deployment)
 
 
-def test_worker_transport_round_trips_real_secrets() -> None:
+def test_worker_transport_reveals_only_worker_secrets() -> None:
     """The subprocess worker is handed the deployment as JSON
-    (`WorkerJob.deployment_json`) and re-validates it. Without the opt-in
-    reveal context, the masked `**********` DSN reached libpq verbatim and
-    every Postgres worker apply died with `missing "=" after "**********"`.
-    This pins the full producer->consumer round trip at the real call shape
-    (`phase_thunks` dumps, `worker.main` validates).
+    (`WorkerJob.deployment_json`) and re-validates it. Worker-needed secrets
+    (like `storage.dsn`) must round-trip under `reveal_secrets=True`, whereas
+    API-only secrets (`auth.*`, `mail.password`) must stay masked even there.
     """
     original = _configured()
     wire = original.model_dump_json(context={"reveal_secrets": True})
@@ -86,14 +94,38 @@ def test_worker_transport_round_trips_real_secrets() -> None:
 
     assert rehydrated.storage.dsn is not None
     assert rehydrated.storage.dsn.get_secret_value() == _SENTINELS["storage.dsn"]
-    assert rehydrated.auth.secret_key is not None
-    assert (
-        rehydrated.auth.secret_key.get_secret_value() == _SENTINELS["auth.secret_key"]
-    )
-    # The rehydrated config is a SecretStr again: the reveal is transport-only,
-    # not a downgrade of the type on the far side.
     assert isinstance(rehydrated.storage.dsn, SecretStr)
     assert _SENTINELS["storage.dsn"] not in repr(rehydrated)
+
+    # API-only / maintenance secrets never leave the API process in plaintext,
+    # even on the opt-in worker transport.
+    for key in (
+        "auth.secret_key",
+        "auth.totp_encryption_keys",
+        "auth.google_client_secret",
+        "auth.github_client_secret",
+        "storage.maintenance_dsn",
+    ):
+        assert _SENTINELS[key] not in wire, (
+            f"API-only secret {key} leaked into worker wire"
+        )
+
+    smtp = DeploymentConfig.model_validate(
+        {
+            "mail": {
+                "mode": "smtp",
+                "transport": "starttls",
+                "host": "smtp.example.org",
+                "port": 587,
+                "username": "mailer",
+                "password": "smtp-password-sentinel",
+                "from_address": "noreply@example.org",
+            }
+        }
+    )
+    assert "smtp-password-sentinel" not in smtp.model_dump_json(
+        context={"reveal_secrets": True}
+    )
 
 
 def test_python_mode_dump_keeps_the_secret_objects() -> None:

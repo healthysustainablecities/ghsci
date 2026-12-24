@@ -11,7 +11,7 @@ import copy
 import json
 import logging
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -173,18 +173,26 @@ def _region(region: dict[str, Any], files: _Kept) -> dict[str, Any]:
         return {**region, "path": str(path)}
     if region["kind"] not in ("file", "place"):
         return region
-    import pyarrow.parquet as pq
     from shapely.geometry import mapping
 
-    scope = pq.read_table(files.folder / "results" / "scope.parquet").to_pylist()
-    ids = [row["feature_id"] for row in scope if row["type_slug"] == "region"]
-    layer = files.layer("region")
-    (city,) = layer.geometry[layer["id"].isin(ids)]
+    results = {path.name: path for path in (files.folder / "results").iterdir()}
     return {
         "kind": "geojson",
-        "geojson": mapping(city),
+        "geojson": mapping(study_area(results)),
         "buffer_m": region["buffer_m"],
     }
+
+
+def study_area(results: Mapping[str, Path]) -> Any:
+    """The study area of a run, from its result files by name."""
+    import geopandas as gpd
+    import pyarrow.parquet as pq
+
+    scope = pq.read_table(results["scope.parquet"]).to_pylist()
+    ids = [row["feature_id"] for row in scope if row["type_slug"] == "region"]
+    layer = gpd.read_parquet(results["region.parquet"])
+    (city,) = layer.geometry[layer["id"].isin(ids)]
+    return city
 
 
 def _custom_areas(areas: dict[str, Any], files: _Kept) -> dict[str, Any]:
@@ -287,13 +295,20 @@ def _under_way(
         (
             rerun
             for rerun in plane.project_config.list_reruns()
-            if rerun.source_id == project_id and rerun.snapshot_id == str(snapshot_id)
+            if rerun.source_id == project_id
+            and rerun.snapshot_id == str(snapshot_id)
+            and rerun.comparison is None
         ),
         None,
     )
 
 
-def _workflow(plane: SqliteControlPlane, rerun: SnapshotRerun) -> Any:
+def abandoned(rerun: SnapshotRerun) -> bool:
+    """Whether a hidden project without a run will never get one."""
+    return datetime.now(UTC) - rerun.project.created_at > _ABANDONED_AFTER
+
+
+def latest_workflow(plane: SqliteControlPlane, rerun: SnapshotRerun) -> Any:
     return plane.workflow.get_latest_workflow(str(rerun.project.id), "")
 
 
@@ -320,6 +335,30 @@ class SnapshotReruns:
         Raises :class:`SnapshotUnusableError` when its files or settings cannot be
         run, and ``ProjectInUseError`` while one of the project's snapshots is."""
         manifest = read_manifest(self.artifacts_dir(project_id), snapshot_id)
+        self.launch(
+            project_id,
+            manifest,
+            lambda kept: kept_settings(
+                manifest, blobs=self.blobs(project_id), kept=kept
+            ),
+            by=by,
+        )
+
+    def blobs(self, project_id: ProjectId) -> Path:
+        """The kept files of the project's snapshots, by hash."""
+        return snapshots_dir(self.artifacts_dir(project_id)) / "sha256"
+
+    def launch(
+        self,
+        project_id: ProjectId,
+        manifest: dict[str, Any],
+        settings: Callable[[Path], dict[str, Any]],
+        *,
+        by: str,
+        comparison: str | None = None,
+    ) -> None:
+        """Run the snapshot ``manifest`` in a hidden project of its own, with the
+        ``settings`` made for the folder its files are put in."""
         owner = self.plane.project_config.get_project(project_id).owner_id
         hidden = ProjectId(new_row_id())
         name = manifest["settings"]["config"]["name"]
@@ -331,14 +370,11 @@ class SnapshotReruns:
             config=manifest["settings"]["config"],
             owner_id=owner,
             source_id=project_id,
-            snapshot_id=str(snapshot_id),
+            snapshot_id=manifest["id"],
+            comparison=comparison,
         )
         try:
-            config = kept_settings(
-                manifest,
-                blobs=snapshots_dir(self.artifacts_dir(project_id)) / "sha256",
-                kept=self.artifacts_dir(hidden) / KEPT_DIR,
-            )
+            config = settings(self.artifacts_dir(hidden) / KEPT_DIR)
             config["codename"] = codename
             try:
                 ProjectConfig.model_validate(config)
@@ -373,10 +409,10 @@ class SnapshotReruns:
                 "this snapshot is not being run again",
                 context={"snapshot_id": str(snapshot_id)},
             )
-        self._drop(rerun)
+        self.drop(rerun)
 
-    def _drop(self, rerun: SnapshotRerun) -> None:
-        if workflow := _workflow(self.plane, rerun):
+    def drop(self, rerun: SnapshotRerun) -> None:
+        if workflow := latest_workflow(self.plane, rerun):
             self.cancel_run(workflow.id)
         # Waits for the run to stop, and is out of every list at once.
         self.deletions.request_deletion(str(rerun.project.id))
@@ -385,6 +421,8 @@ class SnapshotReruns:
         """Store the results of each re-run that ended, then have its project
         deleted. Also drop those whose snapshot is gone, or that never started."""
         for rerun in self.plane.project_config.list_reruns():
+            if rerun.comparison is not None:
+                continue  # settled with the other run of its comparison
             try:
                 self._settle(rerun)
             except (ProjectDbUnavailableError, ProjectInUseError):
@@ -399,12 +437,12 @@ class SnapshotReruns:
             self.plane.project_config.get_project(rerun.source_id)
             manifest = read_manifest(source, snapshot_id)
         except (NotFoundError, UnknownProjectError):
-            self._drop(rerun)
+            self.drop(rerun)
             return
-        workflow = _workflow(self.plane, rerun)
+        workflow = latest_workflow(self.plane, rerun)
         if workflow is None:
-            if datetime.now(UTC) - rerun.project.created_at > _ABANDONED_AFTER:
-                self._drop(rerun)
+            if abandoned(rerun):
+                self.drop(rerun)
             return
         if workflow.status not in TERMINAL_WORKFLOW_STATUSES:
             return
@@ -416,7 +454,19 @@ class SnapshotReruns:
                 **plan.description,
             }
             save_rerun(source, snapshot_id, record, plan)
-        self._drop(rerun)
+        self.drop(rerun)
+
+    def results(self, rerun: SnapshotRerun) -> SnapshotPlan:
+        """The result files of a run that succeeded, and what they were made from."""
+        hidden = rerun.project.id
+        plan = plan_snapshot(
+            self.plane,
+            self.open_project_backend(hidden),
+            project_id=hidden,
+            artifacts=self.artifacts_dir(hidden),
+        )
+        plan.wanted = [w for w in plan.wanted if w.path.startswith("results/")]
+        return plan
 
     def _outcome(
         self, rerun: SnapshotRerun, workflow: Any, manifest: dict[str, Any]
@@ -430,28 +480,15 @@ class SnapshotReruns:
         nothing = SnapshotPlan({}, [])
         if workflow.status != "succeeded":
             return state, nothing
-        hidden = rerun.project.id
         try:
-            plan = plan_snapshot(
-                self.plane,
-                self.open_project_backend(hidden),
-                project_id=hidden,
-                artifacts=self.artifacts_dir(hidden),
-            )
-            plan.wanted = [w for w in plan.wanted if w.path.startswith("results/")]
-            blobs = snapshots_dir(self.artifacts_dir(rerun.source_id)) / "sha256"
+            plan = self.results(rerun)
             verdicts = compare_results(
-                {
-                    file["path"].removeprefix("results/"): blobs / file["sha256"]
-                    for file in manifest["files"]
-                    if file["path"].startswith("results/")
-                },
-                {w.path.removeprefix("results/"): w.found[0] for w in plan.wanted},
+                saved_results(manifest, self.blobs(rerun.source_id)), fresh(plan)
             )
         except (ProjectDbUnavailableError, ProjectInUseError):
             raise
         except Exception as exc:  # said, or it would be tried again for ever
-            _log.exception("comparing the re-run %s failed", hidden)
+            _log.exception("comparing the re-run %s failed", rerun.project.id)
             return state.model_copy(update={"error": str(exc)}), nothing
         before = manifest["provenance"]["indicator_computation"]
         now = plan.description["provenance"]["indicator_computation"]
@@ -459,12 +496,30 @@ class SnapshotReruns:
             status="succeeded",
             started_at=state.started_at,
             finished_at=state.finished_at,
-            code_versions=sorted(
-                {row["code_version"] for row in now["results"].values()}
-            ),
+            code_versions=code_versions(plan.description),
             libraries=_library_changes(before, now),
             indicators=verdicts,
         ), plan
+
+
+def saved_results(manifest: dict[str, Any], blobs: Path) -> dict[str, Path]:
+    """The result files a snapshot holds, by name."""
+    return {
+        file["path"].removeprefix("results/"): blobs / file["sha256"]
+        for file in manifest["files"]
+        if file["path"].startswith("results/")
+    }
+
+
+def fresh(plan: SnapshotPlan) -> dict[str, Path]:
+    """The result files of a run, by name."""
+    return {w.path.removeprefix("results/"): w.found[0] for w in plan.wanted}
+
+
+def code_versions(description: dict[str, Any]) -> list[str]:
+    """The software versions that computed the results a manifest describes."""
+    computed = description["provenance"]["indicator_computation"]["results"]
+    return sorted({row["code_version"] for row in computed.values()})
 
 
 def _library_changes(

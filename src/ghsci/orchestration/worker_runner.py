@@ -716,9 +716,24 @@ def spawn_worker(
     # The worker gets runtime credentials only, even when the parent still
     # uses compatibility bootstrap. Do this before allocating process resources.
     from ghsci.principal import current_principal
-    from ghsci.settings.deployment import DeploymentConfig
+    from ghsci.settings.deployment import AuthSettings, DeploymentConfig, MailSettings
 
     deployment = DeploymentConfig.model_validate_json(job.deployment_json)
+    # Workers execute geospatial computations, never HTTP auth, outbound mail,
+    # or API-only GTFS link-key / Mobility Database refresh-token operations.
+    # Strip API-only sections/secrets before re-serializing into the child job.
+    deployment = deployment.model_copy(
+        update={
+            "auth": AuthSettings(),
+            "mail": MailSettings(),
+            "gtfs": deployment.gtfs.model_copy(
+                update={
+                    "mobilitydatabase_refresh_token": None,
+                    "link_secret_keys": None,
+                }
+            ),
+        }
+    )
     storage = deployment.storage
     if storage.backend != "duckdb" and storage.runtime_role == "maintenance":
         raise ValueError("Computation workers cannot use the maintenance role")
@@ -764,11 +779,20 @@ def spawn_worker(
     # died — kill -9, --reload restart, crash), so an orphan can never keep the
     # project-DB lock. See worker._watch_liveness_and_exit.
     life_r, life_w = os.pipe()
+    _SCRUBBED_ENV_PREFIXES = ("GHSCI_STORAGE", "GHSCI_AUTH", "GHSCI_MAIL")
+    _SCRUBBED_ENV_KEYS = frozenset(
+        {
+            "GHSCI_MIGRATION_DSN",
+            "GHSCI_GTFS",
+            "GHSCI_GTFS__LINK_SECRET_KEYS",
+            "GHSCI_GTFS__MOBILITYDATABASE_REFRESH_TOKEN",
+        }
+    )
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.upper().startswith("GHSCI_STORAGE")
-        and key.upper() != "GHSCI_MIGRATION_DSN"
+        if not key.upper().startswith(_SCRUBBED_ENV_PREFIXES)
+        and key.upper() not in _SCRUBBED_ENV_KEYS
     }
     env["GHSCI_WORKER_IPC_FD"] = str(write_fd)
     env["GHSCI_PARENT_LIVENESS_FD"] = str(life_r)

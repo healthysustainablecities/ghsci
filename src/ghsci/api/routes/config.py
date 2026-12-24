@@ -10,13 +10,14 @@
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Request, status
 from fastapi.responses import Response
 
-from ghsci.api.body import parse_project_config
+from ghsci.api.body import YAML_CONTENT_TYPES, parse_project_config
 from ghsci.api.dependencies import get_gtfs_link_keys
 from ghsci.api.etag import PUBLIC_SHORT, etagged_json
 from ghsci.api.openapi import content
@@ -38,6 +39,58 @@ def _project_config_schema() -> dict[str, object]:
     frozen at import time, so cache it. ``etagged_json`` only serializes the
     payload, never mutates it, so a shared dict is safe."""
     return ProjectConfig.model_json_schema()
+
+
+def _prefers_yaml(accept: str) -> bool:
+    """Return True when the client's ``Accept`` header prefers YAML over JSON.
+
+    Follows RFC 9110 §12.4.2 specificity (exact media type > ``type/*`` > ``*/*``)
+    and ``q=`` quality weights in ``[0.0, 1.0]``, defaulting to JSON on ties.
+    """
+    exact_json: float | None = None
+    exact_yaml: float | None = None
+    app_wildcard: float | None = None
+    any_wildcard: float | None = None
+
+    for raw_part in accept.split(","):
+        part = raw_part.strip()
+        if not part:
+            continue
+        media, *params = (segment.strip() for segment in part.split(";"))
+        q = 1.0
+        for param in params:
+            if param.lower().startswith("q="):
+                try:
+                    parsed = float(param[2:].strip())
+                    q = (
+                        parsed
+                        if math.isfinite(parsed) and 0.0 <= parsed <= 1.0
+                        else 0.0
+                    )
+                except ValueError:
+                    q = 0.0
+        media_lower = media.lower()
+        if media_lower in YAML_CONTENT_TYPES:
+            exact_yaml = q if exact_yaml is None else max(exact_yaml, q)
+        elif media_lower == "application/json":
+            exact_json = q if exact_json is None else max(exact_json, q)
+        elif media_lower == "application/*":
+            app_wildcard = q if app_wildcard is None else max(app_wildcard, q)
+        elif media_lower == "*/*":
+            any_wildcard = q if any_wildcard is None else max(any_wildcard, q)
+
+    if exact_yaml is None or exact_yaml <= 0.0:
+        return False
+    if exact_json is not None:
+        return exact_yaml > exact_json
+    wildcard_q = (
+        app_wildcard
+        if app_wildcard is not None
+        else any_wildcard
+        if any_wildcard is not None
+        else 0.0
+    )
+    return exact_yaml >= wildcard_q
 
 
 @router.post(
@@ -76,7 +129,7 @@ async def validate_config(request: Request) -> Response:
     """Stateless validation. JSON or YAML in, JSON or YAML out per ``Accept``."""
 
     config = await parse_project_config(request)
-    if "yaml" in request.headers.get("accept", ""):
+    if _prefers_yaml(request.headers.get("accept", "")):
         return Response(
             content=project_config_to_yaml(config),
             media_type="application/yaml",
@@ -111,8 +164,16 @@ async def annotate_config(
     data = data or {}
     if get_gtfs_link_keys(request).kept:
         data = without_link_keys(data)[0]
+    try:
+        rendered = project_config_to_annotated_yaml(data)
+    except ValueError as exc:
+        from fastapi.exceptions import RequestValidationError
+
+        raise RequestValidationError(
+            [{"loc": ("body",), "msg": str(exc), "type": "value_error"}]
+        ) from exc
     return Response(
-        content=project_config_to_annotated_yaml(data),
+        content=rendered,
         media_type="application/yaml",
     )
 

@@ -197,7 +197,7 @@ def build_auth_runtime(
         settings=auth,
         store=auth_store,
         sessions=SessionService(auth),
-        totp=TotpService(auth.totp_encryption_keys),
+        totp=TotpService(auth.totp_encryption_keys.get_secret_value()),
         passwords=PasswordService(max_concurrency=auth.argon2_max_concurrency),
         limiter_account=sign_in_failures(auth.login_rate_limit_account_attempts),
         limiter_source=sign_in_failures(auth.login_rate_limit_source_attempts),

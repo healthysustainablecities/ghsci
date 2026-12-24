@@ -400,6 +400,21 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ),
     (
         "GET",
+        "/api/v1/projects/{project_id}/city-snapshots/{older_id}/compared-with/{newer_id}",
+        RoutePolicy.PROJECT_READ,
+    ),
+    (
+        "POST",
+        "/api/v1/projects/{project_id}/city-snapshots/{older_id}/compared-with/{newer_id}",
+        RoutePolicy.PROJECT_WRITE,
+    ),
+    (
+        "DELETE",
+        "/api/v1/projects/{project_id}/city-snapshots/{older_id}/compared-with/{newer_id}",
+        RoutePolicy.PROJECT_WRITE,
+    ),
+    (
+        "GET",
         "/api/v1/projects/{project_id}/snapshots/{snapshot_id}",
         RoutePolicy.PROJECT_READ,
     ),

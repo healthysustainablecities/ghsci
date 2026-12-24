@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import schema from '../../../../tests/fixtures/project_config_schema_baseline.json';
 import {
 	getProjectReadiness,
 	settingsGuideForConfigPath,
 	type ProjectReadiness
 } from './readiness';
+import { SECTION_LABEL } from './sections';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 
 function baseConfig(): ProjectDraftConfig {
@@ -100,6 +102,24 @@ describe('project readiness', () => {
 			'region'
 		);
 		config.region = { kind: 'geojson', geojson: { type: 'Point', coordinates: [7.6, 45.1] } };
+		expect(getProjectReadiness(config).missingRequired.map((section) => section.slug)).toContain(
+			'region'
+		);
+		config.region = {
+			kind: 'geojson',
+			geojson: {
+				type: 'Polygon',
+				coordinates: [
+					[
+						[7.6, 45.0],
+						[7.7, 45.0],
+						[7.7, 45.1],
+						[7.6, 45.1],
+						[7.6, 45.0]
+					]
+				]
+			}
+		};
 		expect(getProjectReadiness(config).missingRequired).toHaveLength(0);
 	});
 
@@ -212,5 +232,30 @@ describe('project readiness', () => {
 		expect(settingsGuideForConfigPath('/region/bbox').href).toBe('settings/region');
 		expect(settingsGuideForConfigPath('/metric_crs').href).toBe('settings/region');
 		expect(settingsGuideForConfigPath('/methodology').href).toBe('settings/aggregation');
+		expect(settingsGuideForConfigPath('/open_space/threshold').href).toBe('settings/open-space');
+		expect(settingsGuideForConfigPath('/green_space/method').href).toBe('settings/green-space');
+		expect(settingsGuideForConfigPath('/urban_heat/year').href).toBe('settings/urban-heat');
+		expect(settingsGuideForConfigPath('/custom_areas/path').href).toBe('settings/aggregation');
+		expect(settingsGuideForConfigPath('/population/round_value').href).toBe('settings/population');
+		expect(settingsGuideForConfigPath('/sample_points/interval_m').href).toBe('settings/network');
+		expect(settingsGuideForConfigPath('/documentation/authors').href).toBe('settings/report');
+		expect(settingsGuideForConfigPath('/codename').href).toBe('settings/general');
+		expect(settingsGuideForConfigPath('/reporting/languages').href).toBe('settings/report');
+		expect(settingsGuideForConfigPath('/access_scores/search_limit_m').href).toBe(
+			'settings/indicators'
+		);
+		expect(settingsGuideForConfigPath('/default_source_crs').href).toBe('settings/region');
+		expect(settingsGuideForConfigPath('/poi/who_destinations_path').href).toBe(
+			'settings/indicators'
+		);
+	});
+
+	it('covers every top-level ProjectConfig schema property with a valid settings section', () => {
+		const validSlugs = new Set(Object.keys(SECTION_LABEL));
+		for (const key of Object.keys(schema.properties)) {
+			const guide = settingsGuideForConfigPath(`/${key}`);
+			expect(validSlugs.has(guide.slug), `${key} mapped to unknown slug ${guide.slug}`).toBe(true);
+			expect(guide.label, `${key} fell back to raw key label`).not.toBe(key);
+		}
 	});
 });

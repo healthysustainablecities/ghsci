@@ -203,6 +203,7 @@ def build_lifespan(
                 try:
                     async with app.state.maintenance.shared():
                         await asyncio.to_thread(app.state.snapshot_reruns.settle)
+                        await asyncio.to_thread(app.state.snapshot_comparisons.settle)
                 except MaintenanceInProgressError:
                     continue
                 except Exception:
