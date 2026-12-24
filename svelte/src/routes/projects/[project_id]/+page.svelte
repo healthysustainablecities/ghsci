@@ -6,7 +6,7 @@
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { creditHtml, projectAttributionQuery } from '#lib/api/attribution.js';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
-	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
+	import { cityResultVersion, projectIndicatorsQuery } from '#lib/api/indicators.js';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { isHeldByRun } from '#lib/api/queryClient.js';
 	import { projectWorkspaceQuery, resultVersion } from '#lib/api/workspace.js';
@@ -105,11 +105,7 @@
 
 	// The city's figures, once whole-city results are published. Keyed by their
 	// result sets, so a new generation fetches fresh figures.
-	const listedVersion = $derived(
-		resultVersion(
-			(listing.data?.items ?? []).filter((item) => item.computed && item.result_grain === 'region')
-		)
-	);
+	const listedVersion = $derived(cityResultVersion(listing.data));
 	// The page is mounted anew for each project, so this is always the open one's.
 	let lastListed = $state<string | null>(null);
 	$effect(() => {

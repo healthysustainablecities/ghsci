@@ -19,8 +19,10 @@
 	import { IdentityBoundaryTracker, resetAllClientState } from '#lib/stores/resetAll.js';
 	import { isAuthPath, loginUrl } from '#lib/nav/authPaths.js';
 	import { reloadsOntoNewDeployment } from '#lib/nav/deployment.js';
-	import { page, updated } from '$app/state';
-	import { beforeNavigate, goto } from '$app/navigation';
+	import { navigating, page, updated } from '$app/state';
+	import { beforeNavigate, goto, onNavigate } from '$app/navigation';
+	import { projectRouteOf } from '#lib/nav/paths.js';
+	import { atMost, warmPage } from '#lib/nav/warm.js';
 	import { getLocale, getTextDirection } from '#lib/paraglide/runtime.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -122,6 +124,37 @@
 		}
 	});
 
+	// The page on screen stays until the next one can be drawn whole, for a while at
+	// most; the line under the top bar says that something is on its way.
+	let moves = 0;
+	/** On the way from one project to another: the settings on screen take no more edits,
+	 *  which would reach neither. */
+	const leaving = $derived.by(() => {
+		const next = navigating.to && projectRouteOf(navigating.to.url.pathname).projectId;
+		const current = projectRouteOf(page.url.pathname).projectId;
+		return !!next && !!current && next !== current;
+	});
+	onNavigate(async ({ from, to, shallow }) => {
+		if (shallow) return;
+		const move = ++moves;
+		if (from?.url.pathname === to?.url.pathname) return;
+		const { projectId, section } = projectRouteOf(to?.url.pathname ?? '');
+		if (!projectId || !showShell) return;
+		const opens = projectId !== projectStore.id;
+		const draft = opens
+			? projectStore.readDraft(projectId).catch(() => null)
+			: Promise.resolve(projectStore.config);
+		await atMost(Promise.all([draft, warmPage(queryClient, projectId, section, draft)]));
+		// An edit on the page being left. Where it takes too long, the project layout waits
+		// for it (`open`).
+		const sent = !opens || (await atMost(projectStore.saved().then(() => true)));
+		// Overtaken by another click: SvelteKit would still put this page up, late and
+		// under the other's address, so this one never goes on.
+		if (move !== moves) return new Promise<void>(() => {});
+		const read = opens && sent && (await Promise.race([draft, null]));
+		if (read) projectStore.standBy(projectId, read);
+	});
+
 	$effect(() => {
 		if (onAuthRoute) return;
 		if (authStore.phase === 'anonymous' || authStore.phase === 'pending_mfa') {
@@ -176,6 +209,7 @@
 			<main
 				id="main-content"
 				tabindex="-1"
+				inert={leaving}
 				class="min-h-0 flex-1 overflow-auto overscroll-contain focus:outline-hidden"
 			>
 				{@render children()}

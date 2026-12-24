@@ -208,6 +208,41 @@ describe('ProjectStore autosave resilience', () => {
 		expect(projectStore.config.name).toBe('Opened');
 	});
 
+	it('an edit an editor holds back goes to its own project before another opens', async () => {
+		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
+		get.mockResolvedValue({ data: { ...EXAMPLE, name: 'B' }, response: { status: 200 } });
+		await projectStore.create('A');
+		const a = projectStore.id;
+		put.mockClear();
+		const forget = projectStore.holdBack(async () => {
+			await Promise.resolve();
+			projectStore.config.description = 'held back';
+		});
+		await projectStore.open('b');
+		forget();
+		await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS + 100);
+		expect(put).toHaveBeenCalledTimes(1);
+		const [, init] = put.mock.calls[0];
+		expect(init.params.path.project_id).toBe(a);
+		expect(init.body.description).toBe('held back');
+		expect(projectStore.config.name).toBe('B');
+	});
+
+	it('an opening given up changes nothing when its answer comes', async () => {
+		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
+		await projectStore.create('A');
+		const a = projectStore.id;
+		let answer: (value: unknown) => void = () => {};
+		get.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		const opening = projectStore.open('b');
+		await vi.advanceTimersByTimeAsync(0);
+		projectStore.giveUpOpening();
+		answer({ data: EXAMPLE, response: { status: 200 } });
+		expect((await opening).ok).toBe(false);
+		expect(projectStore.id).toBe(a);
+		expect(projectStore.config.name).toBe('A');
+	});
+
 	it('open() failure returns {ok:false} and leaves the previous project untouched', async () => {
 		// Seed an active project.
 		put.mockResolvedValue({ error: undefined, response: { status: 200 } });

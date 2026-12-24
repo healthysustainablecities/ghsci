@@ -1,5 +1,5 @@
 import { browser } from '$app/env';
-import { createQuery } from '@tanstack/svelte-query';
+import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { pollInterval } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -24,6 +24,20 @@ export function heavyReadInterval(running: boolean) {
 	return pollInterval(() => (running ? 5000 : false));
 }
 
+export function projectWorkspaceOptions(projectId: string) {
+	return queryOptions({
+		queryKey: queryKeys.projectWorkspace(projectId),
+		staleTime: 15_000,
+		retry: false,
+		queryFn: async () =>
+			unwrap(
+				await api.GET('/api/v1/projects/{project_id}/workspace', {
+					params: { path: { project_id: projectId } }
+				})
+			)
+	});
+}
+
 /** The lightweight project capability boundary. Detailed artifact queries are
  * enabled by this manifest rather than probed independently by every route. */
 export function projectWorkspaceQuery(projectId: () => string) {
@@ -31,17 +45,9 @@ export function projectWorkspaceQuery(projectId: () => string) {
 		// Read here, not inside the interval callback, so a run starting re-arms it.
 		const running = workflowActivity.running;
 		return {
-			queryKey: queryKeys.projectWorkspace(projectId()),
+			...projectWorkspaceOptions(projectId()),
 			enabled: browser && !!projectId(),
-			staleTime: 15_000,
-			retry: false,
-			refetchInterval: heavyReadInterval(running),
-			queryFn: async () =>
-				unwrap(
-					await api.GET('/api/v1/projects/{project_id}/workspace', {
-						params: { path: { project_id: projectId() } }
-					})
-				)
+			refetchInterval: heavyReadInterval(running)
 		};
 	});
 }

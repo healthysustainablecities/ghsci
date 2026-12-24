@@ -3,7 +3,7 @@
 	// element stands in the page's slot; between pages it waits here, unseen and at the
 	// same size, so nothing is loaded or drawn again.
 	import type { Map as MlMap } from 'maplibre-gl';
-	import { onDestroy, onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -29,7 +29,10 @@
 	let making = $state(0);
 	/** By its number: the one that leaves is not taken for the one that comes. */
 	const maps = $state<Record<number, MlMap | undefined>>({});
-	const map = $derived(maps[making]);
+	/** Off while one map takes another's place: what a page put on a map can only come off
+	 *  it while that map is there, so it goes first, and the map after it. */
+	let bearing = $state(true);
+	const map = $derived(bearing ? maps[making] : undefined);
 	let place = '';
 	let styled = false;
 	/** Where the map last stood, and when it was taken from there. */
@@ -61,7 +64,13 @@
 			const from = last;
 			last = null;
 			const sameMap = !!map && styled && next.props.place === place;
-			if (placed && !sameMap) making += 1;
+			if (placed && !sameMap) {
+				bearing = false;
+				void tick().then(() => {
+					making += 1;
+					bearing = true;
+				});
+			}
 			place = next.props.place;
 			gliding =
 				sameMap &&
@@ -115,7 +124,7 @@
 	});
 
 	const shown = $derived.by(() => {
-		if (!tenant) return { autoFit: false, interactive: false }; // No controls, no open menu.
+		if (!tenant || !bearing) return { autoFit: false, interactive: false }; // No controls, no open menu.
 		const { fitKey, autoFitOptions, ...props } = tenant.props;
 		return {
 			...props,
@@ -139,7 +148,7 @@
 			{#each [making] as id (id)}
 				<svelte:boundary onerror={(error) => console.error('The map failed:', error)}>
 					<BaseMap bind:map={maps[id]} {...shown}>
-						{#key tenant}{@render tenant?.props.children?.()}{/key}
+						{#if bearing}{#key tenant}{@render tenant?.props.children?.()}{/key}{/if}
 					</BaseMap>
 					{#snippet failed(error, reset)}
 						<RenderFailure title={m.boundary_map_failed()} {error} {reset} />

@@ -263,6 +263,12 @@ copying:
   mounted by the root layout, moves it into the open page's `StagedMap` and keeps it, unseen,
   between pages. So a change of page never builds a map again behind its curtain. Another
   project, or a map that failed, gets a new one. A page's second map is a plain `BaseMap`.
+- **A page is read before it is shown.** The root layout's `onNavigate` holds a move until what the
+  next page draws first is in the query cache (`warmPage`, `lib/nav/warm.ts`), two seconds at most. A move
+  to another project also reads its draft, which the project layout opens in the frame the page appears
+  (`projectStore.standBy` / `openStanding`). SvelteKit does not check for a newer move after `onNavigate`,
+  so an overtaken one never resolves. A page that reads something new to draw itself adds that read's
+  `…Options` to `warmPage`, or it shows its loading state on every visit.
 - **One map shell.** Every map is `BaseMap` (svelte-maplibre-gl), so theme following, error
   handling, the reveal curtain and the camera behave the same everywhere. `MapPreview` is the
   deferred study-area map built on it: MapLibre stays out of the overview, data and region

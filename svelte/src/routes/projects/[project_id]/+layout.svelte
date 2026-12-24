@@ -19,6 +19,8 @@
 	// and re-opened it — undoing the switch — while the follower sat blocked on
 	// `opening`. The switcher navigates now; one direction, no cycle to arbitrate.
 	import { page } from '$app/state';
+	import { projectRouteOf } from '#lib/nav/paths.js';
+	import { atMost, warmPage } from '#lib/nav/warm.js';
 	import { projectsQueryOptions } from '#lib/api/queries.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
@@ -42,11 +44,31 @@
 	const queryClient = useQueryClient();
 	const routeProjectId = $derived(page.params.project_id ?? '');
 
-	$effect(() => {
+	/** The open project's page comes whole, in place of one loading state after another. */
+	async function settle(id: string) {
+		inFlight = id;
+		opening = true;
+		const { section } = projectRouteOf(page.url.pathname);
+		await atMost(warmPage(queryClient, id, section, Promise.resolve(projectStore.config)));
+		if (inFlight !== id) return; // superseded by a newer switch
+		inFlight = null;
+		opening = false;
+	}
+
+	// Before the pages update: a project the root layout already read (`standBy`) opens
+	// in the very frame its page appears.
+	$effect.pre(() => {
 		const id = routeProjectId;
-		const storeId = projectStore.id;
 		if (!id) return;
-		if (id === storeId) {
+		const stood = id !== projectStore.id && projectStore.openStanding(id);
+		if (stood || id === projectStore.id) {
+			if (id === inFlight) return; // `settle` is still to come
+			// What was on its way before has no say any more.
+			projectStore.giveUpOpening();
+			inFlight = null;
+			opening = false;
+			failed = null;
+			if (!opened && !stood) void settle(id); // The first page after a reload.
 			opened = id;
 			return;
 		}
@@ -57,7 +79,7 @@
 		// the resume pointer, so `/` resumed straight back into the project and the
 		// first click looked dead. A mismatch against a DIFFERENT project is the
 		// straggler case below — still re-open.
-		if (!storeId && opened === id) return;
+		if (!projectStore.id && opened === id) return;
 		inFlight = id;
 		failed = null;
 		opening = true;
@@ -107,12 +129,16 @@
 
 			const res = await projectStore.open(id, { name: row.name, codename: row.codename });
 			if (inFlight !== id) return; // superseded by a newer switch
+			if (res.ok) {
+				opened = id;
+				await settle(id);
+				return;
+			}
 			inFlight = null;
 			opening = false;
-			if (res.ok) opened = id;
 			// A bad id in the URL is a dead end, not a blank workspace: say so and
 			// offer the picker rather than rendering a project that isn't open.
-			if (!res.ok) failed = res.message;
+			failed = res.message;
 		})();
 	});
 </script>
@@ -123,7 +149,7 @@
 		<p class="text-muted-foreground max-w-md text-xs">{failed}</p>
 		<a href="/" class="text-foreground text-xs font-medium underline">Choose a project</a>
 	</div>
-{:else if opening || (!projectStore.id && routeProjectId)}
+{:else if opening || projectStore.id !== routeProjectId}
 	<LoadingState message={m.project_opening()} />
 {:else}
 	<!-- Remount on a switch: page state seeded once at init (Settings → Config's

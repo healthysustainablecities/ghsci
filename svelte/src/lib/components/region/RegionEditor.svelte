@@ -5,6 +5,7 @@
 	import PlaceSearch, { type PlaceCandidate } from './PlaceSearch.svelte';
 	import RegionMethods from './RegionMethods.svelte';
 	import type { RegionInput } from '#lib/api/queries.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { DEFAULT_REGION_BUFFER_M } from '#lib/stores/project/defaults.js';
 	import { placeRegion } from '#lib/region/place.js';
 	import { regionPreviewable } from '#lib/region/previewable.js';
@@ -23,7 +24,7 @@
 		region?: RegionInput | null;
 		busy?: boolean;
 		searchValue?: string;
-		onregion: (region: RegionInput) => void;
+		onregion: (region: RegionInput) => void | Promise<void>;
 	} = $props();
 
 	const BUFFER_MAX = 5000;
@@ -79,9 +80,15 @@
 	// The value waiting for the delay, with the region it was chosen for.
 	let queued: { region: RegionInput | null; next: number; from: number } | null = null;
 	// Leaving the page inside the delay commits the value instead of dropping it.
-	$effect(() => () => flushBuffer());
+	$effect(() => {
+		const forget = projectStore.holdBack(flushBuffer);
+		return () => {
+			forget();
+			void flushBuffer();
+		};
+	});
 
-	function flushBuffer(): void {
+	function flushBuffer(): void | Promise<void> {
 		clearTimeout(commitTimer);
 		const pending = queued;
 		queued = null;
@@ -93,7 +100,7 @@
 			typedBuffer = null;
 			return;
 		}
-		onregion({ ...pending.region, buffer_m: pending.next });
+		return onregion({ ...pending.region, buffer_m: pending.next });
 	}
 
 	function applyBuffer(next: number): void {

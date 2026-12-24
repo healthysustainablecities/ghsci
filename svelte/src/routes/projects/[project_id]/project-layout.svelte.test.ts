@@ -80,18 +80,18 @@ test('children remount on a switch so once-seeded page state re-seeds', async ()
 function deferDrafts() {
 	const pending = new Map<string, ((v: unknown) => void)[]>();
 	get.mockImplementation((url: string, opts: { params: { path: { project_id: string } } }) =>
-		// Only DRAFTS defer. The project list has to keep answering, or the
-		// layout never gets far enough to request a draft to hold open.
-		url === '/api/v1/projects'
-			? Promise.resolve(listResponse())
+		// Only DRAFTS defer. The rest has to keep answering, or the layout never gets
+		// far enough to request a draft to hold open.
+		!url.endsWith('/draft')
+			? routeGet(url, opts)
 			: new Promise((resolve) => {
 					const id = opts.params.path.project_id;
 					pending.set(id, [...(pending.get(id) ?? []), resolve]);
 				})
 	);
 	return {
-		waitFor: (id: string, nth = 1) => vi.waitFor(() => expect(pending.get(id)?.length).toBe(nth)),
-		land: (id: string, nth = 1) => pending.get(id)![nth - 1](draftFor(id))
+		waitFor: (id: string) => vi.waitFor(() => expect(pending.get(id)?.length).toBe(1)),
+		land: (id: string) => pending.get(id)![0](draftFor(id))
 	};
 }
 
@@ -115,10 +115,9 @@ test('a superseded draft response does not settle the UI', async () => {
 	expect(projectStore.id).toBe('p3');
 });
 
-test('an out-of-order draft response is re-opened, not left stranded', async () => {
-	// p2's response lands AFTER p3 has already settled, so it clobbers the store.
-	// The address is the source of truth, so the layout re-opens p3 — one extra GET
-	// and a flash of the spinner, but it cannot come to rest on the wrong project.
+test('an out-of-order draft response changes nothing', async () => {
+	// p2's response lands AFTER p3 has already settled: its opening was given up, so
+	// the store keeps p3 and p3's page stays.
 	const drafts = deferDrafts();
 	const screen = await render(Harness, { client: new QueryClient() });
 
@@ -131,8 +130,7 @@ test('an out-of-order draft response is re-opened, not left stranded', async () 
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p3');
 
 	drafts.land('p2'); // the straggler
-	await drafts.waitFor('p3', 2); // the self-heal
-	drafts.land('p3', 2);
+	await new Promise((resolve) => setTimeout(resolve, 50));
 
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p3');
 	expect(projectStore.id).toBe('p3');

@@ -14,7 +14,7 @@ const { get, put, post, goto, pageState } = vi.hoisted(() => ({
 }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get, PUT: put, POST: post } }));
 vi.mock('$app/navigation', () => ({ goto }));
-vi.mock('$app/state', () => ({ page: pageState }));
+vi.mock('$app/state', () => ({ page: pageState, navigating: { to: null } }));
 
 import { queryKeys } from '#lib/api/queryKeys.js';
 import AppTopBarHarness from './AppTopBarHarness.svelte';

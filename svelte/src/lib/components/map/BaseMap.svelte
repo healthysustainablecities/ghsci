@@ -302,7 +302,9 @@
 	</DropdownMenu.RadioItem>
 {/snippet}
 
-<div class={cn('relative overflow-hidden', className)}>
+<!-- `isolate`: its layers order themselves only against each other. The curtain covers
+     the map, never what a page puts over it. -->
+<div class={cn('relative isolate overflow-hidden', className)}>
 	<!-- `autoloadGlobalCss={false}`: svelte-maplibre-gl injects maplibre's stylesheet
 	     from unpkg unless it finds a `link[href$="/maplibre-gl.css"]`. Ours is bundled
 	     with the map (`maplibreStyles.ts`) rather than a <link>, so the guard misses it

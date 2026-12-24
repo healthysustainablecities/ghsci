@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { projectStore, type ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 	import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 	import { projectPath } from '#lib/nav/paths.js';
@@ -9,6 +9,7 @@
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { settingsGuideForConfigPath, type SettingsGuide } from '#lib/settings/readiness.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
 	import { FileDropzone } from '#lib/components/ui/file-dropzone/index.js';
 	import {
@@ -26,14 +27,11 @@
 
 	const schema = configSchemaQuery();
 
-	// Seed instantly with a plain client dump (no network wait), then replace it
-	// on mount with the server-rendered ANNOTATED YAML (blank-line section spacing
-	// + the single comment catalog). The annotate endpoint renders the CURRENT
-	// config, so what you see == what you download — no draft-lag.
-	// JSON is valid YAML 1.2, so this dependency-free fallback is immediately
-	// editable while the annotated server representation is in flight. The full
-	// YAML parser/validator stays behind the editor's activation boundary.
-	let editorValue = $state(untrack(() => JSON.stringify(projectStore.config, null, 2)));
+	// The server-rendered ANNOTATED YAML (blank-line section spacing + the single
+	// comment catalog); null while it is on its way. The annotate endpoint renders the
+	// CURRENT config, so what you see == what you download — no draft-lag. When it
+	// cannot be had, a plain dump: JSON is valid YAML 1.2, so it is editable too.
+	let editorValue = $state<string | null>(null);
 
 	async function fetchAnnotated(): Promise<string> {
 		const { data, error } = await api.POST('/api/v1/config/annotate', {
@@ -46,9 +44,10 @@
 
 	onMount(async () => {
 		try {
-			editorValue = await fetchAnnotated();
+			const text = await fetchAnnotated();
+			editorValue ??= text; // Unless a file was uploaded meanwhile.
 		} catch {
-			/* keep the instant plain dump if the render endpoint is unreachable */
+			editorValue ??= JSON.stringify(projectStore.config, null, 2);
 		}
 	});
 
@@ -85,6 +84,22 @@
 	// Apply parsed edits to the draft, debounced (the store's autosave debounces
 	// the network write; this just throttles the per-keystroke reassignment).
 	let applyTimer: ReturnType<typeof setTimeout> | undefined;
+	let typed: ProjectDraftConfig | null = null;
+	function applyTyped(): void {
+		clearTimeout(applyTimer);
+		const value = typed;
+		typed = null;
+		// Only write when the content actually differs — skips the spurious
+		// autosave from re-rendering the same config on mount (key-order only).
+		if (value && canonicalJson(value) !== canonicalJson(projectStore.config)) {
+			projectStore.config = value;
+		}
+	}
+	const forget = projectStore.holdBack(applyTyped);
+	onDestroy(() => {
+		forget();
+		applyTyped();
+	});
 	function onEditorChange(result: YamlResult & { text: string }): void {
 		serverResult = null;
 		if (result.parseError) {
@@ -92,18 +107,13 @@
 			return; // never write un-parseable text into the draft
 		}
 		clearTimeout(applyTimer);
+		typed = null;
 		parseError = structureProblem(result.value);
 		if (parseError || !isSection(result.value)) return;
 		schemaErrors = result.errors; // advisory — the draft is permissive
 		// A section left out comes back as its default, as it does when the draft is read.
-		const value = { ...defaultProjectDraft(), ...result.value } as ProjectDraftConfig;
-		applyTimer = setTimeout(() => {
-			// Only write when the content actually differs — skips the spurious
-			// autosave from re-rendering the same config on mount (key-order only).
-			if (canonicalJson(value) !== canonicalJson(projectStore.config)) {
-				projectStore.config = value;
-			}
-		}, 300);
+		typed = { ...defaultProjectDraft(), ...result.value } as ProjectDraftConfig;
+		applyTimer = setTimeout(applyTyped, 300);
 	}
 
 	async function download(): Promise<void> {
@@ -201,12 +211,16 @@
 		</p>
 	{/if}
 
-	<YamlEditor
-		value={editorValue}
-		schema={schema.data}
-		label={m.config_editor_label()}
-		onchange={onEditorChange}
-	/>
+	{#if editorValue === null}
+		<Skeleton class="h-[420px] w-full rounded-lg" />
+	{:else}
+		<YamlEditor
+			value={editorValue}
+			schema={schema.data}
+			label={m.config_editor_label()}
+			onchange={onEditorChange}
+		/>
+	{/if}
 
 	{#if parseError}
 		<p class="text-destructive text-sm" role="alert">{parseError}</p>
