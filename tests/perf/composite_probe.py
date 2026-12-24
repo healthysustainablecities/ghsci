@@ -1,12 +1,10 @@
 """One composite from the real scenes: its digest, its seconds and its bytes on the wire.
 
     composite_probe.py green REGION [--res 40] [--year 2025]
-    composite_probe.py heat  REGION [--start 2025-06-01] [--end 2025-07-01]
 
 ``REGION`` is a city of ``tests/fixtures/legacy_ee`` (``lp``, ``tll``, ...) or a file
-GeoPandas reads. Prints one JSON line. ``green`` is a cold run of the loader's own
-composite (``reviewed``); ``heat`` is urban heat's NDVI and NDBI as that loader built
-them at 10 m, with no block store.
+GeoPandas reads. Prints one JSON line: a cold run of the loader's own composite
+(``reviewed``).
 
 A script, not a test: it reads a year of scenes. Run against an earlier checkout
 (``PYTHONPATH=<checkout>/src:.``), two digests can be compared; before
@@ -31,16 +29,12 @@ from typing import Any
 
 import geopandas as gpd
 import rasterio
-from rasterio.warp import transform_bounds
 
-from ghsci.imagery import composite, read, sentinel2
-from ghsci.imagery.grid import Grid
-from ghsci.imagery.scl import SCL_EXCLUDED
-from ghsci.imagery.stac import gdal_env, item_crs
+from ghsci.imagery import composite, read
+from ghsci.imagery.stac import gdal_env
 from tests._support import sentinel2 as s2
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "legacy_ee"
-STAC = "https://earth-search.aws.element84.com/v1"
 
 
 def _region(name: str) -> Any:
@@ -148,55 +142,18 @@ def green(region: Any, res: float, year: int) -> dict[str, Any]:
     }
 
 
-def heat(region: Any, start: str, end: str) -> dict[str, Any]:
-    items = sentinel2.search(STAC, "sentinel-2-c1-l2a", region.bounds, start, end, 90.0)
-    crs = collections.Counter(item_crs(i) for i in items).most_common(1)[0][0]
-    grid = Grid.covering(crs, transform_bounds("EPSG:4326", crs, *region.bounds), 10.0)
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "indices.tif"
-        began = time.perf_counter()
-        composite.build_composite(
-            sentinel2.passes(items),
-            grid,
-            sentinel2.index_pass(
-                grid,
-                [("nir", "red"), ("swir16", "nir")],
-                SCL_EXCLUDED | {6},  # water, as urban heat masks it
-            ),
-            out,
-            layers=2,
-            reads=sentinel2.MAX_READS,
-        )
-        seconds = time.perf_counter() - began
-        sha256, size = _digest(out)
-    return {
-        "scenes": len(items),
-        "grid": size,
-        "seconds": round(seconds, 1),
-        "blocks": None,
-        "wire_mb": None,
-        "store_mb": None,
-        "sha256": sha256,
-    }
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("mode", choices=["green", "heat"])
+    parser.add_argument("mode", choices=["green"])
     parser.add_argument("region")
     parser.add_argument("--res", type=float, default=40.0)
     parser.add_argument("--year", type=int, default=2025)
-    parser.add_argument("--start", default="2025-06-01")
-    parser.add_argument("--end", default="2025-07-01")
     args = parser.parse_args()
     region = _region(args.region)
-    result = (
-        green(region, args.res, args.year)
-        if args.mode == "green"
-        else heat(region, args.start, args.end)
+    result = green(region, args.res, args.year)
+    print(
+        json.dumps({"mode": args.mode, "region": args.region, "res": args.res} | result)
     )
-    res = args.res if args.mode == "green" else 10.0
-    print(json.dumps({"mode": args.mode, "region": args.region, "res": res} | result))
 
 
 if __name__ == "__main__":

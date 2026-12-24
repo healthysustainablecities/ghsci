@@ -14,7 +14,7 @@ from shapely.geometry import box
 
 from ghsci.imagery import legacy_grid, legacy_heat, planetary
 from ghsci.imagery.ee_emulation import Points
-from ghsci.imagery.layers import Layer as LayerFile
+from ghsci.loaders.builtins._imagery_layers import Layer as LayerFile
 from ghsci.spatial.geo import reproject_coordinates
 from tests._support import sentinel2 as s2
 

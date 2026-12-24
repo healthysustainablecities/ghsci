@@ -89,10 +89,8 @@ def test_loader_registry_round_trip() -> None:
     ghs_pop, user = declared("GHS-POP"), declared("user")
     reg = LoaderRegistry()
     reg.register(ghs_pop)
-    assert len(reg) == 1
+    assert [cls for cls, _ in reg.all_specs()] == [ghs_pop]
     reg.register(user)
-    assert reg.get(provider="GHS-POP", integration_role="role_a") is ghs_pop
-    assert ("GHS-POP", "role_a") in reg
     assert set(reg.by_integration_role("role_a")) == {ghs_pop, user}
 
 

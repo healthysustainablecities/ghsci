@@ -342,3 +342,89 @@ def test_a_random_small_feed_gives_records_or_a_coded_error(
             return
     event("stops" if records else "no stop")
     assert all(isinstance(r, _StopRecord) for r in records)
+
+
+def _without(files: dict[str, str], member: str, column: str | None) -> dict[str, str]:
+    """``files`` with ``member`` emptied (``column`` None), or without ``column``."""
+    rows = [line.split(",") for line in files[member].strip().split("\n")]
+    at = None if column is None else rows[0].index(column)
+    kept = [[cell for i, cell in enumerate(row) if i != at] for row in rows]
+    text = "" if column is None else "\n".join(",".join(row) for row in kept) + "\n"
+    return {**files, member: text}
+
+
+@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize(
+    ("member", "column"),
+    [
+        ("routes.txt", None),
+        ("routes.txt", "route_id"),
+        ("trips.txt", None),
+        ("trips.txt", "route_id"),
+        ("trips.txt", "service_id"),
+        ("trips.txt", "trip_id"),
+        ("calendar.txt", "service_id"),
+        ("calendar.txt", "start_date"),
+        ("calendar.txt", "end_date"),
+        ("calendar_dates.txt", "date"),
+        ("frequencies.txt", "headway_secs"),
+    ],
+)
+def test_a_feed_without_a_file_or_column_the_loader_reads_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    model: dict[str, Any],
+    member: str,
+    column: str | None,
+) -> None:
+    """gtfs-kit reads a feed without routes.txt, or a trips.txt without
+    ``service_id``; the loader then failed on ``None`` or a ``KeyError``, with no
+    code for the failure screen."""
+    whole = _two_lines(tmp_path / "whole.zip", calendar=X_ENDS_MIDWEEK)
+    with zipfile.ZipFile(whole) as zf:
+        files = {name: zf.read(name).decode() for name in zf.namelist()}
+    files["calendar_dates.txt"] = "service_id,date,exception_type\nX,20260504,1\n"
+    files["frequencies.txt"] = (
+        "trip_id,start_time,end_time,headway_secs\nX0,07:00:00,08:00:00,600\n"
+    )
+    feed = _zip(tmp_path / "feed.zip", _without(files, member, column))
+    with pytest.raises(ValueError, match="cannot be read as GTFS") as failure:
+        _records(monkeypatch, feed, representative_date="20260504", **model)
+    assert getattr(failure.value, "error_code", None) == "gtfs_feed_unreadable"
+
+
+@pytest.mark.parametrize("agency", [None, "agency_id,agency_name\n"])
+def test_a_route_filter_on_a_feed_without_agencies_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, agency: str | None
+) -> None:
+    """gtfs-kit's route restriction reads agency.txt: without one it raised
+    ``TypeError: object of type 'NoneType' has no len()``."""
+    whole = _two_lines(tmp_path / "whole.zip", calendar=X_ENDS_MIDWEEK)
+    with zipfile.ZipFile(whole) as zf:
+        files = {name: zf.read(name).decode() for name in zf.namelist()}
+    del files["agency.txt"]
+    if agency is not None:
+        files["agency.txt"] = agency
+    feed = _zip(tmp_path / "feed.zip", files)
+    with pytest.raises(ValueError, match="agency.txt is missing or empty") as failure:
+        _records(monkeypatch, feed, representative_date="20260504", route_types=[3])
+    assert getattr(failure.value, "error_code", None) == "gtfs_feed_unreadable"
+    # no filter: gtfs-kit's own model never reads it, and the stops are measured
+    assert _records(monkeypatch, feed, representative_date="20260504")
+
+
+def test_a_route_filter_on_routes_without_a_type_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``KeyError: 'route_type'`` under a filter (every legacy model has one);
+    without a filter the column is not read."""
+    whole = _two_lines(tmp_path / "whole.zip", calendar=X_ENDS_MIDWEEK)
+    with zipfile.ZipFile(whole) as zf:
+        files = {name: zf.read(name).decode() for name in zf.namelist()}
+    feed = _zip(tmp_path / "feed.zip", _without(files, "routes.txt", "route_type"))
+    with pytest.raises(ValueError, match="routes.txt has no route_type") as failure:
+        _records(
+            monkeypatch, feed, representative_date="20260504", headway_model="legacy"
+        )
+    assert getattr(failure.value, "error_code", None) == "gtfs_feed_unreadable"
+    assert _records(monkeypatch, feed, representative_date="20260504")

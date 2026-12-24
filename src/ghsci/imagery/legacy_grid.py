@@ -135,7 +135,7 @@ def write_grids(
 
 def read_files(bands: list[str], files: dict[str, Path]) -> dict[str, dict[str, Layer]]:
     """What :func:`write_grids` wrote as ``bands``, from each grid's file (a stored
-    layer reads its own with ``ghsci.imagery.layers.Layer.grids``)."""
+    layer reads its own with ``ghsci.loaders.builtins._imagery_layers.Layer.grids``)."""
     import rasterio
 
     keys = bands[::2]

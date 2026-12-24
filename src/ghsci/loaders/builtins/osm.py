@@ -1821,8 +1821,6 @@ class OsmLoader:
         ``_evaluate_expectations`` checks counts against the
         empty CuratedWriteBatch and would always pass.
         """
-        params = OsmLoaderParams.model_validate(ctx.params)
-        del params  # not needed in slice 1
         record_count = std.metadata_json.get("record_count", 0)
         min_records = self._expected_min_records()
         if record_count < min_records:

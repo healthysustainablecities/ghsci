@@ -44,23 +44,6 @@ class LoaderRegistry:
             )
         self._loaders[key] = cls
 
-    def unregister(self, cls: type) -> None:
-        """Remove a loader registration. Test-helper; not used in
-        production code paths."""
-        spec = getattr(cls, "__loader_spec__", None)
-        if not isinstance(spec, LoaderSpec):
-            return
-        self._loaders.pop((spec.provider, spec.integration_role), None)
-
-    def get(self, *, provider: str, integration_role: str) -> type:
-        try:
-            return self._loaders[(provider, integration_role)]
-        except KeyError as exc:
-            raise LoaderRegistryError(
-                f"no loader registered for (provider={provider!r}, "
-                f"integration_role={integration_role!r})",
-            ) from exc
-
     def by_integration_role(self, integration_role: str) -> list[type]:
         """All registered loaders that fill the given role (e.g. all
         ``population_raster`` providers)."""
@@ -75,16 +58,6 @@ class LoaderRegistry:
             (cls, cls.__loader_spec__)  # type: ignore[attr-defined]
             for cls in self._loaders.values()
         ]
-
-    def __contains__(self, key: tuple[str, str]) -> bool:
-        return key in self._loaders
-
-    def __len__(self) -> int:
-        return len(self._loaders)
-
-    def clear(self) -> None:
-        """Test-helper; never call from production code."""
-        self._loaders.clear()
 
 
 # Process-global registry. ``@source_loader`` writes to this; the

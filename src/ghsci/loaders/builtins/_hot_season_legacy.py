@@ -206,8 +206,9 @@ def derive(
     cls: Any, ctx: LoaderContext, p: Any, upstreams: dict[str, Any], src: ResolvedSource
 ) -> CuratedWriteBatch:
     """The layer on legacy's two grids, built once per pin."""
-    from ghsci.imagery import heat_ee, layers, legacy_grid
+    from ghsci.imagery import heat_ee, legacy_grid
     from ghsci.imagery.read import block_store
+    from ghsci.loaders.builtins import _imagery_layers as layers
 
     points = legacy_grid.grids(
         *_legacy_study.in_metric(

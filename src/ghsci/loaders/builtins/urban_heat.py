@@ -137,7 +137,7 @@ class UrbanHeatExpectations(ExpectationSet):
 def _grdi_source(
     selector: str, year: int, pin: ResolvedSource | None
 ) -> ResolvedSource:
-    """The deployment's GRDI copy, by its files' SHA-256 (``_grdi.read`` checks the
+    """The deployment's GRDI copy, by its files' SHA-256 (``_grdi.verified`` checks the
     bytes against them), or that it has none. A pin of no copy stays so when one is
     put there later; a pinned copy that is gone fails by name."""
     missing = _grdi.missing_files(_grdi.directory())

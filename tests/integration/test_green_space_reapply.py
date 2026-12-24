@@ -527,7 +527,7 @@ def test_two_loaders_naming_one_layer_build_it_once(
 ) -> None:
     """Sharing a layer is naming the same upstream: nothing else is needed."""
     from ghsci.imagery import composite
-    from ghsci.imagery.layers import Layer
+    from ghsci.loaders.builtins._imagery_layers import Layer
 
     seen: list[str | None] = []
 

@@ -128,7 +128,7 @@ class GreennessLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        from ghsci.imagery.layers import Layer
+        from ghsci.loaders.builtins._imagery_layers import Layer
         from ghsci.settings.green_space import EARTH_ENGINE_METHODS
 
         p = GreennessLoaderParams.model_validate(ctx.params)

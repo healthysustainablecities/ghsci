@@ -34,8 +34,8 @@ if TYPE_CHECKING:
 
     from ghsci.imagery.ee_emulation import Layer, Points
     from ghsci.imagery.heat_inputs import Inputs
-    from ghsci.imagery.layers import Layer as LayerFile
     from ghsci.imagery.legacy_heat_index import Index
+    from ghsci.loaders.builtins._imagery_layers import Layer as LayerFile
     from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
     from ghsci.loaders.types import LoaderContext, ResolvedSource
 
@@ -248,7 +248,7 @@ def _composites(
     """The two composites, refused when built for another season or other grids than
     this run's: a drift is a bug or a stale layer, never resampled."""
     from ghsci.imagery import legacy_grid
-    from ghsci.imagery.layers import Layer as LayerFile
+    from ghsci.loaders.builtins._imagery_layers import Layer as LayerFile
 
     found = {}
     for role in _COMPOSITES:

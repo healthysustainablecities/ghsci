@@ -154,6 +154,31 @@ def _resolve(host: str) -> list[str]:
     ]
 
 
+def _resolve_by(host: str, deadline: float | None) -> list[str]:
+    """``_resolve`` within the time left to ``deadline``: the system resolver takes
+    no timeout, and during a DNS outage one lookup held a check for 17 s."""
+    if deadline is None:
+        return _resolve(host)
+    answer: list[list[str] | OSError] = []
+
+    def work() -> None:
+        try:
+            answer.append(_resolve(host))
+        except OSError as exc:
+            answer.append(exc)
+
+    # ponytail: a lookup that outlasts the deadline keeps its daemon thread until
+    # the resolver gives up (seconds); a resolver with a timeout if that adds up.
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(max(0.0, deadline - time.monotonic()))
+    if not answer:
+        raise TimeoutError(f"{host} did not resolve in time")
+    if isinstance(answer[0], OSError):
+        raise answer[0]
+    return answer[0]
+
+
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
@@ -169,14 +194,16 @@ def _is_public(address: str) -> bool:
     return ip.is_global and not ip.is_multicast
 
 
-def _pinned(url: httpx.URL) -> tuple[httpx.URL, str]:
+def _pinned(url: httpx.URL, deadline: float | None = None) -> tuple[httpx.URL, str]:
     """``url`` with its host replaced by an address that host resolves to, when
     every address it resolves to is public; and the host name itself."""
     if url.scheme != "https" or url.userinfo or (url.port or 443) != _PUBLIC_PORT:
         raise PublicFetchRefused("only https addresses on port 443 can be fetched")
     host = url.host
     try:
-        addresses = _resolve(host)
+        addresses = _resolve_by(host, deadline)
+    except TimeoutError:
+        raise  # an OSError too, and not a refusal
     except OSError as exc:
         raise PublicFetchRefused(f"{host} does not resolve") from exc
     if not addresses or not all(_is_public(a) for a in addresses):
@@ -191,7 +218,6 @@ def open_public(
     timeout_s: float,
     transport: Any = None,
     headers: dict[str, str] | None = None,
-    max_redirects: int = _PUBLIC_MAX_REDIRECTS,
     method: str = "GET",
     content: bytes | None = None,
     deadline: float | None = None,
@@ -227,12 +253,11 @@ def open_public(
             timeout=timeout,
             trust_env=False,
         ) as client:
-            for _ in range(max_redirects + 1):
-                # The name is resolved outside the socket deadline: no hop starts
-                # once it has passed.
+            for _ in range(_PUBLIC_MAX_REDIRECTS + 1):
+                # No hop starts once the deadline has passed.
                 if deadline is not None and time.monotonic() >= deadline:
                     raise TimeoutError("past the deadline")
-                target, host = _pinned(current)
+                target, host = _pinned(current, deadline)
                 first = host == origin and current == httpx.URL(url)
                 # The caller's headers (a key) reach its host only; a Range is no
                 # credential (RFC 9110) and follows a redirect to a CDN.
@@ -257,7 +282,7 @@ def open_public(
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("the server did not answer in time") from exc
         raise
-    raise PublicFetchRefused(f"more than {max_redirects} redirects")
+    raise PublicFetchRefused(f"more than {_PUBLIC_MAX_REDIRECTS} redirects")
 
 
 def _with_deadline(transport: Any, deadline: float) -> Any:

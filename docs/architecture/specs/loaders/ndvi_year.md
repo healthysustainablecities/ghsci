@@ -28,7 +28,7 @@ observation. [`GreennessLoader`](greenness.md) names it as an upstream and measu
 file; the map and the Data page read the same feature. The model (a raster an index reads
 is a loader of its own, on `NetworkLoader`'s pattern) is the design
 `docs/superpowers/specs/2026-12-03-sources-and-indices-design.md`; the shared code is
-`ghsci.imagery.layers`.
+`ghsci.loaders.builtins._imagery_layers`.
 
 Its `method` chooses who builds the composite: `reviewed`, the open-data profile of
 [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md), built here

@@ -24,7 +24,6 @@ from ghsci.imagery.grid import Grid
 from ghsci.imagery.read import (
     common_grid,
     pixels_from,
-    read_band,
     read_window,
 )
 from ghsci.imagery.sentinel2 import covering_grid, index_pass_on_tiles, passes
@@ -89,16 +88,6 @@ def test_the_levels_of_a_file_keep_their_own_blocks(tmp_path: Path) -> None:
     np.testing.assert_array_equal(read_window(href, corner, blocks=blocks), native)
     np.testing.assert_array_equal(
         read_window(href, corner, level=1, blocks=blocks), copy
-    )
-
-
-def test_a_block_kept_by_read_band_serves_a_read_with_no_level(tmp_path: Path) -> None:
-    href, blocks = s2.averaged_band(tmp_path / "band.tif"), s2.Blocks()
-    grid = Grid(s2.CRS, s2.WEST, s2.NORTH, 10.0, 64, 64)
-    on_grid = read_band(href, grid, np.ones(grid.shape, bool), blocks=blocks)
-    s2.blank(href)
-    np.testing.assert_array_equal(
-        read_window(href, Window(0, 0, 64, 64), blocks=blocks), on_grid
     )
 
 

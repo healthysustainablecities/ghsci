@@ -584,6 +584,38 @@ def _read_as_gtfs(feed_path: Path) -> Iterator[None]:
         ) from exc
 
 
+#: The columns this loader reads from a file without asking, and whether the file
+#: itself must be there with a row (the GTFS reference requires all of them).
+_READ_UNASKED: tuple[tuple[str, tuple[str, ...], bool], ...] = (
+    ("routes", ("route_id",), True),
+    ("trips", ("route_id", "service_id", "trip_id"), True),
+    ("calendar", ("service_id", "start_date", "end_date"), False),
+    ("calendar_dates", ("service_id", "date", "exception_type"), False),
+    ("frequencies", ("trip_id", "start_time", "end_time", "headway_secs"), False),
+)
+#: Read by a route filter only: the route types, and (gtfs-kit's restriction) agencies.
+_READ_BY_A_FILTER: tuple[tuple[str, tuple[str, ...], bool], ...] = (
+    ("routes", ("route_type",), True),
+    ("agency", (), True),
+)
+
+
+def _require_tables(feed: Any, *, filtered: bool) -> None:
+    """``ValueError`` (inside ``_read_as_gtfs``: ``GtfsFeedUnreadable``) for a feed
+    without a file or column the loader reads unasked; ``filtered``, with a route
+    filter."""
+    tables = (*_READ_UNASKED, *(_READ_BY_A_FILTER if filtered else ()))
+    for table, columns, required in tables:
+        frame = getattr(feed, table, None)
+        if frame is None or frame.empty:
+            if required:
+                raise ValueError(f"{table}.txt is missing or empty")
+            continue
+        missing = [column for column in columns if column not in frame.columns]
+        if missing:
+            raise ValueError(f"{table}.txt has no {', '.join(missing)} column")
+
+
 def _read_before(
     path: Path,
     params: GtfsLoaderParams | None,
@@ -1206,6 +1238,13 @@ class GtfsLoader:
         from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip
         from ghsci.loaders.builtins._gtfs_slim import area_slim_zip
 
+        # Legacy has a mode for each of the ten standard route types and no other, so
+        # under its model "no filter" means those.
+        routes = RouteFilter.of(
+            route_types=params.route_types,
+            agency_ids=params.agency_ids,
+            headway_model=params.headway_model,
+        )
         with _read_as_gtfs(feed_path):
             check_feed_zip(feed_path)
             # The content, not the file name: an upload is staged under a new random
@@ -1220,17 +1259,12 @@ class GtfsLoader:
                     feed_path, region_polygon, Path(tmp) / "feed.zip"
                 )
                 feed = gk.read_feed(slim, dist_units="km")
-        if feed.stop_times is None or feed.stop_times.empty:
-            return  # no trip calls in the study area: the feed serves no stop here
+            if feed.stop_times is None or feed.stop_times.empty:
+                return  # no trip calls in the study area: the feed serves no stop here
+            _require_tables(feed, filtered=not routes.keeps_all)
 
         # Apply route_type / agency_id filters (``RouteFilter``, which the day pick
-        # counts with too). Legacy has a mode for each of the ten standard route types
-        # and no other, so under its model "no filter" means those.
-        routes = RouteFilter.of(
-            route_types=params.route_types,
-            agency_ids=params.agency_ids,
-            headway_model=params.headway_model,
-        )
+        # counts with too).
         if not routes.keeps_all:
             table = feed.routes
             agencies = (
@@ -1670,16 +1704,18 @@ def _fill_arrival_departure_fallback(feed: Any) -> Any:
     return new_feed
 
 
-def _compute_in_window_trip_counts(
+def _in_window_counts_and_days(
     *,
     feed: Any,
     dates: list[str],
     time_start: str,
     time_end: str,
-) -> dict[str, int]:
-    """Per-stop count of trips whose service is active on an analysis date AND
-    whose departure_time at the stop falls within ``[time_start, time_end]``, both ends
-    inclusive (the legacy headway model's own window excludes its end).
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Per stop, the trips whose service is active on an analysis date AND whose
+    departure_time at the stop falls within ``[time_start, time_end]``, both ends
+    inclusive (the legacy headway model's own window excludes its end); and, from the
+    same pass, the number of ``dates`` on which the stop has an in-window departure:
+    the days its service is measured on.
 
     Over several ``dates`` (a ``date_range`` reduction) the per-date counts are
     folded with MAX — the busiest analysis day's in-window trip count. Max, not
@@ -1692,27 +1728,9 @@ def _compute_in_window_trip_counts(
     out-of-window-only service if used as the served_stops gate
     or the indicator's per-stop trip count (Codex M9 round-2 #1).
 
-    Implementation: filter stop_times to active-on-date trips, then
-    compare the effective time to the window as seconds-since-midnight.
-    GTFS uses HH:MM:SS (with possible >24h for cross-midnight trips);
-    comparing in seconds (not lexicographically) stays correct for both
-    >24h times and feeds that omit zero-padding ("9:30:00").
+    Times are compared as seconds since midnight, not as text: that stays correct
+    for times past 24 h and for feeds that omit zero-padding ("9:30:00").
     """
-    return _in_window_counts_and_days(
-        feed=feed, dates=dates, time_start=time_start, time_end=time_end
-    )[0]
-
-
-def _in_window_counts_and_days(
-    *,
-    feed: Any,
-    dates: list[str],
-    time_start: str,
-    time_end: str,
-) -> tuple[dict[str, int], dict[str, int]]:
-    """:func:`_compute_in_window_trip_counts` (the busiest date's in-window trips
-    per stop) and, from the same pass, the number of ``dates`` on which each stop
-    has an in-window departure: the days its service is measured on."""
     from ghsci.loaders.builtins._gtfs_calendar import _effective_seconds
 
     # Feed-local, after preparation: no cache survives mutations or another feed.

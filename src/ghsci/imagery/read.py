@@ -117,21 +117,6 @@ def read_onto(
     )
 
 
-def _corner_in(src: Any, grid: Grid) -> tuple[int, int] | None:
-    """The column and row of ``grid``'s top-left pixel in ``src``, when every pixel of
-    one is a pixel of the other."""
-    t = src.transform
-    col, row = (grid.west - t.c) / grid.res, (t.f - grid.north) / grid.res
-    if (
-        src.crs != grid.crs
-        or (t.a, t.b, t.d, t.e) != (grid.res, 0, 0, -grid.res)
-        or col % 1
-        or row % 1
-    ):
-        return None
-    return int(col), int(row)
-
-
 def pixels_from(
     grid: Grid, crs: str, west: float, north: float
 ) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.int32]]:
@@ -211,7 +196,7 @@ def tile_window(
 @contextmanager
 def block_store(ctx: Any) -> Iterator[Cache | None]:
     """The image blocks already downloaded, kept under a ``LoaderContext``'s shared
-    cache for every project and run, for ``read_band`` and ``read_window``; ``None``
+    cache for every project and run, for ``read_window``; ``None``
     with no such cache, and when the operator asked for fresh bytes. Not on
     ``ctx.force_refresh``: a repair sets that too, and rebuilding an output is no reason
     to fetch a scene again.
@@ -337,8 +322,7 @@ def read_window(
     """Band 1 of ``href`` as its smaller copy ``level`` (``None``: its own pixels), the
     pixels of ``window`` in that image's rows and columns.
 
-    Read by its blocks through ``blocks``, as ``read_band`` does, each level keeping
-    its own blocks. A block with no pixel ``where`` (``None`` wants all) is not read:
+    Read by its blocks through ``blocks``, each level keeping its own blocks. A block with no pixel ``where`` (``None`` wants all) is not read:
     those pixels, and pixels outside the file, are the file's nodata, or 0.
     """
     return read_with_retry(
@@ -347,30 +331,3 @@ def read_window(
         level=level,
         timeout_s=timeout_s,
     )
-
-
-def read_band(
-    href: str,
-    grid: Grid,
-    where: npt.NDArray[np.bool_],
-    *,
-    blocks: Cache | None = None,
-    timeout_s: int = 120,
-) -> npt.NDArray[Any]:
-    """Band 1 of ``href`` on ``grid``, downloading what the pixels ``where`` needs.
-
-    A file on the grid's own pixels is read by its blocks, and a block with no
-    pixel ``where`` is not read: those pixels are the file's nodata, or 0. A block in
-    ``blocks`` is not downloaded again, and whole blocks are kept, so another grid finds
-    them. Any other file is warped whole.
-    """
-
-    def read(src: Any) -> npt.NDArray[Any]:
-        corner = _corner_in(src, grid)
-        if corner is None:
-            return _warped(src, grid)
-        col, row = corner
-        window = Window(col, row, grid.width, grid.height)
-        return _window_pixels(src, href, window, where, None, blocks)
-
-    return read_with_retry(href, read, timeout_s=timeout_s)

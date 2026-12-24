@@ -19,7 +19,7 @@
   the design, `docs/superpowers/specs/2026-12-03-sources-and-indices-design.md`, with what
   was checked and what each choice costs;
   [`METHOD_REVIEW_SATELLITE_LAYERS.md`](../architecture/METHOD_REVIEW_SATELLITE_LAYERS.md);
-  [`layers.py`](../../src/ghsci/imagery/layers.py).
+  [`layers.py`](../../src/ghsci/loaders/builtins/_imagery_layers.py).
 
 ## Context
 
@@ -40,7 +40,7 @@ of a threshold was keyed with a change of scenes.
    `region` as its only upstream, and is optional.
 2. **The index loaders extract.** `GreennessLoader` names `ndvi_year` as a required
    upstream, `UrbanHeatLoader` the two hot-season layers. They read a layer through
-   `ghsci.imagery.layers.Layer` and do zonal statistics and their own arithmetic. They
+   `ghsci.loaders.builtins._imagery_layers.Layer` and do zonal statistics and their own arithmetic. They
    search no scene and build no composite.
 3. **The feature is written from `meta.json`**, so a run that finds the file writes the
    feature of the run that built it, storage sees an identical feature, and nothing

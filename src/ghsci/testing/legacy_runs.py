@@ -270,7 +270,7 @@ def layer_values(run: LayerRun, city: str) -> pd.DataFrame:
     lacks is NaN there. Our layers also cover the buffer, which legacy keeps no row of."""
     import rasterio
 
-    from ghsci.imagery.layers import Layer
+    from ghsci.loaders.builtins._imagery_layers import Layer
 
     out = legacy_reference.legacy_cells(city, "guhvi_guhvi", {})[["key"]]
     for name, role in _LAYERS.items():

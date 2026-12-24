@@ -284,3 +284,61 @@ def test_bounded_reprojection_batches_preserve_open_space_output(
     assert canonical(streamed) == canonical(baseline)
     assert {f.id for f in streamed.features} == {f.id for f in baseline.features}
     assert streamed.details_json["performance"]["counts"]["source_polygons"] > 2
+
+
+def _parquet_without_parks(parquet_path: Path) -> None:
+    from ghsci.storage.duckdb.spatial_session import spatial_session
+
+    parquet_path.parent.mkdir(parents=True, exist_ok=True)
+    with spatial_session() as con:
+        con.execute(
+            "CREATE TABLE osm_features AS SELECT feature_id::VARCHAR AS feature_id, "
+            "tags::MAP(VARCHAR, VARCHAR) AS tags, ST_GeomFromText(wkt) AS geometry "
+            f"FROM (VALUES ('way/4', MAP(['natural'], ['water']), '{_box(4, 4)}')) "
+            "AS t(feature_id, tags, wkt)"
+        )
+        con.execute(f"COPY osm_features TO '{parquet_path}' (FORMAT 'parquet')")
+
+
+@pytest.mark.contract
+def test_a_run_that_finds_no_open_space_retires_the_earlier_ones(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """A batch retires the features it replaces, so an empty one retired none:
+    the open spaces of an earlier OSM snapshot or study area stayed current, and
+    the distances to open space were measured to them."""
+    from ghsci.loaders import LoaderRunner, loader_registry
+    from ghsci.storage.ids import RunId
+
+    backend, project_id = project_backend
+    ftype, source = _seed_open_space_feature_type_and_source(backend)
+    region = _make_region_upstream(backend)
+    params = OpenSpaceLoaderParams(feature_type_id=str(ftype.id)).model_dump(
+        mode="json"
+    )
+
+    def apply(parquet: Path) -> LoaderRunResult:
+        runner = LoaderRunner(
+            project_backend=backend,
+            project_id=project_id,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            phase_run_id=RunId(uuid4()),
+            scratch_dir=tmp_path / "scratch",
+            registry=loader_registry,
+        )
+        return runner.run_one(
+            OpenSpaceLoader,
+            results={"region": region, "osm": _make_osm_upstream(parquet)},
+            sources={"open_space": source.id},
+            params_by_role={"open_space": params},
+        )["open_space"]
+
+    _make_synthetic_parquet(tmp_path / "a" / "osm.parquet")
+    apply(tmp_path / "a" / "osm.parquet")
+    assert (
+        len(backend.feature.list_current_features(feature_type_slug="open_space")) == 2
+    )
+
+    _parquet_without_parks(tmp_path / "b" / "osm.parquet")
+    assert apply(tmp_path / "b" / "osm.parquet").batch.features == []
+    assert backend.feature.list_current_features(feature_type_slug="open_space") == []

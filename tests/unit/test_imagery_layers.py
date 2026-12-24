@@ -12,8 +12,8 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
-from ghsci.imagery import layers
-from ghsci.imagery.layers import Layer
+from ghsci.loaders.builtins import _imagery_layers as layers
+from ghsci.loaders.builtins._imagery_layers import Layer
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite

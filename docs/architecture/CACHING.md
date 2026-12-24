@@ -114,7 +114,7 @@ one published set of results. The four most recently used are kept.
 
 `cache.dir/imagery/blocks.sqlite` keeps the Sentinel-2 and Landsat blocks a run has downloaded, for every
 project and run, so another study area, another project or a changed scene list reads them instead
-of downloading them (`ghsci.imagery.read.block_store`, `read_band`). It is this same
+of downloading them (`ghsci.imagery.read.block_store`, `read_window`). It is this same
 `SqliteTileStore`, opened by the loaders that read imagery with a budget of 16 GiB and no expiry,
 since a scene's file does not change. The budget is a constant, on top of `cache.loader_max_bytes`,
 so loader payloads and blocks can together take about 36 GiB of `cache.dir`. The key is the file (without its signature), the stored
@@ -129,7 +129,7 @@ and the scene classification at its own 20 m, all through the store and nothing 
 So a rebuild asks only for each file's header, whatever the tile's UTM zone. Urban heat's reviewed
 method, removed in slice 5, read the same way (2026-11-17): the same 40 m level of `nir` and `red` and the same classification blocks, so
 whichever of the two loaders runs second downloads none of them, plus the 40 m level of `swir16`.
-Its Landsat scenes are read on their own 30 m pixels through the store too (`landsat.scene_reader`):
+Its Landsat scenes were read on their own 30 m pixels through the store too:
 the quality band whole, the other seven files where it shows a clear pixel. A second project on a
 city, a rebuilt composite or a repair (`force_refresh`) downloads no image block; a repair also
 leaves WorldPop's age files where they are, which only `force_redownload`
@@ -242,7 +242,7 @@ At 10 m, before this: Chivasso 2025 (311 scenes, 2.4 GB of
 blocks): 103 s to fill the store, then 16 s to rebuild, 19 s with the study area moved 300 m.
 Florence 2025: 50 s, 7 s and 3 s. The composite comes out bit-identical to one built without the
 store, except that a pixel where tiles overlap can come from the other tile when the area moves
-(`index_pass` prefers the tile that sees most of the grid clear, which saves 21 % of the blocks on
+(a pass prefers the tile that sees most of the grid clear, which saves 21 % of the blocks on
 Chivasso): at most 0.0001 NDVI, on 0.00 % of pixels.
 
 ## Durable artifact cache — loader downloads + derived computations
