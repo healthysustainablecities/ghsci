@@ -19705,7 +19705,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "ghsci_pat_\u2026",
-        "description": "A personal access token, created in Preferences \u2192 Personal access tokens. It acts as its user, narrowed by its scopes; the scope an operation needs is named in its security requirement. Never sent with the session cookie."
+        "description": "A personal access token, created in Preferences \u2192 API access. It acts as its user, narrowed by its scopes; the scope an operation needs is named in its security requirement. Never sent with the session cookie."
       }
     },
     "headers": {
