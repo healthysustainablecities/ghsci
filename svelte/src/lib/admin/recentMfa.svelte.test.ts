@@ -61,7 +61,11 @@ test('cancelling returns the original refusal, so the caller still explains itse
 });
 
 test('a wrong code keeps the dialog open rather than dropping the action', async () => {
-	mocks.post.mockResolvedValueOnce({ data: undefined, error: { code: 'totp_invalid' } });
+	mocks.post.mockResolvedValueOnce({
+		data: undefined,
+		error: { code: 'invalid_credentials' },
+		response: { status: 401 }
+	});
 	const call = vi.fn().mockResolvedValueOnce(REFUSED).mockResolvedValueOnce(OK);
 
 	const inflight = withRecentMfa(call);
@@ -114,4 +118,28 @@ test('isRecentMfaProblem keys on the code, not the wording', () => {
 	expect(isRecentMfaProblem({ title: 'Recent authentication required' })).toBe(false);
 	expect(isRecentMfaProblem(undefined)).toBe(false);
 	expect(isRecentMfaProblem(null)).toBe(false);
+});
+
+test('a lockout says to wait, not that the code is wrong', async () => {
+	// 12 wrong codes lock verification for 30 s; the right code is then refused
+	// too, and "not valid" would be false.
+	mocks.post.mockResolvedValue({
+		error: { code: 'rate_limited' },
+		response: { status: 429 }
+	});
+	void recentMfa.challenge();
+	await recentMfa.verify('123456');
+
+	expect(recentMfa.error).toMatch(/Too many attempts/);
+	recentMfa.cancel();
+});
+
+test('a network failure leaves the prompt usable', async () => {
+	mocks.post.mockRejectedValue(new TypeError('Failed to fetch'));
+	void recentMfa.challenge();
+	await recentMfa.verify('123456').catch(() => {});
+
+	expect(recentMfa.busy).toBe(false);
+	expect(recentMfa.error).not.toBeNull();
+	recentMfa.cancel();
 });

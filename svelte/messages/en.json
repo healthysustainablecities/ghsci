@@ -758,6 +758,7 @@
 	"legend_table_label": "{label} by class",
 	"login_forgot_password": "Forgot password?",
 	"login_page_title": "GHSCI — Sign in",
+	"login_session_expired": "Your sign-in expired. Please sign in again.",
 	"login_too_many_attempts": "Too many attempts just now. Please try again a little later.",
 	"login_try_again": "Try again",
 	"login_unconfirmed_hint": "Just created your account? First open the confirmation email we sent you and choose Confirm email address.",

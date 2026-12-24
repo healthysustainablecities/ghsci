@@ -140,6 +140,7 @@
 					class={filter === value
 						? 'bg-accent text-accent-foreground rounded-md px-2.5 py-1 font-medium capitalize'
 						: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground rounded-md px-2.5 py-1 capitalize'}
+					aria-pressed={filter === value}
 					onclick={() => (filter = value as typeof filter)}
 				>
 					{value}

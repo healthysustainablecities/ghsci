@@ -1,4 +1,6 @@
 import { api } from '#lib/api/client.js';
+import { settled } from '#lib/api/submit.js';
+import * as m from '#lib/paraglide/messages.js';
 
 // Re-verification for the recent-MFA window (§4.9).
 //
@@ -49,9 +51,11 @@ class RecentMfa {
 		const generation = this.#generation;
 		this.busy = true;
 		this.error = null;
-		const { data, error } = await api.POST('/api/v1/auth/totp/verify', {
-			body: recovery ? { recovery_code: code } : { code }
-		});
+		const { data, error, response } = await settled(
+			api.POST('/api/v1/auth/totp/verify', {
+				body: recovery ? { recovery_code: code } : { code }
+			})
+		);
 		// The identity boundary may have cancelled this challenge while the
 		// request was in flight. Never let the previous user's response mutate a
 		// new user's prompt.
@@ -60,7 +64,9 @@ class RecentMfa {
 		if (error || !data) {
 			// Stay open. A mistyped code is the common case, and closing would
 			// throw away the action the administrator was in the middle of.
-			this.error = recovery ? 'That recovery code is not valid.' : 'That code is not valid.';
+			if (!response || response.status >= 500) this.error = m.reset_failed();
+			else if (response.status === 429) this.error = m.login_too_many_attempts();
+			else this.error = recovery ? 'That recovery code is not valid.' : 'That code is not valid.';
 			return;
 		}
 		this.#settle(true);

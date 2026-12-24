@@ -17,7 +17,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { encode } from 'uqr';
 
 	let email = $state('');
@@ -49,8 +49,12 @@
 	// Arriving already mid-challenge — e.g. straight from accepting an invite,
 	// which leaves a pending_mfa session in the cookie jar. Skip the password
 	// step rather than making the user retype what they just set.
+	// An effect, not onMount: on a direct load or reload of /login the page
+	// mounts before /auth/me has answered, and the phase arrives afterwards.
+	$effect(() => {
+		if (authStore.phase === 'pending_mfa' && untrack(() => step) === 'password') void beginTotp();
+	});
 	onMount(() => {
-		if (authStore.phase === 'pending_mfa') void beginTotp();
 		void api.GET('/api/v1/auth/providers').then(({ data }) => {
 			signup = data?.signup === true;
 			if (signup && page.url.searchParams.get('tab') === 'create-account') {
@@ -84,7 +88,16 @@
 	 *  confirmed, so go straight to code entry. */
 	async function beginTotp() {
 		step = 'totp';
-		const { data, response } = await api.POST('/api/v1/auth/totp/enroll');
+		const { data, response } = await settled(api.POST('/api/v1/auth/totp/enroll'));
+		// 409 = already enrolled. Anything else leaves no code that could be
+		// accepted — most often the pending session is gone — so asking for
+		// one would be a dead end.
+		if (response?.status !== 200 && response?.status !== 409) {
+			if (response?.status === 401) authStore.clear();
+			step = 'password';
+			error = response?.status === 401 ? m.login_session_expired() : m.reset_failed();
+			return;
+		}
 		if (response.status === 200 && data) {
 			// The provisioning URI carries the shared secret; surfacing it as text
 			// (rather than pulling in a QR dependency) keeps this to zero new
@@ -166,6 +179,7 @@
 		busy = false;
 		if (err || !data) {
 			if (!response || response.status >= 500) error = m.reset_failed();
+			else if (response.status === 429) error = m.login_too_many_attempts();
 			else error = useRecovery ? 'Invalid recovery code.' : 'Invalid authentication code.';
 			return;
 		}
@@ -192,6 +206,7 @@
 					class={panel === 'sign-in'
 						? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
 						: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
+					aria-pressed={panel === 'sign-in'}
 					onclick={() => showPanel('sign-in')}
 				>
 					Sign in
@@ -201,6 +216,7 @@
 					class={panel !== 'sign-in'
 						? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
 						: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
+					aria-pressed={panel !== 'sign-in'}
 					onclick={() => showPanel('other')}
 				>
 					{signup ? 'Create account' : 'Request access'}
