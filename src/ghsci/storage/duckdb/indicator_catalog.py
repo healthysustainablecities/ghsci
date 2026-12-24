@@ -80,11 +80,14 @@ class DuckdbIndicatorCatalogRepository:
         self._con.execute(_SYNC_TABLE_DDL)
 
     def sync(self, manifest: CatalogManifest) -> None:
-        existing = self._con.execute(
-            "SELECT 1 FROM catalog.indicator_catalog_sync WHERE manifest_hash = ?",
-            [manifest.manifest_hash],
+        # Against the LAST manifest synced, not any earlier one: a change that
+        # was reverted brings an old hash back, and the tables then hold the
+        # newer definitions.
+        latest = self._con.execute(
+            "SELECT manifest_hash FROM catalog.indicator_catalog_sync "
+            "ORDER BY synced_at DESC LIMIT 1"
         ).fetchone()
-        if existing is not None:
+        if latest is not None and latest[0] == manifest.manifest_hash:
             return
 
         detect_dependency_cycle(manifest.dependencies)
@@ -193,7 +196,8 @@ class DuckdbIndicatorCatalogRepository:
 
             self._con.execute(
                 "INSERT INTO catalog.indicator_catalog_sync "
-                "(manifest_hash, synced_at) VALUES (?, ?)",
+                "(manifest_hash, synced_at) VALUES (?, ?) "
+                "ON CONFLICT (manifest_hash) DO UPDATE SET synced_at = EXCLUDED.synced_at",
                 [manifest.manifest_hash, now],
             )
 

@@ -119,6 +119,19 @@ def test_indicator_sync_idempotent_on_hash(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
+def test_indicator_sync_follows_a_reverted_manifest(project_backend: Any) -> None:
+    """A hash seen before is synced again once another one came between."""
+    first = _manifest(defs=[_def("pop_per_sqkm")], h="first")
+    changed = _manifest(
+        defs=[_def("pop_per_sqkm").model_copy(update={"unit": "changed"})], h="second"
+    )
+    catalog = project_backend.indicator_catalog
+    for manifest in (first, changed, first):
+        catalog.sync(manifest)
+    assert catalog.get("pop_per_sqkm").unit == first.definitions[0].unit
+
+
+@pytest.mark.contract
 def test_indicator_dependency_cycle_rejected(project_backend: Any) -> None:
     deps = [
         IndicatorDependencyRow(indicator_slug="a", depends_on_slug="b"),

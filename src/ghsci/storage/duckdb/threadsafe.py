@@ -171,7 +171,7 @@ class ThreadSafeConnection:
     ``execute`` / ``executemany`` / ``append`` / ``register`` / ``cursor``
     surface (anything else routes through ``__getattr__``, still locked),
     plus ``execute_arrow``, which a bare connection spells
-    ``execute(...).to_arrow_table()``.
+    ``sql(..., params=...).to_arrow_table()``.
     """
 
     def __init__(self, root: duckdb.DuckDBPyConnection) -> None:
@@ -317,8 +317,8 @@ class ThreadSafeConnection:
             lambda: _materialize(self._con().executemany(*args, **kwargs))
         )
 
-    def execute_arrow(self, *args: Any, **kwargs: Any) -> pa.Table:
-        """``execute``, materialized as an Arrow table instead of Python rows.
+    def execute_arrow(self, query: str, params: Any = None) -> pa.Table:
+        """A query, materialized as an Arrow table instead of Python rows.
 
         For results whose bulk is numbers: ``fetchall`` builds a Python object
         per value — about 100 ms per million doubles in a ``list(...)`` column —
@@ -326,7 +326,7 @@ class ThreadSafeConnection:
         under the lock, and the table owns its buffers, so reading it never
         touches the native cursor."""
         return self._invoke_native(
-            lambda: self._con().execute(*args, **kwargs).to_arrow_table()
+            lambda: self._con().sql(query, params=params).to_arrow_table()
         )
 
     def append(self, *args: Any, **kwargs: Any) -> Any:
