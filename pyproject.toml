@@ -688,3 +688,10 @@ ignore_errors = true
 [[tool.mypy.overrides]]
 module = ["ghsci.testing.legacy_reference"]
 disallow_untyped_calls = false
+
+# spatial is hashed into every indicator's code identity; it stays below them.
+[[tool.importlinter.contracts]]
+name = "spatial never imports the indicators"
+type = "forbidden"
+source_modules = ["ghsci.spatial"]
+forbidden_modules = ["ghsci.indicators"]

@@ -31,7 +31,6 @@ from rasterio.io import MemoryFile
 
 from ghsci._hashing import tagged_digest
 from ghsci.catalog.imagery_datasets import layer_dataset
-from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.spatial._publish import durable_link, staged_file
 from ghsci.spatial.grid_file import layer_file, read_grid_file, write_mask_file
 from ghsci.spatial.layer_registry import (
@@ -42,6 +41,7 @@ from ghsci.spatial.layer_registry import (
     layer_rule,
 )
 from ghsci.spatial.pmtiles import scope_digest
+from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 from ghsci.spatial.snapshots import published_result_sets
 from ghsci.spatial.value_raster import RasterFiles
 from ghsci.storage.interfaces.backend import ProjectBackend

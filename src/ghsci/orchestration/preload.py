@@ -111,7 +111,7 @@ FOUND_RUNNING: dict[Phase, tuple[str, ...]] = {
         # with the first two.
         "ghsci.indicators.builtins._reach_kernel",
         "ghsci.indicators.builtins._leg_cap_kernel",
-        "ghsci.indicators.reporting_scope",
+        "ghsci.spatial.reporting_scope",
         # _code_identity.storage_code_files: find_spec imports the parent package.
         "ghsci_server",
         # numba, at its first compilation: cffi, which loads its backend and

@@ -37,7 +37,7 @@ from ghsci.indicators.metrics import (
     ProjectMetricsResponse,
     published_metrics,
 )
-from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.project_config import ProjectConfigRepository

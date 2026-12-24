@@ -39,9 +39,9 @@ from ghsci.indicators.builtins.destinations import (
     grid_access_slug,
     score_slug,
 )
-from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.orchestration import rasters
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.interfaces.feature import block_rule
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.access_view_city import KEY as SEEDED_KEY

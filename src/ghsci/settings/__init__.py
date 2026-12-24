@@ -15,23 +15,11 @@ from ghsci.settings.accessibility import (
     PoiConfig,
     SamplePointsConfig,
 )
-from ghsci.settings.aggregation import (
-    AggregationConfig,
-    CanonicalGridAggregation,
-    NativeGridAggregation,
-    RegularGridAggregation,
-)
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.settings.indicators import IndicatorSettings
-from ghsci.settings.metadata import DatasetMetadata, DateRange
-from ghsci.settings.project_config import (
-    CountryReference,
-    CRSReference,
-    ProjectConfig,
-    ProjectDocumentation,
-)
+from ghsci.settings.metadata import DatasetMetadata
+from ghsci.settings.project_config import CountryReference, CRSReference, ProjectConfig
 from ghsci.settings.region import (
-    RegionDefinition,
     RegionFromBounds,
     RegionFromFile,
     RegionFromGeoJSON,
@@ -42,23 +30,16 @@ from ghsci.settings.sources import ProjectSources, SourceSelection
 from ghsci.settings.street_network import StreetNetworkConfig
 
 __all__ = [
-    "AggregationConfig",
     "CRSReference",
-    "CanonicalGridAggregation",
     "CountryReference",
-    "NativeGridAggregation",
-    "RegularGridAggregation",
     "DatasetMetadata",
-    "DateRange",
     "DeploymentConfig",
     "IndicatorSettings",
     "PoiConfig",
     "ProjectConfig",
-    "ProjectDocumentation",
     "ProjectSources",
     "SamplePointsConfig",
     "StreetNetworkConfig",
-    "RegionDefinition",
     "RegionFromBounds",
     "RegionFromFile",
     "RegionFromGeoJSON",
