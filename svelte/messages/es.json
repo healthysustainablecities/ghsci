@@ -1197,7 +1197,6 @@
 	"run_log_earlier_count": "Ejecuciones anteriores ({count})",
 	"run_log_earlier_run": "Ejecución anterior",
 	"run_log_latest": "Última ejecución",
-	"run_log_no_history": "Este servidor no tiene historial de ejecuciones",
 	"run_log_none": "Ninguna.",
 	"run_log_phases": "Fases",
 	"run_log_started": "iniciada {time}",

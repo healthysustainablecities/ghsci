@@ -113,5 +113,3 @@ export function useRasterTileJson(url: () => string | null): {
 		}
 	};
 }
-
-/** Terminal run statuses — once reached, polling stops. */

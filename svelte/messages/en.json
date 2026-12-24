@@ -1327,7 +1327,6 @@
 	"run_log_earlier_count": "Earlier runs ({count})",
 	"run_log_earlier_run": "Earlier run",
 	"run_log_latest": "Latest run",
-	"run_log_no_history": "No run history on this server",
 	"run_log_none": "None.",
 	"run_log_phases": "Phases",
 	"run_log_started": "started {time}",

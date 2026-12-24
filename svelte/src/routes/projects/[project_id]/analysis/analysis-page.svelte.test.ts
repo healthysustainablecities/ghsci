@@ -7,15 +7,16 @@ import { tick } from 'svelte';
 import { toast } from 'svelte-sonner';
 
 // Controllable GET/POST (hoisted so the mock factory can see it).
-const { get, post, apiFetch } = vi.hoisted(() => ({
+const { get, post, put, apiFetch } = vi.hoisted(() => ({
 	get: vi.fn(),
 	post: vi.fn(),
+	put: vi.fn().mockResolvedValue({ error: undefined }),
 	apiFetch: vi.fn()
 }));
 vi.mock('#lib/api/client.js', () => ({
 	// The rasters' TileJSON.
 	apiFetch,
-	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
+	api: { GET: get, POST: post, PUT: put }
 }));
 // The value summary is a raw-fetch module, not the openapi client — mock it at the
 // module seam and keep driving it from the same Record fixtures via `wireGet`. The
@@ -3153,4 +3154,42 @@ test('two metrics on the same fixed scale never mix their people', async () => {
 	clearInterval(watch);
 	// Only ever one metric or the other, whole.
 	for (const state of states) expect(state).toMatch(/Average (23\S* first tall|67\S* first short)/);
+});
+
+// The settings autosave is debounced by a second. A run started inside that second
+// (the top bar's Run from a Settings page lands here with `?autorun=1`) used to be
+// planned from the draft the server still held: the settings before the last edit.
+test('a run started over an unsaved edit saves the draft first', async () => {
+	setUrl('/projects/p1/analysis?autorun=1');
+	wireGet(manifest({}), { resultsStatus: 'missing' });
+	projectStore.config = { ...projectStore.config, name: 'Edited a moment ago' };
+	await tick();
+	expect(projectStore.syncStatus).toBe('saving');
+	put.mockClear();
+
+	await render(Harness, { client: new QueryClient() });
+
+	await expect.poll(() => runCalls().length).toBe(1);
+	const saved = put.mock.calls.findIndex(
+		(call) => (call[1] as { body: { name: string } }).body.name === 'Edited a moment ago'
+	);
+	expect(saved, 'the edit was not saved before the run was started').toBeGreaterThanOrEqual(0);
+	const run = post.mock.calls.findIndex((call) => String(call[0]).endsWith('/workflow-runs'));
+	expect(put.mock.invocationCallOrder[saved]).toBeLessThan(post.mock.invocationCallOrder[run]);
+});
+
+test('a run is not started while the draft cannot be saved', async () => {
+	setUrl('/projects/p1/analysis?autorun=1');
+	wireGet(manifest({}), { resultsStatus: 'missing' });
+	put.mockResolvedValue({ error: { code: 'conflict' }, response: { status: 409 } });
+	onTestFinished(() => void put.mockResolvedValue({ error: undefined }));
+	const error = vi.spyOn(toast, 'error');
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	projectStore.config = { ...projectStore.config, name: 'Never saved' };
+	await tick();
+
+	await render(Harness, { client: new QueryClient() });
+
+	await expect.poll(() => error.mock.calls.length).toBeGreaterThan(0);
+	expect(runCalls().length).toBe(0);
 });

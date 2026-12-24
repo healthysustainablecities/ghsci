@@ -402,6 +402,87 @@ describe('ProjectStore autosave resilience', () => {
 		expect(store.config.region.bbox).toEqual([-15.47, 28.06, -15.33, 28.18]);
 	});
 
+	// Two saves in the air at once.
+	it('a slow save answered after a newer one does not become the saved draft', async () => {
+		put.mockResolvedValueOnce({ error: undefined, response: { status: 200 } });
+		await projectStore.create('Overlap');
+		const first = deferred<unknown>();
+		const second = deferred<unknown>();
+		put.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+		projectStore.config.description = 'A';
+		flushSync();
+		await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS + 100); // PUT "A" leaves, slow
+		projectStore.config.description = 'B';
+		flushSync();
+		await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS + 100);
+		// One save at a time: "B" waits for the answer to "A".
+		expect(put.mock.calls.map((c) => c[1].body.description)).toEqual(['', 'A']);
+
+		first.resolve({ error: undefined, response: { status: 200 } });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(put.mock.calls.map((c) => c[1].body.description)).toEqual(['', 'A', 'B']);
+		expect(projectStore.syncStatus).toBe('saving');
+		second.resolve({ error: undefined, response: { status: 200 } });
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(projectStore.syncStatus).toBe('synced');
+		expect(JSON.parse(projectStore.lastSavedJson).description).toBe('B');
+	});
+
+	// An edit still inside the debounce when the project is left.
+	const descriptions = () => put.mock.calls.map((c) => c[1].body.description);
+
+	it('switching project first saves an edit still waiting, under its own project', async () => {
+		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
+		await projectStore.create('First');
+		const first = projectStore.id;
+		projectStore.config.description = 'typed just before the switch';
+		flushSync();
+		get.mockResolvedValue({
+			data: { name: 'Other', codename: 'other' },
+			error: undefined,
+			response: { status: 200 }
+		});
+
+		await projectStore.open('other', { name: 'Other', codename: 'other' });
+
+		expect(descriptions()).toEqual(['', 'typed just before the switch']);
+		expect(put.mock.calls[1][1].params.path.project_id).toBe(first);
+		expect(projectStore.id).toBe('other');
+	});
+
+	it('leave() saves an edit still waiting, then closes', async () => {
+		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
+		await projectStore.create('First');
+		projectStore.config.description = 'typed just before closing';
+		flushSync();
+
+		await projectStore.leave();
+
+		expect(descriptions()).toEqual(['', 'typed just before closing']);
+		expect(projectStore.id).toBe('');
+	});
+
+	it('a page being hidden sends an edit still waiting, in a request that outlives it', async () => {
+		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
+		await projectStore.create('First');
+		projectStore.config.description = 'typed just before a reload';
+		flushSync();
+		const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+		try {
+			document.dispatchEvent(new Event('visibilitychange'));
+			await vi.advanceTimersByTimeAsync(0);
+		} finally {
+			hidden.mockRestore();
+		}
+
+		expect(descriptions()).toEqual(['', 'typed just before a reload']);
+		expect(put.mock.calls[1][1].keepalive).toBe(true);
+		await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS + 100);
+		expect(put).toHaveBeenCalledTimes(2); // not sent a second time by the debounce
+	});
+
 	// `close()` is the public "leave the current project" entry point used after
 	// the open project is deleted — it must drop back to a blank selector state.
 	it('close() clears id, config, and the resume pointer', async () => {

@@ -28,7 +28,9 @@ export const PERSISTED_KEYS = [
 	'ghsci_current_project',
 	'ghsci_map_prefs',
 	'ghsci_onboarding',
-	'ghsci_explore_layers_v2'
+	'ghsci_explore_layers_v2',
+	'ghsci_explore_top_surface_v1',
+	'ghsci_explore_hidden_categories_v1'
 ] as const;
 
 /** Distinguish the first observation from a real anonymous ↔ user transition.

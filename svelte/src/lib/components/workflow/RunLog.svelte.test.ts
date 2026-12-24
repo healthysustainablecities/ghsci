@@ -134,11 +134,6 @@ test('Back to latest clears the selection', async () => {
 	expect(onSelectRun).toHaveBeenCalledWith(null);
 });
 
-test('null history says the server has none', async () => {
-	render(RunLog, { ...base, phases: ALL_OK, history: null });
-	await expect.element(page.getByText('No run history on this server')).toBeVisible();
-});
-
 test('phone: earlier runs fold behind a toggle', async () => {
 	await page.viewport(375, 800);
 	render(RunLog, { ...base, phases: ALL_OK, history: [run('a', 'failed')] });
