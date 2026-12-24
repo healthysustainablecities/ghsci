@@ -584,9 +584,20 @@ class NominatimGeocoder:
             if resp.status_code == 200:
                 return bytes(resp.content)
             if resp.status_code in (429, 503) or resp.status_code >= 500:
+                retry_after = _parse_retry_after(resp.headers.get("retry-after"))
+                if (
+                    retry_after is not None
+                    and retry_after > policy.maximum_delay_seconds
+                ):
+                    # The floor is not capped (``retry_transient``): waiting it
+                    # out would hold the request lock, and the run, that long.
+                    raise GeocodingUnavailable(
+                        f"Nominatim returned {resp.status_code} and asks for "
+                        f"{retry_after:.0f} s before the next request"
+                    )
                 raise _TransientNominatimError(
                     f"Nominatim returned {resp.status_code} for {url}",
-                    retry_after_s=_parse_retry_after(resp.headers.get("retry-after")),
+                    retry_after_s=retry_after,
                 )
             # 4xx other than 429 — a client error that won't fix on retry.
             hint = ""
