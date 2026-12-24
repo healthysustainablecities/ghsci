@@ -540,12 +540,15 @@ def _read_beside(
     artifacts: Path, folder: str, snapshot_ids: tuple[UUID, ...]
 ) -> dict[str, Any] | None:
     name = f"{'_'.join(map(str, snapshot_ids))}.json"
-    path = snapshots_dir(artifacts) / folder / name
-    try:
-        record: dict[str, Any] = json.loads(path.read_text("utf-8"))
-    except FileNotFoundError:
-        return None
-    return record
+    # One of the files that are there: the ids of a request never make a path.
+    for path in (snapshots_dir(artifacts) / folder).glob("*.json"):
+        if path.name == name:
+            try:
+                record: dict[str, Any] = json.loads(path.read_text("utf-8"))
+            except FileNotFoundError:  # deleted just now
+                return None
+            return record
+    return None
 
 
 def read_snapshot(artifacts: Path, snapshot_id: UUID) -> CitySnapshotContents:
