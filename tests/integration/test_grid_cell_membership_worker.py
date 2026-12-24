@@ -17,6 +17,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.indicators import IndicatorWorker, indicator_registry
+from ghsci.indicators._input_cache import RunScopedInputCache
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     FeatureInput,
@@ -189,8 +190,9 @@ def _stored(backend: Any, rs: Any) -> set[str]:
         ("legacy_v0", {"half", "sliver", "added"}),
     ],
 )
+@pytest.mark.parametrize("cached", [False, True])
 def test_the_cells_under_the_share_have_no_rows_and_nothing_built_on_them_does(
-    tmp_path: Path, methodology: str, expected: set[str]
+    tmp_path: Path, methodology: str, expected: set[str], cached: bool
 ) -> None:
     with duckdb_backend(tmp_path) as root:
         backend = root.open_project_backend(ProjectId(uuid4()))
@@ -203,6 +205,8 @@ def test_the_cells_under_the_share_have_no_rows_and_nothing_built_on_them_does(
             config_snapshot_id=ConfigSnapshotId(uuid4()),
             registry=indicator_registry,
             scratch_dir=tmp_path,
+            # A run's worker shares one cache; the analysed cells are read through it.
+            input_cache=RunScopedInputCache() if cached else None,
         )
         up = worker.run_indicator("m31_upstream", methodology=methodology)
         comp = worker.run_indicator("m31_composite", methodology=methodology)

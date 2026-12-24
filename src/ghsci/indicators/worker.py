@@ -11,9 +11,7 @@ any exception.
 
 Input resolution, fingerprinting, and result-row mapping live in the
 ``_input_resolver`` / ``_input_fingerprint`` / ``_result_writer`` collaborators;
-this module is the lifecycle shell that composes them. Still deferred:
-``AssetInput`` / ``ParameterInput`` resolution; transitive (closure-walk)
-grouping; cancellation + OpenLineage emission; materialization triggers.
+this module is the lifecycle shell that composes them.
 """
 
 from __future__ import annotations
@@ -591,12 +589,20 @@ class IndicatorWorker:
         if min_inside is not None and spec.result_grain == "grid_cell":
             # Legacy keeps a grid cell in its summaries only when enough of it
             # lies inside the region; the rest carry no indicator of any kind.
-            rows = restrict_to_cells(
-                rows,
-                analysed_cell_ids(
+            def load() -> frozenset[str]:
+                return analysed_cell_ids(
                     self._backend, min_inside=min_inside, scenario_id=ctx.scenario_id
-                ),
+                )
+
+            # The same for every grid indicator of a run: read once.
+            cells = (
+                load()
+                if self._input_cache is None
+                else self._input_cache.get_or_load(
+                    ("analysed_cells", min_inside, ctx.scenario_id), load
+                )
             )
+            rows = restrict_to_cells(rows, cells)
         return rows, mode
 
     # ---- values of a set that stands --------------------------------

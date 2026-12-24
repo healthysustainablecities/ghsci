@@ -13,12 +13,10 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from ghsci.indicators import (
-    AssetInput,
     FeatureInput,
     IndicatorRegistry,
     IndicatorResultInput,
     ObservationInput,
-    ParameterInput,
     indicator,
 )
 from ghsci.indicators.decorator import IndicatorDefinitionError
@@ -144,8 +142,6 @@ def test_indicator_registry_to_manifest_projects_all_input_kinds() -> None:
             "up": IndicatorResultInput(
                 dependency_indicator_slug="other_indicator", weight=2.0
             ),
-            "asset": AssetInput(asset_role="population_cog", format="cog"),
-            "param": ParameterInput(parameter_key="threshold"),
         },
         parameters=_Params,
     )
@@ -163,9 +159,6 @@ def test_indicator_registry_to_manifest_projects_all_input_kinds() -> None:
     assert by_alias["obs"].observation_attribute_key == "population_total"
     assert by_alias["up"].input_kind == "indicator_result"
     assert by_alias["up"].dependency_indicator_slug == "other_indicator"
-    assert by_alias["asset"].input_kind == "asset"
-    assert by_alias["asset"].asset_role == "population_cog"
-    assert by_alias["param"].input_kind == "parameter"
 
     # IndicatorResultInput projects an IndicatorDependencyRow.
     assert len(manifest.dependencies) == 1
