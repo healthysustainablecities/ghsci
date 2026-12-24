@@ -933,3 +933,42 @@ def test_actor_activity_aggregates_per_actor(
     assert by_actor["ada"].workflow_runs == 2
     assert by_actor["grace"].workflow_runs == 1
     assert by_actor["ada"].last_run_at == later, "the LATEST run, not the first"
+
+
+def test_an_error_is_kept_without_its_secrets(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """Runs, phases, tasks and attempts keep an exception's own words, which can
+    quote a credential; every way of writing one leaves it out."""
+    said = "refused: {'api_key': 'SEKRIT'} after 3 tries"
+    workflow = _workflow(plane, project)
+    phase = _phase(plane, workflow.id)
+    failed, interrupted, unstarted = _tasks(plane, phase.id, ["a", "b", "c"])
+    plane.workflow.promote_ready_tasks(phase.id)
+    for task in (failed, interrupted):
+        plane.workflow.claim_task(
+            task.id, attempt_id=str(uuid4()), token=task.id, boot_id="b", now=NOW
+        )
+
+    assert plane.workflow.complete_task(
+        failed.id, status="failed", token=failed.id, now=NOW, error=said
+    )
+    assert plane.workflow.resolve_interrupted_task(
+        interrupted.id, requeue=False, now=NOW, error=said
+    )
+    assert plane.workflow.settle_unstarted_task(
+        unstarted.id, status="skipped", now=NOW, error=said
+    )
+    attempt = plane.workflow.get_current_attempt(failed.id)
+    assert plane.workflow.complete_phase(phase.id, status="failed", now=NOW, error=said)
+    assert plane.workflow.set_workflow_status(workflow.id, status="failed", error=said)
+
+    kept = [
+        attempt,
+        plane.workflow.get_phase(phase.id),
+        plane.workflow.get_workflow(workflow.id),
+        *plane.workflow.list_tasks(phase.id),
+    ]
+    assert [row and row.error for row in kept] == [
+        "refused: {'api_key': [redacted]} after 3 tries"
+    ] * 6
