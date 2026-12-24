@@ -118,7 +118,7 @@ test('with results the card states the city itself, then the actions', async () 
 			{ label: '6 map layers', href: '/projects/p1/data' },
 			{ label: '58 indicators', href: '/projects/p1/analysis' }
 		],
-		project: { projectId: 'p1', name: 'Parma' }
+		compareId: 'p1'
 	});
 
 	await expect.element(screen.getByText('192,013')).toBeInTheDocument();

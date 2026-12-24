@@ -11,7 +11,6 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatNumber } from '#lib/utils.js';
 	import type { Condition } from '#lib/workflow/vocabulary.js';
-	import CityCardShare from './CityCardShare.svelte';
 	import CityReportMenu from './CityReportMenu.svelte';
 	import type { CityFact } from './citySummary.js';
 
@@ -25,7 +24,7 @@
 		editHref,
 		facts = [],
 		links = [],
-		project = null,
+		compareId = null,
 		reports = null,
 		children
 	}: {
@@ -39,7 +38,7 @@
 		facts?: CityFact[];
 		/** What the project holds, as links, when the outputs need no other word. */
 		links?: { label: string; href: string }[];
-		project?: { projectId: string; name: string } | null;
+		compareId?: string | null;
 		reports?: WorkspaceReports | null;
 		children?: Snippet;
 	} = $props();
@@ -115,12 +114,12 @@
 		<ArrowRight class="size-4" aria-hidden="true" />
 	</Button>
 
-	{#if project}
+	{#if compareId}
 		<div class="mt-3 flex flex-wrap gap-2">
 			<Button
 				variant="outline"
 				size="sm"
-				href={`/compare?projects=${encodeURIComponent(project.projectId)}`}
+				href={`/compare?projects=${encodeURIComponent(compareId)}`}
 			>
 				<Columns3 />
 				{m.compare_action()}
@@ -128,7 +127,6 @@
 			{#if reports?.items?.length}
 				<CityReportMenu {reports} />
 			{/if}
-			<CityCardShare {...project} />
 		</div>
 	{/if}
 

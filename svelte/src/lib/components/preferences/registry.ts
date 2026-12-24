@@ -17,13 +17,6 @@ export const PREFERENCE_GROUPS: PreferenceGroup[] = [
 	// Labels are getters: a message resolves when read, once the app's language
 	// is known, not when this module loads.
 	{
-		id: 'maps',
-		get label() {
-			return m.preferences_maps();
-		},
-		load: () => import('./MapPreferences.svelte')
-	},
-	{
 		id: 'appearance',
 		get label() {
 			return m.appearance_title();

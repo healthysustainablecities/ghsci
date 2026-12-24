@@ -69,10 +69,19 @@ for (const [width, height] of [
 			await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/${slug}`);
 			await expect(page.locator('html')).toHaveAttribute('lang', 'es');
 			await expect(page.getByRole('heading', { level: 1, name: label })).toBeVisible();
+			// Below `lg` the list opens from a button named after the section.
+			const picker = page.getByRole('button', {
+				name: `${es.settings_sections_label}: ${label}`
+			});
+			if (width < 1024) await picker.click();
 			await expect(sidebar.getByRole('link', { name: label })).toHaveAttribute(
 				'aria-current',
 				'page'
 			);
+			if (width < 1024) {
+				await page.keyboard.press('Escape');
+				await expect(sidebar).toHaveCount(0);
+			}
 			expect(await clippedText(page), `clipped text on ${slug}`).toEqual([]);
 			expect(
 				await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),

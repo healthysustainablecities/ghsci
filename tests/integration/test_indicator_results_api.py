@@ -719,22 +719,6 @@ def test_city_summary_before_any_run_is_empty(backend: Any, tmp_path: Path) -> N
     assert unknown.status_code == 404
 
 
-@pytest.mark.integration
-def test_city_card_needs_whole_city_results(backend: Any, tmp_path: Path) -> None:
-    # No figures, no card: a blank card would be worse than none.
-    pid = ProjectId(uuid4())
-    app = create_app(backend, control_plane=make_control_plane(tmp_path))
-    _seed_result_set(backend, app.state.control_plane, pid)
-    client = TestClient(app)
-
-    for fmt in ("png", "pdf"):
-        resp = client.get(f"/api/v1/projects/{pid}/city-card", params={"format": fmt})
-        assert resp.status_code == 404
-        assert resp.json()["code"] == "not_found"
-    bad = client.get(f"/api/v1/projects/{pid}/city-card", params={"format": "svg"})
-    assert bad.status_code == 400
-
-
 def _seed_area_populations(
     backend: Any,
     pid: ProjectId,

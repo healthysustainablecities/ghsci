@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Mapping
+from typing import cast
 
 from ghsci.settings.project_config import ProjectConfig
 
@@ -158,12 +159,35 @@ def _migrate_population_grid(
     return updated, True
 
 
+def _drop_worldpop_variant(
+    draft: dict[str, object],
+) -> tuple[dict[str, object], bool]:
+    """WorldPop is one product now: its constrained estimates. A project that had
+    chosen the other release moves to it at its next run."""
+    path = ("sources", "population", "params", "fetch")
+    fetch: object = draft
+    for key in path:
+        fetch = fetch.get(key) if isinstance(fetch, Mapping) else None
+    if not isinstance(fetch, Mapping) or "variant" not in fetch:
+        return draft, False
+    # Copy each level on the way down, so the caller's draft is left alone.
+    updated = dict(draft)
+    level = updated
+    for key in path:
+        copied = dict(cast("Mapping[str, object]", level[key]))
+        level[key] = copied
+        level = copied
+    del level["variant"]
+    return updated, True
+
+
 _MigrationStep = Callable[[dict[str, object]], tuple[dict[str, object], bool]]
 
 _MIGRATIONS: tuple[tuple[str, _MigrationStep], ...] = (
     ("drop_obsolete_top_level", _drop_obsolete_top_level),
     ("drop_obsolete_section_keys", _drop_obsolete_section_keys),
     ("migrate_population_grid", _migrate_population_grid),
+    ("drop_worldpop_variant", _drop_worldpop_variant),
 )
 
 

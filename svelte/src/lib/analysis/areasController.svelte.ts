@@ -19,10 +19,8 @@ import {
 	type AreaMeasure,
 	type AreaRow
 } from '#lib/components/analysis/areaModel.js';
-import { rangeOfMetric, scaleOfMetric } from '#lib/colours/index.js';
-import { mapRamp } from '#lib/components/layers/palettes.js';
+import { rangeOfMetric, scaleColours, scaleOfMetric } from '#lib/colours/index.js';
 import * as msg from '#lib/paraglide/messages.js';
-import { prefsStore } from '#lib/stores/preferences.svelte.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { formatHeadline } from '#lib/utils.js';
 
@@ -131,7 +129,7 @@ export function createAreasController(
 	const frame = $derived.by<AreaFrame | null>(() => {
 		if (!summary || !measure) return null;
 		const { key, topic, unit } = measure;
-		const ramp = (classes: number) => mapRamp(prefsStore.prefs, scaleOfMetric(key, topic), classes);
+		const ramp = (classes: number) => scaleColours(scaleOfMetric(key, topic), classes);
 		return { summary, measure, scale: areaScale(rows, unit, ramp, rangeOfMetric(key)) };
 	});
 

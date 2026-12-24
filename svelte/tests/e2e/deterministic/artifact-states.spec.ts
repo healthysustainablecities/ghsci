@@ -1181,7 +1181,6 @@ test.describe('the app language', () => {
 		await spanish(ARTIFACT_SCENARIOS.current_without_map_results);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
 		await expect(page.getByRole('button', { name: 'Sobre estas cifras' })).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Compartir ficha de la ciudad' })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Explorar en Análisis' }).first()).toBeVisible();
 
 		// Analysis: the tools' names and the page's title.
@@ -1194,8 +1193,8 @@ test.describe('the app language', () => {
 		await expect(page).toHaveTitle('GHSCI — Análisis');
 
 		await page.goto('/preferences');
-		await expect(page.getByRole('heading', { level: 1, name: 'Mapas' })).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Apariencia' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Apariencia' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Idioma' })).toBeVisible();
 	});
 
 	test('a saved choice wins, even for a preview language', async ({ page }) => {
@@ -1391,8 +1390,12 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 		.getByRole('button', { name: 'Show indicator layer' })
 		.click();
 	await expect(legend).toHaveCount(0);
-	// Ends with the list open, a layer shown and its Style menu open, for the
-	// end-of-test audit.
-	await page.getByRole('button', { name: 'Style NDVI, year' }).click();
-	await expect(page.getByRole('radiogroup', { name: 'Choropleth palette' })).toBeVisible();
+	// A value map has nothing to style. Ends with the list open, a layer shown and
+	// another's Style menu open, for the end-of-test audit.
+	await expect(page.getByRole('button', { name: 'Style NDVI, year' })).toHaveCount(0);
+	await page
+		.getByRole('button', { name: /^Style / })
+		.first()
+		.click();
+	await expect(page.getByRole('slider')).toBeVisible();
 });

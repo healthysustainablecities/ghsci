@@ -22,7 +22,6 @@
 		bufferGeometry?: GeoJSON.Geometry | null;
 	} = $props();
 
-	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
 	const regionStyle = $derived(resolveLayerStyle('region', undefined, prefsStore.prefs));
 
 	function collection(geometry: GeoJSON.Geometry | null): GeoJSON.FeatureCollection {
@@ -34,15 +33,9 @@
 </script>
 
 <GeoJSONSource id="aoi-buffer" data={collection(bufferGeometry)}>
-	<LineLayer
-		id="aoi-buffer:line"
-		paint={aoiBufferLinePaint(zoomScaling, regionStyle, themeStore.resolved)}
-	/>
+	<LineLayer id="aoi-buffer:line" paint={aoiBufferLinePaint(regionStyle, themeStore.resolved)} />
 </GeoJSONSource>
 <GeoJSONSource id="aoi-region" data={collection(regionGeometry)}>
 	<FillLayer id="aoi-region:fill" paint={aoiRegionFillPaint()} />
-	<LineLayer
-		id="aoi-region:line"
-		paint={aoiRegionLinePaint(zoomScaling, regionStyle, themeStore.resolved)}
-	/>
+	<LineLayer id="aoi-region:line" paint={aoiRegionLinePaint(regionStyle, themeStore.resolved)} />
 </GeoJSONSource>

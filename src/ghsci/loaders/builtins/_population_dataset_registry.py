@@ -115,8 +115,7 @@ _REGISTRY: dict[str, PopulationDatasetCertification] = {
             "doi:10.5258/SOTON/WP00839"
         ),
     ),
-    # The fetch's "unconstrained" variant: a different release of the product, not a
-    # variant of R2025A, so it is certified and cited as what it is.
+    # No longer fetched. Results and saved snapshots made from it still cite it.
     "worldpop_unadj_2000_2020": PopulationDatasetCertification(
         dataset_id="worldpop_unadj_2000_2020",
         provider="WorldPop",

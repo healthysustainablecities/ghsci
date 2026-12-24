@@ -18,8 +18,7 @@ import type {
 	LineLayerSpecification
 } from 'maplibre-gl';
 
-import { DEFAULT_CLASSIFICATION } from '#lib/choropleth/index.js';
-import type { ChoroplethScale, Classification } from '#lib/choropleth/index.js';
+import type { ChoroplethScale } from '#lib/choropleth/index.js';
 
 /** How a layer is drawn — picks which paint builder applies. */
 export type RenderKind = 'line' | 'fill' | 'circle';
@@ -28,13 +27,11 @@ export type RenderKind = 'line' | 'fill' | 'circle';
  *  everything else falls back to the layer's catalog default (see `layerCatalog`).
  *  `size` is the one dimension knob — line width, fill-border width, or point
  *  radius depending on the layer's render kind. `opacity` applies to every render
- *  kind. `classification` (method + class count) applies to
- *  a choropleth layer; absent keys fall back to the global default classification. */
+ *  kind. */
 export interface LayerStyleOverride {
 	color?: string;
 	size?: number;
 	opacity?: number;
-	classification?: Partial<Classification>;
 }
 
 /** A fully-resolved layer style (override merged over catalog defaults) — what the
@@ -49,31 +46,14 @@ export interface ResolvedLayerStyle {
  *
  *  This is app/device UI state persisted to localStorage — NOT project config.
  *  The reactive store wrapper lives in `#lib/stores/preferences.svelte.js`; the SHAPE
- *  and DEFAULTS live here, next to the pure builders that consume them, so this
- *  module stays self-contained and testable. `zoomScaling` is global (a behavior);
- *  everything else is per-layer (`layers`, keyed by layer `id`, sparse). */
+ *  lives here, next to the pure builders that consume them, so this
+ *  module stays self-contained and testable. The colours and classes of a value map
+ *  are not here: they are the same for every reader, on every page (ADR 0032). */
 export interface MapPrefs {
-	/** When true (default) sizes grow with zoom around the pixel value; when false
-	 *  they are exactly the pixel value at every zoom. */
-	zoomScaling: boolean;
-	/** The colours of the Analysis page's maps: `topic`, the shared scale of what each
-	 *  shows, or the id of one palette for them all (see `palettes.ts`). */
-	mapColours: string;
-	/** Global default choropleth classification (method + class count), applied to
-	 *  every choropleth unless a per-layer override narrows it. Frontend-owned viz
-	 *  state — the data layer never classifies. */
-	classification: Classification;
 	/** Per-layer style overrides keyed by layer `id`. A missing layer (or key) means
 	 *  "use the catalog default". */
 	layers: Record<string, LayerStyleOverride>;
 }
-
-export const DEFAULT_PREFS: MapPrefs = {
-	zoomScaling: true,
-	mapColours: 'topic',
-	classification: DEFAULT_CLASSIFICATION,
-	layers: {}
-};
 
 /** A zoom→ratio growth curve as `[zoom, ratio]` pairs, normalized so the ratio is
  *  `1.0` at the reference zoom. Multiplying by a pixel value makes that pixel value
@@ -106,20 +86,13 @@ export const CIRCLE_SHAPE: ZoomShape = [
 	[18, 2.2]
 ];
 
-/** Build a MapLibre size value (in pixels) from a growth shape.
- *
- *  `zoomScaling` false → the flat pixel value at every zoom (predictable, exact).
- *  `zoomScaling` true → an `["interpolate", ["linear"], ["zoom"], …]` expression
+/** Build a MapLibre size value (in pixels) from a growth shape:
+ *  an `["interpolate", ["linear"], ["zoom"], …]` expression
  *  whose output equals `px` at the reference zoom and scales linearly around it.
  *  Each ratio is multiplied by `px` IN JS (not via a MapLibre `["*", …]` wrapper)
  *  so the result stays a clean, diffable literal that svelte-maplibre-gl's RawLayer
  *  applies cleanly via `setPaintProperty`. */
-export function zoomWidth(
-	shape: ZoomShape,
-	px: number,
-	zoomScaling: boolean
-): number | ExpressionSpecification {
-	if (!zoomScaling) return px;
+export function zoomWidth(shape: ZoomShape, px: number): ExpressionSpecification {
 	const pairs: number[] = [];
 	for (const [zoom, ratio] of shape) {
 		pairs.push(zoom, ratio * px);
@@ -199,7 +172,6 @@ export function hoverCase<T>(base: T, hot: T): ExpressionSpecification {
  *  the outline width stays the (top-level) zoom interpolation. */
 export function fillPaint(
 	style: ResolvedLayerStyle,
-	zoomScaling: boolean,
 	theme: PaintTheme = 'dark'
 ): { fill: FillLayerSpecification['paint']; outline: LineLayerSpecification['paint'] } {
 	return {
@@ -209,7 +181,7 @@ export function fillPaint(
 		},
 		outline: {
 			'line-color': hoverCase(style.color, HOVER_ACCENT[theme]),
-			'line-width': zoomWidth(STROKE_SHAPE, style.size, zoomScaling)
+			'line-width': zoomWidth(STROKE_SHAPE, style.size)
 		}
 	};
 }
@@ -219,12 +191,11 @@ export function fillPaint(
  *  top-level property value. */
 export function linePaint(
 	style: ResolvedLayerStyle,
-	zoomScaling: boolean,
 	theme: PaintTheme = 'dark'
 ): LineLayerSpecification['paint'] {
 	return {
 		'line-color': hoverCase(style.color, HOVER_ACCENT[theme]),
-		'line-width': zoomWidth(STROKE_SHAPE, style.size, zoomScaling),
+		'line-width': zoomWidth(STROKE_SHAPE, style.size),
 		'line-opacity': hoverCase(style.opacity, 1)
 	};
 }
@@ -300,7 +271,6 @@ export function choroplethFillPaint(
 	attribute: string,
 	scale: ChoroplethScale,
 	opacity: number,
-	zoomScaling = true,
 	theme: PaintTheme = 'dark'
 ): { fill: FillLayerSpecification['paint']; outline: LineLayerSpecification['paint'] } {
 	return {
@@ -310,7 +280,7 @@ export function choroplethFillPaint(
 		},
 		outline: {
 			'line-color': hoverCase(CHOROPLETH_SEAM[theme], HOVER_ACCENT[theme]),
-			'line-width': zoomWidth(STROKE_SHAPE, 0.3, zoomScaling)
+			'line-width': zoomWidth(STROKE_SHAPE, 0.3)
 		}
 	};
 }
@@ -319,12 +289,11 @@ export function choroplethFillPaint(
  *  contrasting halo (the radius stays the zoom interpolation). */
 export function circlePaint(
 	style: ResolvedLayerStyle,
-	zoomScaling: boolean,
 	theme: PaintTheme = 'dark'
 ): CircleLayerSpecification['paint'] {
 	return {
 		'circle-color': style.color,
-		'circle-radius': zoomWidth(CIRCLE_SHAPE, style.size, zoomScaling),
+		'circle-radius': zoomWidth(CIRCLE_SHAPE, style.size),
 		'circle-opacity': hoverCase(style.opacity, 1),
 		'circle-stroke-color': HOVER_HALO[theme],
 		'circle-stroke-width': hoverCase(0, HOVER.haloWidth)

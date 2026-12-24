@@ -7,16 +7,11 @@
 	// map tools (Felt, Kepler, Mapbox Studio) all moved styling off the row and
 	// behind a menu for the same reason: the row is for finding and toggling a
 	// layer, not for editing it.
-	//
-	// The controls themselves — and the size bounds — are the Preferences route's,
-	// not a second set: `layerSizeSpec`/`clampLayerSize` are shared, so a width
-	// clamped here clamps identically there.
 	import { MoreHorizontal, RotateCcw } from '@lucide/svelte';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { ColorInput } from '#lib/components/ui/color-input/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
-	import PaletteSelect from '#lib/components/preferences/PaletteSelect.svelte';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { clampLayerSize, layerSizeSpec } from './layerCatalog';
 	import type { RenderKind, ResolvedLayerStyle } from './paint';
@@ -26,7 +21,6 @@
 		label,
 		renderAs,
 		style,
-		choropleth = false,
 		overridden = false,
 		class: className
 	}: {
@@ -34,9 +28,6 @@
 		label: string;
 		renderAs: RenderKind;
 		style: ResolvedLayerStyle;
-		/** Graduated layers take their colours from the app-wide palette, so they
-		 *  expose that instead of a single colour. */
-		choropleth?: boolean;
 		overridden?: boolean;
 		class?: string;
 	} = $props();
@@ -87,59 +78,53 @@
 			{/if}
 		</div>
 
-		{#if choropleth}
-			<p class="text-muted-foreground mt-2 mb-2 text-2xs">
-				Graduated colours come from the app-wide palette.
-			</p>
-			<PaletteSelect class="grid max-h-56 grid-cols-1 gap-1.5 overflow-y-auto" />
-		{:else}
-			<div class="mt-3 space-y-3">
-				<div class="flex items-center justify-between gap-2">
-					<span class="text-muted-foreground text-xs">{spec.target} color</span>
-					<div class="flex items-center gap-2">
-						<span class="text-muted-foreground font-mono text-2xs uppercase">
-							{style.color}
-						</span>
-						<ColorInput
-							value={style.color}
-							aria-label={`Color for ${label}`}
-							oninput={(e) => prefsStore.setLayerStyle(id, { color: e.currentTarget.value })}
-						/>
-					</div>
-				</div>
-
-				<div class="flex items-center justify-between gap-2">
-					<span class="text-muted-foreground text-xs">{spec.target} {spec.unit}</span>
-					<div class="flex items-center gap-1.5">
-						<Input
-							type="number"
-							value={style.size}
-							min={spec.min}
-							max={spec.max}
-							step={spec.step}
-							aria-label={`${spec.target} ${spec.unit} for ${label}`}
-							data-testid={`layer-size-${id}`}
-							class="h-7 w-16 rounded-md px-2 text-right font-mono text-xs"
-							onchange={(e) => commitSize(e.currentTarget.value)}
-						/>
-						<span class="text-muted-foreground text-xs">px</span>
-					</div>
-				</div>
-
-				<div class="space-y-1.5">
-					<div class="flex items-center justify-between gap-2">
-						<span class="text-muted-foreground text-xs">Opacity</span>
-						<span class="text-muted-foreground font-mono text-2xs">{pct(style.opacity)}</span>
-					</div>
-					<Slider
-						value={style.opacity}
-						min={0}
-						max={1}
-						step={0.05}
-						onValueChange={(opacity) => prefsStore.setLayerStyle(id, { opacity })}
+		<div class="mt-3 space-y-3">
+			<div class="flex items-center justify-between gap-2">
+				<span class="text-muted-foreground text-xs">{spec.target} color</span>
+				<div class="flex items-center gap-2">
+					<span class="text-muted-foreground font-mono text-2xs uppercase">
+						{style.color}
+					</span>
+					<ColorInput
+						value={style.color}
+						aria-label={`Color for ${label}`}
+						oninput={(e) => prefsStore.setLayerStyle(id, { color: e.currentTarget.value })}
 					/>
 				</div>
 			</div>
-		{/if}
+
+			<div class="flex items-center justify-between gap-2">
+				<span class="text-muted-foreground text-xs">{spec.target} {spec.unit}</span>
+				<div class="flex items-center gap-1.5">
+					<Input
+						type="number"
+						value={style.size}
+						min={spec.min}
+						max={spec.max}
+						step={spec.step}
+						aria-label={`${spec.target} ${spec.unit} for ${label}`}
+						data-testid={`layer-size-${id}`}
+						class="h-7 w-16 rounded-md px-2 text-right font-mono text-xs"
+						onchange={(e) => commitSize(e.currentTarget.value)}
+					/>
+					<span class="text-muted-foreground text-xs">px</span>
+				</div>
+			</div>
+
+			<div class="space-y-1.5">
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground text-xs">Opacity</span>
+					<span class="text-muted-foreground font-mono text-2xs">{pct(style.opacity)}</span>
+				</div>
+				<Slider
+					value={style.opacity}
+					min={0}
+					max={1}
+					step={0.05}
+					ariaLabel={`Opacity for ${label}`}
+					onValueChange={(opacity) => prefsStore.setLayerStyle(id, { opacity })}
+				/>
+			</div>
+		</div>
 	</Popover.Content>
 </Popover.Root>

@@ -59,16 +59,13 @@ const AOI_REGION_STYLE: ResolvedLayerStyle = {
  *  hover-highlights and zoom-scales exactly like every other map line.
  *
  *  `style` is the region's RESOLVED style (override → catalog). It is a parameter
- *  rather than a constant because the region is a layer like any other in the
- *  Preferences route and the layer panel's styling menu: both offer it a colour,
- *  width and opacity, and both wrote overrides that nothing read — the boundary
- *  was pinned to the constants below no matter what the user set. */
+ *  rather than a constant because the region is a layer like any other in the layer
+ *  panel's styling menu, which offers it a colour, width and opacity. */
 export function aoiRegionLinePaint(
-	zoomScaling = true,
 	style: ResolvedLayerStyle = AOI_REGION_STYLE,
 	theme: PaintTheme = 'dark'
 ): LinePaint {
-	return linePaint(style, zoomScaling, theme) as LinePaint;
+	return linePaint(style, theme) as LinePaint;
 }
 
 /** Dashed buffer line paint — the boundary's paint EXACTLY, plus a dash. Colour,
@@ -76,11 +73,10 @@ export function aoiRegionLinePaint(
  *  override moves both lines together and the pair always reads as one depiction);
  *  the dash alone says "acquisition halo, not the analysis boundary". */
 export function aoiBufferLinePaint(
-	zoomScaling = true,
 	style: ResolvedLayerStyle = AOI_REGION_STYLE,
 	theme: PaintTheme = 'dark'
 ): LinePaint {
-	return { ...aoiRegionLinePaint(zoomScaling, style, theme), 'line-dasharray': BUFFER_DASH };
+	return { ...aoiRegionLinePaint(style, theme), 'line-dasharray': BUFFER_DASH };
 }
 
 /** Faint boundary fill — for the region-editor preview's filled look. The Analysis

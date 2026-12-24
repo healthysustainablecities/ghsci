@@ -157,7 +157,7 @@ class AssetVintage(BaseModel):
     """Which vintage of a fetched product the run actually read.
 
     The project asks for a year; the product has the vintages it has (GHSL's 5-year
-    epochs, WorldPop's per-variant year range), so the two can differ, and the
+    epochs, WorldPop's 2015 to 2030), so the two can differ, and the
     source's ``coverage_temporal_*`` only says what the product spans. The year asked
     for is not recorded here (a run is reused when the same product recurs, so it would
     go stale): the page compares ``year`` with the project's own target year.
@@ -169,7 +169,6 @@ class AssetVintage(BaseModel):
     year: int
     projection: bool | None = None
     release: str | None = None
-    variant: str | None = None
     warnings: list[str] = []
 
 
@@ -402,7 +401,6 @@ def _vintage(details: dict[str, Any]) -> AssetVintage | None:
         year=fetch["year"],
         projection=projection if isinstance(projection, bool) else None,
         release=fetch.get("release"),
-        variant=fetch.get("variant"),
         warnings=[w for w in warnings if isinstance(w, str)]
         if isinstance(warnings, list)
         else [],

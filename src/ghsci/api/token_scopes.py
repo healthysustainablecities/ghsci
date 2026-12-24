@@ -47,7 +47,6 @@ _PROJECTS_READ: Final[tuple[str, ...]] = (
     f"{_PROJECT}/area-summary",
     f"{_PROJECT}/assets",
     f"{_PROJECT}/attribution",
-    f"{_PROJECT}/city-card",
     f"{_PROJECT}/city-snapshots",
     f"{_PROJECT}/city-snapshots/{{snapshot_id}}",
     f"{_PROJECT}/city-snapshots/{{older_id}}/compared-with/{{newer_id}}",

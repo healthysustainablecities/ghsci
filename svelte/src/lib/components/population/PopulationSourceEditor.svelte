@@ -27,11 +27,8 @@
 
 	const LOADER = 'raster_grid_loader';
 	type Mode = 'upload' | 'worldpop' | 'ghsl';
-	type Variant = 'constrained' | 'unconstrained';
 
 	const params = $derived(projectStore.config.sources.population.params);
-	const fetchSpec = $derived(params.fetch as { provider?: string; variant?: Variant } | undefined);
-	const variant = $derived<Variant>(fetchSpec?.variant ?? 'constrained');
 	// Persisted provenance → re-show which file backs an uploaded source.
 	const uploadedName = $derived((params.original_filename as string | undefined) ?? null);
 	const uploadedSize = $derived((params.size_bytes as number | undefined) ?? null);
@@ -74,14 +71,8 @@
 		mode.current = next;
 		if (next === 'upload') setPopulation('ghs_pop_2023a', {});
 		else if (next === 'worldpop')
-			setPopulation('worldpop_r2025a', {
-				fetch: { provider: 'worldpop', variant: 'constrained' }
-			});
+			setPopulation('worldpop_r2025a', { fetch: { provider: 'worldpop' } });
 		else if (next === 'ghsl') setPopulation('ghsl_ghs_pop_r2023a', { fetch: { provider: 'ghsl' } });
-	}
-
-	function setVariant(next: Variant): void {
-		setPopulation('worldpop_r2025a', { fetch: { provider: 'worldpop', variant: next } });
 	}
 
 	function onUploaded(result: { path: string; filename: string; sizeBytes: number }): void {
@@ -97,27 +88,15 @@
 		{ value: 'worldpop', label: m.population_mode_worldpop() },
 		{ value: 'ghsl', label: m.population_mode_ghsl() }
 	] as const satisfies readonly { value: Mode; label: string }[];
-
-	const VARIANTS = [
-		{ value: 'constrained', label: m.population_variant_constrained() },
-		{ value: 'unconstrained', label: m.population_variant_unconstrained() }
-	] as const satisfies readonly { value: Variant; label: string }[];
 </script>
 
 <div class="space-y-6">
 	<SelectField label={m.settings_source()} value={mode.current} options={MODES} onvalue={setMode} />
 
 	{#if mode.current === 'worldpop'}
-		<SelectField
-			label={m.population_variant()}
-			value={variant}
-			options={VARIANTS}
-			onvalue={setVariant}
-		>
-			{#snippet description()}
-				{m.population_variant_hint()}
-			{/snippet}
-		</SelectField>
+		<p class="text-muted-foreground text-xs">
+			{m.population_worldpop_hint()}
+		</p>
 	{:else if mode.current === 'ghsl'}
 		<p class="text-muted-foreground text-xs">
 			{m.population_ghsl_hint()}

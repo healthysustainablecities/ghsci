@@ -13,7 +13,6 @@
 	import { FillLayer, GeoJSONSource, LineLayer } from 'svelte-maplibre-gl';
 	import type { AreaFrame } from '#lib/components/analysis/areaModel.js';
 	import { areaOutlinePaint, choroplethFillPaint } from '#lib/components/layers/paint.js';
-	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 
 	let { frame }: { frame: AreaFrame } = $props();
@@ -21,13 +20,7 @@
 	const OPACITY = 0.75;
 
 	const paint = $derived(
-		choroplethFillPaint(
-			frame.measure.slug,
-			frame.scale,
-			OPACITY,
-			prefsStore.prefs.zoomScaling,
-			themeStore.resolved
-		)
+		choroplethFillPaint(frame.measure.slug, frame.scale, OPACITY, themeStore.resolved)
 	);
 </script>
 

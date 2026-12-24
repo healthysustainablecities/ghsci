@@ -61,15 +61,14 @@ test('renders the population layer without a row subtitle', async () => {
 	expect(screen.getByLabelText('Color for Population').query()).toBeNull();
 });
 
-test('a graduated layer offers the palette, not a single colour', async () => {
+test('a value map has nothing to style', async () => {
 	const layers = $state([layer({ transport: 'raster', geojson_url: null })]);
 	const screen = await render(GroupedLayers, { layers });
 
-	await screen.getByRole('button', { name: 'Style Population' }).click();
 	await expect
-		.element(screen.getByRole('radiogroup', { name: 'Choropleth palette' }))
+		.element(screen.getByRole('checkbox', { name: 'Show Population' }))
 		.toBeInTheDocument();
-	expect(screen.getByLabelText('Color for Population').query()).toBeNull();
+	expect(screen.getByRole('button', { name: 'Style Population' }).query()).toBeNull();
 });
 
 test('a flat layer exposes colour and size behind the styling menu', async () => {

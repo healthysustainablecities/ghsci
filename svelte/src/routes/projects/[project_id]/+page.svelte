@@ -639,7 +639,6 @@
 				{/if}
 			</div>
 			<CityProfile
-				projectId={projectStore.id}
 				name={cfg.name}
 				facts={below?.facts ?? []}
 				topics={below?.topics ?? []}
@@ -682,7 +681,7 @@
 			{facts}
 			links={overview.links ?? []}
 			children={overview.links ? undefined : stateBlock}
-			project={hasProfile ? { projectId: projectStore.id, name: cfg.name } : null}
+			compareId={hasProfile ? projectStore.id : null}
 			reports={workspace.data?.reports}
 		/>
 	</ProjectOverviewHero>

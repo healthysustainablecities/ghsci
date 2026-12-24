@@ -25,7 +25,7 @@ _SPEC = LoaderSpec(
 )
 _LOADER = type("_Raster", (), {"__loader_spec__": _SPEC})
 _PROJECT, _SOURCE = uuid4(), uuid4()
-_RESOLVED = {"provider": "ghsl", "variant": None, "year": 2025, "release": "R2023A"}
+_RESOLVED = {"provider": "ghsl", "year": 2025, "release": "R2023A"}
 
 
 def _key(**params: Any) -> str:

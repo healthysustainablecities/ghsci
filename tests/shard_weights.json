@@ -344,7 +344,6 @@
  "tests/unit/test_catalog_execution_contract.py": 0.0,
  "tests/unit/test_ci_changes.py": 0.1,
  "tests/unit/test_ci_shards.py": 0.0,
- "tests/unit/test_city_card.py": 0.0,
  "tests/unit/test_city_summary.py": 0.0,
  "tests/unit/test_city_weights.py": 0.0,
  "tests/unit/test_code_version.py": 0.1,

@@ -12,9 +12,8 @@ Providers (verified June 2026):
 - **WorldPop** — per-country 100 m GeoTIFFs, WGS84. The data server does NOT
   honour HTTP Range requests (a ``Range`` GET returns the full file), so a
   ``/vsicurl`` windowed read is impossible: we download the whole country file
-  once (cached, shared across projects), then window the AOI locally. Variants:
-  ``constrained`` → R2025A (latest, 2015-2030); ``unconstrained`` → the 2000-2020
-  UN-adjusted product (R2025A has no unconstrained 100 m).
+  once (cached, shared across projects), then window the AOI locally. R2025A
+  (2015-2030), the constrained estimates: people are placed on built-up land only.
 - **GHSL** — downloads the intersecting R2023A 100 m World Mollweide tiles (the
   product's native grid, which the canonical grid shares), asking only for the tiles
   of the bundled land index (ocean slots do not exist, and a 404 on a land tile is an
@@ -22,7 +21,7 @@ Providers (verified June 2026):
 
 Caching goes through the SAME leased Tier-1 artifact catalog as the OSM
 extract (``get_or_build_cached_at``): the big WorldPop country download is one
-artifact (keyed by provider+variant+iso3+year, reused across bbox changes) and
+artifact (keyed by provider+product+iso3+year, reused across bbox changes) and
 the AOI clip the loader reads is a second (keyed additionally by the bbox
 hash); GHSL downloads its tiles into the clip build's private staging and
 discards them after the mosaic, so no bytes live outside the catalog's budget,
@@ -60,7 +59,6 @@ from ghsci.loaders.pins import SourcePinUnavailable
 # ---------------------------------------------------------------------------
 
 Provider = Literal["worldpop", "ghsl"]
-WorldPopVariant = Literal["constrained", "unconstrained"]
 
 
 class PopulationFetchSpec(BaseModel):
@@ -74,9 +72,6 @@ class PopulationFetchSpec(BaseModel):
     year: int | None = None
     """Target year; the resolver injects ``project_config.target_year``. Clamped
     to each provider's available range at fetch time."""
-    variant: WorldPopVariant = "constrained"
-    """WorldPop only (GHSL ignores it). ``constrained`` = population on
-    detected built-up areas (default, better for urban density)."""
     force_refetch: bool = False
     """Bypass the on-disk cache and re-download."""
     timeout_s: float = 600.0
@@ -87,22 +82,19 @@ class PopulationFetchSpec(BaseModel):
 # Provider constants (verified against live endpoints, June 2026).
 # ---------------------------------------------------------------------------
 
-# WorldPop per-country GeoTIFF URL templates. {iso3u} = uppercase ISO3 (path),
+# WorldPop per-country GeoTIFF URL template. {iso3u} = uppercase ISO3 (path),
 # {iso3l} = lowercase (filename), {year} = 4-digit year.
-_WORLDPOP_CONSTRAINED_URL = (
+_WORLDPOP_URL = (
     "https://data.worldpop.org/GIS/Population/Global_2015_2030/R2025A/"
     "{year}/{iso3u}/v1/100m/constrained/"
     "{iso3l}_pop_{year}_CN_100m_R2025A_v1.tif"
 )
-_WORLDPOP_UNCONSTRAINED_URL = (
-    "https://data.worldpop.org/GIS/Population/Global_2000_2020/"
-    "{year}/{iso3u}/{iso3l}_ppp_{year}_UNadj.tif"
-)
-# Inclusive available-year ranges per variant.
-_WORLDPOP_YEARS: dict[WorldPopVariant, tuple[int, int]] = {
-    "constrained": (2015, 2030),
-    "unconstrained": (2000, 2020),
-}
+# The years it is published for, inclusive.
+_WORLDPOP_YEARS = (2015, 2030)
+_WORLDPOP_RELEASE = "R2025A (2015-2030)"
+# The product's name in the cache keys and file names. Changing it downloads every
+# national file again.
+_WORLDPOP_PRODUCT = "constrained"
 
 # GHSL GHS-POP R2023A at 100 m in World Mollweide: the product's native grid
 # (JRC warps its 3 arc-second WGS84 tiles from it) and the grid the canonical g1
@@ -243,17 +235,11 @@ def nearest_ghsl_epoch(year: int) -> int:
     return min(_GHSL_EPOCHS, key=lambda e: (abs(e - clamped), e))
 
 
-# The certified dataset a fetch returns, per product. The fetch picks the product
-# (WorldPop's "unconstrained" is a different release, not a variant of R2025A), so the
-# dataset a run is certified and cited as follows the fetch, not the preset.
-_FETCH_DATASET_IDS = {
-    ("ghsl", None): "ghsl_ghs_pop_r2023a",
-    ("worldpop", "constrained"): "worldpop_r2025a",
-    ("worldpop", "unconstrained"): "worldpop_unadj_2000_2020",
-}
-_WORLDPOP_RELEASE = {
-    "constrained": "R2025A (2015-2030)",
-    "unconstrained": "2000-2020 UN-adjusted",
+# The certified dataset each provider's fetch returns: what a run is certified and
+# cited as follows the fetch, not the preset.
+_FETCH_DATASET_IDS: dict[Provider, str] = {
+    "ghsl": "ghsl_ghs_pop_r2023a",
+    "worldpop": "worldpop_r2025a",
 }
 # GHS-POP R2023A: the epochs after the last observation (2020) are projections.
 _GHSL_FIRST_PROJECTION_EPOCH = 2025
@@ -264,7 +250,7 @@ def resolve_fetch_product(spec: PopulationFetchSpec) -> dict[str, Any]:
 
     The request carries the project's target year; the data carries the year of the
     product it actually is (a GHSL epoch, or a WorldPop year clamped into the range
-    the variant publishes). Provenance records the second, and the loader identity
+    it is published for). Provenance records the second, and the loader identity
     follows it: requests that resolve to the same product are the same input.
 
     Raises ``ValueError`` for a request without a year (the resolver always injects it).
@@ -275,19 +261,16 @@ def resolve_fetch_product(spec: PopulationFetchSpec) -> dict[str, Any]:
         year = nearest_ghsl_epoch(spec.year)
         return {
             "provider": "ghsl",
-            "variant": None,
             "year": year,
             "release": "R2023A",
-            "dataset_id": _FETCH_DATASET_IDS[("ghsl", None)],
+            "dataset_id": _FETCH_DATASET_IDS["ghsl"],
             "projection": year >= _GHSL_FIRST_PROJECTION_EPOCH,
         }
-    lo, hi = _WORLDPOP_YEARS[spec.variant]
     return {
         "provider": "worldpop",
-        "variant": spec.variant,
-        "year": _clamp_year(spec.year, lo, hi),
-        "release": _WORLDPOP_RELEASE[spec.variant],
-        "dataset_id": _FETCH_DATASET_IDS[("worldpop", spec.variant)],
+        "year": _clamp_year(spec.year, *_WORLDPOP_YEARS),
+        "release": _WORLDPOP_RELEASE,
+        "dataset_id": _FETCH_DATASET_IDS["worldpop"],
         # Not stated by the publisher in any machine-readable form (unlike GHSL's
         # 2025 and 2030): unknown, not "no".
         "projection": None,
@@ -299,13 +282,8 @@ def bbox_key(bbox: tuple[float, float, float, float]) -> str:
     return tagged_digest("aoi_bbox", *(f"{c:.6f}" for c in bbox))[:12]
 
 
-def worldpop_url(variant: WorldPopVariant, iso3: str, year: int) -> str:
-    template = (
-        _WORLDPOP_CONSTRAINED_URL
-        if variant == "constrained"
-        else _WORLDPOP_UNCONSTRAINED_URL
-    )
-    return template.format(year=year, iso3u=iso3.upper(), iso3l=iso3.lower())
+def worldpop_url(iso3: str, year: int) -> str:
+    return _WORLDPOP_URL.format(year=year, iso3u=iso3.upper(), iso3l=iso3.lower())
 
 
 # ---------------------------------------------------------------------------
@@ -536,8 +514,7 @@ def _fetch_worldpop(
 ) -> Path:
     """Download the national rasters ``iso3s`` (the project's own country first) and
     clip the region out of them. WorldPop does not publish every product for every
-    code (no 100 m raster for the Vatican, which every Rome region reaches; no
-    UN-adjusted 2000-2020 file for Kosovo or Jersey): a NEIGHBOUR without one is left
+    code (no 100 m raster for the Vatican, which every Rome region reaches): a NEIGHBOUR without one is left
     out, its ground reading as NoData, and named in ``report``; the project's own
     country without one is an error. ``report`` receives ``countries`` (the rasters
     actually read) and ``countries_without_product``."""
@@ -555,9 +532,11 @@ def _fetch_worldpop(
     used: list[str] = []
     missing: list[str] = []
     for position, iso3 in enumerate(iso3s):
-        url = worldpop_url(spec.variant, iso3, year)
-        src_name = f"worldpop_{spec.variant}_{iso3}_{year}.tif"
-        src_key = ac.fingerprint("population_worldpop_src", spec.variant, iso3, year)
+        url = worldpop_url(iso3, year)
+        src_name = f"worldpop_{_WORLDPOP_PRODUCT}_{iso3}_{year}.tif"
+        src_key = ac.fingerprint(
+            "population_worldpop_src", _WORLDPOP_PRODUCT, iso3, year
+        )
         try:
             src = _worldpop_source(
                 ac,
@@ -576,8 +555,8 @@ def _fetch_worldpop(
                 raise
             if position == 0:
                 raise ValueError(
-                    f"WorldPop publishes no {spec.variant} {year} raster for {iso3} "
-                    f"({url} does not exist). Choose the other WorldPop variant, or GHSL."
+                    f"WorldPop publishes no {year} raster for {iso3} "
+                    f"({url} does not exist). Choose GHSL."
                 ) from exc
             missing.append(iso3)
             continue
@@ -589,10 +568,10 @@ def _fetch_worldpop(
         report["countries"] = list(used)
         report["countries_without_product"] = missing
     countries = "-".join(used)
-    clip_name = f"worldpop_{spec.variant}_{countries}_{year}_{bbox_key(bbox)}.tif"
+    clip_name = f"worldpop_{_WORLDPOP_PRODUCT}_{countries}_{year}_{bbox_key(bbox)}.tif"
     clip_key = ac.fingerprint(
         "population_worldpop_clip",
-        spec.variant,
+        _WORLDPOP_PRODUCT,
         countries,
         year,
         bbox_key(bbox),
@@ -617,7 +596,7 @@ def _fetch_worldpop(
             producer_version="1",
             input_manifest={
                 "provider": "worldpop",
-                "variant": spec.variant,
+                "variant": _WORLDPOP_PRODUCT,
                 "countries": list(used),
                 "year": year,
                 "bbox_key": bbox_key(bbox),
@@ -657,7 +636,7 @@ def _worldpop_source(
             producer_version="1",
             input_manifest={
                 "provider": "worldpop",
-                "variant": spec.variant,
+                "variant": _WORLDPOP_PRODUCT,
                 "iso3": iso3,
                 "year": year,
                 "url": url,
@@ -984,7 +963,7 @@ def product_url(
     product = resolve_fetch_product(spec)
     if spec.provider == "worldpop":
         iso3 = worldpop_countries(country_alpha2, also_countries)[0]
-        return worldpop_url(spec.variant, iso3, int(product["year"]))
+        return worldpop_url(iso3, int(product["year"]))
     row, col = ghsl_tiles_for_bbox(bbox)[0]
     return ghsl_tile_url(int(product["year"]), row, col)
 

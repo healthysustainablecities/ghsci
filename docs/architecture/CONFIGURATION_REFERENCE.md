@@ -723,7 +723,7 @@ source modes".
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `source_path` | `str \| None` | `None` | Path to a rasterio-readable raster (single file). One of `source_path` / `fetch` is required. |
-| `fetch` | `PopulationFetchSpec \| None` | `None` | Auto-download spec: `provider` (`worldpop`/`ghsl`), `year` (resolver-injected from `target_year`), `variant` (`constrained`/`unconstrained`, WorldPop), `force_refetch`, `timeout_s`. `resolve_runtime_params` downloads the AOI raster and injects `source_path`. |
+| `fetch` | `PopulationFetchSpec \| None` | `None` | Auto-download spec: `provider` (`worldpop`/`ghsl`), `year` (resolver-injected from `target_year`), `force_refetch`, `timeout_s`. `resolve_runtime_params` downloads the AOI raster and injects `source_path`. |
 | `fetch_cache_dir` | `str \| None` | `None` | Resolver-injected cache dir for fetched rasters (`DeploymentConfig.cache.dir / population`). |
 | `fetch_country_alpha2` | `str \| None` | `None` | Resolver-injected ISO 3166-1 alpha-2; WorldPop selects its per-country raster by this. |
 | `feature_type_id` | `str` | required | Pre-registered `feature_type.id` for `grid_cell`. |

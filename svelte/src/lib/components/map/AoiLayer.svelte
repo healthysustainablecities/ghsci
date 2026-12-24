@@ -62,7 +62,6 @@
 	);
 
 	// Respect the global zoom-scaling preference (live-applied via RawLayer diff).
-	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
 	// The region is a layer like any other: the Preferences route and the layer
 	// panel's styling menu both offer it a colour, width and opacity. They wrote
 	// overrides that nothing read, because the AOI paint was pinned to its
@@ -80,7 +79,7 @@
 		<LineLayer
 			id="region:line"
 			filter={AOI_REGION_FILTER}
-			paint={aoiRegionLinePaint(zoomScaling, regionStyle, themeStore.resolved)}
+			paint={aoiRegionLinePaint(regionStyle, themeStore.resolved)}
 		/>
 		<!-- Buffer halo: the boundary's OWN paint, dashed. One row in the input-layer
 			 box toggles and styles the pair, so they must read as one thing — colour,
@@ -89,7 +88,7 @@
 			<LineLayer
 				id="region:buffer"
 				filter={AOI_BUFFER_FILTER}
-				paint={aoiBufferLinePaint(zoomScaling, regionStyle, themeStore.resolved)}
+				paint={aoiBufferLinePaint(regionStyle, themeStore.resolved)}
 			/>
 		{/if}
 	</GeoJSONSource>
@@ -100,7 +99,7 @@
 	<GeoJSONSource id="region-preview" data={preview}>
 		<LineLayer
 			id="region-preview:line"
-			paint={aoiRegionLinePaint(zoomScaling, regionStyle, themeStore.resolved)}
+			paint={aoiRegionLinePaint(regionStyle, themeStore.resolved)}
 		/>
 	</GeoJSONSource>
 {/if}
