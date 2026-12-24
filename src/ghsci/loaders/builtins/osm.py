@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import multiprocessing
 import shutil
 import threading
 import time
@@ -1012,6 +1013,11 @@ def _convert_pbf_to_parquet(**kwargs: Any) -> None:
     from quackosm import convert_pbf_to_parquet
 
     with _CONVERTING:
+        # QuackOSM starts its queries' processes by the default method, which on
+        # Linux before Python 3.14 is fork. A fork of a process with threads can
+        # inherit a lock nobody will release: the child then hangs, and with it
+        # every later conversion, which waits for this one.
+        multiprocessing.set_start_method("forkserver", force=True)
         convert_pbf_to_parquet(**kwargs)
 
 
