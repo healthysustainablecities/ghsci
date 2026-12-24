@@ -30,6 +30,7 @@ from ghsci.storage.interfaces.identity import UserDeletionOperation
 from tests._support.auth_http import (
     accept_invite,
     enroll_and_verify_totp,
+    login,
 )
 from tests._support.workflow_plane import attach_workflow_plane
 
@@ -585,3 +586,35 @@ def test_an_invitation_past_the_lifetime_cap_is_re_decided_not_extended(
 
     assert refused.status_code == 409
     assert refused.json()["context"]["state"] == "expired_beyond_extension"
+
+
+@pytest.mark.e2e
+def test_a_disabled_account_cannot_redeem_an_invitation(
+    admin_client: TestClient,
+) -> None:
+    """Every other way in refuses a disabled account. This one set a new
+    password and a session that came to life when the account was enabled."""
+
+    _add_member(admin_client, "off@example.org")
+    user_id = _find(admin_client, "off@example.org")["id"]
+    made = admin_client.post(
+        _INVITES, json={"email": "off@example.org", "purpose": "account_recovery"}
+    )
+    assert made.status_code == 201, made.text
+    token = made.json()["invite_url"].split("#token=", 1)[1]
+    disabled = admin_client.patch(f"{_USERS}/{user_id}", json={"status": "disabled"})
+    assert disabled.status_code == 200, disabled.text
+
+    member = TestClient(admin_client.app)
+    refused = member.post(
+        "/api/v1/auth/invites/accept",
+        json={"token": token, "password": "another-long-passphrase-77"},
+    )
+    assert refused.status_code != 200, refused.text
+    assert "set-cookie" not in refused.headers
+
+    enabled = admin_client.patch(f"{_USERS}/{user_id}", json={"status": "active"})
+    assert enabled.status_code == 200, enabled.text
+    assert member.get("/api/v1/auth/me").status_code == 401
+    # The refused attempt changed nothing: the old password still signs in.
+    login(TestClient(admin_client.app), "off@example.org")
