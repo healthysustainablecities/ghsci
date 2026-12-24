@@ -199,8 +199,6 @@ _GHSL_EPOCHS: tuple[int, ...] = (
     2030,
 )
 
-_DOWNLOAD_CHUNK = 1 << 20  # 1 MiB
-
 
 # ---------------------------------------------------------------------------
 # Pure helpers (unit-tested without network).

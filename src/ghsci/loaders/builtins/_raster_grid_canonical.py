@@ -80,6 +80,7 @@ from ghsci.roi._geometry import (
     to_4326_densified,
     to_4326_densified_many,
 )
+from ghsci.spatial.geo import transform_coords
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 
 if TYPE_CHECKING:
@@ -251,7 +252,6 @@ def emit_canonical_grid_columnar(
     containment descendants and out of grid-grain density.
     """
     import rasterio
-    import shapely.ops as sops
 
     if (
         params.active_grid_name is None
@@ -309,11 +309,11 @@ def emit_canonical_grid_columnar(
         from ghsci.spatial.geo import transformer
 
         to_grid = transformer("EPSG:4326", grid.crs).transform
-        region_grid = sops.transform(
-            to_grid,
+        region_grid = transform_coords(
             shapely.segmentize(
                 region_polygon_4326, max_segment_length=_REGION_DENSIFY_DEG
             ),
+            to_grid,
         )
 
         rows, cols = _candidate_rows_cols(grid, region_grid)

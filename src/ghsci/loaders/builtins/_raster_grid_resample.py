@@ -27,6 +27,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from ghsci.spatial.geo import transform_coords
+
 if TYPE_CHECKING:
     from rasterio.windows import Window
 
@@ -67,11 +69,11 @@ def resampled_source(
     import numpy as np
     import pyproj
     import rasterio
-    import shapely.ops
     from rasterio.io import MemoryFile
     from rasterio.warp import Resampling, calculate_default_transform, reproject
     from rasterio.windows import bounds as window_bounds
 
+    from ghsci.loaders.builtins._raster_grid_core import require_raster_covers_region
     from ghsci.loaders.builtins._raster_preflight import validate_raster_source
     from ghsci.roi._geometry import resolve_metric_crs
 
@@ -83,6 +85,9 @@ def resampled_source(
         validate_raster_source(
             src, band=params.band, source_path=str(params.source_path)
         )
+        # The clip below is boundless: ground the raster does not have reads as
+        # NoData, so the pixel pass can no longer tell that the region outruns it.
+        require_raster_covers_region(src, analysis_polygon_4326, params)
         t = src.transform
         if (src.scales[params.band - 1], src.offsets[params.band - 1]) != (1.0, 0.0):
             raise ValueError(
@@ -92,7 +97,7 @@ def resampled_source(
             )
         to_src = pyproj.Transformer.from_crs("EPSG:4326", src.crs, always_xy=True)
         window = projwin_window(
-            shapely.ops.transform(to_src.transform, acquisition_polygon_4326).bounds, t
+            transform_coords(acquisition_polygon_4326, to_src.transform).bounds, t
         )
         nodata = params.nodata if params.nodata is not None else src.nodata
         # Pixels past the raster's edge read as NoData (or zero without one), as

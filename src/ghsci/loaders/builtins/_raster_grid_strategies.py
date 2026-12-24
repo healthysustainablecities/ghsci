@@ -39,6 +39,7 @@ from ghsci.roi._geometry import (
     resolve_metric_crs,
     to_4326_densified,
 )
+from ghsci.spatial.geo import transform_coords
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 
 if TYPE_CHECKING:
@@ -82,7 +83,6 @@ def emit_metric_regular_grid_columnar(
     """
     import pyproj
     import rasterio
-    import shapely.ops as sops
 
     analysis_polygon = (
         region_polygon_4326
@@ -100,7 +100,7 @@ def emit_metric_regular_grid_columnar(
     to_metric = pyproj.Transformer.from_crs(
         "EPSG:4326", grid_crs, always_xy=True
     ).transform
-    region_metric = sops.transform(to_metric, region_polygon_4326)
+    region_metric = transform_coords(region_polygon_4326, to_metric)
     if params.grid_size_m is None:
         raise ValueError("grid_size_m is required for the metric fishnet grid mode")
     gsize = float(params.grid_size_m)

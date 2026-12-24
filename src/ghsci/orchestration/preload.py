@@ -67,7 +67,6 @@ PRELOAD: dict[Phase, tuple[str, ...]] = {
         "scipy.spatial",
         "shapely",
         "shapely.geometry",
-        "shapely.ops",
         "shapely.prepared",
         "shapely.strtree",
         "shapely.wkb",
