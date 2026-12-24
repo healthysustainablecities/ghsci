@@ -11,12 +11,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any
 
-import numpy as np
-import numpy.typing as npt
-
-from ghsci.loaders.builtins._population_fetch import _padded_window, _valid
 from ghsci.settings.deployment import DeploymentConfig
 
 VERSION = "v1"
@@ -55,39 +50,3 @@ def verified(root: Path, layer: str) -> Path:
                 "copy it again (docs/DEPLOY.md)"
             )
     return root / name
-
-
-def read(
-    root: Path, bbox: tuple[float, float, float, float]
-) -> tuple[npt.NDArray[np.float32], dict[str, Any]] | None:
-    """Both layers over ``bbox`` (lon/lat) on GRDI's own pixels, NaN where it has no
-    value, and their raster profile; ``None`` outside GRDI's extent. A file that is not
-    GRDI v1's raises ``ValueError``: its values would pass for deprivation."""
-    import rasterio
-
-    bands = []
-    window = None
-    profile: dict[str, Any] = {}
-    for name, digest in LAYERS.values():
-        with (root / name).open("rb") as file:
-            if hashlib.file_digest(file, "sha256").hexdigest() != digest:
-                raise ValueError(
-                    f"{root / name} is not GRDI {VERSION}'s file (its sha256 differs); "
-                    "copy it again (docs/DEPLOY.md)"
-                )
-        with rasterio.open(root / name) as src:
-            window = window or _padded_window(src, bbox)
-            if window is None:
-                return None
-            data = src.read(1, window=window, boundless=True, fill_value=src.nodata)
-            bands.append(np.where(_valid(data, src.nodata), data, np.nan))
-            profile = {
-                "driver": "GTiff",
-                "width": int(window.width),
-                "height": int(window.height),
-                "crs": src.crs,
-                "transform": src.window_transform(window),
-                "dtype": "float32",
-                "count": len(LAYERS),
-            }
-    return np.stack(bands).astype(np.float32), profile

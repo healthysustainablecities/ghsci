@@ -15,7 +15,6 @@ from ghsci.indicators.decorator import (
     indicator,
 )
 from ghsci.indicators.idl import (
-    AssetInput,
     FeatureAttributeInput,
     FeatureInput,
     IndicatorContext,
@@ -24,7 +23,6 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     InputBase,
     ObservationInput,
-    ParameterInput,
 )
 
 # Validate the complete, explicitly imported builtin catalog at startup, before
@@ -36,7 +34,6 @@ from ghsci.indicators.worker import IndicatorWorker, IndicatorWorkerError
 _metric_publications()
 
 __all__ = [
-    "AssetInput",
     "FeatureAttributeInput",
     "FeatureInput",
     "IndicatorContext",
@@ -51,7 +48,6 @@ __all__ = [
     "InputBase",
     "MetricPublication",
     "ObservationInput",
-    "ParameterInput",
     "Topic",
     "indicator",
     "indicator_registry",

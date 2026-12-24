@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from typing import Any
 
 from ghsci._hashing import tagged_digest
@@ -144,9 +144,10 @@ class GridDefinition:
             "axis_convention": "xy_east_north__row_south_col_east",
         }
 
-    @property
+    @cached_property
     def grid_id(self) -> str:
-        """Full SHA-256 hex digest of :attr:`canonical`.
+        """Full SHA-256 hex digest of :attr:`canonical`, computed once per definition
+        (``cell_key`` and ``record_ref`` read it for every cell).
 
         The **full** digest is persisted, not a short prefix: this is an immutable identity
         contract, and a truncated hash is a collision waiting to silently merge two
@@ -335,20 +336,13 @@ G1_MOLLWEIDE_100M = GridDefinition(crs="ESRI:54009", cell_size_m=100.0)
 #: 100 m step since its 2026-10 addendum). Same CRS and origin as ``g1_mollweide_100m``,
 #: so every coarser cell is an exact k×k block of 100 m cells (k = 2 … 10) and of
 #: GHS-POP source pixels — the nesting rule ADR 0002 requires (never 250 m).
-G1_MOLLWEIDE_200M = GridDefinition(crs="ESRI:54009", cell_size_m=200.0)
-G1_MOLLWEIDE_500M = GridDefinition(crs="ESRI:54009", cell_size_m=500.0)
-G1_MOLLWEIDE_1000M = GridDefinition(crs="ESRI:54009", cell_size_m=1000.0)
-
 _REGISTRY: dict[str, GridDefinition] = {
     "g1_mollweide_100m": G1_MOLLWEIDE_100M,
-    "g1_mollweide_200m": G1_MOLLWEIDE_200M,
-    "g1_mollweide_500m": G1_MOLLWEIDE_500M,
-    "g1_mollweide_1000m": G1_MOLLWEIDE_1000M,
     **{
         f"g1_mollweide_{size}m": GridDefinition(
             crs="ESRI:54009", cell_size_m=float(size)
         )
-        for size in (300, 400, 600, 700, 800, 900)
+        for size in range(200, 1001, 100)
     },
 }
 
@@ -376,9 +370,6 @@ def registered_grids() -> dict[str, GridDefinition]:
 __all__ = [
     "CongruenceResult",
     "G1_MOLLWEIDE_100M",
-    "G1_MOLLWEIDE_1000M",
-    "G1_MOLLWEIDE_200M",
-    "G1_MOLLWEIDE_500M",
     "GridDefinition",
     "get_grid",
     "registered_grids",

@@ -771,7 +771,7 @@ def test_in_window_counts_handle_non_zero_padded_times() -> None:
     "9:30:00" > "10:00:00" and silently dropped it."""
     import pandas as pd
 
-    from ghsci.loaders.builtins.gtfs import _compute_in_window_trip_counts
+    from ghsci.loaders.builtins.gtfs import _in_window_counts_and_days
 
     class _WindowFeed:
         def __init__(self) -> None:
@@ -788,7 +788,7 @@ def test_in_window_counts_handle_non_zero_padded_times() -> None:
         def get_active_services(self, date: str) -> list[str]:
             return ["s1"]
 
-    counts = _compute_in_window_trip_counts(
+    counts, _ = _in_window_counts_and_days(
         feed=_WindowFeed(),
         dates=["20240117"],
         time_start="07:00:00",

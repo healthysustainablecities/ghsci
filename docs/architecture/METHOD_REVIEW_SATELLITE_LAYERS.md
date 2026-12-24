@@ -103,7 +103,7 @@ for bit. The twelve files are 6.4 MB against 0.18 MB for the annual one.
 - A Sentinel-2 pass must go whole into one month; near 160°E a pass crosses midnight UTC.
 - Storage is about eighteen times a single layer's.
 
-**Where.** Inside `imagery/layers.py` only: loaders read a layer through its interface
+**Where.** Inside `loaders/builtins/_imagery_layers.py` only: loaders read a layer through its interface
 and not through its files (the design, section 3).
 
 ## 6. Water

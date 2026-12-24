@@ -432,3 +432,26 @@ def test_values_route_refuses_to_serve_an_intermediate() -> None:
         lineage_json: dict[str, Any] = {}
 
     _reject_compute_intermediate(_Published())
+
+
+def test_a_mean_of_an_intermediate_is_not_reported_as_a_degraded_pushdown(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An intermediate has no rows for SQL to aggregate: its mean runs in Python by
+    design, on every run, so it must not raise the degraded-pushdown alarm."""
+    from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
+
+    backend, project_id, snap_id = project_backend
+    _seed(backend)
+    worker = _worker(backend, project_id, snap_id)
+    worker.run_indicator(_SP_SLUG)
+    recorder = TaskPerformanceRecorder()
+    with bind_task_performance(recorder), caplog.at_level("WARNING"):
+        worker.run_indicator(_ROLLUP_SLUG)
+    counters = recorder.snapshot().counters
+    assert counters["input_strategy_ephemeral_rollup"] == 1
+    # The class still says where the work ran.
+    assert counters["execution_class_relational_rollup_mean_python"] == 1
+    assert "execution_class_mismatch" not in counters
+    assert "degraded" not in caplog.text

@@ -37,6 +37,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from ghsci.indicators import indicator_registry
+from ghsci.indicators._ephemeral import RunScopedEphemeralResults
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import IndicatorResultInput
 from ghsci.indicators.worker import IndicatorWorker
@@ -114,18 +115,23 @@ def _run_dependencies(
     project_id: ProjectId,
     snapshot_id: ConfigSnapshotId,
     scratch_root: Path,
-) -> None:
+) -> RunScopedEphemeralResults:
     """Run every upstream indicator once so the target's input
-    resolution has populated result_sets to read."""
+    resolution has populated result_sets to read. Returns the run's rowless
+    (sample-grain) values, which the target's worker must be given: they are
+    in no table."""
+    intermediates = RunScopedEphemeralResults()
     worker = IndicatorWorker(
         project_backend=pb,
         project_id=project_id,
         config_snapshot_id=snapshot_id,
         registry=indicator_registry,
         scratch_dir=scratch_root / "deps",
+        ephemeral_results=intermediates,
     )
     for spec in deps:
         worker.run_indicator(slug=spec.slug, task_id=TaskId(uuid4()))
+    return intermediates
 
 
 def _profile_target(
@@ -134,6 +140,7 @@ def _profile_target(
     project_id: ProjectId,
     snapshot_id: ConfigSnapshotId,
     scratch_root: Path,
+    intermediates: RunScopedEphemeralResults,
 ) -> cProfile.Profile:
     """Run the target indicator under cProfile and return the profile."""
     worker = IndicatorWorker(
@@ -142,6 +149,7 @@ def _profile_target(
         config_snapshot_id=snapshot_id,
         registry=indicator_registry,
         scratch_dir=scratch_root / "target",
+        ephemeral_results=intermediates,
     )
     pr = cProfile.Profile()
     pr.enable()
@@ -196,10 +204,12 @@ def main(argv: list[str] | None = None) -> int:
         _ = backend  # silence unused (we hold the connection alive via pb)
 
         scratch_root = tmp_dir / "scratch"
-        if deps:
-            _run_dependencies(deps, pb, project_id, snapshot_id, scratch_root)
-
-        pr = _profile_target(target.slug, pb, project_id, snapshot_id, scratch_root)
+        intermediates = _run_dependencies(
+            deps, pb, project_id, snapshot_id, scratch_root
+        )
+        pr = _profile_target(
+            target.slug, pb, project_id, snapshot_id, scratch_root, intermediates
+        )
 
     prof_path = output_dir / f"{target.slug}.prof"
     pr.dump_stats(str(prof_path))

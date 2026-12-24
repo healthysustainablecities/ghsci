@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import multiprocessing
 import shutil
 import threading
 import time
@@ -1012,6 +1013,11 @@ def _convert_pbf_to_parquet(**kwargs: Any) -> None:
     from quackosm import convert_pbf_to_parquet
 
     with _CONVERTING:
+        # QuackOSM starts its queries' processes by the default method, which on
+        # Linux before Python 3.14 is fork. A fork of a process with threads can
+        # inherit a lock nobody will release: the child then hangs, and with it
+        # every later conversion, which waits for this one.
+        multiprocessing.set_start_method("forkserver", force=True)
         convert_pbf_to_parquet(**kwargs)
 
 
@@ -1821,8 +1827,6 @@ class OsmLoader:
         ``_evaluate_expectations`` checks counts against the
         empty CuratedWriteBatch and would always pass.
         """
-        params = OsmLoaderParams.model_validate(ctx.params)
-        del params  # not needed in slice 1
         record_count = std.metadata_json.get("record_count", 0)
         min_records = self._expected_min_records()
         if record_count < min_records:

@@ -48,6 +48,8 @@ if TYPE_CHECKING:
 
 import logging
 
+from ghsci.spatial.geo import transform_coords
+
 _CORE_LOG = logging.getLogger("ghsci.loaders.raster_grid.core")
 
 _MAX_STRIPE_PIXELS = 1_000_000
@@ -87,7 +89,6 @@ def resolve_region_window(
     comparison against decoded/scaled values.
     """
     import pyproj
-    import shapely.ops as sops
     from rasterio.windows import Window, from_bounds
 
     if source_profile is None:
@@ -97,11 +98,11 @@ def resolve_region_window(
             source_path=str(params.source_path),
         )
     to_src = pyproj.Transformer.from_crs("EPSG:4326", src.crs, always_xy=True).transform
-    region_in_src = sops.transform(to_src, region_polygon_4326)
+    region_in_src = transform_coords(region_polygon_4326, to_src)
     window_in_src = (
         region_in_src
         if window_polygon_4326 is None
-        else sops.transform(to_src, window_polygon_4326)
+        else transform_coords(window_polygon_4326, to_src)
     )
     try:
         requested = from_bounds(*window_in_src.bounds, transform=src.transform)
@@ -143,10 +144,9 @@ def require_raster_covers_region(
     a clip tool shaved by half a pixel is a short count too. Buffer-only area (outside
     the analysis region) may hang off the raster: it is not analytical."""
     import pyproj
-    import shapely.ops as sops
 
     to_src = pyproj.Transformer.from_crs("EPSG:4326", src.crs, always_xy=True).transform
-    min_x, min_y, max_x, max_y = sops.transform(to_src, analysis_polygon_4326).bounds
+    min_x, min_y, max_x, max_y = transform_coords(analysis_polygon_4326, to_src).bounds
     left, bottom, right, top = src.bounds
     slack_x, slack_y = abs(src.transform.a) * 1e-6, abs(src.transform.e) * 1e-6
     if (
@@ -517,7 +517,6 @@ def _iterate_pixels_scalar_reference(
     """
     import pyproj
     import rasterio
-    import shapely.ops as sops
 
     cells: list[FeatureWrite] = []
     values: list[float | None] = []
@@ -544,7 +543,7 @@ def _iterate_pixels_scalar_reference(
         # every ocean pixel to 4326 just to discard it is wasted work. Prepared
         # `intersects` in the raster's own CRS answers it without any transform.
         analysis_in_raster = shapely.prepared.prep(
-            sops.transform(to_raster, analysis_polygon)
+            transform_coords(analysis_polygon, to_raster)
         )
 
         px_size_x = abs(window_transform.a)
@@ -711,7 +710,6 @@ def _iterate_pixels_stripewise_columnar(
     import pyproj
     import rasterio
     import shapely
-    import shapely.ops as sops
 
     geometries: list[Any] = []
     record_refs: list[str] = []
@@ -748,8 +746,9 @@ def _iterate_pixels_stripewise_columnar(
         to_raster = pyproj.Transformer.from_crs(
             "EPSG:4326", raster_crs, always_xy=True
         ).transform
-        analysis_in_raster = sops.transform(to_raster, analysis_polygon)
+        analysis_in_raster = transform_coords(analysis_polygon, to_raster)
         shapely.prepare(analysis_in_raster)
+        shapely.prepare(region_in_raster)
 
         px_size_x = abs(window_transform.a)
         px_size_y = abs(window_transform.e)
@@ -826,13 +825,24 @@ def _iterate_pixels_stripewise_columnar(
                 acquisition[pre_kept_idx] = np.where(contains, 1.0, 0.0)
                 keep[pre_kept_idx] = contains
             else:
-                inter = shapely.intersection(gated_boxes, region_in_raster)
-                box_area = shapely.area(gated_boxes)
-                inter_area = shapely.area(inter)
-                with np.errstate(invalid="ignore", divide="ignore"):
-                    gated_acquisition = np.where(
-                        box_area > 0.0, inter_area / box_area, 0.0
+                # A box the region covers is its own intersection (fraction 1), and
+                # one it does not touch has none: only the boxes the boundary cuts
+                # pay for an overlay, as on the EPSG:4326 path.
+                covered = shapely.covers(region_in_raster, gated_boxes)
+                cut = np.flatnonzero(
+                    ~covered & shapely.intersects(region_in_raster, gated_boxes)
+                )
+                gated_acquisition = covered.astype("float64")
+                inter_area = gated_acquisition.copy()
+                if cut.size:
+                    box_area = shapely.area(gated_boxes[cut])
+                    inter_area[cut] = shapely.area(
+                        shapely.intersection(gated_boxes[cut], region_in_raster)
                     )
+                    with np.errstate(invalid="ignore", divide="ignore"):
+                        gated_acquisition[cut] = np.where(
+                            box_area > 0.0, inter_area[cut] / box_area, 0.0
+                        )
                 acquisition[pre_kept_idx] = gated_acquisition
                 gated_keep = inter_area > 0.0
                 if params.min_intersection_pct is not None:

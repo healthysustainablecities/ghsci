@@ -52,9 +52,9 @@ from ghsci.api.project_db import (
 )
 from ghsci.distributions import class_totals, painted, percentile_sample
 from ghsci.indicators.methodology import recorded_methodology
-from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
+from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.grid_layers import result_set_values
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId

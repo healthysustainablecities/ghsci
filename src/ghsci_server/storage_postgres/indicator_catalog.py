@@ -68,13 +68,14 @@ class PostgresIndicatorCatalogRepository:
             # baseline checks first and inserts last, which is sound only while
             # one writer is in the database: two workers starting together both
             # see no ledger row and both run the whole sync.
-            if (
-                conn.execute(
-                    "SELECT 1 FROM indicator_catalog_sync WHERE manifest_hash = %s",
-                    (manifest.manifest_hash,),
-                ).fetchone()
-                is not None
-            ):
+            # Against the LAST manifest synced, not any earlier one: a change
+            # that was reverted brings an old hash back, and the tables then
+            # hold the newer definitions.
+            latest = conn.execute(
+                "SELECT manifest_hash FROM indicator_catalog_sync "
+                "ORDER BY synced_at DESC LIMIT 1"
+            ).fetchone()
+            if latest is not None and latest[0] == manifest.manifest_hash:
                 return
 
             detect_dependency_cycle(manifest.dependencies)
@@ -98,7 +99,8 @@ class PostgresIndicatorCatalogRepository:
             self._insert_dependencies(conn, manifest.dependencies)
             conn.execute(
                 "INSERT INTO indicator_catalog_sync (manifest_hash, synced_at) "
-                "VALUES (%s, %s) ON CONFLICT (manifest_hash) DO NOTHING",
+                "VALUES (%s, %s) ON CONFLICT (manifest_hash) "
+                "DO UPDATE SET synced_at = EXCLUDED.synced_at",
                 (manifest.manifest_hash, now),
             )
 

@@ -29,7 +29,7 @@ writes no observation. [`UrbanHeatLoader`](urban_heat.md) names it as an upstrea
 reads the files, with [`LandsatHotSeasonLoader`](landsat_hot_season.md)'s. The model (a
 raster an index reads is a loader of its own, on `NetworkLoader`'s pattern) is the design
 `docs/superpowers/specs/2026-12-03-sources-and-indices-design.md`; the shared code is
-`ghsci.imagery.layers`, and the two hot-season loaders share one module,
+`ghsci.loaders.builtins._imagery_layers`, and the two hot-season loaders share one module,
 `ghsci.loaders.builtins.hot_season`, which delegates to `_hot_season_legacy`.
 
 ## 2. Identity

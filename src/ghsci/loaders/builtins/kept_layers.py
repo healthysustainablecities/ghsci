@@ -70,7 +70,7 @@ class KeptNdviYearLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        from ghsci.imagery import layers
+        from ghsci.loaders.builtins import _imagery_layers as layers
 
         p = KeptNdviYearParams.model_validate(ctx.params)
         run: dict[str, Any] = {

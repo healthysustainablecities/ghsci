@@ -6,169 +6,42 @@ early in-memory adapter was removed (docs/adr/0001), so the contract tier is
 what keeps the two real adapters honest.
 """
 
-from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
-from ghsci.storage.interfaces.cache_catalog import (
-    CacheArtifactMember,
-    CacheArtifactRecord,
-    CacheCatalogRepository,
-    CacheSourceRecord,
-)
-from ghsci.storage.interfaces.feature import (
-    FeatureRepository,
-    FeatureRow,
-    FeatureWrite,
-)
-from ghsci.storage.interfaces.feature_relationship import (
-    FeatureRelationshipRepository,
-    RelationshipKind,
-    RelationshipMetric,
-    RelationshipRow,
-    RelationshipWrite,
-)
-from ghsci.storage.interfaces.feature_type import (
-    FeatureTypeRepository,
-    FeatureTypeRow,
-    GeometryFamily,
-)
-from ghsci.storage.interfaces.file_asset import (
-    FileAssetRepository,
-    FileAssetRow,
-    FileAssetZone,
-)
-from ghsci.storage.interfaces.indicator_catalog import (
-    AggregationMethod,
-    CatalogManifest,
-    ComputationKind,
-    IndicatorCatalogRepository,
-    IndicatorDefinitionRow,
-    IndicatorDependencyRow,
-    IndicatorInputRow,
-    IndicatorStatus,
-    InputKind,
-)
+from ghsci.storage.interfaces.feature import FeatureRepository
+from ghsci.storage.interfaces.feature_relationship import FeatureRelationshipRepository
+from ghsci.storage.interfaces.feature_type import FeatureTypeRepository
+from ghsci.storage.interfaces.file_asset import FileAssetRepository
+from ghsci.storage.interfaces.indicator_catalog import IndicatorCatalogRepository
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRepository,
     IndicatorResultRow,
-    IndicatorResultSetRow,
-    IndicatorRunStatus,
 )
-from ghsci.storage.interfaces.ingestion_run import (
-    IngestionRunRepository,
-    IngestionRunRow,
-    IngestionStatus,
-)
+from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
 from ghsci.storage.interfaces.observation import (
     ObservationRepository,
     ObservationRow,
     ObservationWrite,
-    QualityFlag,
-    ValueType,
-)
-from ghsci.storage.interfaces.osm_network import (
-    OsmNetworkReadSpec,
-    OsmNetworkReadStats,
-    OsmPbfNetworkReader,
-    OsmPbfWayReader,
-    OsmTagExclusion,
-    RawDirectedNetwork,
-    RawWayTables,
-)
-from ghsci.storage.interfaces.project_config import (
-    ConfigSnapshot,
-    ProjectConfigRepository,
-    ProjectRecord,
-    SnapshotSource,
-    UnknownProjectError,
-    UnknownSnapshotError,
 )
 from ghsci.storage.interfaces.project_layers_manifest import (
     ProjectLayersManifestRepository,
 )
-from ghsci.storage.interfaces.scenario import (
-    SCENARIO_CHAIN_MAX_DEPTH,
-    DeltaKind,
-    Scenario,
-    ScenarioDelta,
-    ScenarioRepository,
-)
-from ghsci.storage.interfaces.serving import (
-    ServingComparisonRow,
-    ServingRepository,
-)
-from ghsci.storage.interfaces.source_catalog import (
-    DataSourceRow,
-    IntegrationRole,
-    SourceCatalogRepository,
-    StorageType,
-    UpdateFrequency,
-)
+from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.interfaces.serving import ServingRepository
+from ghsci.storage.interfaces.source_catalog import SourceCatalogRepository
 
 __all__ = [
-    "AggregationMethod",
-    "CatalogManifest",
-    "CacheArtifactMember",
-    "CacheArtifactRecord",
-    "CacheCatalogRepository",
-    "CacheSourceRecord",
-    "ComputationKind",
-    "ConfigSnapshot",
-    "DataSourceRow",
-    "DeltaKind",
     "FeatureRelationshipRepository",
     "FeatureRepository",
-    "FeatureRow",
     "FeatureTypeRepository",
-    "FeatureTypeRow",
-    "FeatureWrite",
     "FileAssetRepository",
-    "FileAssetRow",
-    "FileAssetZone",
-    "GeometryFamily",
-    "GlobalBackend",
     "IndicatorCatalogRepository",
-    "IndicatorDefinitionRow",
-    "IndicatorDependencyRow",
-    "IndicatorInputRow",
     "IndicatorResultRepository",
     "IndicatorResultRow",
-    "IndicatorResultSetRow",
-    "IndicatorRunStatus",
-    "IndicatorStatus",
     "IngestionRunRepository",
-    "IngestionRunRow",
-    "IngestionStatus",
-    "InputKind",
-    "IntegrationRole",
     "ObservationRepository",
     "ObservationRow",
     "ObservationWrite",
-    "OsmNetworkReadSpec",
-    "OsmNetworkReadStats",
-    "OsmPbfNetworkReader",
-    "OsmPbfWayReader",
-    "OsmTagExclusion",
-    "ProjectBackend",
-    "ProjectConfigRepository",
     "ProjectLayersManifestRepository",
-    "ProjectRecord",
-    "QualityFlag",
-    "RawDirectedNetwork",
-    "RawWayTables",
-    "RelationshipKind",
-    "RelationshipMetric",
-    "RelationshipRow",
-    "RelationshipWrite",
-    "SCENARIO_CHAIN_MAX_DEPTH",
-    "Scenario",
-    "ScenarioDelta",
     "ScenarioRepository",
-    "ServingComparisonRow",
     "ServingRepository",
-    "SnapshotSource",
     "SourceCatalogRepository",
-    "StorageType",
-    "UnknownProjectError",
-    "UnknownSnapshotError",
-    "UpdateFrequency",
-    "ValueType",
 ]

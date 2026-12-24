@@ -21,13 +21,11 @@ import pytest
 
 from ghsci.indicators._input_resolver import _ResolvedInput
 from ghsci.indicators.idl import (
-    AssetInput,
     FeatureAttributeInput,
     FeatureInput,
     IndicatorResultInput,
     InputBase,
     ObservationInput,
-    ParameterInput,
 )
 
 pytestmark = pytest.mark.unit
@@ -41,12 +39,6 @@ HANDLED_KINDS = {
     FeatureAttributeInput,
     IndicatorResultInput,
 }
-
-# Kinds BOTH sides deliberately do not fingerprint: the planner drops
-# indicators declaring them before the worker runs (they are IDL-declared but
-# unsupported), and `_reuse_key` bails to `_Unsupported("unknown_input_kind")`
-# on anything outside HANDLED_KINDS — the safe direction.
-BAIL_KINDS = {AssetInput, ParameterInput}
 
 # `_ResolvedInput` fields that carry identity into the detailed fingerprint,
 # with the reuse-key term covering the same signal:
@@ -86,9 +78,7 @@ _GATE_MESSAGE = (
 def test_every_input_kind_is_classified_handled_or_bail() -> None:
     union, _field = typing.get_args(InputBase)
     declared = set(typing.get_args(union))
-    assert declared == HANDLED_KINDS | BAIL_KINDS, _GATE_MESSAGE
-    # A kind must never be both.
-    assert not (HANDLED_KINDS & BAIL_KINDS)
+    assert declared == HANDLED_KINDS, _GATE_MESSAGE
 
 
 def test_every_resolved_input_field_is_classified() -> None:

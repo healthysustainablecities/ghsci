@@ -25,8 +25,6 @@ from ghsci.imagery.grid import Grid
 from ghsci.imagery.read import (
     Lattice,
     common_grid,
-    read_band,
-    read_onto,
     read_window,
     tile_window,
 )
@@ -209,7 +207,7 @@ def _pass(
     return scene
 
 
-def index_pass(
+def index_pass_on_tiles(
     grid: Grid,
     indices: Sequence[tuple[str, str]],
     excluded: frozenset[int] = SCL_EXCLUDED,
@@ -218,34 +216,7 @@ def index_pass(
 ) -> Callable[[list[dict[str, Any]]], Layers | None]:
     """A function from a pass to one layer per ``(a, b)`` of ``indices``, the assets
     of ``(a - b) / (a + b)``, on ``grid``; ``None`` for a pass with no clear pixel.
-
-    The classification is warped onto the grid and read first (kilobytes, against
-    megabytes for a band); it says which blocks of the bands hold a pixel to use: a
-    cloudy block, or one the pass already has, is not downloaded, and nor is one in
-    ``blocks`` (``ghsci.imagery.read.block_store``). A band off the grid's pixels is
-    warped whole.
-    """
-    return _pass(
-        grid,
-        indices,
-        # nearest (read_onto's default): scene classes must not blend
-        lambda tile: clear_pixels(
-            read_onto(tile["assets"]["scl"]["href"], grid), excluded
-        ),
-        lambda tile, asset, new: read_band(
-            tile["assets"][asset]["href"], grid, new, blocks=blocks
-        ),
-    )
-
-
-def index_pass_on_tiles(
-    grid: Grid,
-    indices: Sequence[tuple[str, str]],
-    excluded: frozenset[int] = SCL_EXCLUDED,
-    *,
-    blocks: Cache | None = None,
-) -> Callable[[list[dict[str, Any]]], Layers | None]:
-    """``index_pass``, each tile read on its own pixels and nothing warped remotely.
+    Each tile is read on its own pixels and nothing is warped remotely.
 
     A band is read as the copy the file keeps at the grid's pixel size (its own pixels,
     or its average over 2 or 4 of them each way), block by block through ``blocks``,

@@ -48,7 +48,7 @@ Shape, and the reasons for it:
   generation would multiply the largest file in the project for nothing.
 * **The reporting scope is its own small file.** ``scope.parquet`` lists the
   unbuffered analysis region and the grid cells inside it (the features every
-  public result surface reports on, ``indicators.reporting_scope``). The layers
+  public result surface reports on, ``spatial.reporting_scope``). The layers
   carry the buffer too, because indicators compute over it; a reader that
   reports, like the report phase, needs the scope without the database. It is
   written with the results, and absent for a project without an explicit
@@ -88,6 +88,7 @@ from ghsci.spatial.geoparquet import (
     PARQUET_COMPRESSION_LEVEL,
     PARQUET_ROW_GROUP_SIZE,
 )
+from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.errors import GridLayerUnavailable
 from ghsci.storage.ids import FeatureId, ScenarioId
 from ghsci.storage.interfaces.backend import ProjectBackend
@@ -369,10 +370,6 @@ def _scope_table(project_backend: ProjectBackend) -> Any:
     when the project has no explicit analysis region (then no scope is
     narrower than the layers)."""
     import pyarrow as pa
-
-    # Deferred: ghsci.indicators imports the storage adapters, which import
-    # this module.
-    from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 
     ids: list[str] = []
     grains: list[str] = []

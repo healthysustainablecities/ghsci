@@ -213,6 +213,7 @@ def _densify_segment_length_for(
 ) -> float | None:
     """The subdivision one sample cell needs, by halving until its geodesic area
     converges. ``None`` when its corners already converge."""
+    from ghsci.spatial.geo import transform_coords
 
     def geodesic_area(segment_m: float | None) -> float:
         source = (
@@ -220,7 +221,7 @@ def _densify_segment_length_for(
             if segment_m is None
             else shapely.segmentize(sample_geom, max_segment_length=segment_m)
         )
-        return geodesic_polygonal_area_km2(shapely.ops.transform(transform, source))
+        return geodesic_polygonal_area_km2(transform_coords(source, transform))
 
     coarser_length: float | None = None
     coarser_area = geodesic_area(None)
@@ -260,7 +261,9 @@ def to_4326_densified(
         if max_segment_m is None
         else shapely.segmentize(geom, max_segment_length=max_segment_m)
     )
-    return shapely.ops.transform(_to_4326_transform(source_crs), source)
+    from ghsci.spatial.geo import transform_coords
+
+    return transform_coords(source, _to_4326_transform(source_crs))
 
 
 def to_4326_densified_many(
@@ -285,7 +288,7 @@ def transform_densified(
     """Densify and reproject many geometries with **one** call to ``transform``.
 
     ``transform`` is a pyproj-style ``(xs, ys) -> (xs, ys)`` callable, which is
-    already array-native; ``shapely.ops.transform`` hands it one geometry's
+    already array-native; ``transform_coords`` hands it one geometry's
     coordinates at a time, so a per-cell loop pays a Python call and a PROJ call
     per cell. Pulling every vertex out at once, projecting the two coordinate
     arrays and writing them back does the identical arithmetic on the identical
@@ -513,7 +516,9 @@ def reproject_to_4326(geom: Any, src_crs: str) -> Any:
     ``to_4326_densified`` instead — see the note on ``geodesic_area_km2``."""
     if _is_epsg_4326(src_crs):
         return geom
-    return shapely.ops.transform(_to_4326_transform(src_crs), geom)
+    from ghsci.spatial.geo import transform_coords
+
+    return transform_coords(geom, _to_4326_transform(src_crs))
 
 
 def validate_lonlat_bounds(geom: Any, *, context: str) -> None:
@@ -842,11 +847,11 @@ def buffer_polygon(
     """
     if distance_m <= 0.0:
         return geom
-    from ghsci.spatial.geo import transformer
+    from ghsci.spatial.geo import transform_coords, transformer
 
     metric_crs = resolve_metric_crs(geom, crs)
     to_metric = transformer("EPSG:4326", metric_crs)
-    buffered_metric = shapely.ops.transform(to_metric.transform, geom).buffer(
+    buffered_metric = transform_coords(geom, to_metric.transform).buffer(
         distance_m, quad_segs=quad_segs
     )
     buffered = reproject_to_4326(buffered_metric, metric_crs)

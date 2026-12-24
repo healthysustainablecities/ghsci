@@ -42,9 +42,9 @@ from ghsci.indicators.builtins.destinations import (
     destination_names,
 )
 from ghsci.indicators.registry import indicator_registry
-from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.orchestration.rasters import view_raster_key
+from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import FeatureId, ProjectId
 

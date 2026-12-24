@@ -82,7 +82,6 @@ def test_landsat_9_and_tier_2_are_not_counted_as_missing(
 
 
 def test_public_names_keep_values() -> None:
-    assert landsat.NOT_CLEAR == 0b1001_1111
     assert landsat.ST_SCALE == 0.00341802
     assert landsat.ALBEDO_DIVISOR == 1.016
     assert np.isnan(lcz.RANK[0])  # no zone

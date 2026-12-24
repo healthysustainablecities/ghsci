@@ -1,6 +1,6 @@
 """The two hot-season layers the heat vulnerability index reads (ADR 0019).
 
-Layer loaders (``ghsci.imagery.layers``): each composites its sensor's scenes of
+Layer loaders (``ghsci.loaders.builtins._imagery_layers``): each composites its sensor's scenes of
 ``heat_season``'s window by legacy's method (``_hot_season_legacy``), keeps the
 composite in the project's durable store, and emits one feature that points to it.
 ``UrbanHeatLoader`` names both as upstreams and only measures the files.

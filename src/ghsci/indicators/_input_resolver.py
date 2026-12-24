@@ -414,9 +414,8 @@ class InputResolver:
             else:
                 raise IndicatorWorkerError(
                     f"input {alias!r} on indicator {spec.slug!r} has "
-                    f"input_kind={input_obj.input_kind!r} which is "
-                    "not yet supported by the worker (AssetInput / "
-                    "ParameterInput land in a later slice)"
+                    f"input_kind={input_obj.input_kind!r} which the worker "
+                    "does not resolve"
                 )
         self._record_execution_class(spec, out, scenario_id)
         return out
@@ -440,7 +439,8 @@ class InputResolver:
         Scenario runs are exempt from the mismatch signal, not from the class:
         the scenario overlay rewrites rows in Python by design, so every
         scenario apply would otherwise raise 26 false alarms for degradation
-        that is unavoidable rather than accidental.
+        that is unavoidable rather than accidental. So is the mean of an
+        intermediate (``ephemeral_rollup``): it has no rows for SQL to aggregate.
         """
         recorder = current_task_performance()
         if recorder is None:
@@ -450,7 +450,7 @@ class InputResolver:
             recorder.increment(f"input_strategy_{strategy}")
         observed = observed_execution_class(spec, strategies)
         recorder.increment(f"execution_class_{execution_class_counter_name(observed)}")
-        if scenario_id is not None:
+        if scenario_id is not None or "ephemeral_rollup" in strategies.values():
             return
         declared = execution_class_for_spec(spec)
         if observed != declared:

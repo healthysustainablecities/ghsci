@@ -369,6 +369,29 @@ def test_retry_after_floors_the_backoff_delay(
     assert slept == [7.0]
 
 
+@pytest.mark.unit
+def test_a_retry_after_longer_than_the_backoff_cap_fails_without_waiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The floor is not capped, and the request lock is held while it is slept:
+    ``Retry-After: 3600`` would stop every geocoding request, and the run that
+    resolves a place, for three hours."""
+    import time
+
+    slept: list[float] = []
+    monkeypatch.setattr(time, "sleep", slept.append)
+    calls = _capture_get(
+        monkeypatch,
+        [_FakeResponse(status_code=429, headers={"retry-after": "3600"})] * 4,
+    )
+
+    with pytest.raises(GeocodingUnavailable, match="3600 s"):
+        _geocoder(max_retries=3).geocode("Las Palmas")
+
+    assert len(calls) == 1
+    assert max(slept, default=0.0) <= 1.0
+
+
 class _DictCache:
     """Minimal ``Cache`` (get/set) so tests can see which keys were written."""
 

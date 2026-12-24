@@ -53,6 +53,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from ghsci.indicators import indicator_registry
+from ghsci.indicators.idl import IndicatorResultBatch
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.storage.ids import TaskId
 from tests.perf.profile_indicator import (
@@ -215,7 +216,7 @@ class _Recorder:
                 started = time.perf_counter()
                 try:
                     result = kernel(*a, **k)
-                    if not isinstance(result, list):
+                    if not isinstance(result, list | IndicatorResultBatch):
                         result = list(result)
                     return result
                 finally:
@@ -308,8 +309,9 @@ def main(argv: list[str] | None = None) -> int:
         _ = backend  # hold the connection alive via pb
 
         scratch_root = tmp_dir / "scratch"
-        if deps:
-            _run_dependencies(deps, pb, project_id, snapshot_id, scratch_root)
+        intermediates = _run_dependencies(
+            deps, pb, project_id, snapshot_id, scratch_root
+        )
 
         # Patch only AFTER the dependencies are primed, so their work is not
         # folded into the target's phases.
@@ -329,6 +331,7 @@ def main(argv: list[str] | None = None) -> int:
             config_snapshot_id=snapshot_id,
             registry=indicator_registry,
             scratch_dir=scratch_root / "target",
+            ephemeral_results=intermediates,
         )
         try:
             started = time.perf_counter()

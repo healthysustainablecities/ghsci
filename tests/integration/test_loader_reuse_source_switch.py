@@ -171,7 +171,7 @@ def test_a_reverted_region_after_a_failed_run_gets_its_cells_contained_again(
     written, the reporting scope read EMPTY, and every grid-grain result, map tile and
     rollup that filters on it saw no cells, with the project reading "current".
     """
-    from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+    from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 
     _, project_backend, _, _ = backends
     source = write_population_raster(tmp_path / "a.tif", base=1.0, **_RASTER)

@@ -1173,3 +1173,31 @@ def test_prepared_asset_warm_validation_is_metadata_only(tmp_path: Path) -> None
     path.write_bytes(b"different-length")
     with pytest.raises(ValueError, match="size does not match"):
         validate_prepared_osm_asset(asset, raw_content_sha256=asset.raw_content_sha256)
+
+
+@pytest.mark.unit
+def test_the_conversion_never_forks_a_process_with_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fork can inherit a lock another thread holds, and then waits for ever."""
+    import multiprocessing
+
+    import quackosm
+
+    from ghsci.loaders.builtins import osm as osm_module
+
+    seen: list[str | None] = []
+    monkeypatch.setattr(
+        quackosm,
+        "convert_pbf_to_parquet",
+        lambda **_kw: seen.append(multiprocessing.get_start_method()),
+    )
+    before = multiprocessing.get_start_method()
+    if "fork" in multiprocessing.get_all_start_methods():
+        multiprocessing.set_start_method("fork", force=True)
+    try:
+        osm_module._convert_pbf_to_parquet()
+    finally:
+        multiprocessing.set_start_method(before, force=True)
+
+    assert seen == ["forkserver"]

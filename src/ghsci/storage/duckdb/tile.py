@@ -80,6 +80,10 @@ _REACH = (
 )
 
 
+#: The lowest zoom at which a network tile reads only the edges near it.
+_NEAR_MIN_ZOOM = 12
+
+
 def network_tile_from_parquet(
     con: duckdb.DuckDBPyConnection,
     *,
@@ -106,14 +110,32 @@ def network_tile_from_parquet(
         transformed_geom = f"ST_SimplifyPreserveTopology({transformed_geom}, ?)"
         geom_params.append(float(simplify_tolerance_m))
 
+    # Transforming every edge of a metro network costs most of a second per
+    # tile. From _NEAR_MIN_ZOOM up, keep only the edges near the tile first, in
+    # the network's own CRS: the box of the reach grown by its own width on every
+    # side, far more than the bend a straight line takes between the two CRSs
+    # over a tile this small. The exact test below still decides, so the tile is
+    # the same. Lower zooms keep nearly every edge, and their tiles are too
+    # large for the box to be trusted, so they skip it.
+    near_cte, near_where = "", ""
+    near_params: list[Any] = []
+    if z >= _NEAR_MIN_ZOOM:
+        near_cte = (
+            "near AS (SELECT ST_Envelope(ST_Transform("
+            "ST_Expand(g3857, ST_XMax(g3857) - ST_XMin(g3857)),"
+            " 'EPSG:3857', ?, always_xy := true)) AS g FROM reach), "
+        )
+        near_where = f" WHERE ST_Intersects({geom_expr}, (SELECT g FROM near))"
+        near_params = [target_crs]
     sql = (
         "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
         + _REACH
         + "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
-        "edges AS ("
+        + near_cte
+        + "edges AS ("
         f"  SELECT {transformed_geom} AS g,"
         "         (u::VARCHAR || '-' || v::VARCHAR || '-' || key::VARCHAR) AS id "
-        "  FROM read_parquet(?)"
+        f"  FROM read_parquet(?){near_where}"
         "), "
         "src AS ("
         "  SELECT ST_AsMVTGeom(g, (SELECT b FROM bounds), ?, ?, true) AS mvtgeom,"
@@ -129,6 +151,7 @@ def network_tile_from_parquet(
             x,
             y,
             buffer / extent,
+            *near_params,
             *geom_params,
             str(edges_path),
             extent,

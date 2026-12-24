@@ -189,25 +189,6 @@ def age_groups(
     return np.stack(bands), profile | {"dtype": "float32", "count": len(bands)}
 
 
-def rates(
-    means: npt.NDArray[np.float64],
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """From each geometry's mean of the four groups: the share aged under 5 or 65 and
-    over, in percent, and the children (under 15) per 100 people aged 15 to 64. NaN
-    where nobody lives."""
-
-    def per_100(part: npt.NDArray[np.float64], whole: npt.NDArray[np.float64]) -> Any:
-        return np.divide(
-            100 * part, whole, out=np.full_like(part, np.nan), where=whole > 0
-        )
-
-    under_5, school, working, old = means.T
-    return (
-        per_100(under_5 + old, under_5 + school + working + old),
-        per_100(under_5 + school, working),
-    )
-
-
 def age_year(year: int) -> int:
     """The year WorldPop's age structure is read for: ``year``, or the last it
     publishes."""

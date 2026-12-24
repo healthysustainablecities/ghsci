@@ -24,7 +24,7 @@ from ghsci.loaders.builtins._network_result import (
     load_network_tables,
     read_network_target_crs,
 )
-from ghsci.spatial.network_io import network_crs, write_network_tables_parquet
+from ghsci.spatial.network_io import write_network_tables_parquet
 from ghsci.testing.network_graph import write_network_parquet
 from tests._support.network_graphs import rx_primitives_from_graph
 
@@ -195,15 +195,6 @@ def test_read_network_target_crs_missing_crs_raises_not_falls_back() -> None:
     result = _sentinel(Path("n.parquet"), Path("e.parquet"), target_crs=None)
     with pytest.raises(ValueError, match="target_crs"):
         read_network_target_crs(result)
-
-
-@pytest.mark.unit
-def test_network_crs_missing_graph_attr_raises_not_falls_back() -> None:
-    import networkx as nx
-
-    with pytest.raises(ValueError, match="no 'crs' attribute"):
-        network_crs(nx.MultiDiGraph())
-    assert network_crs(nx.MultiDiGraph(crs="EPSG:32628")) == "EPSG:32628"
 
 
 @pytest.mark.unit

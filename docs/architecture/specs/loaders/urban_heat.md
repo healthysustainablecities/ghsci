@@ -47,7 +47,7 @@ default) and `legacy_open` (the same method on open copies of the data). The cod
 It searches no scene and builds no composite: the season is
 [`HeatSeasonLoader`](heat_season.md)'s, and the two hot-season rasters are layers built
 by [`LandsatHotSeasonLoader`](landsat_hot_season.md) and
-[`S2HotSeasonLoader`](s2_hot_season.md), read through `ghsci.imagery.layers.Layer`.
+[`S2HotSeasonLoader`](s2_hot_season.md), read through `ghsci.loaders.builtins._imagery_layers.Layer`.
 
 ## 2. Identity
 

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from ghsci.imagery import heat_ee, landsat, legacy_grid, legacy_heat, sentinel2
-from ghsci.imagery.layers import Layer
+from ghsci.loaders.builtins._imagery_layers import Layer
 from ghsci.loaders.builtins.hot_season import LandsatHotSeasonLoader, S2HotSeasonLoader
 from ghsci.loaders.types import ResolvedSource
 from ghsci.settings.deployment import UsgsSettings

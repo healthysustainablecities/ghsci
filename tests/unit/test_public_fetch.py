@@ -724,3 +724,28 @@ def test_a_range_read_asks_for_the_bytes_as_stored(
 
     RangeFile("https://feeds.example/f.zip", transport=httpx.MockTransport(handler))
     assert [r.headers.get("accept-encoding") for r in seen] == ["identity"]
+
+
+def test_a_slow_name_lookup_ends_at_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The system resolver takes no timeout: a lookup that hangs held the whole
+    request past its deadline."""
+    import time
+
+    def slow(host: str) -> list[str]:
+        time.sleep(2.0)
+        return [_PUBLIC]
+
+    monkeypatch.setattr(_download, "_resolve", slow)
+    started = time.monotonic()
+    with (
+        pytest.raises(TimeoutError),
+        _download.open_public(
+            "https://feeds.example.org/gtfs.zip",
+            timeout_s=5,
+            deadline=time.monotonic() + 0.3,
+        ),
+    ):
+        pass
+    assert time.monotonic() - started < 1.0

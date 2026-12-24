@@ -161,15 +161,6 @@ class IndicatorSpec(BaseModel):
 
     @model_validator(mode="after")
     def _supported_execution_contract(self) -> IndicatorSpec:
-        for alias, inp in self.inputs.items():
-            if inp.filters:
-                raise IndicatorDefinitionError(
-                    f"input {alias!r}: filters are not implemented"
-                )
-            if inp.cardinality != "many":
-                raise IndicatorDefinitionError(
-                    f"input {alias!r}: cardinality='one' is not implemented"
-                )
         if self.result_storage == "intermediate" and self.value_type not in {
             "numeric",
             "integer",

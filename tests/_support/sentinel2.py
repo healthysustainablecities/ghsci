@@ -51,20 +51,6 @@ def utm_box(x0: float, x1: float) -> Any:
     return gpd.GeoSeries([utm], crs=CRS).to_crs(4326).iloc[0]
 
 
-def inside_square(grid: Any) -> np.ndarray:
-    """The pixels of ``grid`` (a ``ghsci.imagery.grid.Grid``) whose centre is in the
-    square."""
-    from pyproj import Transformer
-
-    x, y = Transformer.from_crs(grid.crs, CRS, always_xy=True).transform(
-        *np.meshgrid(
-            grid.west + (np.arange(grid.width) + 0.5) * grid.res,
-            grid.north - (np.arange(grid.height) + 0.5) * grid.res,
-        )
-    )
-    return (x > WEST) & (x < WEST + 400) & (y > NORTH - 400) & (y < NORTH)
-
-
 def zone33_corner() -> tuple[float, float]:
     """The top-left corner, in EPSG:32633, of a 600 m tile that holds the square with
     100 m to spare: a tile of the next UTM zone, as a pass near a zone's edge has."""

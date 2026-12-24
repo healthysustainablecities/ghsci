@@ -280,7 +280,7 @@ def shared_network_routing(
                 bidirectional=bidirectional,
                 self_loops=self_loops,
             ),
-            net_crs=_loaded_network_crs(network),
+            net_crs=str(network.target_crs),
         )
 
     if shared_artifacts is None:
@@ -350,14 +350,6 @@ def _shared_routing_prep(
         getattr(policy, "version", None),
     )
     return shared_artifacts.get_or_compute("routing_prep", key, compute)
-
-
-def _loaded_network_crs(network: Any) -> str:
-    if hasattr(network, "target_crs"):
-        return str(network.target_crs)
-    from ghsci.spatial.network_io import network_crs as _net_crs
-
-    return _net_crs(network)
 
 
 def _prepare_routing(

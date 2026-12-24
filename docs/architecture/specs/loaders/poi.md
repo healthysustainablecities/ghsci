@@ -103,10 +103,9 @@ The single `derive` step:
      on Las Palmas deleted mostly REAL venues (32/40 dropped shops had
      different names; 72/105 dropped PT elements were opposite-direction
      stop pairs) — legacy v0 (no dedup) instead double-counts true twins.
-     `public_transport=stop_area` relation grouping is accepted as pair
-     evidence when a membership resolver supplies it (QuackOSM's parquet
-     carries no relation members, so the v1 pipeline uses the geometric
-     fallback).
+     `public_transport=stop_area` relation grouping is not used: QuackOSM's
+     parquet carries no relation members, so the pipeline uses the geometric
+     rule.
    - `none` — emit every matched element raw (legacy-v0-equivalent
      counting; the parity-comparison mode).
 6. Emit one `poi` `FeatureWrite` per surviving (category, record)

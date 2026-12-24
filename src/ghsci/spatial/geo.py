@@ -1,7 +1,7 @@
 """Shared geometry helpers (spatial core).
 
 The general reproject is the same three lines (cached pyproj Transformer +
-``shapely.ops.transform`` + a same-CRS short-circuit) in every consumer that
+``transform_coords`` + a same-CRS short-circuit) in every consumer that
 moves geometry between the storage CRS (EPSG:4326) and the network's metric
 CRS. It lives here once so the CRS semantics can't drift between the population
 / sample / accessibility paths that must agree.
@@ -14,7 +14,6 @@ from typing import Any
 
 import numpy as np
 import shapely
-import shapely.ops
 from pyproj import Transformer
 
 #: Half the width of the Web Mercator square, in metres.
@@ -52,6 +51,12 @@ def reproject_coordinates(
     return np.asarray(out_x, dtype=np.float64), np.asarray(out_y, dtype=np.float64)
 
 
+def transform_coords(geom: Any, func: Any) -> Any:
+    """``geom`` with ``func`` (pyproj's ``(xs, ys) -> (xs, ys)``) applied to its
+    coordinates; a Z ordinate is carried through."""
+    return shapely.transform_coordseq(geom, func, include_z=None, interleaved=False)
+
+
 def reproject(geom: Any, *, src_crs: str, dst_crs: str) -> Any:
     """Reproject a shapely geometry from ``src_crs`` to ``dst_crs``.
 
@@ -59,13 +64,13 @@ def reproject(geom: Any, *, src_crs: str, dst_crs: str) -> Any:
     call repeatedly — the Transformer is cached per CRS pair."""
     if src_crs == dst_crs:
         return geom
-    return shapely.ops.transform(transformer(src_crs, dst_crs).transform, geom)
+    return transform_coords(geom, transformer(src_crs, dst_crs).transform)
 
 
 def reproject_many(geometries: Any, *, src_crs: str, dst_crs: str) -> np.ndarray:
     """Reproject a geometry array with one PROJ call over its coordinate buffer.
 
-    ``shapely.ops.transform`` recursively crosses the Python boundary once per
+    ``transform_coords`` crosses the Python boundary once per
     geometry.  At metro scale that overhead dominates otherwise cheap CRS math.
     Shapely 2's coordinate-array API lets PROJ transform every coordinate in a
     single vectorized operation while preserving geometry order and structure.

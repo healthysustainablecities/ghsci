@@ -40,14 +40,6 @@ class _SPEndpoints:
     n2_distance: float
 
 
-def _edge_length(graph: Any, u: Any, v: Any) -> float:
-    """Fallback straight-line edge length (metric CRS) when the OSMnx edge dict
-    lacks ``length``. Defensive — M8 NetworkLoader output always carries it."""
-    u_data = graph.nodes[u]
-    v_data = graph.nodes[v]
-    return math.hypot(u_data["x"] - v_data["x"], u_data["y"] - v_data["y"])
-
-
 def _build_rx_network_tables(
     tables: Any, *, bidirectional: bool = True
 ) -> tuple[Any, Any, dict[Any, int]]:
@@ -1178,7 +1170,6 @@ __all__ = [
     "_bounded_dijkstra_distances",
     "_build_edge_index_tables",
     "_build_rx_network_tables",
-    "_edge_length",
     "_interpolate_density",
     "_points_near_network",
     "_reachable_nodes",

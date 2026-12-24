@@ -39,9 +39,7 @@ R3 — PTv2 stop pair (PT categories only): ``platform`` ↔ ``stop_position``
      ``public_transport=stop_area`` relation grouping is the
      schema-authoritative evidence when membership is available; QuackOSM's
      standardized parquet carries tags only (no relation member lists), so
-     the v1 pipeline runs the geometric fallback and this module accepts an
-     optional precomputed ``stop_area_groups`` for a future membership
-     resolver — used as *pair evidence*, never as whole-group collapse.
+     the v1 pipeline runs the geometric fallback.
 
 Mechanics: deterministic — records are ordered by ``prefer`` priority then
 ``(element_type_rank, numeric id)``; evidence edges are computed on the
@@ -214,7 +212,6 @@ def _pair_rule(
     *,
     radius_m: float,
     is_pt_category: bool,
-    stop_area_pairs: set[frozenset[tuple[str, str]]] | None,
 ) -> str | None:
     """Which rule (if any) declares this candidate pair one venue."""
     if is_pt_category:
@@ -224,11 +221,6 @@ def _pair_rule(
         if ka == kb:
             return None  # same-kind = opposite-direction stops, distinct
         if {ka, kb} == {"platform", "stop_position"}:
-            key = frozenset(
-                {(a.element_type, a.element_id), (b.element_type, b.element_id)}
-            )
-            if stop_area_pairs is not None and key in stop_area_pairs:
-                return "pt_stop_area_pair"
             if distance_m <= _PT_PAIR_AUTO_M:
                 return "pt_pair_10m"
             na, nb = (
@@ -298,7 +290,6 @@ def conflate(
     pairs: list[tuple[Any, Any]],
     *,
     pt_category_ids: frozenset[str] = frozenset(),
-    stop_area_pairs: set[frozenset[tuple[str, str]]] | None = None,
 ) -> ConflationResult:
     """Apply the evidence rules per category. ``pairs`` is the classifier
     output ``[(category, record), ...]``; the same record may legitimately
@@ -347,7 +338,6 @@ def conflate(
                 d,
                 radius_m=cat.dedup_distance_m,
                 is_pt_category=is_pt,
-                stop_area_pairs=stop_area_pairs,
             )
             if rule is not None:
                 edges.setdefault(i, []).append((j, rule, d))

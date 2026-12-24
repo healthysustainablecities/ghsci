@@ -322,6 +322,7 @@ def allocate_off_frame(
     """
     import geopandas as gpd
     import numpy as np
+    import shapely
     import shapely.geometry
     from exactextract import exact_extract
 
@@ -397,6 +398,8 @@ def allocate_off_frame(
         )
 
     raster_extent = shapely.geometry.box(*src.bounds)
+    cell_areas = shapely.area(cells_raster)
+    in_raster_areas = shapely.area(shapely.intersection(cells_raster, raster_extent))
 
     return [
         _resolve_off_frame_cell(
@@ -404,6 +407,7 @@ def allocate_off_frame(
             valid_area=float(valid_areas[i]),
             cell_raster=cells_raster[i],
             raster_extent=raster_extent,
+            areas=(float(cell_areas[i]), float(in_raster_areas[i])),
             analysis_overlap=float(analysis_overlaps[i]),
             record_ref=record_refs[i],
             params=params,
@@ -633,17 +637,24 @@ def _resolve_off_frame_cell(
     analysis_overlap: float,
     record_ref: str,
     params: RasterGridLoaderParams,
+    areas: tuple[float, float] | None = None,
 ) -> CellAllocation:
-    """The per-cell rules, in the order the missing-data distinctions require."""
+    """The per-cell rules, in the order the missing-data distinctions require.
+    ``areas`` is the cell's ``(area, area inside the raster)`` when the caller has
+    measured them for every cell at once."""
     participates = analysis_overlap > 0.0
-    cell_area = float(cell_raster.area)
+    cell_area = float(cell_raster.area) if areas is None else areas[0]
     if cell_area <= 0.0:
         raise ValueError(
             f"RasterGridLoader: cell {record_ref!r} has zero area in the raster's CRS "
             f"({cell_raster.wkt[:80]}). Every coverage fraction below divides by it, so "
             "there is no meaningful allocation to make."
         )
-    in_raster_area = float(cell_raster.intersection(raster_extent).area)
+    in_raster_area = (
+        float(cell_raster.intersection(raster_extent).area)
+        if areas is None
+        else areas[1]
+    )
     # Same rule as the aligned path: a buffer-only cell hanging off the raster is part
     # unmodelled, so it is unknown rather than a partial value flagged ok.
     truncated = not participates and in_raster_area < cell_area * (1.0 - _EXTENT_RTOL)
@@ -760,6 +771,7 @@ def _decoded_source(
     cells fall entirely outside the raster, which the caller must treat as no coverage.
     """
     import rasterio.windows
+    import shapely
     from exactextract.raster import NumPyRasterSource
 
     if profile is None:
@@ -767,10 +779,7 @@ def _decoded_source(
             src, band=params.band, source_path=str(params.source_path)
         )
 
-    min_x = min(geom.bounds[0] for geom in geometries_raster_crs)
-    min_y = min(geom.bounds[1] for geom in geometries_raster_crs)
-    max_x = max(geom.bounds[2] for geom in geometries_raster_crs)
-    max_y = max(geom.bounds[3] for geom in geometries_raster_crs)
+    min_x, min_y, max_x, max_y = shapely.total_bounds(geometries_raster_crs)
     requested = rasterio.windows.from_bounds(
         min_x, min_y, max_x, max_y, transform=src.transform
     )

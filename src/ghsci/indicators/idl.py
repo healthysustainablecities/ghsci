@@ -38,7 +38,7 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskId,
 )
-from ghsci.storage.interfaces.observation import QualityFlag, ValueType
+from ghsci.storage.interfaces.observation import QualityFlag
 
 # ---- Input discriminated union --------------------------------------
 
@@ -52,8 +52,6 @@ class _InputCommon(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     required: bool = True
-    cardinality: Literal["one", "many"] = "many"
-    filters: dict[str, Any] = {}
     grouped_by: str | None = None
     """Cross-grain aggregation hint (direct containment only).
     Per ``08_INDICATOR_AUTHORING.md`` "Scope of grouped_by".
@@ -280,30 +278,10 @@ class IndicatorResultInput(_InputCommon):
         return self
 
 
-class AssetInput(_InputCommon):
-    """Kernel needs to read a registered file asset directly."""
-
-    input_kind: Literal["asset"] = "asset"
-    asset_role: str
-    format: str | None = None
-
-
-class ParameterInput(_InputCommon):
-    """Parameter that is logically an input rather than a tuning knob."""
-
-    input_kind: Literal["parameter"] = "parameter"
-    parameter_key: str
-
-
 # Discriminated union over ``input_kind``. Pydantic resolves the
 # concrete subtype via the literal field tag.
 InputBase = Annotated[
-    FeatureInput
-    | FeatureAttributeInput
-    | ObservationInput
-    | IndicatorResultInput
-    | AssetInput
-    | ParameterInput,
+    FeatureInput | FeatureAttributeInput | ObservationInput | IndicatorResultInput,
     Field(discriminator="input_kind"),
 ]
 
@@ -466,28 +444,7 @@ class IndicatorResultBatch:
 # graphs don't naturally intersect).
 
 
-# ---- Helpers --------------------------------------------------------
-
-
-_VALUE_TYPE_TO_PY: dict[ValueType, tuple[type, ...]] = {
-    "numeric": (float, int),
-    "integer": (int,),
-    "boolean": (bool,),
-    "text": (str,),
-    "categorical": (str,),
-    "object": (dict,),
-    "array": (list,),
-}
-
-
-def value_type_python_types(value_type: ValueType) -> tuple[type, ...]:
-    """Return the Python types accepted for a given declared
-    ``value_type``. Used by sync-time IDL coherence checks."""
-    return _VALUE_TYPE_TO_PY[value_type]
-
-
 __all__ = [
-    "AssetInput",
     "FeatureAttributeInput",
     "FeatureInput",
     "IndicatorContext",
@@ -496,6 +453,4 @@ __all__ = [
     "IndicatorResultRow",
     "InputBase",
     "ObservationInput",
-    "ParameterInput",
-    "value_type_python_types",
 ]

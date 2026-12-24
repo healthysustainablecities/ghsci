@@ -20,12 +20,10 @@ from typing import Any
 from ghsci._hashing import canonical_digest
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
-    AssetInput,
     FeatureAttributeInput,
     FeatureInput,
     IndicatorResultInput,
     ObservationInput,
-    ParameterInput,
 )
 from ghsci.storage.interfaces.indicator_catalog import (
     CatalogManifest,
@@ -47,8 +45,6 @@ _INPUT_KIND_BY_TYPE: dict[type, InputKind] = {
     FeatureAttributeInput: "feature_attribute",
     ObservationInput: "observation",
     IndicatorResultInput: "indicator_result",
-    AssetInput: "asset",
-    ParameterInput: "parameter",
 }
 
 
@@ -207,9 +203,6 @@ class IndicatorRegistry:
                         dependency_indicator_slug=getattr(
                             input_obj, "dependency_indicator_slug", None
                         ),
-                        asset_role=getattr(input_obj, "asset_role", None),
-                        cardinality=input_obj.cardinality,
-                        filters_json=dict(input_obj.filters or {}),
                         metadata_json={
                             **(
                                 {"grouped_by": input_obj.grouped_by}
@@ -230,17 +223,6 @@ class IndicatorRegistry:
                                 }
                                 if isinstance(input_obj, IndicatorResultInput)
                                 and input_obj.weight_multiplier_input is not None
-                                else {}
-                            ),
-                            **(
-                                {"format": getattr(input_obj, "format", None)}
-                                if isinstance(input_obj, AssetInput)
-                                and input_obj.format is not None
-                                else {}
-                            ),
-                            **(
-                                {"parameter_key": input_obj.parameter_key}
-                                if isinstance(input_obj, ParameterInput)
                                 else {}
                             ),
                         },

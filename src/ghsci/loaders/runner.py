@@ -534,8 +534,14 @@ class LoaderRunner:
         self._evaluate_expectations(spec, batch, ingestion_run_id)
         t2 = time.perf_counter()
         applied = self._backend.apply_curated_write_batch(batch)
-        t3 = time.perf_counter()
         n_feat, n_obs, n_rel, n_layers = _batch_counts(batch)
+        if not n_feat:
+            # A batch retires the features it replaces, so one with no feature
+            # retires none: the loader found nothing where an earlier run found
+            # some, and those would stay current.
+            for type_slug in spec.produces_feature_types:
+                self._backend.feature.retire_current_features_of_type(type_slug)
+        t3 = time.perf_counter()
         if recorder is not None:
             recorder.add_phase("derive_and_filter", max(0.0, (t1 - t0) - (p1 - p0)))
             recorder.add_phase("validate", t2 - t1)

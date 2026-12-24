@@ -26,7 +26,6 @@ from ghsci.api.layers_service import (
     build_layers_manifest,
     served_manifest,
 )
-from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.loaders import LoaderRunner
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
@@ -43,6 +42,7 @@ from ghsci.orchestration.rasters import (
     rasters_dir,
     recorded_layers,
 )
+from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 from ghsci.spatial.value_raster import (
     RasterFiles,
     raster_facts,

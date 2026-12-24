@@ -184,15 +184,8 @@ def require_bidirectional_profile(attributes_json: dict[str, Any]) -> None:
     profile NAME, which is resolved through the loader registry (function-local
     import — spatial must not depend on loaders at module level).
     """
-    bidirectional = attributes_json.get("profile_bidirectional")
     profile_name = attributes_json.get("profile")
-    if bidirectional is None:
-        if profile_name is None:
-            return  # pre-profile artifact: pedestrian-era, symmetric
-        from ghsci.loaders.builtins.network_profiles import resolve_profile
-
-        bidirectional = resolve_profile(str(profile_name)).bidirectional
-    if not bidirectional:
+    if not network_profile_is_bidirectional(attributes_json):
         raise ValueError(
             "accessibility routing is undirected — every edge is folded into "
             "a symmetric pair — and this network artifact was built from the "
@@ -202,25 +195,6 @@ def require_bidirectional_profile(attributes_json: dict[str, Any]) -> None:
             "engine lands; set street_network.profile to a pedestrian "
             "profile for indicator runs."
         )
-
-
-def network_crs(graph: Any) -> str:
-    """The CRS a rebuilt graph is stored in (``graph.graph["crs"]``, which
-    the sentinel build path stamps from ``target_crs``). The single reader of
-    the in-memory graph's CRS, shared by the sample-point and accessibility
-    consumers. Raises when the attribute is absent — the graph is in its metric
-    ``target_crs``, and assuming a default would silently break every spatial
-    match downstream (see the sample_point CRS gotcha in CLAUDE.md)."""
-    crs = graph.graph.get("crs") if hasattr(graph, "graph") else None
-    if crs is None:
-        raise ValueError(
-            "network graph carries no 'crs' attribute — the artifact was "
-            "likely written by an older NetworkLoader (its sentinel lacked "
-            "target_crs). Re-apply the project to regenerate the network "
-            "artifact; guessing a CRS would silently produce zero spatial "
-            "matches downstream."
-        )
-    return crs if isinstance(crs, str) else str(crs)
 
 
 def _read_network_tables(

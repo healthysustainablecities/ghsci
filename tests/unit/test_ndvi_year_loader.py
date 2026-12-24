@@ -18,13 +18,13 @@ from ghsci.imagery import (
     composite,
     earth_engine_client,
     green_ee,
-    layers,
     read,
     sentinel2,
     zonal,
 )
 from ghsci.imagery.earth_engine_client import EarthEngineUnavailable
 from ghsci.loaders._artifact_cache import required_artifacts_available
+from ghsci.loaders.builtins import _imagery_layers as layers
 from ghsci.loaders.builtins import ndvi_year
 from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
 from ghsci.loaders.pins import SourcePinUnavailable

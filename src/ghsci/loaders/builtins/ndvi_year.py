@@ -1,6 +1,6 @@
 """NdviYearLoader: the year's Sentinel-2 NDVI, kept as a layer of its own.
 
-A layer loader (``ghsci.imagery.layers``): it builds the annual composite the
+A layer loader (``ghsci.loaders.builtins._imagery_layers``): it builds the annual composite the
 green-space family reads, keeps it in the project's durable store, and emits one
 ``ndvi_year`` feature that points to the file. ``GreennessLoader`` names this loader
 as an upstream and only measures the file. ``method`` chooses who builds it (ADR 0023).
@@ -258,7 +258,7 @@ class NdviYearLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        from ghsci.imagery import layers
+        from ghsci.loaders.builtins import _imagery_layers as layers
 
         p = NdviYearLoaderParams.model_validate(ctx.params)
         acquisition = _upstreams.region_polygon(

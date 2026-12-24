@@ -131,7 +131,7 @@ re-apply writes nothing, and a return to that year after a good one retires them
 - The region ref is absent from the upstream region loader's results (`ValueError`
   from `_upstreams.region_feature`).
 - The `ndvi_year` upstream holds no layer feature, or more than one (`ValueError` from
-  `ghsci.imagery.layers.Layer.from_upstream`).
+  `ghsci.loaders.builtins._imagery_layers.Layer.from_upstream`).
 - The layer's file cannot be read (`rasterio.errors.RasterioIOError`). The runner
   rebuilds a missing file before this loader runs, so this is a damaged store.
 
