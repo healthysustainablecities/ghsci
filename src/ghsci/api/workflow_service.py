@@ -45,7 +45,10 @@ from ghsci.code_version import code_version
 from ghsci.settings import ProjectConfig
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
-from ghsci.storage.interfaces.project_config import UnknownProjectError
+from ghsci.storage.interfaces.project_config import (
+    SharedTablesBusyError,
+    UnknownProjectError,
+)
 from ghsci.storage.interfaces.workflow import (
     IN_FLIGHT_PHASE_STATUSES,
     ActiveWorkflowExistsError,
@@ -206,7 +209,14 @@ def create_workflow_run(
                 )
 
     # After the commit, never inside it (steps 6-7).
-    anchor.ensure(record)
+    try:
+        anchor.ensure(record)
+    except SharedTablesBusyError:
+        # The caller is told the run did not start: left behind, the engine's
+        # sweep would start it, on a project with no partitions to write to.
+        if created and plane.workflow.request_cancel(workflow.id):
+            engine.advance(workflow.id)
+        raise
     engine.advance(workflow.id)
 
     # Re-read: advance() has promoted the first phase and moved the

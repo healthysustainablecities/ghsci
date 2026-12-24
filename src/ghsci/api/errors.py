@@ -33,6 +33,7 @@ from ghsci.storage.errors import (
 )
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
+    SharedTablesBusyError,
     UnknownProjectError,
     UnknownSnapshotError,
 )
@@ -920,7 +921,10 @@ async def project_in_use_handler(request: Request, exc: Exception) -> JSONRespon
         code="conflict",
         title="Project busy",
         detail=(
-            f"The project is busy: {reason}. Wait for it to finish, or cancel it first."
+            "Another project's data is being written. Try again in a minute."
+            if isinstance(exc, SharedTablesBusyError)
+            else f"The project is busy: {reason}. "
+            "Wait for it to finish, or cancel it first."
         ),
         context={"project_id": str(exc), "reason": exc.reason or None},
     )

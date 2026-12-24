@@ -15,7 +15,7 @@ from ghsci.storage.interfaces.project_config import ProjectRecord
 
 class ProjectAnchor(Protocol):
     def ensure(self, record: ProjectRecord) -> None:
-        """Idempotent: make the anchor exist and match the record's identity
-        columns (codename, name, owner). Callable before the project's first
-        data row."""
+        """Idempotent: make the anchor exist and match the record's owner.
+        Callable before the project's first data row. Raises
+        ``SharedTablesBusyError`` when another project's write outlasts the wait."""
         ...

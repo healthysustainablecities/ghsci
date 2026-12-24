@@ -133,6 +133,15 @@ class ProjectInUseError(RuntimeError):
         self.reason = reason
 
 
+class SharedTablesBusyError(ProjectInUseError):
+    """Another project's open write holds tables every project shares, and the
+    wait for it ran out. Nothing of this project is running, so there is nothing
+    to cancel: the same request succeeds once that write ends."""
+
+    def __init__(self, project_id: str) -> None:
+        super().__init__(project_id, "another project's data is being written")
+
+
 # --- Protocol --------------------------------------------------------
 
 

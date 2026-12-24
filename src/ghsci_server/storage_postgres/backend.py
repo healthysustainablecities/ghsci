@@ -21,10 +21,13 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 
+from psycopg.errors import DeadlockDetected, LockNotAvailable
+
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
+from ghsci.storage.interfaces.project_config import SharedTablesBusyError
 from ghsci.storage.interfaces.project_layers_manifest import (
     ProjectLayersManifestRepository,
 )
@@ -301,9 +304,20 @@ class PostgresBackend:
             "_delete_project_rows must run inside unit_of_work()"
         )
         with self._connections.connection() as conn:
-            row = conn.execute(
-                "SELECT delete_project_data(%s, %s, true)", (project_id, keep_identity)
-            ).fetchone()
+            # Dropping the partitions locks the tables every project shares
+            # (their parents, and each table a foreign key points at). Queued
+            # behind another project's open transaction, that lock stops every
+            # project's reads, and can deadlock with a result write. So wait
+            # briefly, then give the locks back and say "busy": the deletion
+            # parks and is tried again.
+            conn.execute("SET LOCAL lock_timeout = '500ms'")
+            try:
+                row = conn.execute(
+                    "SELECT delete_project_data(%s, %s, true)",
+                    (project_id, keep_identity),
+                ).fetchone()
+            except (LockNotAvailable, DeadlockDetected) as exc:
+                raise SharedTablesBusyError(str(project_id)) from exc
         assert row is not None
         return bool(row[0])
 
