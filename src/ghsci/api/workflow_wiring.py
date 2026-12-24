@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from ghsci.api.account_deletion import AccountDeletionService
 from ghsci.api.deletion_service import DeletionReconciler
 from ghsci.api.region_thumbnails import record_region_thumbnail
+from ghsci.api.snapshot_comparison import SnapshotComparisons
 from ghsci.api.snapshot_rerun import SnapshotReruns
 from ghsci.api.workflow_service import cancel_workflow_run, create_workflow_run
 from ghsci.auth.key_ring import KeyRing
@@ -535,6 +536,7 @@ def install_workflow(
             event_bus=app.state.event_bus,
         ),
     )
+    app.state.snapshot_comparisons = SnapshotComparisons(app.state.snapshot_reruns)
     app.state.workflow_reconciler = WorkflowReconciler(
         workflows=control_plane.workflow,
         engine=app.state.workflow_engine,

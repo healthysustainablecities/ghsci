@@ -465,9 +465,18 @@ class SqliteProjectConfigRepository:
         owner_id: str | None,
         source_id: ProjectId,
         snapshot_id: str,
+        comparison: str | None = None,
     ) -> ProjectRecord:
         with atomic(self._con):
-            if any(rerun.source_id == source_id for rerun in self.list_reruns()):
+            if any(
+                rerun.source_id == source_id
+                and (
+                    comparison is None
+                    or rerun.comparison != comparison
+                    or rerun.snapshot_id == snapshot_id
+                )
+                for rerun in self.list_reruns()
+            ):
                 raise ProjectInUseError(
                     str(source_id), reason="a snapshot is already being run again"
                 )
@@ -482,8 +491,13 @@ class SqliteProjectConfigRepository:
             execute(
                 self._con,
                 "UPDATE projects SET rerun_of_project_id = ?, "
-                "rerun_of_snapshot_id = ? WHERE id = ?",
-                (to_uuid_text(source_id), snapshot_id, to_uuid_text(project_id)),
+                "rerun_of_snapshot_id = ?, rerun_for_comparison = ? WHERE id = ?",
+                (
+                    to_uuid_text(source_id),
+                    snapshot_id,
+                    comparison,
+                    to_uuid_text(project_id),
+                ),
             )
         return record
 
@@ -493,7 +507,7 @@ class SqliteProjectConfigRepository:
         rows = fetch_all(
             self._con,
             "SELECT id, codename, name, created_at, owner_id, rerun_of_project_id, "
-            "rerun_of_snapshot_id FROM projects WHERE rerun_of_project_id IS NOT NULL "
+            "rerun_of_snapshot_id, rerun_for_comparison FROM projects WHERE rerun_of_project_id IS NOT NULL "
             "AND NOT EXISTS (SELECT 1 FROM project_deletion_operation d "
             "WHERE d.project_id = projects.id) ORDER BY created_at",
         )
@@ -502,6 +516,7 @@ class SqliteProjectConfigRepository:
                 project=_to_project(row),
                 source_id=ProjectId(row["rerun_of_project_id"]),
                 snapshot_id=row["rerun_of_snapshot_id"],
+                comparison=row["rerun_for_comparison"],
             )
             for row in rows
         ]

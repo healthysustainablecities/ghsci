@@ -8208,6 +8208,243 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/city-snapshots/{older_id}/compared-with/{newer_id}": {
+      "get": {
+        "tags": [
+          "city-snapshots"
+        ],
+        "summary": "Get City Comparison",
+        "description": "How the city changed between two snapshots: each figure as published, on the\nterms both were put on, and which part of the difference is revision. ``null``\nwhen they were never compared.",
+        "operationId": "get_city_comparison",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "older_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Older Id"
+            }
+          },
+          {
+            "name": "newer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Newer Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CityComparison"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get City Comparison"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "city-snapshots"
+        ],
+        "summary": "Compare City Snapshots",
+        "description": "Compute the older snapshot again with the settings of the newer, over the area\nboth cover, and compare the two. The newer one is computed again too when other\nsoftware made it. A download is needed only when the two read different releases\nof the population data. Poll the same address for the outcome.\n\n- 409 ``snapshot_unusable`` when a kept file is damaged, this version cannot read\n  the settings, or the study areas do not overlap.\n- 409 ``conflict`` while a snapshot of the project is being run again.",
+        "operationId": "compare_city_snapshots",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "older_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Older Id"
+            }
+          },
+          {
+            "name": "newer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Newer Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "city-snapshots"
+        ],
+        "summary": "Stop City Comparison",
+        "description": "Stop the comparison. 404 when it is not under way.",
+        "operationId": "stop_city_comparison",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "older_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Older Id"
+            }
+          },
+          {
+            "name": "newer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Newer Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/api/v1/system/capacity": {
       "get": {
         "tags": [
@@ -10492,6 +10729,133 @@
         "title": "Candidate",
         "description": "One catalogue feed near (or matching a search for) the study area."
       },
+      "ChangeFigure": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area",
+            "description": "The area's name; None for the whole city."
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "older_published": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Older Published"
+          },
+          "older": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Older",
+            "description": "The older data on the shared terms."
+          },
+          "newer": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newer"
+          },
+          "newer_published": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newer Published"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "``older`` less ``older_published``: the method and the release, not the city."
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change",
+            "description": "``newer`` less ``older``: on the same terms."
+          },
+          "within_revision": {
+            "type": "boolean",
+            "title": "Within Revision",
+            "description": "The change is smaller than the revision."
+          },
+          "broken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "population",
+                  "vegetation",
+                  "heat"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broken",
+            "description": "Why there is no comparable change."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "area",
+          "slug",
+          "older_published",
+          "older",
+          "newer",
+          "newer_published",
+          "revision",
+          "change",
+          "within_revision",
+          "broken"
+        ],
+        "title": "ChangeFigure",
+        "description": "One figure of the city, or of one of its areas, at both dates."
+      },
       "ChoroplethCoverageIssue": {
         "properties": {
           "type_slug": {
@@ -10521,6 +10885,81 @@
         ],
         "title": "ChoroplethCoverageIssue",
         "description": "One choropleth layer's missing-value count."
+      },
+      "CityComparison": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "code_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Code Versions",
+            "default": []
+          },
+          "terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SharedTerms"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "figures": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeFigure"
+            },
+            "type": "array",
+            "title": "Figures",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "started_at"
+        ],
+        "title": "CityComparison",
+        "description": "Two snapshots compared: under way, else the latest outcome."
       },
       "CityFigure": {
         "properties": {
@@ -16798,6 +17237,98 @@
           "end"
         ],
         "title": "ServiceSpan"
+      },
+      "SharedTerms": {
+        "properties": {
+          "population": {
+            "type": "string",
+            "enum": [
+              "same_release",
+              "newer_release",
+              "break"
+            ],
+            "title": "Population",
+            "description": "``same_release``: both read one release. ``newer_release``: the older year was\ntaken from the newer's release. ``break``: that release has no such year, or\nnobody can tell the release of an uploaded file."
+          },
+          "population_years": {
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            ],
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Population Years",
+            "description": "The years the population figures compared describe, where the source says."
+          },
+          "population_projected": {
+            "type": "boolean",
+            "title": "Population Projected",
+            "description": "One of those years is a projection: the publisher says so, or it was still to\ncome."
+          },
+          "shared_area_pct": {
+            "type": "number",
+            "title": "Shared Area Pct",
+            "description": "How much of the older study area both cover: what is compared."
+          },
+          "settings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Settings",
+            "description": "The settings that differ. Both sides follow the newer snapshot's."
+          },
+          "broken": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "population",
+                "vegetation",
+                "heat"
+              ]
+            },
+            "type": "array",
+            "title": "Broken",
+            "description": "The data that could not be put on the same terms."
+          },
+          "newer_recomputed": {
+            "type": "boolean",
+            "title": "Newer Recomputed",
+            "description": "The newer snapshot was computed again too, as its software or its study area\nis not the one compared on."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "population",
+          "population_years",
+          "population_projected",
+          "shared_area_pct",
+          "settings",
+          "broken",
+          "newer_recomputed"
+        ],
+        "title": "SharedTerms",
+        "description": "What the two snapshots were put on to be compared."
       },
       "SignupBody": {
         "properties": {

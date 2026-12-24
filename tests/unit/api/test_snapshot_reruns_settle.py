@@ -115,7 +115,9 @@ def test_settings_this_version_cannot_read_are_refused_with_the_reason(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = {"config": {"name": "A", "retired_setting": "/srv/secret/path"}}
-    world.manifest.write_text(json.dumps({"files": [], "settings": settings}))
+    world.manifest.write_text(
+        json.dumps({"id": str(world.snapshot), "files": [], "settings": settings})
+    )
     monkeypatch.setattr(
         "ghsci.api.snapshot_rerun.kept_settings",
         lambda manifest, **_: dict(manifest["settings"]["config"]),

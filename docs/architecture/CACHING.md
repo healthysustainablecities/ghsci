@@ -373,7 +373,9 @@ the current indicators were computed from. Records of older runs hold nothing, a
 ([ADR 0031](../adr/0031-saved-snapshots-of-a-city.md)): it holds its own copy of each
 file, outside the cache and the project's artifacts, and only its owner deletes it.
 Running it again reads those copies, linked into the hidden project's `kept/` folder, and
-never the cache of downloads ([ADR 0033](../adr/0033-running-a-saved-snapshot-again.md)).
+never the cache of downloads ([ADR 0033](../adr/0033-running-a-saved-snapshot-again.md)). Comparing two snapshots
+recomputes on shared terms; it reads that cache only to put the older population year on
+the newer release ([ADR 0034](../adr/0034-comparing-two-saved-snapshots.md)).
 
 The global `cache.enabled=false` switch disables loader reuse as well as small
 server caches; builds fall back to scratch, and pins are still written.

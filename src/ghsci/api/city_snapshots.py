@@ -10,6 +10,7 @@ project's own files and not among them, so that nothing that tidies those comes 
     sha256/<hash>               every kept file once, under the hash of its bytes
     <snapshot id>.json          what the snapshot holds, by those hashes
     reruns/<snapshot id>.json   its latest re-run (ADR 0033), if it was run again
+    comparisons/<older id>_<newer id>.json   the latest comparison (ADR 0034), if any
 
 The JSON file is the snapshot, and is written last. It says everything itself, so a
 folder restored from a backup needs no database to be read. Files are hard links
@@ -367,7 +368,7 @@ def _sweep(store: Path) -> None:
     anything is removed: its files would look unused."""
     named = {
         file["sha256"]
-        for folder in (store, store / "reruns")
+        for folder in (store, store / "reruns", store / "comparisons")
         for manifest in _manifests(folder).values()
         for file in manifest["files"]
     }
@@ -450,13 +451,34 @@ def save_rerun(
 ) -> None:
     """Keep the outcome of a re-run beside its snapshot, with the result files of
     ``plan``, in place of the one before. Nothing when the snapshot is gone."""
+    _save_beside(artifacts, "reruns", (snapshot_id,), record, plan.wanted)
+
+
+def save_comparison(
+    artifacts: Path,
+    snapshot_ids: tuple[UUID, UUID],
+    record: dict[str, Any],
+    wanted: list[_Wanted],
+) -> None:
+    """Keep the outcome of comparing two snapshots (the older first), as
+    :func:`save_rerun` keeps a re-run's."""
+    _save_beside(artifacts, "comparisons", snapshot_ids, record, wanted)
+
+
+def _save_beside(
+    artifacts: Path,
+    folder: str,
+    snapshot_ids: tuple[UUID, ...],
+    record: dict[str, Any],
+    wanted: list[_Wanted],
+) -> None:
     store = snapshots_dir(artifacts)
     try:
         with _locked(store):
-            if not _manifest_path(artifacts, snapshot_id).is_file():
+            if not all(_manifest_path(artifacts, i).is_file() for i in snapshot_ids):
                 return
-            kept = [_keep(store / "sha256", wanted) for wanted in plan.wanted]
-            path = store / "reruns" / f"{snapshot_id}.json"
+            kept = [_keep(store / "sha256", one) for one in wanted]
+            path = store / folder / f"{'_'.join(map(str, snapshot_ids))}.json"
             path.parent.mkdir(exist_ok=True)
             with staged_file(path) as staged:
                 staged.write_text(
@@ -503,7 +525,22 @@ def read_manifest(artifacts: Path, snapshot_id: UUID) -> dict[str, Any]:
 
 def read_rerun(artifacts: Path, snapshot_id: UUID) -> dict[str, Any] | None:
     """The snapshot's latest re-run; ``None`` when it was never run again."""
-    path = snapshots_dir(artifacts) / "reruns" / f"{snapshot_id}.json"
+    return _read_beside(artifacts, "reruns", (snapshot_id,))
+
+
+def read_comparison(
+    artifacts: Path, snapshot_ids: tuple[UUID, UUID]
+) -> dict[str, Any] | None:
+    """The latest comparison of two snapshots, the older first; ``None`` when they
+    were never compared."""
+    return _read_beside(artifacts, "comparisons", snapshot_ids)
+
+
+def _read_beside(
+    artifacts: Path, folder: str, snapshot_ids: tuple[UUID, ...]
+) -> dict[str, Any] | None:
+    name = f"{'_'.join(map(str, snapshot_ids))}.json"
+    path = snapshots_dir(artifacts) / folder / name
     try:
         record: dict[str, Any] = json.loads(path.read_text("utf-8"))
     except FileNotFoundError:
@@ -540,7 +577,8 @@ def _not_found(snapshot_id: UUID) -> NotFoundError:
 
 
 def delete_snapshot(artifacts: Path, snapshot_id: UUID) -> None:
-    """Remove one snapshot and its re-run, and the files no other one names."""
+    """Remove one snapshot, its re-run and its comparisons, and the files no other
+    one names."""
     path = _manifest_path(artifacts, snapshot_id)
     if not path.is_file():
         raise _not_found(snapshot_id)
@@ -548,6 +586,8 @@ def delete_snapshot(artifacts: Path, snapshot_id: UUID) -> None:
     with _locked(store):
         path.unlink(missing_ok=True)
         (store / "reruns" / path.name).unlink(missing_ok=True)
+        for compared in (store / "comparisons").glob(f"*{snapshot_id}*.json"):
+            compared.unlink()
         _sweep(store)
 
 
@@ -561,6 +601,7 @@ __all__ = [
     "list_snapshots",
     "plan_snapshot",
     "read_manifest",
+    "read_comparison",
     "read_rerun",
     "read_snapshot",
     "save_rerun",

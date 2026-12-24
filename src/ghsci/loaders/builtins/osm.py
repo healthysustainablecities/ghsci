@@ -37,6 +37,7 @@ import hashlib
 import logging
 import math
 import shutil
+import threading
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
@@ -1001,6 +1002,19 @@ def _resolve_auto_extract_for_policy(
     )
 
 
+#: QuackOSM reads DuckDB's settings through its one default connection, which the
+#: whole process shares and which refuses a second thread. Projects prepare their data
+#: on threads of one process, so they convert one at a time.
+_CONVERTING = threading.Lock()
+
+
+def _convert_pbf_to_parquet(**kwargs: Any) -> None:
+    from quackosm import convert_pbf_to_parquet
+
+    with _CONVERTING:
+        convert_pbf_to_parquet(**kwargs)
+
+
 class OsmLoaderParams(BaseModel):
     """Validated input for ``OsmLoader``.
 
@@ -1632,7 +1646,6 @@ class OsmLoader:
         """
         import shapely.geometry
         import shapely.wkb
-        from quackosm import convert_pbf_to_parquet
 
         from ghsci.loaders import _artifact_cache as ac
 
@@ -1676,7 +1689,7 @@ class OsmLoader:
 
         def _parse(staging: Path) -> None:
             with task_performance_phase("standardize"):
-                convert_pbf_to_parquet(
+                _convert_pbf_to_parquet(
                     pbf_path=prepared_osm.path,
                     tags_filter=params.tags_filter,
                     geometry_filter=aoi_geom,

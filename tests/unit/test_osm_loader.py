@@ -13,6 +13,7 @@ Per ``docs/architecture/M8_PLAN.md`` slices 1 and 2:
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -284,6 +285,36 @@ def test_osm_prepared_pbf_is_durable_reused_and_checksum_validated(
     prepared.path.write_bytes(prepared.path.read_bytes() + b"corrupt")
     with pytest.raises(ValueError, match="size does not match"):
         loader.standardize(ctx, raw)
+
+
+@pytest.mark.unit
+def test_two_projects_never_convert_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """QuackOSM asks DuckDB's one default connection for its settings, which refuses
+    a second thread: two cities prepared together failed one of them."""
+    import threading
+
+    import quackosm
+
+    from ghsci.loaders.builtins import osm as osm_module
+
+    inside, together = threading.Semaphore(1), []
+
+    def _convert(**_: object) -> None:
+        if not inside.acquire(blocking=False):
+            together.append(True)
+            return
+        time.sleep(0.05)
+        inside.release()
+
+    monkeypatch.setattr(quackosm, "convert_pbf_to_parquet", _convert)
+    threads = [
+        threading.Thread(target=osm_module._convert_pbf_to_parquet) for _ in range(3)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert together == []
 
 
 @pytest.mark.unit
