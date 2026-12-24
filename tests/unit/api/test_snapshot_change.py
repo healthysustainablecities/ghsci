@@ -91,11 +91,8 @@ def test_the_older_year_is_taken_from_the_release_of_the_newer() -> None:
     older, newer = _manifest(GHSL), _manifest(WORLDPOP, sha256="b", target_year=2026)
     shared = shared_population(older, newer)
     assert shared.basis == "newer_release"
-    assert shared.fetch == {
-        "provider": "worldpop",
-        "variant": "constrained",
-        "year": 2020,
-    }
+    # The version an older snapshot names is no longer a setting.
+    assert shared.fetch == {"provider": "worldpop", "year": 2020}
     # An upload of no stated year: what is compared is the year downloaded for it.
     unknown = shared_population(
         _manifest(None), _manifest(WORLDPOP, sha256="b", target_year=2026)
@@ -121,6 +118,18 @@ def test_a_year_the_publisher_or_the_calendar_makes_a_projection(
         (_manifest(WORLDPOP), _manifest(GHSL, sha256="b")),
         # a release this version cannot fetch any more
         (_manifest(GHSL), _manifest({**WORLDPOP, "dataset_id": "gone"}, sha256="b")),
+        # WorldPop's unconstrained version, which is gone
+        (
+            _manifest(GHSL),
+            _manifest(
+                {
+                    **WORLDPOP,
+                    "variant": "unconstrained",
+                    "dataset_id": "worldpop_unadj_2000_2020",
+                },
+                sha256="b",
+            ),
+        ),
         # two uploads nobody can tell the release of
         (_manifest(None), _manifest(None, sha256="b")),
     ],

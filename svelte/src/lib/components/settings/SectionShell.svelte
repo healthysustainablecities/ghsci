@@ -106,7 +106,9 @@
 	<div
 		class="bg-background/95 supports-[backdrop-filter]:bg-background/80 sticky top-0 z-20 border-b backdrop-blur"
 	>
-		<div class="mx-auto flex h-11 w-full max-w-6xl items-center gap-3 px-4 text-sm sm:px-6">
+		<div
+			class="mx-auto flex h-11 w-full max-w-6xl items-center gap-2 px-4 text-sm sm:gap-3 sm:px-6"
+		>
 			<nav aria-label={m.settings_breadcrumb_label()} class="flex shrink-0 items-center gap-1.5">
 				<a
 					href={back.href}
@@ -138,7 +140,7 @@
 					aria-label={current ? `${listLabel}: ${current.label}` : listLabel}
 					class={cn(
 						buttonVariants({ variant: 'outline', size: 'sm' }),
-						'h-9 min-w-0 flex-1 justify-between sm:max-w-72 lg:hidden'
+						'h-9 min-w-0 flex-1 justify-between px-2 sm:max-w-72 sm:px-3 lg:hidden'
 					)}
 				>
 					<span class="truncate">{current?.label ?? title}</span>

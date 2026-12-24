@@ -162,7 +162,9 @@ def shared_population(older: dict[str, Any], newer: dict[str, Any]) -> SharedPop
     if not asked:
         return shared("break")
     year = int(was.get("year") or older["settings"]["config"]["target_year"])
-    fetch = {**asked, "year": year}
+    # Snapshots saved when WorldPop had two versions name theirs. The release is
+    # compared below, so one made with the version that is gone is a break.
+    fetch = {k: v for k, v in asked.items() if k != "variant"} | {"year": year}
     product = resolve_fetch_product(PopulationFetchSpec.model_validate(fetch))
     # The nearest year it has will not do, nor another release under the same name.
     if product["year"] != year or product["dataset_id"] != release:

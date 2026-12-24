@@ -155,16 +155,20 @@
 	const code = $derived(problemOf(list.error)?.code);
 </script>
 
+<!-- A TimetableRow's box, unnamed until its check finds stops in the area. -->
+{#snippet unnamed()}
+	<li class="flex flex-wrap items-center gap-3 px-4 py-3" aria-hidden="true">
+		<div class="min-w-0 flex-[1_1_18rem]">
+			<div class="flex h-6 items-center"><Skeleton class="h-4 w-48 max-w-full" /></div>
+			<div class="mt-0.5 flex h-5 items-center"><Skeleton class="h-3.5 w-72 max-w-full" /></div>
+		</div>
+		<Skeleton class="h-7 w-16" />
+	</li>
+{/snippet}
+
 {#snippet listed(candidate: Candidate)}
 	{#if !searching && verdict(candidate) === 'pending'}
-		<!-- A TimetableRow's box, unnamed until its check finds stops in the area. -->
-		<li class="flex flex-wrap items-center gap-3 px-4 py-3" aria-hidden="true">
-			<div class="min-w-0 flex-[1_1_18rem]">
-				<div class="flex h-6 items-center"><Skeleton class="h-4 w-48 max-w-full" /></div>
-				<div class="mt-0.5 flex h-5 items-center"><Skeleton class="h-3.5 w-72 max-w-full" /></div>
-			</div>
-			<Skeleton class="h-7 w-16" />
-		</li>
+		{@render unnamed()}
 	{:else}
 		{@render row(candidate)}
 	{/if}
@@ -250,6 +254,11 @@
 		</p>
 
 		{#if list.isPending}
+			<!-- Room for the list: on a phone the days and hours below were on screen, and
+				 the list arriving pushed them off it. -->
+			<ul class="divide-y rounded-lg border" aria-hidden="true">
+				{#each [0, 1, 2] as i (i)}{@render unnamed()}{/each}
+			</ul>
 			<p class="text-muted-foreground text-sm">{m.gtfs_listing()}</p>
 		{:else if rows.length === 0}
 			<p class="text-muted-foreground text-sm">{q ? m.gtfs_no_matches() : m.gtfs_none_listed()}</p>
