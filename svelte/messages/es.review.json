@@ -1104,6 +1104,8 @@
 	"snapshots_description": "draft",
 	"snapshots_details": "draft",
 	"snapshots_details_failed": "draft",
+	"snapshots_download": "draft",
+	"snapshots_download_note": "draft",
 	"snapshots_files": "draft",
 	"snapshots_item": "draft",
 	"snapshots_label": "draft",

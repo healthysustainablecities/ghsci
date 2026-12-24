@@ -389,6 +389,11 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
         RoutePolicy.PROJECT_WRITE,
     ),
     (
+        "GET",
+        "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}/export",
+        RoutePolicy.PROJECT_READ,
+    ),
+    (
         "POST",
         "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}/rerun",
         RoutePolicy.PROJECT_WRITE,

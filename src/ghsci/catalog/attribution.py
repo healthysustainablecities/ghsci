@@ -62,7 +62,9 @@ ODBL_NOTICE = (
 #: each licence is published.
 _LICENCES: dict[str, tuple[str, str]] = {
     "odbl": ("ODbL-1.0", "https://opendatacommons.org/licenses/odbl/1-0/"),
+    "odbl 1.0": ("ODbL-1.0", "https://opendatacommons.org/licenses/odbl/1-0/"),
     "odbl-1.0": ("ODbL-1.0", "https://opendatacommons.org/licenses/odbl/1-0/"),
+    "cc by 4.0": ("CC-BY-4.0", "https://creativecommons.org/licenses/by/4.0/"),
     "cc-by-4.0": ("CC-BY-4.0", "https://creativecommons.org/licenses/by/4.0/"),
     "cc0-1.0": ("CC0-1.0", "https://creativecommons.org/publicdomain/zero/1.0/"),
 }
@@ -141,7 +143,7 @@ def prepared_replication_timestamp(standardized: dict[str, Any] | None) -> str |
     return value if isinstance(value, str) else None
 
 
-def _licence(stated: str | None) -> tuple[str, bool, str | None]:
+def licence_of(stated: str | None) -> tuple[str, bool, str | None]:
     """``(licence, stated, url)`` for a licence as a source's metadata states it."""
     text = (stated or "").strip()
     if text.lower() in _NOT_STATED:
@@ -161,7 +163,7 @@ def _first_url(texts: Iterable[str | None]) -> str | None:
 
 
 def _from_metadata(role: CreditRole, meta: DatasetMetadata, name: str) -> Credit:
-    licence, stated, licence_url = _licence(meta.license)
+    licence, stated, licence_url = licence_of(meta.license)
     return Credit(
         role=role,
         name=meta.title or name,
@@ -177,7 +179,7 @@ def _from_metadata(role: CreditRole, meta: DatasetMetadata, name: str) -> Credit
 
 
 def _osm() -> Credit:
-    licence, _, licence_url = _licence("ODbL-1.0")
+    licence, _, licence_url = licence_of("ODbL-1.0")
     return Credit(
         role="osm",
         name="OpenStreetMap",
@@ -203,7 +205,7 @@ def _population(
         return _from_metadata("population", configured, "Population")
     if not certified:
         return None
-    licence, stated, licence_url = _licence(certified.get("license"))
+    licence, stated, licence_url = licence_of(certified.get("license"))
     return Credit(
         role="population",
         name=str(certified.get("title") or certified.get("product")),
@@ -216,7 +218,7 @@ def _population(
 
 
 def _registered(row: DataSourceRow) -> Credit:
-    licence, stated, licence_url = _licence(row.license)
+    licence, stated, licence_url = licence_of(row.license)
     return Credit(
         role=_REGISTERED_SLOTS.get(row.slot_name, "reference_benchmark"),
         name=row.title,
@@ -374,6 +376,7 @@ __all__ = [
     "generation_sources",
     "doi_in",
     "generation_runs",
+    "licence_of",
     "osm_replication_timestamp",
     "prepared_replication_timestamp",
     "project_credits",

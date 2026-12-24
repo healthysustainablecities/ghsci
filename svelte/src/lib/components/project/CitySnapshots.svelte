@@ -2,7 +2,7 @@
 	// The snapshots saved of this city. Each keeps a run's results and the files
 	// they were made from, so what the project does next cannot change them.
 	import { browser } from '$app/env';
-	import { Trash2 } from '@lucide/svelte';
+	import { Download, Trash2 } from '@lucide/svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
 	import { api } from '#lib/api/client.js';
@@ -129,6 +129,16 @@
 					<Button
 						variant="ghost"
 						size="icon"
+						class="text-muted-foreground"
+						aria-label={m.snapshots_download({ label: snapshot.label })}
+						href={`/api/v1/projects/${projectId}/city-snapshots/${snapshot.id}/export`}
+						download
+					>
+						<Download class="size-4" aria-hidden="true" />
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon"
 						class="text-muted-foreground hover:text-destructive"
 						aria-label={m.snapshots_delete({ label: snapshot.label })}
 						onclick={() => {
@@ -141,6 +151,7 @@
 				</li>
 			{/each}
 		</ul>
+		<p class="text-muted-foreground text-xs">{m.snapshots_download_note()}</p>
 		{#if snapshots.data.length > 1}
 			<SnapshotComparison {projectId} snapshots={snapshots.data} />
 		{/if}

@@ -422,7 +422,8 @@ class NetworkLoader:
                 "osmnx_version": osmnx_version,
                 "source_pbf_sha256": source_sha256,
                 "input_pbf_sha256": input_pbf_sha256,
-                "prepared_osm": prepared_osm.model_dump(mode="json"),
+                # Without its path: a saved snapshot's download holds this file.
+                "prepared_osm": prepared_osm.model_dump(mode="json", exclude={"path"}),
                 "profile": params.profile,
                 "profile_bidirectional": profile.bidirectional,
                 "filter_version": profile.filter_version,

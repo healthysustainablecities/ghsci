@@ -1462,6 +1462,8 @@
 	"snapshots_description": "Keep these results and the files behind them, so later runs cannot change them.",
 	"snapshots_details": "What it was made from",
 	"snapshots_details_failed": "Could not load the details.",
+	"snapshots_download": "Download “{label}”",
+	"snapshots_download_note": "A download holds the results and the files behind them. Timetables and population files without an open licence are listed, not included.",
 	"snapshots_files": [
 		{
 			"declarations": ["input count", "local countPlural = count: plural"],

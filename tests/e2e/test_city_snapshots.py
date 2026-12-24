@@ -7,8 +7,11 @@ records one, with its bytes in the download cache.
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -190,6 +193,32 @@ def test_a_snapshot_says_what_it_holds_without_the_servers_paths(
     assert feed["sha256"] in {f["sha256"] for f in held["files"]}
     assert str(tmp_path) not in response.text
     assert client.get(f"{_url(pid)}/{uuid4()}").status_code == 404
+
+
+def test_a_snapshot_leaves_as_one_zip(
+    client: TestClient, pid: str, tmp_path: Path
+) -> None:
+    saved = _save(client, pid, "2026: città")
+    held = client.get(f"{_url(pid)}/{saved['id']}").json()
+    response = client.get(f"{_url(pid)}/{saved['id']}/export")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/zip"
+    assert "citt%C3%A0.zip" in response.headers["content-disposition"]
+    bundle = zipfile.ZipFile(io.BytesIO(response.content))
+    assert bundle.testzip() is None
+    listed = json.loads(bundle.read("snapshot.json"))["files"]
+    assert [f["sha256"] for f in listed] == [f["sha256"] for f in held["files"]]
+    for file in listed:
+        if file["included"]:
+            assert sha256(bundle.read(file["path"])).hexdigest() == file["sha256"]
+    # The buses state no licence.
+    assert [f["path"][:12] for f in listed if not f["included"]] == ["inputs/gtfs/"]
+    assert str(tmp_path) not in bundle.read("snapshot.json").decode()
+
+    path = next(f["sha256"] for f in listed if f["included"])
+    (_store(tmp_path, pid) / "sha256" / path).unlink()
+    response = client.get(f"{_url(pid)}/{saved['id']}/export")
+    assert (response.status_code, response.json()["code"]) == (409, "snapshot_unusable")
 
 
 def test_a_snapshot_outlives_new_data_cleared_downloads_and_a_reset(

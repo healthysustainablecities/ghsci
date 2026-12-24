@@ -2688,6 +2688,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export City Snapshot
+         * @description The snapshot as one zip: its results, input files, settings and record, with a
+         *     description of each file in RO-Crate 1.3. A timetable or a population file without
+         *     a known open licence is listed with its SHA-256 and left out.
+         *
+         *     - 409 ``snapshot_unusable`` when a kept file is missing or damaged.
+         */
+        get: operations["export_city_snapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}/rerun": {
         parameters: {
             query?: never;
@@ -4786,6 +4810,17 @@ export interface components {
             role: string;
             /** Title */
             title: string;
+            /**
+             * Attribution
+             * @description The credit its publisher asks for.
+             */
+            attribution?: string | null;
+            /**
+             * Licence
+             * @description An SPDX identifier, the licence's address or the source's own words. None when
+             *     the source states none.
+             */
+            licence?: string | null;
             /**
              * Describes
              * @description The time the data is about, in ISO 8601: a year, a day, or the first and
@@ -10980,6 +11015,37 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    export_city_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };
