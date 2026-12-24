@@ -12,6 +12,7 @@ The side-effecting half (feature-type / source-catalog provisioning) lives in
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -483,6 +484,17 @@ def validate_static_apply_config(
             )
             custom_areas_params["source_path"] = staged_areas
             staged_paths.append(staged_areas)
+
+        # The POI rule files are read by the loader where they are (one of
+        # the three is a directory, so they are not staged): they stay in
+        # the sandbox like every other path of the settings.
+        root = Path(uploads_dir).resolve(strict=False)
+        for name in ("who_destinations_path", "layer2_overlay_path", "id_presets_dir"):
+            value = getattr(project_config.poi, name)
+            if value is not None and not Path(value).resolve().is_relative_to(root):
+                raise UnresolvableConfigError(
+                    f"poi.{name} resolves outside the configured uploads directory."
+                )
 
     if project_config.aggregation.method == "canonical":
         dataset_id = pop_params.get("dataset_id")
