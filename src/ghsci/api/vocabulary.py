@@ -338,23 +338,27 @@ def localized_metrics(
     )
 
 
+def localized_poi_category(category_id: str, label: str, locale: str) -> str:
+    """The label of a packaged POI category in ``locale``. An operator's category keeps
+    its own, also when it replaces a packaged one under the same id."""
+    from ghsci.loaders.builtins.poi import builtin_category_labels
+
+    if locale == BASE_LOCALE or builtin_category_labels().get(category_id) != label:
+        return label
+    return translate(locale, f"poi_category.{category_id}", label)
+
+
 def localized_layer_names(
     layers: list[dict[str, Any]], locale: str
 ) -> list[dict[str, Any]]:
     """Manifest layer entries with their ``name`` and ``unit_label``, and the labels of
-    the packaged POI categories, in ``locale``. An operator's category keeps its own label,
-    also when it replaces a packaged one under the same id."""
+    the packaged POI categories, in ``locale``."""
     if locale == BASE_LOCALE:
         return layers
-    from ghsci.loaders.builtins.poi import builtin_category_labels
-
-    builtin = builtin_category_labels()
 
     def category(entry: dict[str, Any]) -> dict[str, Any]:
-        if builtin.get(entry["id"]) != entry["label"]:
-            return entry
-        key = f"poi_category.{entry['id']}"
-        return {**entry, "label": translate(locale, key, entry["label"])}
+        label = localized_poi_category(entry["id"], entry["label"], locale)
+        return {**entry, "label": label}
 
     return [
         {

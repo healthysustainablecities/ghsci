@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -31,6 +33,7 @@ from ghsci.api.snapshot_change import (
     shared_region,
     shared_terms,
 )
+from ghsci.api.snapshot_osm import OsmLayerChange, osm_changes
 from ghsci.api.snapshot_rerun import (
     SnapshotReruns,
     abandoned,
@@ -72,6 +75,9 @@ class CityComparison(BaseModel):
     """The software versions both sides were computed with."""
     terms: SharedTerms | None = None
     figures: list[ChangeFigure] = []
+    osm: list[OsmLayerChange] | None = None
+    """What OpenStreetMap has at each date of the things the indicators read, in the
+    area compared. Empty when both snapshots hold the same extract."""
 
 
 @dataclass(frozen=True)
@@ -133,6 +139,25 @@ class _Pair:
             same_region=self.same_region,
             newer_recomputed=newer_recomputed,
         )
+
+    def osm(self, config: ProjectConfig) -> list[OsmLayerChange]:
+        """What changed between the two extracts, as ``config`` reads them."""
+        then, now = (
+            next(f["sha256"] for f in m["files"] if f["path"].startswith("inputs/osm/"))
+            for m in (self.older, self.newer)
+        )
+        if then == now:
+            return []
+        # In a process of its own: London takes minutes and 2 GB, and this one
+        # answers every page.
+        with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as apart:
+            return apart.submit(
+                osm_changes,
+                self.blobs / then,
+                self.blobs / now,
+                area=self.region,
+                config=config,
+            ).result()
 
     def _on_shared_area(self, config: dict[str, Any]) -> dict[str, Any]:
         from shapely.geometry import mapping
@@ -341,8 +366,10 @@ class SnapshotComparisons:
         )
         terms = pair.terms(newer_recomputed=now is not None)
         # The settings both sides followed.
-        config = self.reruns.plane.project_config.get_draft(
-            next(r.project.id for r in runs if r.snapshot_id == older["id"])
+        config = ProjectConfig.model_validate(
+            self.reruns.plane.project_config.get_draft(
+                next(r.project.id for r in runs if r.snapshot_id == older["id"])
+            )
         )
         figures = comparison_figures(
             published=(published[0], published[1]),
@@ -350,9 +377,7 @@ class SnapshotComparisons:
                 city_values(fresh(then)),
                 published[1] if now is None else city_values(fresh(now)),
             ),
-            broken=broken_indicators(
-                ProjectConfig.model_validate(config), terms.broken
-            ),
+            broken=broken_indicators(config, terms.broken),
         )
         wanted = []
         for side, plan in (("older", then), ("newer", now)):
@@ -366,6 +391,7 @@ class SnapshotComparisons:
             code_versions=list(version),
             terms=terms,
             figures=figures,
+            osm=pair.osm(config),
         ), wanted
 
 

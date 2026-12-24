@@ -514,13 +514,15 @@ def list_snapshots(artifacts: Path) -> list[CitySnapshot]:
 
 def read_manifest(artifacts: Path, snapshot_id: UUID) -> dict[str, Any]:
     """All a snapshot says, for this server only: it names files by their paths."""
-    try:
-        manifest: dict[str, Any] = json.loads(
-            _manifest_path(artifacts, snapshot_id).read_text("utf-8")
-        )
-    except FileNotFoundError:
-        raise _not_found(snapshot_id) from None
-    return manifest
+    # One of the files that are there: the id of a request never makes a path.
+    for path in snapshots_dir(artifacts).glob("*.json"):
+        if path.name == f"{snapshot_id}.json":
+            try:
+                manifest: dict[str, Any] = json.loads(path.read_text("utf-8"))
+            except FileNotFoundError:  # deleted just now
+                break
+            return manifest
+    raise _not_found(snapshot_id)
 
 
 def read_rerun(artifacts: Path, snapshot_id: UUID) -> dict[str, Any] | None:

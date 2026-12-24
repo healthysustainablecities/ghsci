@@ -145,6 +145,44 @@ test('tells revision from change, and says what the figures rest on', async () =
 	await expect.element(screen.getByLabelText('Area')).not.toBeInTheDocument();
 });
 
+const mapped = (layer: string, unit: string, figures: number[], over: object = {}) => {
+	const [older, added, removed, redrawn, newer] = figures;
+	return { layer, unit, label: null, older, added, removed, redrawn, newer, ...over };
+};
+
+test('shows what was added to and removed from OpenStreetMap', async () => {
+	compared = {
+		...done,
+		osm: [
+			mapped('streets', 'km', [2453.04, 22.49, 3.35, 28.18, 2471.02]),
+			mapped('cafe', 'count', [802, 42, 5, 5, 839], { label: 'Cafe' }),
+			mapped('pub', 'count', [0, 0, 0, 0, 0], { label: 'Pub' }),
+			mapped('open_space', 'ha', [1442.7, 0.32, 0.14, 0, 1442.87], { redrawn: null })
+		]
+	};
+	const screen = await open();
+	const row = (name: string) => screen.getByRole('row', { name });
+	await expect
+		.element(row('Streets to walk on'))
+		.toMatchTextContent(/km\s*2,453\.0\s*\+22\.5\s*−3\.4\s*28\.2\s*2,471\.0/);
+	await expect.element(row('Cafe')).toMatchTextContent(/802\s*\+42\s*−5\s*5\s*839/);
+	await expect.element(row('Public open space')).toMatchTextContent(/ha.*\+0\.3\s*−0\.1\s*—/);
+	// Neither date has one.
+	await expect
+		.element(screen.getByRole('rowheader', { name: 'Pub', exact: true }))
+		.not.toBeInTheDocument();
+});
+
+test('says when both snapshots hold the same OpenStreetMap data', async () => {
+	compared = { ...done, osm: [] };
+	const screen = await open();
+	await expect
+		.element(screen.getByText('Both snapshots use the same OpenStreetMap data.'))
+		.toBeVisible();
+	await expect.element(screen.getByText(/newly mapped/)).not.toBeInTheDocument();
+	await expect.element(screen.getByText('Added')).not.toBeInTheDocument();
+});
+
 test('says why a comparison failed or could not start', async () => {
 	compared = { status: 'failed', started_at: '2036-12-21T10:00:00Z', error: 'no such release' };
 	const screen = await open();
