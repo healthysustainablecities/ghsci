@@ -65,6 +65,7 @@ from ghsci.api.routes.project_deletions import (
 from ghsci.launch.gtfs_link_keys import GtfsLinkKeys, LinkKeysNotKept
 from ghsci.settings.examples import is_builtin_fixture
 from ghsci.settings.serialization import project_config_json_to_yaml
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
@@ -411,14 +412,18 @@ def _store_draft(
         )
     except LinkKeysNotKept as exc:
         raise GtfsLinkKeyUnkept() from exc
-    record = repo.save_draft(
-        project_id,
-        name=draft["name"],
-        codename=draft["codename"],
-        config=config,
-        create_if_absent=create_if_absent,
-        owner_id=owner_id,
-    )
+    try:
+        record = repo.save_draft(
+            project_id,
+            name=draft["name"],
+            codename=draft["codename"],
+            config=config,
+            create_if_absent=create_if_absent,
+            owner_id=owner_id,
+        )
+    except NotFoundError as exc:
+        # The answer someone else's project gets, so the two cannot be told apart.
+        raise UnknownProjectError(str(project_id)) from exc
     if existing is None:
         try:
             anchor.ensure(record)

@@ -15,6 +15,7 @@ so a refusal cannot say whether B's project exists either.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -144,52 +145,55 @@ def _assert_refused_alike(
     }
 
 
-def _project_get_templates() -> list[str]:
-    """Every GET path template under /projects/{project_id} from openapi.json."""
+def _project_operations() -> list[tuple[str, str]]:
+    """Every (METHOD, path template) under /projects/{project_id} in openapi.json."""
     schema = json.loads((_REPO_ROOT / "openapi.json").read_text())
     return [
-        path
+        (method.upper(), path)
         for path, ops in schema["paths"].items()
-        if "{project_id}" in path and "get" in ops
+        if "{project_id}" in path and path.startswith("/api/v1/projects/")
+        for method in ops
+        if method in {"get", "post", "put", "patch", "delete"}
     ]
 
 
-def test_owner_is_served_and_nonowner_404s_across_project_gets(
+def test_owner_is_served_and_nonowner_404s_across_project_operations(
     app_client: tuple[TestClient, str, str],
 ) -> None:
     client, project_a, project_b = app_client
-    templates = _project_get_templates()
-    assert templates, "no project GET routes discovered from openapi.json"
+    operations = _project_operations()
+    assert operations, "no project routes discovered from openapi.json"
 
     checked = 0
-    for template in templates:
+    for method, template in operations:
         # Fill remaining path params with throwaway values; ownership is
-        # resolved from {project_id} before any sub-resource lookup, so a
-        # non-owner 404s regardless of the rest.
+        # resolved from {project_id} before any sub-resource lookup and before
+        # the body is read, so a non-owner 404s regardless of the rest.
         def _fill(pid: str, tmpl: str = template) -> str:
-            path = tmpl.replace("{project_id}", pid)
-            for token in ("{type_slug}", "{snapshot_id}", "{result_set_id}"):
-                path = path.replace(token, "x")
-            path = path.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")
-            return path
+            path = re.sub(r"\{(?!project_id)\w+\}", "0", tmpl)
+            return path.replace("{project_id}", pid)
 
-        if _is_token(client) and not _token_reaches("GET", template):
-            _assert_refused_alike(client, "GET", _fill(project_a), _fill(project_b))
+        if _is_token(client) and not _token_reaches(method, template):
+            _assert_refused_alike(client, method, _fill(project_a), _fill(project_b))
             checked += 1
             continue
         # A does not own project_b: must be 404, never 403 (existence must not
         # leak). This is the isolation invariant, and it holds regardless of
         # whether the handler behind the gate is fully wired.
-        other = client.get(_fill(project_b))
+        # A body, for the one route that reads it before it checks the owner
+        # (the draft save, whose create path cannot ride the route gate).
+        body = None if method == "GET" else {"name": "x", "codename": "x"}
+        other = client.request(method, _fill(project_b), json=body)
         assert other.status_code == 404, (
-            f"{template}: non-owner got {other.status_code}, expected 404"
+            f"{method} {template}: non-owner got {other.status_code}, expected 404"
         )
-        # The owner is never given a 403 either (ownership passes; any 404 is a
-        # missing sub-resource, any 500 is the unwired test backend).
-        own = client.get(_fill(project_a))
-        assert own.status_code != 403, f"{template} leaked 403 to the owner"
+        if method == "GET":
+            # The owner is never given a 403 either (ownership passes; any 404
+            # is a missing sub-resource, any 500 is the unwired test backend).
+            own = client.get(_fill(project_a))
+            assert own.status_code != 403, f"{template} leaked 403 to the owner"
         checked += 1
-    assert checked >= 10  # sanity: the matrix actually ran
+    assert checked >= 40  # sanity: the matrix actually ran
 
 
 def test_owner_is_served_a_known_route(
@@ -282,6 +286,29 @@ def test_create_stamps_the_authenticated_owner(
     assert new_id in ids
 
 
+def test_a_draft_save_refuses_anothers_project_as_it_refuses_an_unknown_one(
+    app_client: tuple[TestClient, str, str],
+) -> None:
+    """Update-only (no ``create_if_absent``): the two 404s are the same answer,
+    so the save does not say that an id names someone else's project."""
+    client, _, project_b = app_client
+    if _is_token(client):
+        return  # no scope saves a draft: covered by the 403 above
+    unknown = str(uuid.uuid4())
+    body = {"name": "x", "codename": "x"}
+    theirs = client.put(f"/api/v1/projects/{project_b}/draft", json=body)
+    absent = client.put(f"/api/v1/projects/{unknown}/draft", json=body)
+    assert theirs.status_code == absent.status_code == 404
+    shapes = [
+        json.dumps(
+            {k: v for k, v in r.json().items() if k not in {"request_id", "trace_id"}},
+            sort_keys=True,
+        ).replace(project_id, "<id>")
+        for r, project_id in ((theirs, project_b), (absent, unknown))
+    ]
+    assert shapes[0] == shapes[1]
+
+
 def test_nonowner_cannot_delete(app_client: tuple[TestClient, str, str]) -> None:
     client, project_a, project_b = app_client
     if _is_token(client):
@@ -337,6 +364,46 @@ def test_a_run_on_another_owners_project_is_not_found(
     assert started.status_code == 404, started.text
     cancel = client.post(f"/api/v1/workflow-runs/{phase_b.workflow_run_id}/cancel")
     assert cancel.status_code == 404, cancel.text
+    if _is_token(client):
+        return
+    # B's run is refused as a run that does not exist is: the answer does not
+    # carry B's project id.
+    from ghsci.storage.interfaces.incident import IncidentWrite
+
+    incident = plane.incident.record(
+        IncidentWrite(
+            id=str(uuid.uuid4()),
+            project_id=project_b,
+            occurred_at=datetime.now(UTC),
+            severity="error",
+            error_code="internal_error",
+            component="test",
+            operation="test",
+            user_message="m",
+            technical_summary="s",
+            retryable=False,
+            database_invalidated=False,
+            code_version="test",
+        )
+    )
+    for theirs, absent in (
+        (f"/api/v1/incidents/{incident.id}", f"/api/v1/incidents/{uuid.uuid4()}"),
+        (
+            f"/api/v1/workflow-runs/{phase_b.workflow_run_id}",
+            f"/api/v1/workflow-runs/{uuid.uuid4()}",
+        ),
+        (
+            f"/api/v1/runs/{phase_b.id}/diagnostics",
+            f"/api/v1/runs/{uuid.uuid4()}/diagnostics",
+        ),
+    ):
+        refused, unknown = client.get(theirs).json(), client.get(absent).json()
+        assert refused["status"] == 404
+        assert project_b not in json.dumps(refused)
+        per_request = {"request_id", "trace_id"}
+        assert {k: v for k, v in refused.items() if k not in per_request} == {
+            k: v for k, v in unknown.items() if k not in per_request
+        }
 
 
 def test_a_raster_key_is_resolved_in_the_requested_project_only(
