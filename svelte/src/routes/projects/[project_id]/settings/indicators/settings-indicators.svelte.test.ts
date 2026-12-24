@@ -257,3 +257,25 @@ test('resetting the scoring method keeps the search limit', async () => {
 	await screen.getByLabelText('Scoring method').selectOptions('');
 	await expect.poll(() => projectStore.config.access_scores).toEqual({ search_limit_m: 1500 });
 });
+
+test('the search limit field shows the value that was saved, not the one typed', async () => {
+	wireGet(items());
+	// The test before this one leaves 1500 in the draft; start from the default (2000).
+	projectStore.config = { ...projectStore.config, access_scores: undefined };
+	const screen = await render(Harness, { client: new QueryClient() });
+	const input = screen.getByLabelText('Search limit (m)');
+	const type = async (text: string) => {
+		await input.fill(text);
+		(input.element() as HTMLInputElement).dispatchEvent(new Event('change', { bubbles: true }));
+	};
+	// Rounded back onto the value already held: 2049 is saved as 2000.
+	await type('2049');
+	await expect.poll(() => projectStore.config.access_scores?.search_limit_m).toBe(2000);
+	await expect.element(input).toHaveValue(2000);
+	// Clamped onto the value already held: a second value over the maximum.
+	await type('9000');
+	await expect.element(input).toHaveValue(3000);
+	await type('5000');
+	await expect.poll(() => projectStore.config.access_scores?.search_limit_m).toBe(3000);
+	await expect.element(input).toHaveValue(3000);
+});

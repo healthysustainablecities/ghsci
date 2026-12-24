@@ -23,6 +23,8 @@ import argparse
 import sys
 from datetime import UTC, datetime, timedelta
 
+from pydantic import EmailStr, TypeAdapter, ValidationError
+
 from ghsci.auth.emails import normalize_email
 from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.auth.mail import invite_url
@@ -50,6 +52,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     add_env_file_argument(parser)
     args = parser.parse_args(argv)
+    # The same rule the sign-in form applies (`LoginRequest.email`). An address
+    # it refuses would get an invite, a password and an authenticator, and then
+    # could never sign in: "Incorrect email or password", for good.
+    try:
+        TypeAdapter(EmailStr).validate_python(args.email.strip())
+    except ValidationError as exc:
+        parser.error(f"--email {args.email!r}: {exc.errors()[0]['msg']}")
     deployment = load_cli_context(args.env_file).deployment
     store = AuthStore(default_auth_db_path(deployment))
     try:

@@ -115,7 +115,11 @@
 					step="100"
 					class="border-input bg-background w-28 rounded-md border px-2 py-1 text-sm"
 					value={searchLimit}
-					onchange={(e) => setSearchLimit(e.currentTarget.valueAsNumber)}
+					onchange={(e) => {
+						setSearchLimit(e.currentTarget.valueAsNumber);
+						// The typed text is replaced by what was saved, also when that is unchanged.
+						e.currentTarget.value = String(searchLimit);
+					}}
 				/>
 				<p class="text-muted-foreground text-xs">{m.access_search_limit_help()}</p>
 			</div>

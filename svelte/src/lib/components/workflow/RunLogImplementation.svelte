@@ -11,6 +11,7 @@
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
+	import { clock } from '#lib/workflow/clock.svelte.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { runLabel, statusCondition } from '#lib/workflow/vocabulary.js';
 	import { formatElapsed, phaseState, runDuration, type WorkflowPhaseView } from './model';
@@ -55,7 +56,7 @@
 		summary,
 		onClose,
 		failure,
-		history = null,
+		history = [],
 		currentRunId = null,
 		selectedRunId = null,
 		onSelectRun
@@ -65,15 +66,15 @@
 		onClose: () => void;
 		/** The failure diagnostics, shown with the failed phase. */
 		failure?: Snippet;
-		/** The project's runs, newest first; null when the server has no history. */
-		history?: HistoryRun[] | null;
+		/** The project's runs, newest first. */
+		history?: HistoryRun[];
 		currentRunId?: string | null;
 		/** An earlier run being looked at, or null for the latest. */
 		selectedRunId?: string | null;
 		onSelectRun?: (id: string | null) => void;
 	} = $props();
 
-	const earlier = $derived((history ?? []).filter((r) => r.workflow_run_id !== currentRunId));
+	const earlier = $derived(history.filter((r) => r.workflow_run_id !== currentRunId));
 	const first = $derived(
 		phases.find((p) => p.status === 'failed') ??
 			phases.find((p) => p.status === 'running' || p.status === 'ready') ??
@@ -92,7 +93,7 @@
 	);
 	// The header describes the run on screen: an earlier one says its own result.
 	const selected = $derived(
-		selectedRunId ? (history ?? []).find((r) => r.workflow_run_id === selectedRunId) : undefined
+		selectedRunId ? history.find((r) => r.workflow_run_id === selectedRunId) : undefined
 	);
 	const heading = $derived(
 		selected
@@ -189,7 +190,7 @@
 											p.stepsTotal
 												? m.run_step({ done: p.stepsDone ?? 0, total: p.stepsTotal })
 												: null,
-											runDuration(p, Date.now())
+											runDuration(p, clock.now)
 										]
 											.filter(Boolean)
 											.join(' · ')}
@@ -219,9 +220,7 @@
 				/>
 			</button>
 			<div data-testid="earlier-runs" class={showEarlier ? '' : 'max-sm:hidden'}>
-				{#if history === null}
-					<p class="text-muted-foreground px-2 text-xs">{m.run_log_no_history()}</p>
-				{:else if !earlier.length}
+				{#if !earlier.length}
 					<p class="text-muted-foreground px-2 text-xs">{m.run_log_none()}</p>
 				{:else}
 					<ul class="space-y-0.5">

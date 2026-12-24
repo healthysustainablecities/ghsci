@@ -146,9 +146,9 @@
 				</DropdownMenu.Item>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item
-					onSelect={() => {
-						projectStore.close();
-						goto('/');
+					onSelect={async () => {
+						await projectStore.leave();
+						await goto('/');
 					}}
 					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 				>

@@ -76,21 +76,31 @@
 	});
 
 	let commitTimer: ReturnType<typeof setTimeout> | undefined;
-	$effect(() => () => clearTimeout(commitTimer));
+	// The value waiting for the delay, with the region it was chosen for.
+	let queued: { region: RegionInput | null; next: number; from: number } | null = null;
+	// Leaving the page inside the delay commits the value instead of dropping it.
+	$effect(() => () => flushBuffer());
+
+	function flushBuffer(): void {
+		clearTimeout(commitTimer);
+		const pending = queued;
+		queued = null;
+		if (!pending) return;
+		if (!pending.region || pending.next === pending.from) {
+			// Nothing will be applied, so nothing will settle — release the draft
+			// here or the control would show it until the next apply.
+			sliderDraft = null;
+			typedBuffer = null;
+			return;
+		}
+		onregion({ ...pending.region, buffer_m: pending.next });
+	}
 
 	function applyBuffer(next: number): void {
 		sliderDraft = next;
+		queued = { region, next, from: bufferM };
 		clearTimeout(commitTimer);
-		commitTimer = setTimeout(() => {
-			if (!region || next === bufferM) {
-				// Nothing will be applied, so nothing will settle — release the draft
-				// here or the control would show it until the next apply.
-				sliderDraft = null;
-				typedBuffer = null;
-				return;
-			}
-			onregion({ ...region, buffer_m: next });
-		}, COMMIT_MS);
+		commitTimer = setTimeout(flushBuffer, COMMIT_MS);
 	}
 
 	function onBufferInput(event: Event): void {
@@ -104,7 +114,10 @@
 			typedBuffer = null;
 			return;
 		}
+		// A typed number is decided when the field is left: no delay, so the click
+		// that took the focus away (a link, Run analysis) cannot outrun it.
 		applyBuffer(next);
+		flushBuffer();
 	}
 
 	function onCandidate(candidate: PlaceCandidate): void {

@@ -121,12 +121,19 @@ _ASSETS = "assets/"
 #: ``(texts, size)`` -> their widths in points, as figure text in the report's fonts.
 Measure = Callable[[tuple[str, ...], float], tuple[float, ...]]
 
+#: A deployment's Chinese and Japanese fonts (``deploy/install-report-fonts.sh``)
+#: close every stack: a city, an author or a timetable named in those scripts
+#: prints in any language's report. A family that is not installed is skipped.
+_CJK = ("Noto Sans SC", "Noto Sans TC", "Noto Sans JP")
 FONT_STACKS: dict[str, list[str]] = {
-    "Latn": ["DejaVu Sans", "Vazirmatn"],
-    "Arab": ["Vazirmatn", "DejaVu Sans"],
-    "Hans": ["DejaVu Sans", "Noto Sans SC"],
-    "Hant": ["DejaVu Sans", "Noto Sans TC"],
-    "Jpan": ["DejaVu Sans", "Noto Sans JP"],
+    script: list(dict.fromkeys([*first, *_CJK]))
+    for script, first in {
+        "Latn": ["DejaVu Sans", "Vazirmatn"],
+        "Arab": ["Vazirmatn", "DejaVu Sans"],
+        "Hans": ["DejaVu Sans", "Noto Sans SC", "Vazirmatn"],
+        "Hant": ["DejaVu Sans", "Noto Sans TC", "Vazirmatn"],
+        "Jpan": ["DejaVu Sans", "Noto Sans JP", "Vazirmatn"],
+    }.items()
 }
 
 

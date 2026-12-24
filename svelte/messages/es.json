@@ -264,12 +264,14 @@
 	"config_fix": "Corregir →",
 	"config_invalid_yaml": "YAML no válido",
 	"config_no_issues": "No se han encontrado problemas",
+	"config_not_a_project": "Esto no es una configuración de proyecto. No se ha guardado nada.",
 	"config_preparing": "Preparando…",
 	"config_read_failed": "No se ha podido leer el archivo.",
 	"config_replace": "Sustituir desde un archivo YAML",
 	"config_replace_hint": ".yaml / .yml: sustituye el contenido del editor",
 	"config_schema_failed": "No se ha podido cargar el esquema de configuración.",
 	"config_schema_unavailable": "Esquema no disponible: se edita sin validación en línea.",
+	"config_section_emptied": "«{section}» no tiene ajustes. No se ha guardado nada.",
 	"config_sections_to_complete": [
 		{
 			"declarations": ["input count", "local countPlural = count: plural"],
@@ -635,10 +637,7 @@
 		}
 	],
 	"indicator_state_computed": "Calculado",
-	"indicator_state_failed": "Ha fallado",
 	"indicator_state_idle": "Sin calcular",
-	"indicator_state_pending": "Pendiente",
-	"indicator_state_running": "En curso",
 	"indicator_structured_params": [
 		{
 			"declarations": ["input count", "input params", "local countPlural = count: plural"],
@@ -1197,7 +1196,6 @@
 	"run_log_earlier_count": "Ejecuciones anteriores ({count})",
 	"run_log_earlier_run": "Ejecución anterior",
 	"run_log_latest": "Última ejecución",
-	"run_log_no_history": "Este servidor no tiene historial de ejecuciones",
 	"run_log_none": "Ninguna.",
 	"run_log_phases": "Fases",
 	"run_log_started": "iniciada {time}",
