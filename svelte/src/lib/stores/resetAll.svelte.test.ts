@@ -62,7 +62,6 @@ describe('resetAllClientState', () => {
 	});
 
 	it('leaves nothing of the previous user’s projects in the browser', () => {
-		// Review 15-04: two per-project blobs were written beside the listed one.
 		saveTopSurface('previous-users-project', 'heat_lst');
 		saveHiddenCategories('previous-users-project', { poi: ['bar'] });
 
@@ -72,6 +71,24 @@ describe('resetAllClientState', () => {
 			localStorage.getItem(key)!.includes('previous-users-project')
 		);
 		expect(left).toEqual([]);
+	});
+
+	it('forgets the access distances the previous user chose, per project', () => {
+		// Written by `createAccessController` under a per-project key, so no fixed
+		// list can name them: the key itself carries the previous user's project id.
+		localStorage.setItem(
+			'ghsci:access-threshold:previous-users-project:sp_access_fresh_food',
+			'800'
+		);
+		localStorage.setItem('unrelated', 'keep');
+
+		resetAllClientState({ clear: vi.fn() } as never);
+
+		expect(Object.keys(localStorage).filter((k) => k.includes('previous-users-project'))).toEqual(
+			[]
+		);
+		expect(localStorage.getItem('unrelated')).toBe('keep');
+		localStorage.removeItem('unrelated');
 	});
 
 	it('resets every app-wide mutable singleton at the identity boundary', () => {
