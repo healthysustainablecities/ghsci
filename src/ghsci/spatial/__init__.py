@@ -20,13 +20,11 @@ from ghsci.spatial.geo import reproject
 from ghsci.spatial.network_io import (
     NetworkTables,
     load_network_tables_from_feature,
-    network_crs,
     require_target_crs,
 )
 
 __all__ = [
     "load_network_tables_from_feature",
-    "network_crs",
     "NetworkTables",
     "reproject",
     "require_target_crs",
