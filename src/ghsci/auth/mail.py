@@ -59,6 +59,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from email.message import EmailMessage
+from functools import partial
 from typing import Literal, Protocol
 from urllib.parse import urlsplit
 
@@ -554,20 +555,22 @@ class SmtpInvitationDelivery:
         settings = self._settings
         host = settings.host or ""
         timeout = settings.timeout_seconds
-        smtp_class = self._transport or (
-            smtplib.SMTP_SSL if settings.transport == "tls" else smtplib.SMTP
-        )
         # Verifies hostname AND certificate chain. `plain_dev` never reaches
         # here with a context because it never negotiates TLS at all — which is
         # why the settings refuse it outside a declared dev environment.
         context = ssl.create_default_context()
         if settings.transport == "tls":
-            with smtp_class(host, settings.port, timeout=timeout) as client:
+            # The context must be passed: without one `SMTP_SSL` builds its
+            # own, which checks neither the chain nor the host name.
+            connect = self._transport or partial(smtplib.SMTP_SSL, context=context)
+            with connect(host, settings.port, timeout=timeout) as client:
                 self._authenticate(client)
                 attempt.transmitting = True
                 client.send_message(message)
             return
-        with smtp_class(host, settings.port, timeout=timeout) as client:
+        with (self._transport or smtplib.SMTP)(
+            host, settings.port, timeout=timeout
+        ) as client:
             if settings.transport == "starttls":
                 client.starttls(context=context)
             self._authenticate(client)
