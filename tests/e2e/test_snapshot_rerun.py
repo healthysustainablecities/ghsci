@@ -16,8 +16,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import osmium
 import pytest
 from fastapi.testclient import TestClient
+from shapely.geometry import Point, box
 
 from ghsci._hashing import sha256_file
 from ghsci.api.city_snapshots import snapshots_dir
@@ -316,6 +318,7 @@ def test_the_same_results_saved_twice_have_not_changed(
         "broken": [],
         "newer_recomputed": False,
     }
+    assert compared["osm"] == []  # one extract
     assert len(figures) > 25
     for row in figures.values():
         assert row["revision"] == pytest.approx(0, abs=1e-6), row
@@ -387,8 +390,31 @@ def test_a_city_that_grew_is_compared_over_the_area_both_cover(
     assert people["change"] == pytest.approx(0, abs=1e-6)
 
 
+def _without_one_restaurant(path: Path) -> Path:
+    """The example's extract, one restaurant fewer."""
+    source = Path(str(files("ghsci.loaders.data") / "las_palmas_2025_osm_20260728.pbf"))
+    dropped = []
+    path.parent.mkdir(exist_ok=True)
+    header = osmium.io.Reader(str(source)).header()
+    with osmium.SimpleWriter(str(path), header=header) as writer:
+        for one in osmium.FileProcessor(source):
+            if (
+                not dropped
+                and one.is_node()
+                and one.tags.get("amenity") == "restaurant"
+            ):
+                if box(-15.435, 28.129, -15.429, 28.135).contains(
+                    Point(one.lon, one.lat)
+                ):
+                    dropped.append(one.id)
+                    continue
+            writer.add(one)
+    assert dropped
+    return path
+
+
 def test_another_population_release_breaks_the_series(
-    client: TestClient, pid: str
+    client: TestClient, pid: str, tmp_path: Path
 ) -> None:
     older = _save(client, pid, "2025")
     draft = client.get(f"/api/v1/projects/{pid}/draft").json()
@@ -398,7 +424,14 @@ def test_another_population_release_breaks_the_series(
     population["params"]["source_path"] = (
         f"package://ghsci.loaders.data/{other}@sha256:{sha256_file(raster)}"
     )
-    _run_with(client, pid, sources=draft["sources"] | {"population": population})
+    extract = _without_one_restaurant(tmp_path / "uploads" / "newer.osm.pbf")
+    osm = {**draft["sources"]["osm"], "preset": None}
+    osm["params"] = {**osm["params"], "source_path": str(extract)}
+    _run_with(
+        client,
+        pid,
+        sources=draft["sources"] | {"population": population, "osm": osm},
+    )
     newer = _save(client, pid, "another release")
 
     compared, figures = _compared(client, pid, older, newer)
@@ -414,6 +447,12 @@ def test_another_population_release_breaks_the_series(
     assert people["older_published"] > 0
     assert people["newer"] > 0
     assert figures["region_area_sqkm"]["change"] == 0
+    mapped = {row["layer"]: row for row in compared["osm"]}
+    row = mapped.pop("restaurant")
+    assert (row["added"], row["removed"]) == (0, 1)
+    assert row["newer"] == row["older"] - 1
+    assert mapped["streets"]["older"] > 1
+    assert {(r["added"], r["removed"]) for r in mapped.values()} == {(0, 0)}
 
 
 def test_a_comparison_is_one_at_a_time_and_can_be_stopped(

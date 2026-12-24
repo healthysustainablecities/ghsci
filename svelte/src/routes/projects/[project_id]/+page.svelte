@@ -35,7 +35,7 @@
 	import { projectPath, settingsHref } from '#lib/nav/paths.js';
 	import { projectSectionHref } from '#lib/nav/sections.js';
 	import { ONBOARDING_STEPS, stepDone, stepHref } from '#lib/onboarding/manifest.js';
-	import { regionPreviewable } from '#lib/region/previewable.js';
+	import { regionKindLabel, regionPreviewable } from '#lib/region/previewable.js';
 	import { getProjectReadiness } from '#lib/settings/readiness.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { activePhase, progressPct } from '#lib/workflow/phase.js';
@@ -208,18 +208,6 @@
 	});
 
 	// --- identity -------------------------------------------------------------
-
-	function regionKindLabel(kind: string): string {
-		return (
-			{
-				bounds: 'Bounding box',
-				place: 'Place',
-				file: 'Boundary file',
-				wkt: 'WKT geometry',
-				geojson: 'GeoJSON'
-			}[kind] ?? kind
-		);
-	}
 
 	// This page used to carry a third, STRICTER copy of the predicate (a `place`
 	// also needed osm_type + osm_id), so a region that previews fine on

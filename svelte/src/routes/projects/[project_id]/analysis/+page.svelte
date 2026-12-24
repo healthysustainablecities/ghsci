@@ -75,6 +75,7 @@
 		projectId,
 		config: () => projectStore.config,
 		resuming: () => projectStore.resuming,
+		saved: () => projectStore.saved(),
 		workspace: () => projectWorkspace.data,
 		workspaceUnavailable: () => workspaceFailure.current !== null,
 		navigation: {
@@ -633,8 +634,10 @@
 				<!-- Opaque, so its small text keeps its contrast over any map (WCAG 1.4.3). -->
 				<div
 					data-testid="results-legend"
-					class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity"
-					class:opacity-50={switching}
+					class={[
+						'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity',
+						switching && 'opacity-50'
+					]}
 				>
 					<GraduatedLegend
 						{scale}

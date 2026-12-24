@@ -60,6 +60,7 @@
 	<Popover.Content
 		align="end"
 		sideOffset={6}
+		aria-label={`Style ${label}`}
 		class="bg-popover text-popover-foreground z-50 w-64 rounded-lg border p-3 shadow-md outline-hidden"
 	>
 		<div class="flex items-center justify-between gap-2">

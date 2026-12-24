@@ -27,7 +27,6 @@ import type { ProjectCreateInput, ProjectDraftConfig } from './project/types';
 // are re-exported below so the public surface of `#lib/stores/project.svelte.js` is
 // unchanged for the ~14 consumer files that import from it.
 export type {
-	GtfsMetadata,
 	GtfsSource,
 	IndicatorsCfg,
 	OsmExtractSource,
@@ -105,6 +104,7 @@ export class ProjectStore {
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 	private pending: { id: string; json: string } | null = null;
 	private retryDelay = RETRY_BASE_MS;
+	private saving: Promise<void> | null = null;
 	private resumed = false;
 
 	constructor() {
@@ -182,6 +182,13 @@ export class ProjectStore {
 		clearPersistence();
 	}
 
+	/** Close the project a person chose to leave: an edit still waiting is saved
+	 *  first. `close()` alone is for a project that is gone, or another user's. */
+	async leave(): Promise<void> {
+		await this.saved();
+		this.close();
+	}
+
 	/** Open an existing project (from the selector) and resume it on reload.
 	 *  `identity` (name/codename, known from the project list) lets us seed a
 	 *  draft when a project exists only as an applied snapshot or API-created row. */
@@ -194,6 +201,9 @@ export class ProjectStore {
 		// load and, on a transient failure, is left completely untouched (no blank
 		// "Untitled project", no stranded resume pointer) — the caller keeps the
 		// selector open and shows the message.
+		// An edit of the project being left, still waiting for the debounce, is
+		// sent first: committing the new project drops it.
+		await this.saved();
 		const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
 			params: { path: { project_id: id } }
 		});
@@ -310,6 +320,15 @@ export class ProjectStore {
 				this.saveTimer = setTimeout(() => void this.flush(), SAVE_DEBOUNCE_MS);
 			});
 		});
+		// A reload or a closed tab inside the debounce: the last event a page is
+		// sure to see is its becoming hidden, and `keepalive` lets the request
+		// outlive it. (A body over the browser's 64 KiB keepalive limit is
+		// refused, which is a failed save: it is tried again as any other.)
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState !== 'hidden' || !this.pending) return;
+			clearTimeout(this.saveTimer);
+			void this.flush(true);
+		});
 	}
 
 	/** Pull the authoritative draft from the backend.
@@ -422,6 +441,17 @@ export class ProjectStore {
 		}
 	}
 
+	/** Save an edit that is still waiting for the debounce, now. `false` when the
+	 *  server does not hold the settings the page shows: a run must not start then,
+	 *  because the server plans it from the draft it holds. */
+	async saved(): Promise<boolean> {
+		if (this.pending) {
+			clearTimeout(this.saveTimer);
+			await this.flush();
+		}
+		return this.syncStatus === 'synced';
+	}
+
 	/** Save the current draft immediately (create / adopt-on-open). */
 	private async saveNow(): Promise<void> {
 		this.pending = { id: this.id, json: this.lastSavedJson };
@@ -433,16 +463,32 @@ export class ProjectStore {
 	 *  config allowed). `lastSavedJson` advances ONLY on success. Transient
 	 *  failures (network / 5xx) retry with capped backoff; a 4xx (the draft is
 	 *  rejected) is left for the next edit to re-attempt. */
-	private async flush(): Promise<void> {
-		const pending = this.pending;
-		if (!pending) return;
+	private flush(keepalive = false): Promise<void> {
+		// One save in the air at a time. Two could be answered out of order: the
+		// older answer then became `lastSavedJson` under a "Saved" status, and the
+		// server kept whichever arrived last.
+		this.saving ??= this.saveAll(keepalive).finally(() => {
+			this.saving = null;
+		});
+		return this.saving;
+	}
 
+	/** Send `pending` until none is left or one fails. */
+	private async saveAll(keepalive: boolean): Promise<void> {
+		for (let pending = this.pending; pending; pending = this.pending) {
+			if (!(await this.save(pending, keepalive))) return;
+		}
+	}
+
+	/** One PUT. False when it failed. */
+	private async save(pending: { id: string; json: string }, keepalive: boolean): Promise<boolean> {
 		let transient: boolean;
 		try {
 			const { error, response } = await api.PUT('/api/v1/projects/{project_id}/draft', {
 				params: { path: { project_id: pending.id } },
 				// JSON.parse returns `any`; assert the draft shape we serialized.
-				body: JSON.parse(pending.json) as ProjectDraftConfig
+				body: JSON.parse(pending.json) as ProjectDraftConfig,
+				keepalive
 			});
 			if (!error) {
 				// Saved. Record it for the still-current project; if a newer edit
@@ -453,7 +499,7 @@ export class ProjectStore {
 					this.pending = null;
 					this.syncStatus = 'synced';
 				}
-				return;
+				return true;
 			}
 			const statusCode = response?.status ?? 0;
 			// 404 is now reachable and is NOT transient: the draft endpoint is
@@ -473,6 +519,7 @@ export class ProjectStore {
 			this.saveTimer = setTimeout(() => void this.flush(), this.retryDelay);
 			this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS);
 		}
+		return false;
 	}
 }
 

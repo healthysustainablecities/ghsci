@@ -230,6 +230,16 @@ def test_legend_with_and_without_boundary_layers() -> None:
     assert "study region legend patch b" not in alone["images"]
 
 
+@pytest.mark.parametrize("tag", ["en", "fa", "ja", "zh", "zh-Hant"])
+def test_every_language_can_fall_back_to_the_deployments_cjk_fonts(tag: str) -> None:
+    """A city named in Chinese or Japanese prints in any language's report where
+    the deployment has those fonts; the language's own fonts stay first."""
+    fonts = build_view(las_palmas_context(), "en" if tag == "en" else tag)["fonts"]
+    assert {"Noto Sans SC", "Noto Sans TC", "Noto Sans JP"} <= set(fonts)
+    assert fonts[0] == ("Vazirmatn" if tag == "fa" else "DejaVu Sans")
+    assert len(fonts) == len(set(fonts))
+
+
 def test_persian_is_right_to_left_with_its_digits_and_shifts() -> None:
     view = build_view(las_palmas_context(), "fa")
     assert view["dir"] == "rtl"

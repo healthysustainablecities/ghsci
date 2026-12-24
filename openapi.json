@@ -8128,7 +8128,7 @@
           "city-snapshots"
         ],
         "summary": "Get City Comparison",
-        "description": "How the city changed between two snapshots: each figure as published, on the\nterms both were put on, and which part of the difference is revision. ``null``\nwhen they were never compared.",
+        "description": "How the city changed between two snapshots: each figure as published, on the\nterms both were put on, and which part of the difference is revision; and what was\nadded to and removed from OpenStreetMap. ``null`` when they were never compared.",
         "operationId": "get_city_comparison",
         "security": [
           {
@@ -8170,6 +8170,24 @@
               "format": "uuid",
               "title": "Newer Id"
             }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
           }
         ],
         "responses": {
@@ -10853,6 +10871,20 @@
             "type": "array",
             "title": "Figures",
             "default": []
+          },
+          "osm": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OsmLayerChange"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Osm"
           }
         },
         "additionalProperties": false,
@@ -14444,6 +14476,77 @@
           "city_slug"
         ],
         "title": "MetricDistribution"
+      },
+      "OsmLayerChange": {
+        "properties": {
+          "layer": {
+            "type": "string",
+            "title": "Layer",
+            "description": "``streets``, ``open_space``, or the id of a kind of destination."
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label",
+            "description": "The name of the kind of destination."
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "km",
+              "count",
+              "ha"
+            ],
+            "title": "Unit"
+          },
+          "older": {
+            "type": "number",
+            "title": "Older"
+          },
+          "newer": {
+            "type": "number",
+            "title": "Newer"
+          },
+          "added": {
+            "type": "number",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "number",
+            "title": "Removed"
+          },
+          "redrawn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redrawn",
+            "description": "In both, with another shape or position. None for open space, which is\ncompared as ground covered."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "layer",
+          "unit",
+          "older",
+          "newer",
+          "added",
+          "removed",
+          "redrawn"
+        ],
+        "title": "OsmLayerChange",
+        "description": "How much of one kind of thing OpenStreetMap has at both dates."
       },
       "OwnedProject": {
         "properties": {
@@ -19602,7 +19705,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "ghsci_pat_\u2026",
-        "description": "A personal access token, created in Preferences \u2192 Personal access tokens. It acts as its user, narrowed by its scopes; the scope an operation needs is named in its security requirement. Never sent with the session cookie."
+        "description": "A personal access token, created in Preferences \u2192 API access. It acts as its user, narrowed by its scopes; the scope an operation needs is named in its security requirement. Never sent with the session cookie."
       }
     },
     "headers": {

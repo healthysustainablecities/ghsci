@@ -49,14 +49,10 @@
 // LINE height and text flows down past y2; 1 mm cell padding left and right;
 // each baseline at y + h/2 + 0.3 * font size; a background fills each line.
 // multiline false keeps the first line only.
-#let text-element(e, body, dx, dy) = {
+#let text-inner(e, body) = {
   let (x1, y1, x2, y2) = e.box
-  let x = calc.min(x1, x2) * 1mm + dx
-  let w = calc.abs(x2 - x1) * 1mm
-  let h = (y2 - y1) * 1mm
-  let size = e.size * 1pt
   let styled = text(
-    size: size,
+    size: e.size * 1pt,
     weight: if e.bold { "bold" } else { "regular" },
     style: if e.italic { "italic" } else { "normal" },
     fill: colour(e.fg),
@@ -64,10 +60,19 @@
     bottom-edge: "baseline",
     body,
   )
-  let inner = block(
-    width: w - 2mm,
-    align(alignments.at(e.align), par(leading: h, styled)),
+  block(
+    width: calc.abs(x2 - x1) * 1mm - 2mm,
+    align(alignments.at(e.align), par(leading: (y2 - y1) * 1mm, styled)),
   )
+}
+
+#let text-element(e, body, dx, dy) = {
+  let (x1, y1, x2, y2) = e.box
+  let x = calc.min(x1, x2) * 1mm + dx
+  let w = calc.abs(x2 - x1) * 1mm
+  let h = (y2 - y1) * 1mm
+  let size = e.size * 1pt
+  let inner = text-inner(e, body)
   let y = y1 * 1mm + dy
   context {
     let lines = calc.round(measure(inner).height / h) + 1
@@ -98,6 +103,20 @@
 } else { body }
 
 #let stroke-width(size) = if size == 0 { 0.1pt } else { size * 1mm }
+
+// The cover's name, country and year are one stack: a name that wraps onto
+// more lines moves the cover text under it down by as much, as far as the
+// photograph (legacy prints the lines over one another). Called in a context.
+#let cover = ("city_name", "country", "year")
+#let pushed(e) = {
+  let top = e.box.at(1)
+  if e.page != 1 or top >= 190 { return 0mm }
+  layout.filter(o => o.page == 1 and o.name in cover and o.box.at(1) < top).map(o => {
+    let body = view.texts.at(o.name, default: "")
+    let h = (o.box.at(3) - o.box.at(1)) * 1mm
+    if body == "" { 0mm } else { calc.round(measure(text-inner(o, words(body))).height / h) * h }
+  }).sum(default: 0mm)
+}
 
 // Figure text, centred on its point as matplotlib's ha/va "center" does (or
 // hanging from it, or starting at it), lines 1.2 em apart; a backdrop is
@@ -184,7 +203,14 @@
     let body = view.texts.at(e.name, default: e.at("text", default: none))
     if body == none or body == "" { return }
     let box = if e.type == "W" { e + (box: (x1, y1, 200, y1 + 5)) } else { e }
-    text-element(box, words(body), dx, dy)
+    if e.page == 1 {
+      context {
+        let push = pushed(e)
+        // tests query <pushed>: the cover text a wrapped name moved, and by how many mm
+        if push > 0mm { [#metadata((e.name, push / 1mm)) <pushed>] }
+        text-element(box, words(body), dx, dy + push)
+      }
+    } else { text-element(box, words(body), dx, dy) }
   } else if e.type == "B" {
     place(top + left, dx: calc.min(x1, x2) * 1mm + dx, dy: calc.min(y1, y2) * 1mm + dy, pdf.artifact(rect(
       width: calc.abs(x2 - x1) * 1mm,

@@ -8,6 +8,7 @@ import { useRasterTileJson } from '#lib/api/layers.js';
 import { isHeldByRun } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import * as msg from '#lib/paraglide/messages.js';
+import { ACCESS_THRESHOLD_PREFIX } from '#lib/stores/resetAll.js';
 import { formatNumber } from '#lib/utils.js';
 import { useQueryClient } from '@tanstack/svelte-query';
 
@@ -41,7 +42,7 @@ export function createAccessController(
 	const queryClient = useQueryClient();
 	const slot = $derived.by(() => {
 		const { projectId, key } = input();
-		return key && `ghsci:access-threshold:${projectId}:${key}`;
+		return key && `${ACCESS_THRESHOLD_PREFIX}${projectId}:${key}`;
 	});
 
 	// Read first: it says where the control starts and how far it goes.

@@ -51,7 +51,13 @@
 		}
 		if (saved === lastSeenSaved) return;
 		lastSeenSaved = saved;
-		if (pid) void queryClient.invalidateQueries({ queryKey: queryKeys.analysisState(pid) });
+		if (pid) {
+			void queryClient.invalidateQueries({ queryKey: queryKeys.analysisState(pid) });
+			// The top bar reads each phase's freshness from the workflow state, which
+			// is polled only while a run is active: without this it keeps "Results
+			// ready" (and no run command) after an edit that made the results stale.
+			void queryClient.invalidateQueries({ queryKey: queryKeys.projectWorkflowState(pid) });
+		}
 	});
 
 	// Session gate (21_MULTI_USER.md §9.3). Resolve /me once at mount, then

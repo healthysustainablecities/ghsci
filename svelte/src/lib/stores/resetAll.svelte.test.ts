@@ -4,6 +4,7 @@ import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 import { onboardingStore } from './onboarding.svelte';
 import { prefsStore } from './preferences.svelte';
 import { projectStore } from './project.svelte';
+import { saveHiddenCategories, saveTopSurface } from './exploreLayerVisibility';
 import { IdentityBoundaryTracker, PERSISTED_KEYS, resetAllClientState } from './resetAll';
 
 describe('resetAllClientState', () => {
@@ -60,6 +61,36 @@ describe('resetAllClientState', () => {
 		expect(queryClient.clear).toHaveBeenCalledOnce();
 	});
 
+	it('leaves nothing of the previous user’s projects in the browser', () => {
+		saveTopSurface('previous-users-project', 'heat_lst');
+		saveHiddenCategories('previous-users-project', { poi: ['bar'] });
+
+		resetAllClientState({ clear: vi.fn() } as never);
+
+		const left = Object.keys(localStorage).filter((key) =>
+			localStorage.getItem(key)!.includes('previous-users-project')
+		);
+		expect(left).toEqual([]);
+	});
+
+	it('forgets the access distances the previous user chose, per project', () => {
+		// Written by `createAccessController` under a per-project key, so no fixed
+		// list can name them: the key itself carries the previous user's project id.
+		localStorage.setItem(
+			'ghsci:access-threshold:previous-users-project:sp_access_fresh_food',
+			'800'
+		);
+		localStorage.setItem('unrelated', 'keep');
+
+		resetAllClientState({ clear: vi.fn() } as never);
+
+		expect(Object.keys(localStorage).filter((k) => k.includes('previous-users-project'))).toEqual(
+			[]
+		);
+		expect(localStorage.getItem('unrelated')).toBe('keep');
+		localStorage.removeItem('unrelated');
+	});
+
 	it('resets every app-wide mutable singleton at the identity boundary', () => {
 		projectStore.id = 'previous-users-project';
 		prefsStore.setLayerStyle('poi', { size: 9 });
@@ -87,7 +118,9 @@ describe('resetAllClientState', () => {
 		expect([...PERSISTED_KEYS].sort()).toEqual([
 			'ghsci_current_project',
 			'ghsci_current_project_id',
+			'ghsci_explore_hidden_categories_v1',
 			'ghsci_explore_layers_v2',
+			'ghsci_explore_top_surface_v1',
 			'ghsci_map_prefs',
 			'ghsci_onboarding'
 		]);

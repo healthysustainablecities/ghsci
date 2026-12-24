@@ -10,6 +10,7 @@ import pypdf
 import pytest
 
 from ghsci.i18n import SHIPPED
+from ghsci.settings.reporting import ReportingConfig
 from tests._support.reports import DEPLOYMENT_FONTS, las_palmas_context, render
 
 pytestmark = pytest.mark.reports
@@ -63,7 +64,11 @@ def pdfs(tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
         path = out / f"spatial.{tag}.pdf"
         path.write_bytes(render(context, tag, fonts))
         paths.append(path)
-    return paths
+    # A Chinese name in an English report: two font families in one document.
+    mixed = out / "spatial.en-cjk.pdf"
+    named = las_palmas_context(city_name="广州", reporting=ReportingConfig())
+    mixed.write_bytes(render(named, "en", _deployment_fonts()))
+    return [*paths, mixed]
 
 
 def test_cjk_figure_text_is_measured_in_the_deployment_s_fonts() -> None:

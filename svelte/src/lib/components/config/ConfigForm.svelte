@@ -4,6 +4,7 @@
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { configSchemaQuery } from '#lib/api/queries.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
 	import { sliceSection, toFormSchema, type JsonSchema } from './schemaConverter';
 	import { buildSectionUiSchema } from './uiSchema';
@@ -37,21 +38,30 @@
 
 {#if full}
 	{#key section}
-		{#if split}
-			<div class="space-y-4">
-				<ConfigFormBody {section} schema={split.basic.schema} keys={split.basic.keys} {uiSchema} />
-				<AdvancedSection>
+		<!-- The form keeps its own copy of the section, so a draft that replaces the whole
+			 document (the saved one arriving after a reload) starts it again. -->
+		{#key projectStore.config}
+			{#if split}
+				<div class="space-y-4">
 					<ConfigFormBody
 						{section}
-						schema={split.advanced.schema}
-						keys={split.advanced.keys}
+						schema={split.basic.schema}
+						keys={split.basic.keys}
 						{uiSchema}
 					/>
-				</AdvancedSection>
-			</div>
-		{:else if singleSchema}
-			<ConfigFormBody {section} schema={singleSchema} {uiSchema} />
-		{/if}
+					<AdvancedSection>
+						<ConfigFormBody
+							{section}
+							schema={split.advanced.schema}
+							keys={split.advanced.keys}
+							{uiSchema}
+						/>
+					</AdvancedSection>
+				</div>
+			{:else if singleSchema}
+				<ConfigFormBody {section} schema={singleSchema} {uiSchema} />
+			{/if}
+		{/key}
 	{/key}
 {:else if schemaFailure.current}
 	<p class="text-sm text-destructive">{m.config_schema_failed()}</p>

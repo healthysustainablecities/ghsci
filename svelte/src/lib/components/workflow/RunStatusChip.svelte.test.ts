@@ -284,3 +284,38 @@ test('the end of a run this chip did not watch is not announced', async () => {
 	await expect.element(chipButton(screen)).toBeInTheDocument();
 	expect(screen.getByRole('status').element().textContent).toBe('');
 });
+
+// The orchestrator writes `upstream task failed: [...]` on every step it skips
+// after a failure; those are consequences, not reasons.
+test('failed: the steps skipped after the failed one are not listed as reasons', async () => {
+	const screen = await render(RunChipHarness, {
+		source: source({
+			lastStatus: 'failed',
+			phases: phases({
+				status: 'failed',
+				tasks: [
+					{ key: 'a', label: 'Boundary', status: 'failed', error: 'No polygon' },
+					{
+						key: 'b',
+						label: 'Population grid',
+						status: 'skipped',
+						error: "upstream task failed: ['region']"
+					},
+					{
+						key: 'c',
+						label: 'Street network',
+						status: 'skipped',
+						error: "upstream task failed: ['osm']"
+					}
+				]
+			})
+		})
+	});
+	await chipButton(screen).click();
+	const box = page
+		.getByRole('dialog')
+		.getByText('No polygon')
+		.element()
+		.closest('.text-destructive');
+	expect(box?.textContent).toBe('Boundary: No polygon');
+});

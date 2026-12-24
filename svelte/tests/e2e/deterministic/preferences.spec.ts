@@ -14,25 +14,26 @@ test('Preferences has a page per section, a sidebar and a way out', async ({ pag
 
 	// It opens on its first section, as Settings opens on General.
 	await page.goto('/preferences');
-	await expect(page).toHaveURL('/preferences/appearance');
-	await expect(page.getByRole('heading', { level: 1, name: 'Appearance' })).toBeVisible();
-	await expect(sections.getByRole('link', { name: 'Appearance' })).toHaveAttribute(
+	await expect(page).toHaveURL('/preferences/language');
+	await expect(page).toHaveTitle('Language Preferences — GHSCI');
+	await expect(page.getByRole('heading', { level: 1, name: 'Language' })).toBeVisible();
+	await expect(sections.getByRole('link', { name: 'Language' })).toHaveAttribute(
 		'aria-current',
 		'page'
 	);
 
-	await sections.getByRole('link', { name: 'Language' }).click();
-	await expect(page).toHaveURL('/preferences/language');
-	await expect(page).toHaveTitle('Language Preferences — GHSCI');
-	await expect(page.getByRole('heading', { level: 1, name: 'Language' })).toBeVisible();
-	await expect(trail.locator('[aria-current="page"]')).toHaveText('Language');
-	await expect(sections.getByRole('link', { name: 'Appearance' })).not.toHaveAttribute(
+	// The fixture has no accounts, so no account menu: the theme is set here.
+	await sections.getByRole('link', { name: 'Appearance' }).click();
+	await expect(page).toHaveURL('/preferences/appearance');
+	await expect(page.getByRole('heading', { level: 1, name: 'Appearance' })).toBeVisible();
+	await expect(trail.locator('[aria-current="page"]')).toHaveText('Appearance');
+	await expect(sections.getByRole('link', { name: 'Language' })).not.toHaveAttribute(
 		'aria-current'
 	);
 
 	// Each section has its own address, so Back returns to the previous one.
 	await page.goBack();
-	await expect(page).toHaveURL('/preferences/appearance');
+	await expect(page).toHaveURL('/preferences/language');
 
 	// No project open: the way out is the projects.
 	await expect(trail.getByRole('link', { name: 'Projects' })).toHaveAttribute('href', '/?projects');
@@ -42,7 +43,7 @@ test('with a project open, the way out of Preferences is its Overview', async ({
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
 	await page.getByRole('link', { name: 'Preferences' }).click();
-	await expect(page).toHaveURL('/preferences/appearance');
+	await expect(page).toHaveURL('/preferences/language');
 
 	const trail = page.getByRole('navigation', { name: 'Breadcrumb' });
 	await trail.getByRole('link', { name: 'Project overview' }).click();

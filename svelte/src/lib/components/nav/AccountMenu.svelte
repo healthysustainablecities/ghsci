@@ -25,8 +25,8 @@
 
 	let signingOut = $state(false);
 
-	// Quick appearance switcher. The full control (with copy) lives on
-	// /preferences; this is the reach-for-it-anywhere version.
+	// The theme switch for a signed-in user. Preferences has one only where there
+	// are no accounts, so no account menu.
 	const THEMES = [
 		{ value: 'light', label: m.theme_light(), icon: Sun },
 		{ value: 'dark', label: m.theme_dark(), icon: Moon },
