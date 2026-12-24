@@ -99,10 +99,8 @@ def build_apply_dag(
     ``loader_registry`` (default) to resolve those upstreams.
 
     Edges:
-    - Each loader_step depends on the preceding loader_step in
-      topological order. (This is conservative; the architecture's
-      stricter edges based on ``upstream_loaders`` are equivalent
-      for v1's linear chain region → grid → ghs_pop.)
+    - Each loader_step depends on the steps of its own ``upstream_loaders``,
+      so one that fails or is skipped holds back only what needs it.
     - A loader for which ``downloads_source`` holds also depends on its
       download task, which depends only on that loader's own upstreams.
     - Each indicator_compute depends on every loader_step (conservative),
@@ -138,10 +136,14 @@ def build_apply_dag(
 
     tasks: list[TaskWrite] = []
 
-    for idx, (cls, tid, node_ref) in enumerate(
-        zip(ordered, loader_task_ids, loader_node_refs, strict=True)
+    for cls, tid, node_ref in zip(
+        ordered, loader_task_ids, loader_node_refs, strict=True
     ):
-        depends = [loader_task_ids[idx - 1]] if idx > 0 else []
+        depends = [
+            tid_by_role[role]
+            for role in cls.__loader_spec__.upstream_loaders  # type: ignore[attr-defined]
+            if role in tid_by_role
+        ]
         if downloads_source(cls):
             spec = cls.__loader_spec__  # type: ignore[attr-defined]
             download_ref = f"{spec.provider}.{spec.integration_role}.download"

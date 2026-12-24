@@ -85,3 +85,31 @@ def test_task_identity_is_deterministic_per_run() -> None:
 
     assert [t.id for t in first.tasks] == [t.id for t in replay.tasks]
     assert [t.id for t in first.tasks] != [t.id for t in other.tasks]
+
+
+def test_a_loader_step_depends_on_its_upstreams_not_on_the_step_before_it() -> None:
+    """An optional loader that fails or is skipped must not hold back the
+    independent loader listed after it: a task is promoted only when every
+    dependency succeeded, so an edge to the previous step left the later one
+    without a start time, an attempt or a performance record."""
+    region = _loader("region", [])
+    optional = _loader("a_optional", ["region"])
+    later = _loader("b_later", ["region"])
+    last = _loader("c_last", ["b_later", "region"])
+
+    plan = build_apply_dag(
+        run_id=RunId(uuid4()),
+        loader_classes=[region, optional, later, last],
+        indicator_slugs=[],
+    )
+
+    by_ref = {task.node_ref: task for task in plan.tasks}
+    region_id = by_ref["derived.region.derive"].id
+    later_id = by_ref["derived.b_later.derive"].id
+    assert by_ref["derived.region.derive"].depends_on_task_ids == []
+    assert by_ref["derived.a_optional.derive"].depends_on_task_ids == [region_id]
+    assert by_ref["derived.b_later.derive"].depends_on_task_ids == [region_id]
+    assert set(by_ref["derived.c_last.derive"].depends_on_task_ids) == {
+        later_id,
+        region_id,
+    }

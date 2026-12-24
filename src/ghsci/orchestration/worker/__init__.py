@@ -477,7 +477,3 @@ def _run_job(job: WorkerJob) -> int:
         return 1
     fd3.flush()
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

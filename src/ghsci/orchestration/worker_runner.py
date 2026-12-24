@@ -163,7 +163,14 @@ def apply_event(
         # has nowhere to put one, and it is display-only.
         record = getattr(backend, "record_download_progress", None)
         if record is not None:
-            record(event.task_id, event.bytes_done, event.bytes_total)
+            try:
+                record(event.task_id, event.bytes_done, event.bytes_total)
+            except Exception:  # noqa: BLE001 - display only, as _download_reporter
+                _log.debug(
+                    "download progress for %s not recorded",
+                    event.task_id,
+                    exc_info=True,
+                )
         return None
     if isinstance(event, LogEvent):
         _log.log(
@@ -794,6 +801,9 @@ def spawn_worker(
         if not key.upper().startswith(_SCRUBBED_ENV_PREFIXES)
         and key.upper() not in _SCRUBBED_ENV_KEYS
     }
+    # Not a credential, and loaders read it from their own environment
+    # (``_grdi.directory``): without it a worker looks in the default folder.
+    env["GHSCI_STORAGE__REFERENCE_DIR"] = str(storage.reference_dir)
     env["GHSCI_WORKER_IPC_FD"] = str(write_fd)
     env["GHSCI_PARENT_LIVENESS_FD"] = str(life_r)
     # Dump a native (C) stack on a fatal signal (e.g. a DuckDB FATAL escalating
@@ -862,7 +872,9 @@ def spawn_worker(
     handle = WorkerHandle(
         timeout_s=timeout_s,
         resource_budget=resource_budget,
-        scratch_root=Path(job.scratch_dir),
+        # The run's own directory (``Orchestrator.prepare`` makes it): the
+        # parent is shared, so it would count every other run's files.
+        scratch_root=Path(job.scratch_dir) / str(job.run_id),
         run_id=job.run_id,
         project_id=job.project_id,
         principal_id=job.principal_id,

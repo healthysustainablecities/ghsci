@@ -272,3 +272,16 @@ def test_a_first_import_on_a_thread_is_reported() -> None:
     assert "colorsys" not in out
     assert "json" not in out
     assert "no_such_module" not in out
+
+
+def test_the_worker_entry_point_is_a_package_main() -> None:
+    """``multiprocessing``'s ``spawn`` re-imports the parent's main module in
+    every child unless its name ends in ``.__main__``; QuackOSM spawns several
+    children per conversion, and each re-imported the whole worker."""
+    import importlib.util
+    from pathlib import Path
+
+    import ghsci.orchestration.worker as worker
+
+    assert importlib.util.find_spec("ghsci.orchestration.worker.__main__") is not None
+    assert 'if __name__ == "__main__"' not in Path(worker.__file__).read_text()

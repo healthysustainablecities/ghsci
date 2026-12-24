@@ -231,7 +231,7 @@ class ApplyAdmission:
                 live_allocated_bytes=self._live_scratch_bytes(),
             )
         )
-        if disk_slots == 0 and free is not None:
+        if disk_slots is not None and free is not None and disk_slots <= live:
             return (
                 f"not enough free disk for an apply worker: {free / gb:.1f} GB "
                 f"free under {self._scratch_root}, and each worker is budgeted "
