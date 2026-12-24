@@ -127,7 +127,7 @@
  "tests/e2e/test_security_headers.py": 2.8,
  "tests/e2e/test_signup.py": 35.5,
  "tests/e2e/test_snapshot_endpoints.py": 2.0,
- "tests/e2e/test_snapshot_rerun.py": 130.0,
+ "tests/e2e/test_snapshot_rerun.py": 380.0,
  "tests/e2e/test_source_refresh_stops.py": 23.8,
  "tests/e2e/test_system_endpoints.py": 4.3,
  "tests/e2e/test_template_api.py": 2.0,

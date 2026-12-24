@@ -14,6 +14,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import SnapshotComparison from './SnapshotComparison.svelte';
 	import SnapshotContents from './SnapshotContents.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { formatBytes, formatDate } from '#lib/utils.js';
@@ -140,6 +141,9 @@
 				</li>
 			{/each}
 		</ul>
+		{#if snapshots.data.length > 1}
+			<SnapshotComparison {projectId} snapshots={snapshots.data} />
+		{/if}
 	{/if}
 </section>
 

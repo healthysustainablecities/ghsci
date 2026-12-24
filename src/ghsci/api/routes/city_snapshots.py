@@ -27,6 +27,7 @@ from ghsci.api.city_snapshots import (
 from ghsci.api.dependencies import DbGateDep, get_control_plane
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import assert_not_busy, open_project_backend_or_404
+from ghsci.api.snapshot_comparison import CityComparison, SnapshotComparisons
 from ghsci.api.snapshot_rerun import RerunState, SnapshotReruns, rerun_state
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.storage.ids import ProjectId
@@ -172,6 +173,58 @@ async def delete_city_snapshot(
         lambda: _artifacts(request, project_id), label="city-snapshots:delete"
     )
     await run_in_threadpool(delete_snapshot, artifacts, snapshot_id)
+
+
+_COMPARISON = "/{project_id}/city-snapshots/{older_id}/compared-with/{newer_id}"
+
+
+def _comparisons(request: Request) -> SnapshotComparisons:
+    return request.app.state.snapshot_comparisons  # type: ignore[no-any-return]
+
+
+@router.get(_COMPARISON, status_code=status.HTTP_200_OK)
+def get_city_comparison(
+    project_id: UUID, older_id: UUID, newer_id: UUID, request: Request
+) -> CityComparison | None:
+    """How the city changed between two snapshots: each figure as published, on the
+    terms both were put on, and which part of the difference is revision. ``null``
+    when they were never compared."""
+    _artifacts(request, project_id)
+    return _comparisons(request).state(ProjectId(project_id), older_id, newer_id)
+
+
+@router.post(
+    _COMPARISON,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=problem_responses(409),
+)
+def compare_city_snapshots(
+    project_id: UUID, older_id: UUID, newer_id: UUID, request: Request
+) -> None:
+    """Compute the older snapshot again with the settings of the newer, over the area
+    both cover, and compare the two. The newer one is computed again too when other
+    software made it. A download is needed only when the two read different releases
+    of the population data. Poll the same address for the outcome.
+
+    - 409 ``snapshot_unusable`` when a kept file is damaged, this version cannot read
+      the settings, or the study areas do not overlap.
+    - 409 ``conflict`` while a snapshot of the project is being run again.
+    """
+    _artifacts(request, project_id)
+    _comparisons(request).start(
+        ProjectId(project_id),
+        older_id,
+        newer_id,
+        by=request_owner_id(request) or "api",
+    )
+
+
+@router.delete(_COMPARISON, status_code=status.HTTP_204_NO_CONTENT)
+def stop_city_comparison(
+    project_id: UUID, older_id: UUID, newer_id: UUID, request: Request
+) -> None:
+    """Stop the comparison. 404 when it is not under way."""
+    _comparisons(request).stop(ProjectId(project_id), older_id, newer_id)
 
 
 __all__ = ["router"]

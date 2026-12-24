@@ -2743,6 +2743,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/city-snapshots/{older_id}/compared-with/{newer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get City Comparison
+         * @description How the city changed between two snapshots: each figure as published, on the
+         *     terms both were put on, and which part of the difference is revision. ``null``
+         *     when they were never compared.
+         */
+        get: operations["get_city_comparison"];
+        put?: never;
+        /**
+         * Compare City Snapshots
+         * @description Compute the older snapshot again with the settings of the newer, over the area
+         *     both cover, and compare the two. The newer one is computed again too when other
+         *     software made it. A download is needed only when the two read different releases
+         *     of the population data. Poll the same address for the outcome.
+         *
+         *     - 409 ``snapshot_unusable`` when a kept file is damaged, this version cannot read
+         *       the settings, or the study areas do not overlap.
+         *     - 409 ``conflict`` while a snapshot of the project is being run again.
+         */
+        post: operations["compare_city_snapshots"];
+        /**
+         * Stop City Comparison
+         * @description Stop the comparison. 404 when it is not under way.
+         */
+        delete: operations["stop_city_comparison"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/capacity": {
         parameters: {
             query?: never;
@@ -3629,6 +3666,50 @@ export interface components {
             license_url: string | null;
         };
         /**
+         * ChangeFigure
+         * @description One figure of the city, or of one of its areas, at both dates.
+         */
+        ChangeFigure: {
+            /**
+             * Area
+             * @description The area's name; None for the whole city.
+             */
+            area: string | null;
+            /** Slug */
+            slug: string;
+            /** Older Published */
+            older_published: number | null;
+            /**
+             * Older
+             * @description The older data on the shared terms.
+             */
+            older: number | null;
+            /** Newer */
+            newer: number | null;
+            /** Newer Published */
+            newer_published: number | null;
+            /**
+             * Revision
+             * @description ``older`` less ``older_published``: the method and the release, not the city.
+             */
+            revision: number | null;
+            /**
+             * Change
+             * @description ``newer`` less ``older``: on the same terms.
+             */
+            change: number | null;
+            /**
+             * Within Revision
+             * @description The change is smaller than the revision.
+             */
+            within_revision: boolean;
+            /**
+             * Broken
+             * @description Why there is no comparable change.
+             */
+            broken: ("population" | "vegetation" | "heat") | null;
+        };
+        /**
          * ChoroplethCoverageIssue
          * @description One choropleth layer's missing-value count.
          */
@@ -3641,6 +3722,37 @@ export interface components {
             current_features: number;
             /** Features Missing Current Value */
             features_missing_current_value: number;
+        };
+        /**
+         * CityComparison
+         * @description Two snapshots compared: under way, else the latest outcome.
+         */
+        CityComparison: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Code Versions
+             * @default []
+             */
+            code_versions: string[];
+            terms?: components["schemas"]["SharedTerms"] | null;
+            /**
+             * Figures
+             * @default []
+             */
+            figures: components["schemas"]["ChangeFigure"][];
         };
         /** CityFigure */
         CityFigure: {
@@ -6014,6 +6126,55 @@ export interface components {
             start: string;
             /** End */
             end: string;
+        };
+        /**
+         * SharedTerms
+         * @description What the two snapshots were put on to be compared.
+         */
+        SharedTerms: {
+            /**
+             * Population
+             * @description ``same_release``: both read one release. ``newer_release``: the older year was
+             *     taken from the newer's release. ``break``: that release has no such year, or
+             *     nobody can tell the release of an uploaded file.
+             * @enum {string}
+             */
+            population: "same_release" | "newer_release" | "break";
+            /**
+             * Population Years
+             * @description The years the population figures compared describe, where the source says.
+             */
+            population_years: [
+                string | null,
+                string | null
+            ];
+            /**
+             * Population Projected
+             * @description One of those years is a projection: the publisher says so, or it was still to
+             *     come.
+             */
+            population_projected: boolean;
+            /**
+             * Shared Area Pct
+             * @description How much of the older study area both cover: what is compared.
+             */
+            shared_area_pct: number;
+            /**
+             * Settings
+             * @description The settings that differ. Both sides follow the newer snapshot's.
+             */
+            settings: string[];
+            /**
+             * Broken
+             * @description The data that could not be put on the same terms.
+             */
+            broken: ("population" | "vegetation" | "heat")[];
+            /**
+             * Newer Recomputed
+             * @description The newer snapshot was computed again too, as its software or its study area
+             *     is not the one compared on.
+             */
+            newer_recomputed: boolean;
         };
         /**
          * SignupBody
@@ -10882,6 +11043,96 @@ export interface operations {
             path: {
                 project_id: string;
                 snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_city_comparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                older_id: string;
+                newer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CityComparison"] | null;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    compare_city_snapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                older_id: string;
+                newer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    stop_city_comparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                older_id: string;
+                newer_id: string;
             };
             cookie?: never;
         };
