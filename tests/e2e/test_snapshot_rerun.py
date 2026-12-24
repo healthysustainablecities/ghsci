@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from ghsci._hashing import sha256_file
 from ghsci.api.city_snapshots import snapshots_dir
+from ghsci.api.deletion_service import BLOCKED_POLL_SECONDS
 from ghsci.settings import RegionFromBounds
 from ghsci.settings.examples import las_palmas_2025_reference_template
 from tests._support.backends import POSTGRES_DSN_ENV, open_backend
@@ -132,8 +133,9 @@ def _files(folder: Path) -> dict[str, str]:
 
 
 def _wait_until_deleted(client: TestClient) -> None:
-    """Until the hidden projects are gone."""
-    deadline = time.monotonic() + 40
+    """Until the hidden projects are gone. A deletion that finds the run still
+    stopping looks again only after ``BLOCKED_POLL_SECONDS``."""
+    deadline = time.monotonic() + BLOCKED_POLL_SECONDS + 60
     while _hidden(client):
         assert time.monotonic() < deadline, _hidden(client)
         time.sleep(0.1)
