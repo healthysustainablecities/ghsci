@@ -5,10 +5,18 @@ from __future__ import annotations
 from typing import Any
 
 from psycopg import Connection
+from psycopg.errors import DeadlockDetected, LockNotAvailable
 
-from ghsci.storage.interfaces.project_config import ProjectRecord
+from ghsci.retrying import RetryPolicy, retry_transient
+from ghsci.storage.interfaces.project_config import ProjectRecord, SharedTablesBusyError
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._partitions import create_project_partitions
+
+_BUSY = (LockNotAvailable, DeadlockDetected)
+# About half a minute in all; a larger write than that answers "busy" (409).
+_WAIT_FOR_WRITERS = RetryPolicy(
+    max_attempts=30, initial_delay_seconds=1.0, backoff_multiplier=1.0, jitter=False
+)
 
 
 def ensure_anchor(conn: Connection[Any], record: ProjectRecord) -> None:
@@ -29,5 +37,16 @@ class PostgresProjectAnchor:
         self._connections = connections
 
     def ensure(self, record: ProjectRecord) -> None:
-        with self._connections.connection() as conn, conn.transaction():
-            ensure_anchor(conn, record)
+        # A new project's partitions need a lock on the shared ``feature``
+        # table that conflicts with any other project's open write. Queued
+        # behind one, this would hold back every later write and can deadlock
+        # with it. So each try waits a tenth of a second at most, then steps aside.
+        def attempt() -> None:
+            with self._connections.connection() as conn, conn.transaction():
+                conn.execute("SET LOCAL lock_timeout = '100ms'")
+                ensure_anchor(conn, record)
+
+        try:
+            retry_transient(attempt, policy=_WAIT_FOR_WRITERS, retry_on=_BUSY)
+        except _BUSY as exc:
+            raise SharedTablesBusyError(str(record.id)) from exc

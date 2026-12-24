@@ -70,6 +70,7 @@ from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
     ProjectRecord,
+    SharedTablesBusyError,
     UnknownProjectError,
     UnknownSnapshotError,
 )
@@ -400,9 +401,9 @@ def _store_draft(
     """Save ``draft`` as the caller's project ``project_id``: each pasted link's
     key sealed apart first, and the keys of links it no longer has dropped.
 
-    The Postgres anchor follows the plane row (spec D3) whenever the save
-    creates it or changes what the anchor holds: its codename is unique per
-    owner there too, so a stale one would refuse the next project to take it."""
+    The Postgres anchor follows the plane row (spec D3) when the save creates it.
+    An anchor that cannot be made takes the new row with it: the caller is told
+    nothing was created, so nothing may be left for a second try to duplicate."""
     existing = _owned_or_absent(repo, project_id, owner_id)
     try:
         config = link_keys.keep(
@@ -418,11 +419,13 @@ def _store_draft(
         create_if_absent=create_if_absent,
         owner_id=owner_id,
     )
-    if existing is None or (existing.codename, existing.name) != (
-        record.codename,
-        record.name,
-    ):
-        anchor.ensure(record)
+    if existing is None:
+        try:
+            anchor.ensure(record)
+        except SharedTablesBusyError:
+            repo.delete_project_if_present(project_id)
+            link_keys.forget_removed(project_id, {})
+            raise
     link_keys.forget_removed(project_id, config)
     return record
 
