@@ -96,7 +96,6 @@
 		{maxSizeBytes}
 		disabled={disabled || status === 'uploading'}
 		onselect={handleSelect}
-		onreject={(reason) => (error = reason)}
 	/>
 
 	{#if status === 'uploading'}

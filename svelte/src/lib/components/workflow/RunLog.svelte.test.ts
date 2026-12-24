@@ -192,3 +192,27 @@ test('Escape inside an open popover does not close the log', async () => {
 	section.dispatchEvent(escape);
 	expect(onClose).not.toHaveBeenCalled();
 });
+
+// The poll answers the same state for as long as one step runs (minutes for the
+// routing steps), so the phase list cannot wait for new props to move its clock.
+test('the running phase’s time in the phase list counts on between polls', async () => {
+	const running: WorkflowPhaseView[] = [
+		{
+			key: 'indicator_computation',
+			label: 'Compute indicators',
+			status: 'running',
+			stepsTotal: 58,
+			stepsDone: 3,
+			startedAt: new Date(Date.now() - 5_000).toISOString(),
+			tasks: []
+		}
+	];
+	render(RunLog, { ...base, phases: running });
+	const row = page
+		.getByRole('navigation', { name: 'Phases' })
+		.getByRole('button', { name: /Compute indicators/ });
+	const seconds = () => Number(/(\d+)s\s*$/.exec(row.element().textContent ?? '')?.[1]);
+	await expect.poll(seconds).toBeGreaterThan(0);
+	const first = seconds();
+	await expect.poll(seconds, { timeout: 4_000 }).toBeGreaterThan(first);
+});

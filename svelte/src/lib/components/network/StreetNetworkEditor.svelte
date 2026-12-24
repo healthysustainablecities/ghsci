@@ -118,8 +118,9 @@
 							value={sp.interval_m ?? ''}
 							oninput={(e) => {
 								const n = numberOrNull((e.target as HTMLInputElement).value);
-								if (n !== null && Number.isFinite(n)) sp.interval_m = n;
+								if (n !== null && Number.isFinite(n) && n > 0) sp.interval_m = n;
 							}}
+							onblur={(e) => (e.currentTarget.value = String(sp.interval_m ?? ''))}
 						/>
 						<p class="text-xs text-muted-foreground">
 							{m.network_spacing_hint()}
@@ -205,8 +206,12 @@
 				step="1"
 				class={inputClass}
 				value={sn.connection_threshold ?? ''}
-				oninput={(e) =>
-					(sn.connection_threshold = numberOrNull((e.target as HTMLInputElement).value))}
+				oninput={(e) => {
+					// Empty, or a whole number from 1 up: all the server's model takes.
+					const n = numberOrNull(e.currentTarget.value);
+					if (n === null || (Number.isInteger(n) && n > 0)) sn.connection_threshold = n;
+				}}
+				onblur={(e) => (e.currentTarget.value = String(sn.connection_threshold ?? ''))}
 			/>
 			<p class="text-xs text-muted-foreground">
 				{m.network_connection_threshold_hint()}

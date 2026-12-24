@@ -154,15 +154,18 @@
 		if (!id) return;
 		pageError = null;
 		integrityLoading = true;
-		const { data, error } = await api.GET('/api/v1/projects/{project_id}/curated-integrity', {
-			params: { path: { project_id: id } }
-		});
-		integrityLoading = false;
-		if (error) {
-			pageError = problemMessage(error, m.maintenance_integrity_failed());
-			return;
+		try {
+			const { data, error } = await api.GET('/api/v1/projects/{project_id}/curated-integrity', {
+				params: { path: { project_id: id } }
+			});
+			if (error) pageError = problemMessage(error, m.maintenance_integrity_failed());
+			else integrity = data ?? null;
+		} catch {
+			// The server was not reached: the button must come back.
+			pageError = m.maintenance_integrity_failed();
+		} finally {
+			integrityLoading = false;
 		}
-		integrity = data ?? null;
 	}
 
 	function repairIntegrity() {

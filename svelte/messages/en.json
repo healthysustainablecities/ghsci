@@ -284,12 +284,14 @@
 	"config_fix": "Fix →",
 	"config_invalid_yaml": "Invalid YAML",
 	"config_no_issues": "No issues found",
+	"config_not_a_project": "This is not a project configuration. Nothing was saved.",
 	"config_preparing": "Preparing…",
 	"config_read_failed": "Could not read the file.",
 	"config_replace": "Replace from a YAML file",
 	"config_replace_hint": ".yaml / .yml — replaces the editor contents",
 	"config_schema_failed": "Couldn’t load the configuration schema.",
 	"config_schema_unavailable": "Schema unavailable — editing without inline validation.",
+	"config_section_emptied": "“{section}” has no settings under it. Nothing was saved.",
 	"config_sections_to_complete": [
 		{
 			"declarations": ["input count", "local countPlural = count: plural"],
@@ -692,10 +694,7 @@
 		}
 	],
 	"indicator_state_computed": "Computed",
-	"indicator_state_failed": "Failed",
 	"indicator_state_idle": "Not computed",
-	"indicator_state_pending": "Pending",
-	"indicator_state_running": "Running",
 	"indicator_structured_params": [
 		{
 			"declarations": ["input count", "input params", "local countPlural = count: plural"],

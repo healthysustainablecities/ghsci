@@ -127,7 +127,9 @@ export function runStatus({
 	const lastRunAt = ends.length ? Math.max(...ends) : null;
 	const stepReasons = phases.flatMap(
 		(phase) =>
-			phase.tasks?.filter((task) => task.error).map((task) => `${task.label}: ${task.error}`) ?? []
+			phase.tasks
+				?.filter((task) => task.status === 'failed' && task.error)
+				.map((task) => `${task.label}: ${task.error}`) ?? []
 	);
 	const locked = { canRerunPhase: false, canCheckUpdates: false };
 

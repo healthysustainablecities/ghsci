@@ -22,10 +22,9 @@ function item(partial: Partial<IndicatorListItem> & { slug: string }): Indicator
 // the per-slug settings surfaces.
 
 describe('indicatorState', () => {
-	it('reads the persisted computed flag, and pends an uncomputed row only mid-run', () => {
-		expect(indicatorState(item({ slug: 'a', computed: true }), false)).toBe('computed');
-		expect(indicatorState(item({ slug: 'b', computed: false }), false)).toBe('idle');
-		expect(indicatorState(item({ slug: 'b', computed: false }), true)).toBe('pending');
+	it('reads the persisted computed flag', () => {
+		expect(indicatorState(item({ slug: 'a', computed: true }))).toBe('computed');
+		expect(indicatorState(item({ slug: 'b', computed: false }))).toBe('idle');
 	});
 });
 

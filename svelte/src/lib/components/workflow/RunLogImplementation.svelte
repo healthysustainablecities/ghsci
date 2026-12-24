@@ -11,6 +11,7 @@
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
+	import { clock } from '#lib/workflow/clock.svelte.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { runLabel, statusCondition } from '#lib/workflow/vocabulary.js';
 	import { formatElapsed, phaseState, runDuration, type WorkflowPhaseView } from './model';
@@ -189,7 +190,7 @@
 											p.stepsTotal
 												? m.run_step({ done: p.stepsDone ?? 0, total: p.stepsTotal })
 												: null,
-											runDuration(p, Date.now())
+											runDuration(p, clock.now)
 										]
 											.filter(Boolean)
 											.join(' · ')}
