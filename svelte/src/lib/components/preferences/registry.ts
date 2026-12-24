@@ -17,18 +17,25 @@ export const PREFERENCE_GROUPS: PreferenceGroup[] = [
 	// Labels are getters: a message resolves when read, once the app's language
 	// is known, not when this module loads.
 	{
-		id: 'appearance',
-		get label() {
-			return m.appearance_title();
-		},
-		load: () => import('./AppearancePreferences.svelte')
-	},
-	{
+		// First, so /preferences opens on it: its redirect runs before the app knows
+		// who is signed in, so the first section must be one that is never hidden.
 		id: 'language',
 		get label() {
 			return m.language_title();
 		},
 		load: () => import('./LanguagePreferences.svelte')
+	},
+	{
+		// The theme. The account menu has the same switch, so this is only for a
+		// deployment without accounts, where that menu is not shown.
+		id: 'appearance',
+		get label() {
+			return m.appearance_title();
+		},
+		load: () => import('./AppearancePreferences.svelte'),
+		get hidden() {
+			return authStore.user !== null;
+		}
 	},
 	{
 		// For scripts and notebooks. Only with an account for a token to act as:

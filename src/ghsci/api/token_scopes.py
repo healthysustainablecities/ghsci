@@ -148,7 +148,7 @@ def install_token_security(app: FastAPI) -> None:
             "scheme": "bearer",
             "bearerFormat": "ghsci_pat_…",
             "description": (
-                "A personal access token, created in Preferences → Personal access tokens. "
+                "A personal access token, created in Preferences → API access. "
                 "It acts as its user, narrowed by its scopes; the scope an "
                 "operation needs is named in its security requirement. Never "
                 "sent with the session cookie."
