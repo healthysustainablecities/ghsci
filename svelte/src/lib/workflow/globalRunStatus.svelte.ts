@@ -55,7 +55,12 @@ export function createGlobalRunStatus(projectId: () => string | null): RunStatus
 			? null
 			: running
 				? active
-					? { label: m.confirm_cancel(), kind: 'cancel', disabled: cancelling }
+					? {
+							label: m.confirm_cancel(),
+							kind: 'cancel',
+							// As on Analysis: acknowledged until the worker has stopped.
+							disabled: cancelling || active.status === 'cancelling'
+						}
 					: null
 				: { label: runCommandLabel(analysis?.overall_status), kind: 'run' }
 	);

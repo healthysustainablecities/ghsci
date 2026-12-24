@@ -318,3 +318,36 @@ def test_incident_ids_are_unique_per_failure(tmp_path: Path) -> None:
     second = factory.from_exception(ValueError("b"), component="c", operation="o")
 
     assert first.incident_id != second.incident_id
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind", ["connect", "timeout", "status", "osm_5xx", "file"])
+def test_a_failed_download_has_its_own_code_and_says_so(
+    tmp_path: Path, kind: str
+) -> None:
+    """A source that cannot be fetched is the most common real failure. It was
+    filed as ``unknown_error`` with "An unexpected error stopped the build."."""
+    import httpx
+
+    from ghsci.loaders._download import DownloadHTTPError
+    from ghsci.loaders.builtins.osm import _TransientOsmDownloadError
+
+    request = httpx.Request("GET", "https://download.geofabrik.de/x.osm.pbf")
+    exc: Exception = {
+        "connect": httpx.ConnectError("connection refused", request=request),
+        "timeout": httpx.ReadTimeout("timed out", request=request),
+        "status": httpx.HTTPStatusError(
+            "404", request=request, response=httpx.Response(404, request=request)
+        ),
+        "osm_5xx": _TransientOsmDownloadError("upstream returned HTTP 503"),
+        "file": DownloadHTTPError("x failed: HTTP 503", status_code=503),
+    }[kind]
+
+    envelope = _factory(tmp_path).from_exception(
+        exc, component="loader.osm", operation="execute"
+    )
+
+    assert envelope.error_code == "source_fetch_failed"
+    assert "could not be downloaded" in envelope.user_message
+    assert envelope.severity == "error"
+    assert envelope.database_invalidated is False

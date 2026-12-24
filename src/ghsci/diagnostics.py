@@ -32,6 +32,11 @@ FailureRole = Literal["default", "invalidation_root", "invalidation_consequence"
 
 _UNKNOWN_CODE = "unknown_error"
 
+_FETCH_CODE = "source_fetch_failed"
+# What a download raises once its attempts are spent without an HTTP library's
+# own error: the OSM loader's ``_TransientOsmDownloadError`` (a 5xx or a 429).
+_FETCH_MESSAGE_PREFIX = "upstream returned HTTP "
+
 _BUSY_MESSAGE = "The project database is temporarily in use. Try again shortly."
 
 _USER_MESSAGES = {
@@ -54,6 +59,12 @@ _USER_MESSAGES = {
     "unresolvable_config": (
         "The build configuration is incomplete or inconsistent. Edit the project "
         "settings and try again."
+    ),
+    _FETCH_CODE: (
+        "A data source could not be downloaded: its server did not answer or "
+        "refused the request, or the connection dropped. Nothing was changed. Run "
+        "the analysis again; if it fails again, the source may have moved or its "
+        "server may be down."
     ),
     "worker_process_crash": (
         "The build stopped unexpectedly before it could report a result. Contact "
@@ -170,6 +181,8 @@ class FailureEnvelopeFactory:
         code = _UNKNOWN_CODE
         if isinstance(exc, StorageError):
             code = getattr(exc, "code", _UNKNOWN_CODE)
+        elif self._is_fetch_failure(exc):
+            code = _FETCH_CODE
         if self._is_invalidated(exc):
             return "db_invalidated", "fatal", True, False
         # The one transient failure: the same operation, unchanged, succeeds once
@@ -185,6 +198,20 @@ class FailureEnvelopeFactory:
             )
 
             return classify_duckdb_error(exc) == "invalidated"
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _is_fetch_failure(self, exc: BaseException) -> bool:
+        """A download that failed in transport or was refused by its server,
+        which no loader gives a code."""
+        try:
+            import httpx  # noqa: PLC0415 - as the DuckDB import above
+
+            from ghsci.loaders._download import DownloadHTTPError  # noqa: PLC0415
+
+            return isinstance(exc, (httpx.HTTPError, DownloadHTTPError)) or str(
+                exc
+            ).startswith(_FETCH_MESSAGE_PREFIX)
         except Exception:  # noqa: BLE001
             return False
 

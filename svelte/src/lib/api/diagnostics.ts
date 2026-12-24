@@ -216,14 +216,6 @@ const OPERATOR_ONLY = new Set([
  * value on a step with no incident at all is a DEFAULT — a run recorded before
  * incidents existed, about which nothing is known. The first earns a Retry; the
  * second does not.
- *
- * Note on `unknown_error`: the taxonomy has no code for "a data source could
- * not be fetched", so an ordinary transient loader failure (an OSM download
- * timing out, say) classifies as `unknown_error` today. That is the single most
- * common real failure and Retry is the correct action for it, so an
- * incident-backed unknown code keeps its Retry. Adding a loader-source code
- * would let this render the more useful "Could not fetch a data source" title
- * instead of the generic one.
  */
 export function failurePresentation(step: FailedStep): FailurePresentation {
 	const message = step.user_message;

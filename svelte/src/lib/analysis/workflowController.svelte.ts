@@ -157,10 +157,14 @@ export function createAnalysisWorkflowController(options: {
 				? `Last run ${statusLabel(observedWorkflow.status).toLowerCase()}`
 				: 'Not started'
 	);
+	// The server holds the workflow in `cancelling` until the worker has stopped
+	// (up to 30 s for a step that cannot be interrupted). The press stays
+	// acknowledged for all of it, not only while the POST is in the air.
+	const stopping = $derived(cancelling || activeWorkflow?.status === 'cancelling');
 	const barAction = $derived<WorkflowBarAction | null>(
 		running
 			? activeWorkflow && actions.has('cancel_workflow')
-				? { label: cancelling ? 'Cancelling…' : 'Cancel', kind: 'cancel', disabled: cancelling }
+				? { label: stopping ? 'Cancelling…' : 'Cancel', kind: 'cancel', disabled: stopping }
 				: null
 			: canLaunch
 				? {
