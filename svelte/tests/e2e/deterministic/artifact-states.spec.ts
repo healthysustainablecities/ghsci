@@ -1193,8 +1193,8 @@ test.describe('the app language', () => {
 		await expect(page).toHaveTitle('GHSCI — Análisis');
 
 		await page.goto('/preferences');
-		await expect(page.getByRole('heading', { level: 1, name: 'Apariencia' })).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Idioma' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Idioma' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Apariencia' })).toBeVisible();
 	});
 
 	test('a saved choice wins, even for a preview language', async ({ page }) => {
