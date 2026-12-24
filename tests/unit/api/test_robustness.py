@@ -256,3 +256,21 @@ def test_failed_startup_still_attempts_every_cleanup(
 
     anyio.run(run)
     assert called == ["broken", "last"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/v1/workflow-runs/not-a-uuid"),
+        ("POST", "/api/v1/workflow-runs/not-a-uuid/cancel"),
+    ],
+)
+def test_a_malformed_workflow_run_id_is_a_client_error(
+    tmp_path: Path, method: str, path: str
+) -> None:
+    """As a ``str`` the id reached the control plane's UUID parse, a 500."""
+    backend = build_documentation_app(tmp_path).state.backend
+    app = create_app(backend, control_plane=make_control_plane(tmp_path))
+    response = TestClient(app, raise_server_exceptions=False).request(method, path)
+    assert response.status_code == 400
+    assert response.json()["code"] == "request_validation_failed"

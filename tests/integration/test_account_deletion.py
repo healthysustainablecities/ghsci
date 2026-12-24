@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -491,3 +491,53 @@ def _reload(auth: AuthStore, operation_id: str) -> UserDeletionOperation:
         operation = repo.get_user_deletion(operation_id)
     assert operation is not None
     return operation
+
+
+def _drive_past_backoff(service: AccountDeletionService, auth: AuthStore) -> None:
+    """The reconciler's loop, with the clock past every wait between tries."""
+    later = datetime.now(UTC) + timedelta(days=1)
+    for _ in range(40):
+        token = str(uuid.uuid4())
+        with auth.repository() as repo:
+            claimed = repo.claim_user_deletion(token=token, boot_id="b", now=later)
+        if claimed is None:
+            return
+        try:
+            service.advance_once(claimed, token=token)
+        finally:
+            with auth.repository() as repo:
+                repo.release_user_deletion(claimed.id, token=token)
+
+
+@pytest.mark.integration
+def test_an_account_whose_project_would_not_go_can_be_resumed(
+    service: AccountDeletionService,
+    backend: DuckdbBackend,
+    control: SqliteControlPlane,
+    auth: AuthStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The account never outlives nor predeceases its project: while the project
+    cannot go the identity stays, and once it can, an administrator's resume
+    finishes both."""
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+    project_id = uuid.UUID(_project(backend, control, str(ada)))
+    operation = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+
+    def full(_pid: str) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(control, "delete_project_records", full)
+        _drive_past_backoff(service, auth)
+    assert _reload(auth, operation.id).stage == "failed"
+    assert control.project_config.exists_unfiltered(project_id)
+    with auth.repository() as repo:
+        repo.get_user(ada)  # raises if the identity went
+        repo.reopen_user_deletion(operation.id, at=datetime.now(UTC))
+
+    _drive_past_backoff(service, auth)
+
+    assert _reload(auth, operation.id).stage == "done"
+    assert not control.project_config.exists_unfiltered(project_id)

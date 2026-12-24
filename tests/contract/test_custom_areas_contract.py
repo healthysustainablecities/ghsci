@@ -41,6 +41,7 @@ from ghsci.storage.interfaces.scenario import ScenarioDelta
 from ghsci.testing import make_project_config
 from ghsci.testing.synthetic import seed_synthetic_city
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 _NOW = datetime.now(UTC)
 
@@ -76,14 +77,12 @@ def _provisioned(backend: Any) -> tuple[Any, Any]:
     ftype = backend.feature_type.upsert_feature_type(
         type_slug="custom_area", name="Custom Area", geometry_family="polygon"
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="custom_areas",
         provider="derived",
-        storage_type="vector",
         integration_role="custom",
         loader="custom_areas",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "areas",
             "attribution": "x",

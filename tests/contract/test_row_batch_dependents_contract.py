@@ -25,6 +25,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 _SQUARE = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 _OTHER_SQUARE = "010300000001000000050000000000000000000000000000000000000000000000000000400000000000000000000000000000004000000000000000400000000000000000000000000000004000000000000000000000000000000000"
@@ -73,20 +74,12 @@ def test_a_row_batch_retires_the_dependents_of_what_it_retired(backend: Any) -> 
     ftype = backend.feature_type.upsert_feature_type(
         type_slug="cell", name="Cell", geometry_family="polygon"
     ).id
-    src = backend.source_catalog.register_or_get_source(
+    src = seed_source(
+        backend,
         slot_name="cells",
         provider="x",
-        storage_type="vector",
         integration_role="custom",
         loader="cells",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
     ).id
     first = ingestion_run(backend)
     a, b, c, d = backend.feature.bulk_insert_features(
@@ -143,20 +136,12 @@ def test_apply_features_names_the_rows_it_retired(backend: Any) -> None:
     ftype = backend.feature_type.upsert_feature_type(
         type_slug="cell", name="Cell", geometry_family="polygon"
     ).id
-    src = backend.source_catalog.register_or_get_source(
+    src = seed_source(
+        backend,
         slot_name="cells",
         provider="x",
-        storage_type="vector",
         integration_role="custom",
         loader="cells",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
     ).id
     first = ingestion_run(backend)
     a, b, c = backend.feature.bulk_insert_features(

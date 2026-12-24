@@ -55,7 +55,20 @@ class SqliteProjectDeletionRepository:
                 (operation.idempotency_key,),
             )
             if existing is not None:
-                return _to_operation(existing)
+                found = _to_operation(existing)
+                # A finished deletion answers a repeated request, unless the id
+                # holds a project again: that one is a new deletion.
+                if found.stage != "done" or not fetch_one(
+                    self._con,
+                    "SELECT 1 FROM projects WHERE id = ?",
+                    (operation.project_id,),
+                ):
+                    return found
+                execute(
+                    self._con,
+                    "DELETE FROM project_deletion_operation WHERE id = ?",
+                    (found.id,),
+                )
             execute(
                 self._con,
                 f"INSERT INTO project_deletion_operation ({_COLUMNS}) "

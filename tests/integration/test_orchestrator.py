@@ -24,6 +24,7 @@ from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.control_plane import register_project, seed_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 from tests._support.indicator_results import stored_values
 from tests._support.progress import phase_tasks, plane_progress
 from tests._support.real_chain import (
@@ -261,20 +262,12 @@ def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
             raise RuntimeError("simulated independent-loader failure")
 
     try:
-        failing_src = project_backend.source_catalog.register_or_get_source(
+        failing_src = seed_source(
+            project_backend,
             slot_name=role_name,
             provider="custom",
-            storage_type="vector",
             integration_role="custom",
             loader="custom",
-            upstream_version="v1",
-            preset_id=None,
-            citation={
-                "title": "x",
-                "attribution": "x",
-                "license": "CC0-1.0",
-                "citations": ["x"],
-            },
         )
         orch = Orchestrator(
             global_backend=plane_progress(plane, project_id),
@@ -737,20 +730,12 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
     region_type = project_backend.feature_type.upsert_feature_type(
         type_slug="region", name="Region", geometry_family="polygon"
     )
-    src = project_backend.source_catalog.register_or_get_source(
+    src = seed_source(
+        project_backend,
         slot_name="seed",
         provider="x",
-        storage_type="vector",
         integration_role="region",
         loader="x",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
     )
     [region] = project_backend.feature.bulk_insert_features(
         [
@@ -1070,20 +1055,12 @@ def test_orchestrator_fatal_db_invalidation_stops_the_loader_chain(
             )
 
     try:
-        fatal_src = project_backend.source_catalog.register_or_get_source(
+        fatal_src = seed_source(
+            project_backend,
             slot_name=role_name,
             provider="custom",
-            storage_type="vector",
             integration_role="custom",
             loader="custom",
-            upstream_version="v1",
-            preset_id=None,
-            citation={
-                "title": "x",
-                "attribution": "x",
-                "license": "CC0-1.0",
-                "citations": ["x"],
-            },
         )
         orch = Orchestrator(
             global_backend=plane_progress(plane, project_id),

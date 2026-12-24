@@ -28,6 +28,7 @@ from ghsci.storage.ids import (
     RunId,
 )
 from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 
 @pytest.fixture
@@ -46,14 +47,13 @@ _VALID_CITATION = {
 
 def _seed_source(backend: Any, *, slot: str = "population") -> DataSourceId:
     """Register a data_source so ingestion_run.source_id is satisfied."""
-    return backend.source_catalog.register_or_get_source(
+    return seed_source(
+        backend,
         slot_name=slot,
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
         citation=_VALID_CITATION,
     ).id
 

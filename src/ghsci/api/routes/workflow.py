@@ -564,7 +564,7 @@ __all__ = ["router", "runs_router"]
 
 @runs_router.get("/{workflow_run_id}", response_model=WorkflowStateResponse)
 async def get_workflow_run(
-    workflow_run_id: str, request: Request, gate: DbGateDep
+    workflow_run_id: UUID, request: Request, gate: DbGateDep
 ) -> WorkflowStateResponse:
     """The durable state of one workflow, with full per-task detail.
 
@@ -577,7 +577,7 @@ async def get_workflow_run(
 
     def read() -> WorkflowStateResponse:
         plane = get_control_plane(request)
-        workflow = plane.workflow.get_workflow(workflow_run_id)
+        workflow = plane.workflow.get_workflow(str(workflow_run_id))
         if workflow is None:
             raise NotFoundError(f"workflow run {workflow_run_id} not found")
         return _workflow_state_response(
@@ -599,7 +599,7 @@ async def get_workflow_run(
 )
 @admission_exempt_endpoint
 def cancel_workflow_run(
-    workflow_run_id: str,
+    workflow_run_id: UUID,
     request: Request,
     worker_supervisor: WorkerSupervisorDep,
     event_bus: EventBusDep,
@@ -607,7 +607,7 @@ def cancel_workflow_run(
     """Request cancellation of the workflow's currently executing phase."""
 
     plane = get_control_plane(request)
-    workflow = plane.workflow.get_workflow(workflow_run_id)
+    workflow = plane.workflow.get_workflow(str(workflow_run_id))
     if workflow is None:
         raise NotFoundError(f"workflow run {workflow_run_id} not found")
     requested = _cancel_workflow_run(

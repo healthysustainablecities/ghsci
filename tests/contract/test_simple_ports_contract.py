@@ -29,6 +29,7 @@ from ghsci.storage.ids import (
     FileAssetId,
 )
 from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 
 @pytest.fixture
@@ -104,15 +105,14 @@ def test_source_register_rejects_missing_citation_fields(
     project_backend: Any,
 ) -> None:
     with pytest.raises(PreconditionFailedError):
-        project_backend.source_catalog.register_or_get_source(
+        seed_source(
+            project_backend,
             slot_name="population",
             provider="GHS-POP",
             storage_type="raster",
             integration_role="population",
             loader="raster_grid_loader",
-            upstream_version="v1",
-            preset_id=None,
-            citation={"title": "x"},  # missing attribution + license
+            citation={"title": "x"},
         )
 
 

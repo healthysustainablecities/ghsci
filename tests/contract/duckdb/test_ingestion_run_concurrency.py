@@ -23,6 +23,7 @@ import pytest
 
 from ghsci.storage.errors import DuplicateIngestionError
 from ghsci.storage.ids import ConfigSnapshotId, DataSourceId, ProjectId, RunId
+from tests._support.feature_seed import seed_source
 
 _VALID_CITATION = {
     "title": "GHS-POP",
@@ -54,14 +55,13 @@ def project_backend(tmp_path: Path) -> Iterator[Any]:
 
 
 def _seed_source(backend: Any) -> DataSourceId:
-    return backend.source_catalog.register_or_get_source(
+    return seed_source(
+        backend,
         slot_name="population",
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
         citation=_VALID_CITATION,
     ).id
 

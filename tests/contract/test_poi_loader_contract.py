@@ -27,6 +27,7 @@ from ghsci.storage.ids import (
     ProjectId,
 )
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import make_region_upstream, seed_source
 
 
 @pytest.fixture
@@ -92,14 +93,12 @@ def _seed_poi_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
         name="POI",
         geometry_family="point",
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="osm_pois",
         provider="OpenStreetMap",
-        storage_type="vector",
         integration_role="osm",
         loader="PoiLoader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "OpenStreetMap",
             "attribution": "© OpenStreetMap contributors",
@@ -118,59 +117,6 @@ _AOI_WKB_HEX = (
     "E052940E17A14AE478146407B14AE47E1FA2840E17A14AE478146407B14AE47E1FA"
     "28401F85EB51B87E464085EB51B81E0529401F85EB51B87E4640"
 )
-
-
-def _make_region_upstream(backend: Any) -> LoaderRunResult:
-    """Build a LoaderRunResult that mimics RegionLoader having
-    written a single AOI polygon — what the shared
-    ``_upstreams.region_polygon`` helper expects to read."""
-    from ghsci.loaders.decorator import LoaderSpec
-
-    region_ftype = backend.feature_type.upsert_feature_type(
-        type_slug="region", name="Region", geometry_family="polygon"
-    )
-    region_source = backend.source_catalog.register_or_get_source(
-        slot_name="region",
-        provider="x",
-        storage_type="vector",
-        integration_role="region",
-        loader="RegionLoader",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
-    )
-    from ghsci.storage.interfaces.feature import FeatureWrite
-
-    [region_feature] = backend.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=region_ftype.id,
-                type_slug="region",
-                source_id=region_source.id,
-                ingestion_run_id=ingestion_run(backend),
-                geometry_wkb_hex=_AOI_WKB_HEX,
-                source_record_ref="project_region",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    return LoaderRunResult(
-        loader_cls=type("FakeRegion", (), {}),
-        spec=LoaderSpec(
-            provider="derived",
-            integration_role="region",
-            transformation_steps=["derive"],
-            standardized_contract="vector_v1",
-        ),
-        ingestion_run_id=region_feature.ingestion_run_id,
-        batch=CuratedWriteBatch(),
-        applied={"features": [region_feature]},
-    )
 
 
 def _make_osm_upstream(parquet_path: Path) -> LoaderRunResult:
@@ -199,7 +145,7 @@ def _make_osm_upstream(parquet_path: Path) -> LoaderRunResult:
 def _derive(
     backend: Any, project_id: ProjectId, parquet_path: Path, tmp_path: Path
 ) -> CuratedWriteBatch:
-    region_upstream = _make_region_upstream(backend)
+    region_upstream = make_region_upstream(backend, _AOI_WKB_HEX)
     osm_upstream = _make_osm_upstream(parquet_path)
 
     poi_ftype, poi_source = _seed_poi_feature_type_and_source(backend)

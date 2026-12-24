@@ -2,7 +2,7 @@
 
 The **pure** half of the resolver (no project-DB writes): validate a
 ``ProjectConfig`` for apply, stage operator-supplied source files through the
-uploads sandbox, and compute the canonical per-source params + content hash.
+uploads sandbox, and compute the canonical per-source params.
 Run BEFORE ``open_project_backend`` so a rejected config
 never creates a stranded project DB on disk (Codex M6 review #13).
 
@@ -17,7 +17,6 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci._hashing import canonical_digest
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.loaders.builtins._population_dataset_registry import (
@@ -71,7 +70,6 @@ class StaticApplyConfigResult(BaseModel):
     canonical_gtfs_params: list[dict[str, Any]] = Field(default_factory=list)
     # The custom-areas file and its name column; ``None`` without a file.
     canonical_custom_areas_params: dict[str, Any] | None = None
-    content_sha256: str | None = None
     staged_paths: list[str] = Field(default_factory=list)
 
 
@@ -112,7 +110,8 @@ def _canonical_gtfs_source_params(
     uploads_dir: Any | None = None,
     uploads_max_size_bytes: int | None = None,
     staging_dir: Any | None = None,
-) -> tuple[list[dict[str, Any]], list[str], list[tuple[str, str | None]]]:
+    staged: list[str],
+) -> list[dict[str, Any]]:
     """Canonicalize every ``sources.gtfs`` entry for apply.
 
     Per entry: merge preset defaults + user overrides via
@@ -122,11 +121,10 @@ def _canonical_gtfs_source_params(
     population raster go through, closing the identical TOCTOU/
     symlink-escape window for operator-supplied GTFS paths.
 
-    Returns ``(params_list, staged_paths, content_hash_parts)``.
+    Each staged copy is appended to ``staged`` as it is made, so a later
+    entry's refusal can remove it.
     """
     params_list: list[dict[str, Any]] = []
-    staged: list[str] = []
-    hash_parts: list[tuple[str, str | None]] = []
     if uploads_dir is not None and staging_dir is None:
         raise UnresolvableConfigError(
             "uploads_dir is set but staging_dir is not — cannot "
@@ -152,7 +150,7 @@ def _canonical_gtfs_source_params(
         if path and uploads_dir is not None:
             from ghsci.bundled_data import example_asset_paths
 
-            staged_gtfs, gtfs_sha = stage_source_file(
+            staged_gtfs, _sha = stage_source_file(
                 path,
                 uploads_dir=uploads_dir,
                 staging_dir=staging_dir,
@@ -162,9 +160,8 @@ def _canonical_gtfs_source_params(
             )
             entry_params["source_path"] = staged_gtfs
             staged.append(staged_gtfs)
-            hash_parts.append((f"gtfs_{idx}", gtfs_sha))
         params_list.append(entry_params)
-    return params_list, staged, hash_parts
+    return params_list
 
 
 def _region_utm_crs(region: Any) -> str | None:
@@ -197,17 +194,6 @@ def _region_utm_crs(region: Any) -> str | None:
         return None
 
 
-def _combine_content_hashes(parts: list[tuple[str, str | None]]) -> str | None:
-    present = [(name, digest) for name, digest in parts if digest is not None]
-    if not present:
-        return None
-    if len(present) == 1 and present[0][0] == "population":
-        # Preserve the existing one-file identity shape for the common path.
-        return present[0][1]
-
-    return canonical_digest(present)
-
-
 def validate_static_apply_config(
     project_config: ProjectConfig,
     *,
@@ -215,11 +201,35 @@ def validate_static_apply_config(
     uploads_max_size_bytes: int | None = None,
     staging_dir: Any | None = None,
 ) -> StaticApplyConfigResult:
+    """``_validate``, removing what it staged when it refuses the configuration:
+    the caller is never told those paths, so nothing else could."""
+    staged_paths: list[str] = []
+    try:
+        return _validate(
+            project_config,
+            staged_paths,
+            uploads_dir=uploads_dir,
+            uploads_max_size_bytes=uploads_max_size_bytes,
+            staging_dir=staging_dir,
+        )
+    except BaseException:
+        for path in staged_paths:
+            Path(path).unlink(missing_ok=True)
+        raise
+
+
+def _validate(
+    project_config: ProjectConfig,
+    staged_paths: list[str],
+    *,
+    uploads_dir: Any | None,
+    uploads_max_size_bytes: int | None,
+    staging_dir: Any | None,
+) -> StaticApplyConfigResult:
     """Backend-free apply-config validation. Run BEFORE
     ``open_project_backend`` so a rejected config
     doesn't create a stranded project DB on disk (Codex M6 review
-    #13). Returns a named result with canonical source params, staged paths,
-    and a content hash for upload-mode identity checks:
+    #13). Returns a named result with canonical source params and staged paths:
 
     - ``canonical_pop_params``: the population params dict with
       ``source_path`` replaced by a staged copy when ``uploads_dir``
@@ -235,10 +245,6 @@ def validate_static_apply_config(
     - ``canonical_gtfs_params``: one merged params dict per ``sources.gtfs``
       entry, each ``source_path`` staged in uploads mode (same sandbox as
       OSM/population).
-    - ``content_sha256``: SHA-256 identity material for staged bytes when
-      ``uploads_dir`` is set, ``None`` otherwise. Population, OSM,
-      region-file, and GTFS hashes all contribute when present so the apply
-      identity changes if any staged source's bytes change.
 
     Raises ``UnresolvableConfigError`` on any v1-unsupported config
     shape or sandbox violation."""
@@ -415,10 +421,6 @@ def validate_static_apply_config(
         }
 
     pop_sha256: str | None = None
-    osm_sha256: str | None = None
-    region_sha256: str | None = None
-    custom_areas_sha256: str | None = None
-    staged_paths: list[str] = []
     if uploads_dir is not None:
         if staging_dir is None:
             raise UnresolvableConfigError(
@@ -447,7 +449,7 @@ def validate_static_apply_config(
         # Stage the OSM PBF too if Mode A is in use. Mode B (auto-
         # fetch via aoi_bbox) doesn't have a local file to sandbox.
         if "source_path" in osm_params:
-            staged_osm, osm_sha256 = stage_source_file(
+            staged_osm, _sha = stage_source_file(
                 osm_params["source_path"],
                 uploads_dir=uploads_dir,
                 staging_dir=staging_dir,
@@ -462,7 +464,7 @@ def validate_static_apply_config(
             ensure_single_file_vector_upload(
                 region_params["path"], field_label="region.path"
             )
-            staged_region, region_sha256 = stage_source_file(
+            staged_region, _sha = stage_source_file(
                 region_params["path"],
                 uploads_dir=uploads_dir,
                 staging_dir=staging_dir,
@@ -474,7 +476,7 @@ def validate_static_apply_config(
             staged_paths.append(staged_region)
 
         if custom_areas_params is not None:
-            staged_areas, custom_areas_sha256 = stage_source_file(
+            staged_areas, _sha = stage_source_file(
                 custom_areas_params["source_path"],
                 uploads_dir=uploads_dir,
                 staging_dir=staging_dir,
@@ -530,22 +532,12 @@ def validate_static_apply_config(
     # GTFS feeds: merge preset defaults, require source_path, and stage each
     # feed .zip through the uploads sandbox (no-op staging when uploads_dir is
     # None). Same posture as the population raster + OSM PBF above.
-    gtfs_params, gtfs_staged, gtfs_hash_parts = _canonical_gtfs_source_params(
+    gtfs_params = _canonical_gtfs_source_params(
         project_config,
         uploads_dir=uploads_dir,
         uploads_max_size_bytes=uploads_max_size_bytes,
         staging_dir=staging_dir,
-    )
-    staged_paths.extend(gtfs_staged)
-
-    content_sha256 = _combine_content_hashes(
-        [
-            ("population", pop_sha256),
-            ("osm", osm_sha256),
-            ("region", region_sha256),
-            ("custom_areas", custom_areas_sha256),
-            *gtfs_hash_parts,
-        ]
+        staged=staged_paths,
     )
 
     return StaticApplyConfigResult(
@@ -554,7 +546,6 @@ def validate_static_apply_config(
         canonical_region_params=region_params,
         canonical_gtfs_params=gtfs_params,
         canonical_custom_areas_params=custom_areas_params,
-        content_sha256=content_sha256,
         staged_paths=staged_paths,
     )
 

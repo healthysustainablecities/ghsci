@@ -31,6 +31,7 @@ from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 _NOW = datetime.now(UTC)
 _POINT_WKB = "010100000000000000000000000000000000000000"
@@ -62,14 +63,12 @@ def seeded_features(
             name="Sample Point",
             geometry_family="point",
         )
-        src = pb.source_catalog.register_or_get_source(
+        src = seed_source(
+            pb,
             slot_name="fkcheck",
             provider="synthetic",
-            storage_type="vector",
             integration_role="custom",
             loader="fkcheck",
-            upstream_version="v1",
-            preset_id=None,
             citation={
                 "title": "synth",
                 "attribution": "x",

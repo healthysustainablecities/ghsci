@@ -39,6 +39,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.scenario import ScenarioDelta
 from ghsci.storage.scenario_overlay import grid_values
 from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import seed_source
 from tests._support.grid import LATTICE, write_layer
 
 _NOW = datetime.now(UTC)
@@ -65,14 +66,13 @@ def _seed(pb: Any) -> dict[str, Any]:
     cell_ft = pb.feature_type.upsert_feature_type(
         type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
     )
-    src = pb.source_catalog.register_or_get_source(
+    src = seed_source(
+        pb,
         slot_name="population",
         provider="synthetic",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "s",
             "attribution": "x",

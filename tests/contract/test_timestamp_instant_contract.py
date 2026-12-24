@@ -22,6 +22,7 @@ import pytest
 from ghsci.storage.ids import DataSourceId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 pytestmark = pytest.mark.contract
 
@@ -42,14 +43,12 @@ def test_a_written_timestamp_reads_back_as_the_same_instant(
         )
         assert feature_type is not None
 
-        source = project.source_catalog.register_or_get_source(
+        source = seed_source(
+            project,
             slot_name="population",
             provider="custom",
-            storage_type="vector",
             integration_role="population",
             loader="custom",
-            upstream_version="v1",
-            preset_id=None,
             citation={
                 "title": "T",
                 "attribution": "T",

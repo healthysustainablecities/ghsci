@@ -107,3 +107,74 @@ def test_a_worker_that_fails_before_dispatch_leaves_a_run_incident(
     assert incident.task_id is None
     assert incident.component == "worker"
     assert incident.technical_summary
+
+
+_SLEEPER = [
+    sys.executable,
+    "-c",
+    "import json, os, signal, sys, time\n"
+    "from datetime import datetime, timezone\n"
+    "job = json.loads(sys.stdin.read())\n"
+    "signal.signal(signal.SIGTERM, lambda *a: None)\n"
+    "out = os.fdopen(int(os.environ['GHSCI_WORKER_IPC_FD']), 'w', buffering=1)\n"
+    "out.write(json.dumps({'type': 'run_running', 'run_id': job['run_id'],\n"
+    "    'started_at': datetime.now(timezone.utc).isoformat()}) + '\\n')\n"
+    "time.sleep(60)\n",
+]
+
+
+def _wait_until(condition: Any, timeout: float = 10.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert condition()
+
+
+@pytest.mark.integration
+def test_another_runs_scratch_files_do_not_count_against_this_worker(
+    plane: SqliteControlPlane, tmp_path: Path
+) -> None:
+    from ghsci.orchestration.resource_budget import WorkerResourceBudget
+
+    pid = ProjectId(uuid4())
+    progress, run = _open_run(plane, pid)
+    handle = spawn_worker(
+        _job(run.id, pid, tmp_path),
+        backend=progress,
+        bus=None,
+        resource_budget=WorkerResourceBudget(
+            scratch_bytes=100_000, poll_interval_s=0.25
+        ),
+        _argv=_SLEEPER,
+    )
+    try:
+        other = tmp_path / "scratch" / str(uuid4())
+        other.mkdir(parents=True)
+        (other / "spill.bin").write_bytes(b"x" * 400_000)
+        assert not handle.wait(timeout=1.5)
+        assert handle._termination_reason is None  # noqa: SLF001
+    finally:
+        handle.kill()
+        handle.wait(timeout=10)
+
+
+@pytest.mark.integration
+def test_a_download_progress_write_that_fails_does_not_fail_the_run(
+    plane: SqliteControlPlane, tmp_path: Path, monkeypatch: Any
+) -> None:
+    from uuid import UUID as _UUID
+
+    from ghsci.orchestration.worker_ipc import TaskDownloadProgress
+    from ghsci.orchestration.worker_runner import apply_event
+
+    pid = ProjectId(uuid4())
+    progress, _run = _open_run(plane, pid)
+
+    def busy(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(progress, "record_download_progress", busy)
+    event = TaskDownloadProgress(task_id=_UUID(int=1), bytes_done=1, bytes_total=2)
+    assert apply_event(event, backend=progress, bus=None) is None

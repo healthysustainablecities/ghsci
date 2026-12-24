@@ -437,6 +437,10 @@ class SqliteProjectConfigRepository:
             # it below — a row and draft that disagree make the project
             # permanently unrunnable at apply.
             # Stamped when given, kept otherwise.
+            if owner_id is not None and existing.owner_id not in (None, owner_id):
+                # Another owner's project: the caller's "absent" check raced
+                # that owner's first save.
+                raise UnknownProjectError(str(project_id))
             owner = existing.owner_id if owner_id is None else owner_id
             new_codename = codename
             if codename != existing.codename and self._codename_taken_by_other(

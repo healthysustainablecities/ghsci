@@ -32,6 +32,7 @@ from ghsci.loaders.builtins.osm import OsmLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import seed_source
 from tests.fixtures.osm_fixtures import write_tiny_pbf as _write_tiny_pbf
 
 
@@ -50,29 +51,19 @@ def project_apply(
         region_ftype = backend.feature_type.upsert_feature_type(
             type_slug="region", name="Region", geometry_family="polygon"
         )
-        region_src = backend.source_catalog.register_or_get_source(
+        region_src = seed_source(
+            backend,
             slot_name="region",
             provider="custom",
-            storage_type="vector",
             integration_role="region",
             loader="region",
-            upstream_version="v1",
-            preset_id=None,
-            citation={
-                "title": "x",
-                "attribution": "x",
-                "license": "CC0-1.0",
-                "citations": ["x"],
-            },
         )
-        osm_src = backend.source_catalog.register_or_get_source(
+        osm_src = seed_source(
+            backend,
             slot_name="osm",
             provider="OpenStreetMap",
-            storage_type="vector",
             integration_role="osm",
             loader="osm",
-            upstream_version="v1",
-            preset_id=None,
             citation={
                 "title": "OpenStreetMap",
                 "attribution": "© OpenStreetMap contributors",

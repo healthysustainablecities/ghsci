@@ -54,6 +54,7 @@ from ghsci.storage.interfaces.indicator_result import (
 )
 from ghsci.storage.interfaces.scenario import ScenarioDelta
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 _POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
@@ -153,14 +154,13 @@ def _seed_feature(
         name="Region",
         geometry_family="polygon",
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="population",
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "x",
             "attribution": "x",

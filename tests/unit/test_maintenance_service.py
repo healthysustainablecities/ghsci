@@ -23,6 +23,7 @@ from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 from tests._support.grid import write_grid, write_layer
 
 
@@ -245,14 +246,13 @@ def test_curated_integrity_audit_and_repair_retire_stale_observations(
         ftype = backend.feature_type.upsert_feature_type(
             type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
         )
-        source = backend.source_catalog.register_or_get_source(
+        source = seed_source(
+            backend,
             slot_name="population",
             provider="test",
             storage_type="raster",
             integration_role="population",
             loader="raster_grid_loader",
-            upstream_version="v1",
-            preset_id=None,
             citation={
                 "title": "Test",
                 "attribution": "Test",

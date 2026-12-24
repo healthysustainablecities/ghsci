@@ -151,3 +151,26 @@ def test_memory_budget_terminates_then_kills_process_group(
     assert handle.resource_snapshot()["termination_reason"].startswith(
         "worker memory budget exceeded"
     )
+
+
+def test_a_full_disk_is_named_while_another_worker_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With one worker live the disk leaves 1 slot, never 0, so the reason used
+    to fall through to the generic RAM-and-disk line."""
+    import ghsci.orchestration.resource_budget as budget
+    from ghsci.settings.deployment import ExecutorSettings
+
+    monkeypatch.setattr(budget, "available_storage_bytes", lambda _path: 5 << 30)
+    monkeypatch.setattr(
+        budget.psutil, "virtual_memory", lambda: type("M", (), {"total": 128 << 30})()
+    )
+    admission = budget.ApplyAdmission(
+        executor=ExecutorSettings(),
+        scratch_root=Path("/data/scratch"),
+        live_count=lambda: 1,
+        live_scratch_bytes=lambda: (0,),
+    )
+
+    assert not admission.available()
+    assert admission.reason().startswith("not enough free disk for an apply worker")

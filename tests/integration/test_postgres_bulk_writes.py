@@ -35,6 +35,7 @@ from tests._support.backends import (  # noqa: E402
     open_backend,
     open_project,
 )
+from tests._support.feature_seed import seed_source
 
 _POLY = (
     "0103000000010000000500000000000000000000000000000000000000000000000000F03F"
@@ -153,14 +154,13 @@ def _seed(backend: Any) -> tuple[Any, Any, Any]:
     ftype = backend.feature_type.upsert_feature_type(
         type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="population",
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "GHS-POP",
             "attribution": "© JRC",

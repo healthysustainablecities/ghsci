@@ -22,6 +22,7 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.testing import make_project_config
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 from tests._support.workflow_plane import (
     attach_workflow_plane,
     make_control_plane,
@@ -54,14 +55,13 @@ def _seed_stale_population_observation(backend: Any, pid: ProjectId) -> None:
     ftype = project_backend.feature_type.upsert_feature_type(
         type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
     )
-    source = project_backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        project_backend,
         slot_name="population",
         provider="test",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "Test",
             "attribution": "Test",

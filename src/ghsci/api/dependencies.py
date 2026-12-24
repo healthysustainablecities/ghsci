@@ -33,6 +33,7 @@ from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
 from ghsci.orchestration import OrchestrationEventBus
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import (
@@ -267,7 +268,12 @@ async def _require_owner_of(
         project_id = project_id_of(get_control_plane(request))
         if project_id is None:
             raise UnknownProjectError("")
-        _owned_project(request, UUID(project_id))
+        try:
+            _owned_project(request, UUID(project_id))
+        except UnknownProjectError as exc:
+            # Not the project's id: the caller named a run, and must not learn
+            # from the refusal that it exists, nor which project it belongs to.
+            raise UnknownProjectError("") from exc
 
     await get_db_gate(request).run(_check, label=label)
 
@@ -280,7 +286,7 @@ async def require_incident_owner(incident_id: str, request: Request) -> None:
     def project_of(control: Any) -> str | None:
         try:
             project_id: str | None = control.incident.get(incident_id).project_id
-        except LookupError as exc:
+        except (LookupError, NotFoundError) as exc:
             raise UnknownProjectError("") from exc
         return project_id
 
@@ -288,11 +294,12 @@ async def require_incident_owner(incident_id: str, request: Request) -> None:
 
 
 @answers(404, 503)
-async def require_workflow_run_owner(workflow_run_id: str, request: Request) -> None:
-    """Ownership gate for ``/workflow-runs/{id}`` (§5.1)."""
+async def require_workflow_run_owner(workflow_run_id: UUID, request: Request) -> None:
+    """Ownership gate for ``/workflow-runs/{id}`` (§5.1). Typed like
+    :func:`require_run_owner`, for the same reason."""
 
     def project_of(control: Any) -> str | None:
-        row = control.workflow.get_workflow(workflow_run_id)
+        row = control.workflow.get_workflow(str(workflow_run_id))
         return row.project_id if row is not None else None
 
     await _require_owner_of(request, "dep:require-workflow-run-owner", project_of)

@@ -19,6 +19,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 _NOW = datetime.now(UTC)
 # Canonical little-endian WKB for POINT (0 0): one byte of byte order,
@@ -36,14 +37,12 @@ def _seed(pb: Any) -> tuple[Any, Any, Any, Any, Any]:
         geometry_family="point",
         parent_type_slug="grid_cell",
     )
-    source = pb.source_catalog.register_or_get_source(
+    source = seed_source(
+        pb,
         slot_name="generation-contract",
         provider="synthetic",
-        storage_type="vector",
         integration_role="custom",
         loader="generation-contract",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "Generation contract",
             "attribution": "tests",

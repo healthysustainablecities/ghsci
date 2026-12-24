@@ -50,6 +50,7 @@ from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.storage.sqlite.transaction import atomic
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 from tests.fixtures.osm_fixtures import write_tiny_pbf
 
 pytestmark = pytest.mark.integration
@@ -186,14 +187,12 @@ def pinned_project(
                 type_slug="region", name="Region", geometry_family="polygon"
             )
             sources = {
-                role: backend.source_catalog.register_or_get_source(
+                role: seed_source(
+                    backend,
                     slot_name=role,
                     provider=provider_name,
-                    storage_type="vector",
                     integration_role=role,
                     loader=role,
-                    upstream_version="v1",
-                    preset_id=None,
                     citation={
                         "title": "x",
                         "attribution": "x",

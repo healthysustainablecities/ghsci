@@ -2625,6 +2625,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "format": "uuid",
               "title": "Workflow Run Id"
             }
           }
@@ -2689,6 +2690,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "format": "uuid",
               "title": "Workflow Run Id"
             }
           }

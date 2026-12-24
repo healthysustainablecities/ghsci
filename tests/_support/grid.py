@@ -19,18 +19,19 @@ from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.ids import ConfigSnapshotId, FeatureId, new_row_id
 from ghsci.testing.synthetic import Scale, seed_synthetic_city
 from tests._support.backends import ingestion_run
+from tests._support.feature_seed import seed_source
 
 LATTICE = Lattice("EPSG:3035", (100.0, 0.0, 4_500_000.0, 0.0, -100.0, 2_100_000.0))
 
 
 def grid_source(backend: Any) -> Any:
-    return backend.source_catalog.register_or_get_source(
+    return seed_source(
+        backend,
         slot_name="grid-fixture",
         provider="contract",
         storage_type="raster",
         integration_role="custom",
         loader="contract_loader",
-        upstream_version="v1",
         citation={"title": "T", "attribution": "A", "license": "L"},
     )
 

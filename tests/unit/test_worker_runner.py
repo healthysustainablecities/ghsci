@@ -186,6 +186,7 @@ def test_spawn_worker_wires_liveness_pipe_and_own_session(
                 "dsn": "postgresql://owner-secret",
                 "app_dsn": "postgresql://runtime-secret",
                 "maintenance_dsn": "postgresql://maintenance-secret",
+                "reference_dir": str(tmp_path / "reference"),
             }
         }
     )
@@ -217,6 +218,8 @@ def test_spawn_worker_wires_liveness_pipe_and_own_session(
         assert not runtime.migrate_on_start
         assert runtime.maintenance_dsn is None and runtime.app_dsn is None
         assert "must-not-be-inherited" not in kw["env"].values()
+        # Loaders read this from their own environment (``_grdi.directory``).
+        assert kw["env"]["GHSCI_STORAGE__REFERENCE_DIR"] == str(tmp_path / "reference")
         assert kw["start_new_session"] is True
         assert "GHSCI_PARENT_LIVENESS_FD" in kw["env"]
         assert "GHSCI_WORKER_IPC_FD" in kw["env"]

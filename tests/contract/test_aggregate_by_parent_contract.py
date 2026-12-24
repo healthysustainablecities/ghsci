@@ -33,6 +33,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 _NOW = datetime.now(UTC)
 # WKB(1 1) — a simple POINT(0 0); good enough for relationship contracts.
@@ -108,14 +109,12 @@ def _seed_containment(
         geometry_family="point",
         parent_type_slug="grid_cell",
     )
-    src = pb.source_catalog.register_or_get_source(
+    src = seed_source(
+        pb,
         slot_name="bench",
         provider="synthetic",
-        storage_type="vector",
         integration_role="custom",
         loader="bench",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "synth",
             "attribution": "x",

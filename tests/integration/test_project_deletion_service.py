@@ -395,3 +395,44 @@ def test_a_deletion_opened_while_a_workflow_starts_refuses_the_start(
 
         assert response.status_code == 404, response.text
         assert plane.workflow.list_non_terminal_workflows() == []
+
+
+@pytest.mark.integration
+def test_the_owner_can_delete_again_after_a_failed_deletion(
+    service: ProjectDeletionService,
+    backend: DuckdbBackend,
+    control: SqliteControlPlane,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deletion that gave up is taken up again by the next request, instead of
+    answering with the old failure for ever."""
+
+    def reconcile() -> None:
+        later = datetime.now(UTC) + timedelta(days=1)
+        for _ in range(40):
+            token = str(uuid4())
+            op = control.project_deletion.claim_next(
+                token=token, boot_id="b", now=later
+            )
+            if op is None:
+                return
+            try:
+                service.advance_once(op, token=token)
+            finally:
+                control.project_deletion.release(op.id, token=token)
+
+    def denied(_pid: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    project_id = _seed_project(backend, control)
+    with monkeypatch.context() as broken:
+        broken.setattr(backend, "remove_project_storage_if_present", denied)
+        first = service.request_and_start(str(project_id), requested_by=None)
+        reconcile()
+    assert service.get_operation(first.id).stage == "failed"
+
+    again = service.request_and_start(str(project_id), requested_by=None)
+    reconcile()
+
+    assert service.get_operation(again.id).stage == "done"
+    assert not control.project_config.exists_unfiltered(project_id)

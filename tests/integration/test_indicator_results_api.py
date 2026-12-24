@@ -44,6 +44,7 @@ from ghsci.testing import make_project_config
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.event_loop import record_loop_use
+from tests._support.feature_seed import seed_source
 from tests._support.indicator_results import SLUG as _SLUG
 from tests._support.indicator_results import seed_grid_result_set
 from tests._support.paging import walk_pages
@@ -133,14 +134,12 @@ def _seed_scoped_sample_point_result_set(
         geometry_family="point",
         parent_type_slug="grid_cell",
     )
-    src = pb.source_catalog.register_or_get_source(
+    src = seed_source(
+        pb,
         slot_name="accessibility",
         provider="synthetic",
-        storage_type="vector",
         integration_role="custom",
         loader="sample_points",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "T",
             "attribution": "T",
@@ -664,13 +663,12 @@ def test_downloads_carry_the_credits_the_map_reads(
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
     rsid, _ = _seed_result_set(backend, app.state.control_plane, pid)
-    backend.open_project_backend(pid).source_catalog.register_or_get_source(
+    seed_source(
+        backend.open_project_backend(pid),
         slot_name="osm",
         provider="OpenStreetMap",
-        storage_type="vector",
         integration_role="osm",
         loader="osm_loader",
-        upstream_version="v1",
         citation={"title": "OSM", "attribution": "OSM", "license": "ODbL"},
     )
     client = TestClient(app)
@@ -765,14 +763,12 @@ def _seed_area_populations(
     area_ft = pb.feature_type.upsert_feature_type(
         type_slug="custom_area", name="Area", geometry_family="polygon"
     )
-    src = pb.source_catalog.register_or_get_source(
+    src = seed_source(
+        pb,
         slot_name="areas",
         provider="synthetic",
-        storage_type="vector",
         integration_role="custom",
         loader="custom_areas",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "T",
             "attribution": "T",

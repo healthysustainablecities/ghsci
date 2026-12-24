@@ -240,3 +240,56 @@ def test_unconfirmed_admin_has_no_admin_privileges(tmp_path: Path) -> None:
         # pending_mfa: the admin surface is unreachable until TOTP is confirmed.
         assert client.get("/api/v1/admin/users").status_code == 401
     store.close()
+
+
+def test_a_member_cannot_follow_or_resume_another_members_project_deletion(
+    tmp_path: Path,
+) -> None:
+    """The deletion routes carry the session gate only; whose operation it is, is
+    checked in the handler (``project_deletions._load``)."""
+    settings = documentation_auth_settings(tmp_path / ".sentinel")
+    store = AuthStore(tmp_path / "auth.sqlite")
+    hasher = PasswordService(max_concurrency=1)
+    with store.repository() as repo:
+        for email in ("m1@x.it", "m2@x.it"):
+            repo.create_user(
+                user_id=AuthUserId(uuid.uuid4()),
+                email=email,
+                email_normalized=email,
+                email_verified=True,
+                display_name=None,
+                password_hash=hasher.hash(DEFAULT_PASSWORD),
+                role="member",
+                created_at=datetime.now(UTC),
+            )
+    with duckdb_backend(tmp_path / "db") as backend:
+        app = create_app(
+            backend,
+            control_plane=make_control_plane(tmp_path),
+            auth=settings,
+            auth_store=store,
+        )
+        owner, other = (
+            TestClient(app, raise_server_exceptions=False) for _ in range(2)
+        )
+        for client, email in ((owner, "m1@x.it"), (other, "m2@x.it")):
+            signed_in = client.post(
+                "/api/v1/auth/login",
+                json={"email": email, "password": DEFAULT_PASSWORD},
+            )
+            assert signed_in.status_code == 200, signed_in.text
+        project_id = uuid.uuid4()
+        created = owner.put(
+            f"/api/v1/projects/{project_id}/draft?create_if_absent=true",
+            json={"name": "Gone", "codename": "gone"},
+        )
+        assert created.status_code == 200, created.text
+        deleted = owner.delete(f"/api/v1/projects/{project_id}")
+        assert deleted.status_code == 202, deleted.text
+        operation = f"/api/v1/project-deletions/{deleted.json()['operation_id']}"
+
+        assert owner.get(operation).status_code == 200
+        for refused in (other.get(operation), other.post(f"{operation}/resume")):
+            assert refused.status_code == 403, refused.text
+            assert refused.json()["code"] == "deletion_not_yours"
+    store.close()

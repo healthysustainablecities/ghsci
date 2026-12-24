@@ -136,7 +136,7 @@ class ProjectDeletionService:
         """
 
         now = datetime.now(UTC)
-        return self._ledger.start_deletion(
+        operation = self._ledger.start_deletion(
             ProjectDeletionOperation(
                 id=str(new_row_id()),
                 project_id=project_id,
@@ -146,6 +146,12 @@ class ProjectDeletionService:
                 updated_at=now,
             )
         )
+        if operation.stage == "failed":
+            # Asking again IS the explicit resume: a failed deletion left the
+            # project listed, and this is the only request its owner can make.
+            self._ledger.reopen_deletion(operation.id, at=now)
+            operation = self._reload(operation)
+        return operation
 
     def request_and_start(
         self, project_id: str, *, requested_by: str | None = None

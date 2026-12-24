@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 pytestmark = pytest.mark.contract
 
@@ -21,14 +22,13 @@ def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
 
 
 def _register(backend: Any, attribution: str) -> Any:
-    return backend.source_catalog.register_or_get_source(
+    return seed_source(
+        backend,
         slot_name="urban_heat",
         provider="derived",
         storage_type="raster",
         integration_role="custom",
         loader="urban_heat",
-        upstream_version="v1",
-        preset_id=None,
         citation={"title": "Heat", "attribution": attribution, "license": "CC BY 4.0"},
     )
 

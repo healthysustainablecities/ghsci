@@ -21,6 +21,7 @@ from ghsci.api import create_app
 from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId, ProjectId, RunId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
 
@@ -46,14 +47,14 @@ def _seed_project(plane: Any, pid: str) -> None:
 
 def _seed_assets(backend: GlobalBackend, pid: str) -> dict[str, str]:
     pb = backend.open_project_backend(ProjectId(UUID(pid)))
-    src = pb.source_catalog.register_or_get_source(
+    src = seed_source(
+        pb,
         slot_name="population",
         provider="worldpop",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid",
         upstream_version="R2025A",
-        preset_id=None,
         citation={
             "title": "WorldPop 100m",
             "attribution": "WorldPop",
@@ -137,14 +138,14 @@ def test_assets_listing_dedupes_to_latest_run_per_source(client: TestClient) -> 
     backend = client.app.state.backend
     _seed_project(client.app.state.control_plane, pid)
     pb = backend.open_project_backend(ProjectId(UUID(pid)))
-    src = pb.source_catalog.register_or_get_source(
+    src = seed_source(
+        pb,
         slot_name="population",
         provider="worldpop",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid",
         upstream_version="R2025A",
-        preset_id=None,
         citation={
             "title": "WorldPop",
             "attribution": "WorldPop",
@@ -184,14 +185,12 @@ def test_assets_listing_exposes_source_spatial_and_ingest_blocks(
     backend = client.app.state.backend
     _seed_project(client.app.state.control_plane, pid)
     pb = backend.open_project_backend(ProjectId(UUID(pid)))
-    src = pb.source_catalog.register_or_get_source(
+    src = seed_source(
+        pb,
         slot_name="osm",
         provider="OpenStreetMap",
-        storage_type="vector",
         integration_role="osm",
         loader="osm_loader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "OpenStreetMap planet extract (Geofabrik)",
             "attribution": "© OpenStreetMap contributors",
@@ -296,14 +295,13 @@ def test_assets_listing_gives_the_satellite_scenes_read_with_the_raw_files(
     backend = client.app.state.backend
     _seed_project(client.app.state.control_plane, pid)
     pb = backend.open_project_backend(ProjectId(UUID(pid)))
-    source = pb.source_catalog.register_or_get_source(
+    source = seed_source(
+        pb,
         slot_name="ndvi_year",
         provider="derived",
         storage_type="raster",
         integration_role="custom",
         loader="ndvi_year",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "Sentinel-2 L2A",
             "attribution": "Contains modified Copernicus Sentinel data",

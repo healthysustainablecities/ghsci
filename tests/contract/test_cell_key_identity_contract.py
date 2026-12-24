@@ -20,19 +20,18 @@ from ghsci.loaders.columnar import ColumnarCuratedBatch, ColumnarFeatures
 from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.ids import FeatureId
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 
 _WKB = bytes(shapely.to_wkb(shapely.box(0, 0, 1, 1), hex=False))
 
 
 def _source(backend: Any, slot: str) -> Any:
-    return backend.source_catalog.register_or_get_source(
+    return seed_source(
+        backend,
         slot_name=slot,
         provider="derived",
-        storage_type="vector",
         integration_role="custom",
         loader="contract",
-        upstream_version="v1",
-        preset_id=None,
         citation={"title": "T", "attribution": "A", "license": "CC0-1.0"},
     )
 

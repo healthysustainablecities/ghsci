@@ -26,6 +26,7 @@ from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 from tests._support.observations import written_rows
 from tests.contract.test_sample_point_loader_contract import (
     _seed_sample_point_feature_type_and_source,
@@ -103,14 +104,12 @@ def _seed(backend: Any) -> dict[str, Any]:
     # The parents get a source of their own: the cells' re-applies come from
     # new runs, and a same-source feature missing from a batch is an orphan the
     # apply retires.
-    parent_source = backend.source_catalog.register_or_get_source(
+    parent_source = seed_source(
+        backend,
         slot_name="change_aware_parents",
         provider="derived",
-        storage_type="vector",
         integration_role="custom",
         loader="contract",
-        upstream_version="v1",
-        preset_id=None,
         citation={"title": "T", "attribution": "A", "license": "CC0-1.0"},
     )
     ctx: dict[str, Any] = {

@@ -37,6 +37,7 @@ from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing.synthetic import seed_synthetic_city
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 from tests._support.grid import LATTICE, write_layer
 from tests._support.indicator_results import stored_values
 from tests.contract.test_custom_areas_contract import _closure, _halves, _seed_areas
@@ -66,14 +67,13 @@ def _seed(backend: Any) -> list[Any]:
     ftype = backend.feature_type.upsert_feature_type(
         type_slug="grid_cell", name="grid_cell", geometry_family="polygon"
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="urban_heat",
         provider="derived",
         storage_type="raster",
         integration_role="custom",
         loader="urban_heat",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "heat",
             "attribution": "x",

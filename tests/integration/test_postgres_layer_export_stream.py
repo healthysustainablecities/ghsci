@@ -21,6 +21,7 @@ import pyarrow.parquet as pq  # noqa: E402
 
 from ghsci.storage.interfaces.feature import FeatureWrite  # noqa: E402
 from tests._support.backends import POSTGRES_DSN_ENV, open_project  # noqa: E402
+from tests._support.feature_seed import seed_source
 
 _N = 3_000
 # POINT(0.5 0.5)
@@ -43,13 +44,12 @@ def project(tmp_path: Any) -> Iterator[Any]:
         ftype = handle.feature_type.upsert_feature_type(
             type_slug="poi", name="POI", geometry_family="point"
         )
-        source = handle.source_catalog.register_or_get_source(
+        source = seed_source(
+            handle,
             slot_name="poi",
             provider="t",
-            storage_type="vector",
             integration_role="custom",
             loader="t",
-            upstream_version="v1",
             citation={"title": "t", "attribution": "a", "license": "l"},
         )
         handle.feature.bulk_insert_features(

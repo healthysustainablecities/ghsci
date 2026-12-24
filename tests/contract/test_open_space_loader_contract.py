@@ -27,8 +27,8 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ProjectId,
 )
-from ghsci.storage.interfaces.feature import FeatureWrite
-from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import make_region_upstream, seed_source
 
 
 @pytest.fixture
@@ -97,14 +97,12 @@ def _seed_open_space_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
         name="Public Open Space",
         geometry_family="polygon",
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="osm_open_space",
         provider="OpenStreetMap",
-        storage_type="vector",
         integration_role="osm",
         loader="OpenSpaceLoader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "OpenStreetMap",
             "attribution": "© OpenStreetMap contributors",
@@ -117,54 +115,6 @@ def _seed_open_space_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
 
 _AOI = sg.box(_LON - 0.005, _LAT - 0.005, _LON + 0.03, _LAT + 0.03)
 _AOI_WKB_HEX = shapely.wkb.dumps(_AOI).hex().upper()
-
-
-def _make_region_upstream(backend: Any) -> LoaderRunResult:
-    from ghsci.loaders.decorator import LoaderSpec
-
-    region_ftype = backend.feature_type.upsert_feature_type(
-        type_slug="region", name="Region", geometry_family="polygon"
-    )
-    region_source = backend.source_catalog.register_or_get_source(
-        slot_name="region",
-        provider="x",
-        storage_type="vector",
-        integration_role="region",
-        loader="RegionLoader",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
-    )
-    [region_feature] = backend.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=region_ftype.id,
-                type_slug="region",
-                source_id=region_source.id,
-                ingestion_run_id=ingestion_run(backend),
-                geometry_wkb_hex=_AOI_WKB_HEX,
-                source_record_ref="project_region",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    return LoaderRunResult(
-        loader_cls=type("FakeRegion", (), {}),
-        spec=LoaderSpec(
-            provider="derived",
-            integration_role="region",
-            transformation_steps=["derive"],
-            standardized_contract="vector_v1",
-        ),
-        ingestion_run_id=region_feature.ingestion_run_id,
-        batch=CuratedWriteBatch(),
-        applied={"features": [region_feature]},
-    )
 
 
 def _make_osm_upstream(parquet_path: Path) -> LoaderRunResult:
@@ -214,7 +164,7 @@ def _make_ctx(
 def _derive(backend: Any, project_id: ProjectId, tmp_path: Path) -> CuratedWriteBatch:
     parquet_path = tmp_path / "osm.parquet"
     _make_synthetic_parquet(parquet_path)
-    region_upstream = _make_region_upstream(backend)
+    region_upstream = make_region_upstream(backend, _AOI_WKB_HEX)
     osm_upstream = _make_osm_upstream(parquet_path)
     os_ftype, os_source = _seed_open_space_feature_type_and_source(backend)
     ctx = _make_ctx(
@@ -312,7 +262,7 @@ def test_a_run_that_finds_no_open_space_retires_the_earlier_ones(
 
     backend, project_id = project_backend
     ftype, source = _seed_open_space_feature_type_and_source(backend)
-    region = _make_region_upstream(backend)
+    region = make_region_upstream(backend, _AOI_WKB_HEX)
     params = OpenSpaceLoaderParams(feature_type_id=str(ftype.id)).model_dump(
         mode="json"
     )

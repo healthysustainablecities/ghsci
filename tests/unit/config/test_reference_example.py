@@ -287,7 +287,6 @@ def test_reference_example_stages_every_input_for_apply(tmp_path: Path) -> None:
     assert sha256_file(staged_osm) == _LEGACY_SHA256["las_palmas_2025_osm_20260728.pbf"]
     # Region + population tile + map + timetable.
     assert len(result.staged_paths) == 4
-    assert result.content_sha256 is not None
 
 
 @pytest.mark.unit

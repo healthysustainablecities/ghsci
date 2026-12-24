@@ -1,9 +1,8 @@
-"""Prepare data-preparation inputs — validation, staging and identity.
+"""Prepare data-preparation inputs — validation and staging.
 
 ``prepare_data_preparation_inputs`` is the pre-execution unit the workflow's
-data-preparation thunk runs: canonicalize + stage the declared sources, fold
-the config hash with the staged content fingerprint into the apply identity,
-and enforce codename/name immutability. The phase run the workflow planned is
+data-preparation thunk runs: canonicalize + stage the declared sources and
+enforce codename/name immutability. The phase run the workflow planned is
 the execution record; nothing here opens one.
 
 (The legacy route half — in-flight arbitration over the DuckDB run ledger and
@@ -17,8 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ghsci._hashing import tagged_digest
-from ghsci.catalog.resolution import hash_project_config
 from ghsci.orchestration.resolver import (
     StaticApplyConfigResult,
     UnresolvableConfigError,
@@ -29,17 +26,6 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 
 _log = logging.getLogger(__name__)
-
-
-def data_preparation_identity(config_hash: str, content_sha256: str | None) -> str:
-    """Apply identity = config_hash folded with the staged source-file content
-    fingerprint. With the sandbox off (no content_sha256) the identity equals
-    the config_hash (v1 dev-mode behaviour), so the in-flight comparison needs no
-    new snapshot row. Same path + different bytes used to collide on the
-    pre-staging config_hash (Codex M6 review #14)."""
-    if content_sha256 is None:
-        return config_hash
-    return tagged_digest("data_preparation", config_hash, content_sha256)
 
 
 def cleanup_staged(staged_paths: list[str]) -> None:
@@ -69,7 +55,6 @@ class PreparedInputs:
 
     static_apply: StaticApplyConfigResult
     staged_paths: list[str]
-    request_identity: str
 
 
 def prepare_data_preparation_inputs(
@@ -78,9 +63,8 @@ def prepare_data_preparation_inputs(
     paths: Any,
     repo: Any,
     project_pid: ProjectId,
-    identity_tag: str = "data_preparation",
 ) -> PreparedInputs:
-    """Validate, stage, and compute the request identity. Opens no run.
+    """Validate and stage. Opens no run.
 
     Raises ``UnresolvableConfigError`` if the project exists under a different
     codename or name, and cleans up anything it staged before doing so — a
@@ -98,13 +82,6 @@ def prepare_data_preparation_inputs(
         staging_dir=paths.staging_dir,
     )
     staged_paths = list(static_apply.staged_paths)
-    _canonical, config_hash = hash_project_config(config)
-    request_identity = data_preparation_identity(
-        config_hash, static_apply.content_sha256
-    )
-    if identity_tag != "data_preparation":
-        request_identity = tagged_digest(identity_tag, request_identity)
-
     # ---- Phase 2a: project identity immutability check ----------------
     # codename/name are immutable post-creation. Reject up front, before any DB
     # mutation, so a rename cannot strand a run that would never dispatch.
@@ -135,13 +112,11 @@ def prepare_data_preparation_inputs(
     return PreparedInputs(
         static_apply=static_apply,
         staged_paths=staged_paths,
-        request_identity=request_identity,
     )
 
 
 __all__ = [
     "PreparedInputs",
     "cleanup_staged",
-    "data_preparation_identity",
     "prepare_data_preparation_inputs",
 ]

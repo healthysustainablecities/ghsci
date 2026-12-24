@@ -20,6 +20,7 @@ from ghsci.storage.ids import (
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from tests._support.backends import ingestion_run
+from tests._support.feature_seed import seed_source
 
 # A unit-square polygon (EPSG:4326) — geometry content is irrelevant to the
 # relationship/closure logic under test; only feature identity matters.
@@ -44,14 +45,13 @@ def seed_group(
         name=type_slug,
         geometry_family="polygon",
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="population",
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
         citation=_CITATION,
     )
     # A REAL ingestion run: feature.ingestion_run_id is a foreign key under a

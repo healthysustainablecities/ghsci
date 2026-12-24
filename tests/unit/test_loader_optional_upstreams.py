@@ -36,6 +36,7 @@ from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 from tests._support.progress import phase_tasks, plane_progress
 
 pytestmark = pytest.mark.unit
@@ -102,20 +103,8 @@ def _toy_loaders(*, a_fails: bool = False) -> tuple[type, type, list[dict[str, A
 
 
 def _register_source(backend: Any, role: str) -> Any:
-    return backend.source_catalog.register_or_get_source(
-        slot_name=role,
-        provider="x",
-        storage_type="vector",
-        integration_role="custom",
-        loader="x",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
+    return seed_source(
+        backend, slot_name=role, provider="x", integration_role="custom", loader="x"
     ).id
 
 
