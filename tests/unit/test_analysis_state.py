@@ -892,3 +892,43 @@ def test_a_build_that_recorded_its_code_is_checked_only_where_that_code_moved(
 
     assert "code_changed" in reasons()
     assert "code_changed" not in reasons(loader_codes=loader_codes)
+
+
+def test_a_failed_report_phase_leaves_the_analysis_current(plane: Any) -> None:
+    """The report's failure is the report's own verdict: the map and the results
+    it was to be rendered from are still current, and so is the project."""
+    from ghsci.api.routes.layers import _analysis_data_state
+    from ghsci.api.workspace import _actions
+
+    service = _service(plane, stored_results={"walkability"}, reports=True)
+    desired, _ = _analysed(plane, service)
+    failed = _workflow(plane, status="failed")
+    culprit = _phase(
+        plane,
+        failed.id,
+        REPORTS,
+        status="failed",
+        position=300,
+        desired_fingerprint=desired.reports,
+    )
+
+    state = service.get_state(PROJECT_ID)
+    listed = service.overall_statuses({PROJECT_ID: CONFIG.model_dump(mode="json")})
+    data_state = _analysis_data_state(
+        service._backend,  # noqa: SLF001
+        plane,
+        service._phase_registry,  # noqa: SLF001
+        PROJECT_ID,
+    )[0]
+
+    assert state.reports.status == "failed"
+    assert state.reports.run_id == culprit.id
+    assert state.reports.reason_codes == ["previous_run_failed"]
+    assert (state.last_failed_phase, state.last_failed_phase_run_id) == (
+        REPORTS,
+        culprit.id,
+    )
+    assert data_state == "current"
+    assert state.overall_status == "current" and state.reasons == []
+    assert listed == {PROJECT_ID: "current"}
+    assert _actions(state, configured=True) == ["rerun_workflow"]

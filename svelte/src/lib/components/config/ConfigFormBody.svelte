@@ -46,7 +46,9 @@
 		const edited = $state.snapshot(value);
 		if (!mounted) return void (mounted = true); // the first run is the visit, not an edit
 		// untracked: the merge reads the section it writes
-		untrack(() => (cfg[section] = keys ? { ...(cfg[section] ?? {}), ...edited } : edited));
+		untrack(() => {
+			cfg[section] = keys ? { ...(cfg[section] ?? {}), ...edited } : edited;
+		});
 	});
 
 	// svelte-ignore state_referenced_locally

@@ -153,3 +153,34 @@ test('geometry that starts like GeoJSON but does not parse is refused locally', 
 	await expect.element(screen.getByText(/does not parse/i)).toBeInTheDocument();
 	expect(onregion).not.toHaveBeenCalled();
 });
+
+test('a typed buffer is emitted when the field is left, before any delay', async () => {
+	const onregion = vi.fn();
+	const region = { kind: 'bounds', bbox: [10, 45, 11, 46], buffer_m: 1600 };
+	const screen = await mount({ region, onregion });
+
+	const field = screen.getByRole('spinbutton', { name: 'Acquisition buffer' });
+	await field.fill('1200');
+	(field.element() as HTMLInputElement).blur();
+
+	// Synchronously: the click that took the focus away may leave the page (a
+	// section link, Run analysis) well inside the slider's 150 ms settle delay.
+	expect(onregion).toHaveBeenCalledWith({ ...region, buffer_m: 1200 });
+});
+
+test('a slider value still waiting is emitted when the editor goes away', async () => {
+	const onregion = vi.fn();
+	const region = { kind: 'bounds', bbox: [10, 45, 11, 46], buffer_m: 1600 };
+	const screen = await mount({ region, onregion });
+
+	const slider = screen.getByRole('slider', { name: 'Acquisition buffer' });
+	(slider.element() as HTMLElement).focus();
+	(slider.element() as HTMLElement).dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })
+	);
+	expect(onregion).not.toHaveBeenCalled();
+	await screen.unmount();
+
+	expect(onregion).toHaveBeenCalledTimes(1);
+	expect(onregion.mock.calls[0][0].buffer_m).toBeGreaterThan(1600);
+});

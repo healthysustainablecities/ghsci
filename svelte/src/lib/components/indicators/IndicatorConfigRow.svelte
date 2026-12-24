@@ -23,7 +23,7 @@
 		(projectStore.config.indicators ?? { overrides: {}, display: {} }) as IndicatorsCfg
 	);
 	const overrideCount = $derived(Object.keys(cfg.overrides[row.slug] ?? {}).length);
-	const primaryState = $derived(indicatorState(row, false));
+	const primaryState = $derived(indicatorState(row));
 
 	// Worth expanding only if there are parameters to edit.
 	const expandable = $derived(hasParams(row));

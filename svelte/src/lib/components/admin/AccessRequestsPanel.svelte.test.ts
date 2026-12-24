@@ -190,3 +190,13 @@ test('Load more asks for the next page by its page_token', async () => {
 	});
 	await expect.element(screen.getByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
 });
+
+test('the chosen filter is exposed, not only drawn', async () => {
+	const screen = await render(AccessRequestsPanel);
+	const invited = screen.getByRole('button', { name: 'invited' });
+	await expect
+		.element(screen.getByRole('button', { name: 'pending' }))
+		.toHaveAttribute('aria-pressed', 'true');
+	await invited.click();
+	await expect.element(invited).toHaveAttribute('aria-pressed', 'true');
+});

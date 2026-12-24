@@ -1,5 +1,6 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test } from 'vitest';
+import { page } from 'vitest/browser';
 
 import LayerStyleMenu from './LayerStyleMenu.svelte';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
@@ -46,4 +47,18 @@ test('reset appears only for an overridden layer and clears it', async () => {
 	await screen.getByTestId('layer-style-reset-poi').click();
 
 	expect(prefsStore.prefs.layers.poi).toBeUndefined();
+});
+
+test('the style popover and its opacity slider have names', async () => {
+	const screen = await render(LayerStyleMenu, {
+		id: 'network',
+		label: 'Street network',
+		renderAs: 'line' as const,
+		style: lineStyle
+	});
+	await screen.getByTestId('layer-style-network').click();
+	const dialog = page.getByRole('dialog', { name: 'Style Street network' });
+	await expect
+		.element(dialog.getByRole('slider', { name: 'Opacity for Street network' }))
+		.toBeInTheDocument();
 });

@@ -54,6 +54,8 @@ export function createAnalysisWorkflowController(options: {
 	projectId: () => string;
 	config: () => ProjectDraftConfig;
 	resuming: () => boolean;
+	/** Saves an unsaved settings edit; `false` when it could not be saved. */
+	saved: () => Promise<boolean>;
 	workspace: () => ProjectWorkspaceManifest | undefined;
 	workspaceUnavailable: () => boolean;
 	navigation: WorkflowNavigation;
@@ -225,6 +227,12 @@ export function createAnalysisWorkflowController(options: {
 		if (updating) return;
 		updating = true;
 		try {
+			// The server plans the run from the draft it holds, and the autosave waits a
+			// second after an edit: save first, or the run uses the settings before it.
+			if (!(await options.saved())) {
+				toast.error('Could not save your settings, so the analysis was not started.');
+				return;
+			}
 			const { data, error } = await startWorkflow(projectId(), body);
 			if (error || !data) {
 				if ((error as { code?: string } | undefined)?.code === 'active_workflow_exists')
@@ -397,7 +405,7 @@ export function createAnalysisWorkflowController(options: {
 		},
 		/** The project's runs, newest first; null when the server keeps none. */
 		get history() {
-			return history.data ?? null;
+			return history.data ?? [];
 		},
 		viewOfRun,
 		get readiness() {

@@ -189,8 +189,7 @@
 									</span>
 								{:else if row.residents !== null && !walked}
 									<span
-										class="dots"
-										class:chosen
+										class={['dots', chosen && 'chosen']}
 										style:--share="{row.residents}%"
 										aria-hidden="true"
 									></span>

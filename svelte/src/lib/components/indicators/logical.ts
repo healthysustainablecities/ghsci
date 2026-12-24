@@ -21,18 +21,11 @@ export type FamilyGroup = {
 	rows: IndicatorListItem[];
 };
 
-export type IndicatorState = 'computed' | 'running' | 'pending' | 'failed' | 'idle';
+export type IndicatorState = 'computed' | 'idle';
 
-/** Resolve an indicator's display state from the persisted listing.
- *
- *  This used to take a `live` map (slug → task status) fed by an SSE stream, which
- *  let a task status override the listing mid-run. That stream is gone: the
- *  catalog is polled and a row's `computed` flag is read from one settled
- *  generation, so there is no second source to reconcile against. */
-export function indicatorState(item: IndicatorListItem, running: boolean): IndicatorState {
-	if (item.computed) return 'computed';
-	return running ? 'pending' : 'idle';
-}
+/** An indicator's display state, from the `computed` flag of the persisted listing. */
+export const indicatorState = (item: IndicatorListItem): IndicatorState =>
+	item.computed ? 'computed' : 'idle';
 
 /** Bucket catalog items into topic groups, in `topics` order (`/catalog/enums`). */
 export function groupByFamily(items: IndicatorListItem[], topics: readonly Topic[]): FamilyGroup[] {

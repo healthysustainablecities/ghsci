@@ -573,6 +573,11 @@ def accept_invite(
                     # existing account (§4.5) — role changes go through the
                     # admin surface, never a token a user redeems.
                     user = existing
+                    if user.status != "active":
+                        # As a login, a provider sign-in and a reset link all
+                        # refuse: a disabled account must not set a password
+                        # or hold a session that enabling it brings to life.
+                        raise InvalidInviteAcceptProblem()
                     repo.set_password(user.id, password_hash, changed_at=now)
                     repo.revoke_sessions_for_user(user.id, now)
                     # Recovery is the remedy for a taken-over account, so it

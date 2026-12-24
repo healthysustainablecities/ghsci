@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { projectStore, type ProjectDraftConfig } from '#lib/stores/project.svelte.js';
+	import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 	import { projectPath } from '#lib/nav/paths.js';
 	import { configSchemaQuery } from '#lib/api/queries.js';
 	import { api } from '#lib/api/client.js';
@@ -68,6 +69,19 @@
 		);
 	}
 
+	// What the document must keep for the pages to read it: a mapping whose sections
+	// are mappings. `sources:` with nothing under it is YAML for null, and every page
+	// reads `config.sources.population` without asking.
+	const isSection = (v: unknown): v is Record<string, unknown> =>
+		!!v && typeof v === 'object' && !Array.isArray(v);
+	function structureProblem(value: unknown): string | null {
+		if (value == null) return null; // an empty editor: nothing to write
+		if (!isSection(value)) return m.config_not_a_project();
+		const sections = Object.entries(defaultProjectDraft()).filter(([, held]) => isSection(held));
+		const emptied = sections.find(([key]) => key in value && !isSection(value[key]));
+		return emptied ? m.config_section_emptied({ section: emptied[0] }) : null;
+	}
+
 	// Apply parsed edits to the draft, debounced (the store's autosave debounces
 	// the network write; this just throttles the per-keystroke reassignment).
 	let applyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -77,19 +91,17 @@
 			parseError = result.errors[0]?.message ?? m.config_invalid_yaml();
 			return; // never write un-parseable text into the draft
 		}
-		parseError = null;
-		schemaErrors = result.errors; // advisory — the draft is permissive
-		const value = result.value;
 		clearTimeout(applyTimer);
+		parseError = structureProblem(result.value);
+		if (parseError || !isSection(result.value)) return;
+		schemaErrors = result.errors; // advisory — the draft is permissive
+		// A section left out comes back as its default, as it does when the draft is read.
+		const value = { ...defaultProjectDraft(), ...result.value } as ProjectDraftConfig;
 		applyTimer = setTimeout(() => {
 			// Only write when the content actually differs — skips the spurious
 			// autosave from re-rendering the same config on mount (key-order only).
-			if (
-				value &&
-				typeof value === 'object' &&
-				canonicalJson(value) !== canonicalJson(projectStore.config)
-			) {
-				projectStore.config = value as ProjectDraftConfig;
+			if (canonicalJson(value) !== canonicalJson(projectStore.config)) {
+				projectStore.config = value;
 			}
 		}, 300);
 	}
@@ -231,12 +243,7 @@
 
 	<div class="space-y-1.5">
 		<p class="text-muted-foreground text-xs font-medium">{m.config_replace()}</p>
-		<FileDropzone
-			accept=".yaml,.yml"
-			hint={m.config_replace_hint()}
-			onselect={uploadFile}
-			onreject={(reason) => (uploadError = reason)}
-		/>
+		<FileDropzone accept=".yaml,.yml" hint={m.config_replace_hint()} onselect={uploadFile} />
 		{#if uploadError}
 			<p class="text-destructive text-sm" role="alert">{uploadError}</p>
 		{/if}

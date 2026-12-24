@@ -22,6 +22,7 @@ from ghsci.reports import render as R
 from ghsci.reports.context import SCHEMA_VERSION, ReportAreas, ReportContext
 from ghsci.reports.figures import report_files
 from ghsci.reports.view import build_view
+from ghsci.settings.reporting import ReportingConfig
 from tests._support.reports import (
     DEPLOYMENT_FONTS,
     green_and_heat_maps,
@@ -51,14 +52,14 @@ def test_thirteen_tagged_pages_in_the_reports_language(
     assert len(pdfs[tag]) < 5_000_000
 
 
-def _overflowing(view: dict[str, Any]) -> list[str]:
+def _overflowing(view: dict[str, Any], label: str = "<overflow>") -> list[Any]:
     """Single-line text elements cut off (figures left out: they are drawn
-    from files this query does not have)."""
+    from files this query does not have); or what the template marks ``label``."""
     view = view | {"figures": {}}
     template = Path(R.__file__).with_name("templates") / "spatial"
     found = typst.query(
         str(template / "report.typ"),
-        "<overflow>",
+        label,
         field="value",
         root=str(template),
         font_paths=[str(Path(R.__file__).with_name("fonts"))],
@@ -77,6 +78,38 @@ def test_a_cut_off_line_is_reported() -> None:
     view = build_view(las_palmas_context(), "en")
     view["texts"]["title_city"] = "Las Palmas de Gran Canaria " * 8
     assert set(_overflowing(view)) == {"title_city"}
+
+
+def test_a_name_that_wraps_moves_the_cover_text_under_it() -> None:
+    """The cover's name, country and year are 8 mm lines 12 mm apart: a name on
+    three lines moves what is under it down two lines, and a name on one moves
+    nothing."""
+    assert _overflowing(build_view(las_palmas_context(), "en"), "<pushed>") == []
+    long = las_palmas_context(
+        city_name="Kirkcudbright and the Stewartry of Kirkcudbright Regional "
+        "District Municipality",
+        reporting=ReportingConfig(),
+    )
+    moved = dict(_overflowing(build_view(long, "en"), "<pushed>"))
+    assert moved == {
+        "country": 16,
+        "year": 16,
+        "title_series_line2": 16,
+        "title_series_line1": 16,
+        "disclaimer": 16,
+    }
+
+
+def test_a_refused_render_says_why_without_a_traceback(tmp_path: Path) -> None:
+    """A name in a script no installed font has: Typst refuses the PDF (PDF/UA
+    allows no missing glyph), and the failure a user reads is Typst's sentence."""
+    context = las_palmas_context(city_name="กรุงเทพมหานคร", reporting=ReportingConfig())
+    with pytest.raises(R.RenderFailed) as refused:
+        R.render_in_subprocess(
+            build_view(context, "en"), report_files(context), tmp_path / "th.pdf"
+        )
+    assert "could not be displayed" in str(refused.value)
+    assert "Traceback" not in str(refused.value)
 
 
 def test_the_text_is_in_the_pdf(pdfs: dict[str, bytes]) -> None:

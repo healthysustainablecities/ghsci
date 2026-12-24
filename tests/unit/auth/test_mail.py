@@ -652,3 +652,32 @@ def test_invitation_mail_still_plain_text() -> None:
     (message,) = _FakeSmtp.sent
     assert message.get_content_type() == "text/plain"
     assert not message.is_multipart()
+
+
+def test_implicit_tls_checks_the_relays_certificate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`SMTP_SSL` without a context accepts any certificate: the invite link
+    and the relay password would go to whoever answers on the port."""
+    contexts: list[ssl.SSLContext | None] = []
+
+    class _Recording(_FakeSmtp):
+        def __init__(
+            self,
+            host: str,
+            port: int,
+            timeout: float | None = None,
+            context: ssl.SSLContext | None = None,
+        ) -> None:
+            super().__init__(host, port, timeout)
+            contexts.append(context)
+
+    monkeypatch.setattr(smtplib, "SMTP_SSL", _Recording)
+    settings = _SMTP.model_copy(update={"transport": "tls", "port": 465})
+
+    assert SmtpInvitationDelivery(settings).deliver(_INVITE).outcome == "relay_sent"
+
+    (context,) = contexts
+    assert context is not None
+    assert context.verify_mode is ssl.CERT_REQUIRED
+    assert context.check_hostname

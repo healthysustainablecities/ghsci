@@ -7,7 +7,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api/client.js';
-	import { settled } from '#lib/api/submit.js';
+	import { problemMessage, settled } from '#lib/api/submit.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { PasswordInput } from '#lib/components/ui/input/index.js';
@@ -15,6 +15,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
 	import { inviteFailureMessage } from '#lib/auth/inviteErrors.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let token = $state<string | null>(null);
 	let email = $state('');
@@ -101,10 +102,16 @@
 		if (err || !data) {
 			// Same three cases as the probe: a refused origin or an unreachable
 			// store must not be reported as a spent invitation.
-			error =
-				!response || response.status === 403 || response.status === 503
-					? inviteFailureMessage(response?.status, window.location.origin)
-					: 'Could not complete sign-up. The invite may have expired; ask for a new one.';
+			// Otherwise the server says which it is: a refused password leaves
+			// the invitation good, so "ask for a new one" would be wrong there.
+			if (!response || response.status === 403 || response.status === 503)
+				error = inviteFailureMessage(response?.status, window.location.origin);
+			else if (response.status === 429) error = m.login_too_many_attempts();
+			else
+				error = problemMessage(
+					err,
+					'Could not complete sign-up. The invite may have expired; ask for a new one.'
+				);
 			return;
 		}
 		authStore.setUser(data);

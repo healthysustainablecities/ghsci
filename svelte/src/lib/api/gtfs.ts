@@ -13,7 +13,6 @@ export type Candidate = GtfsCandidates['feeds'][number];
 export type QuickCheck = Awaited<ReturnType<typeof fetchCheck>>;
 export type GtfsDays = Awaited<ReturnType<typeof fetchDays>>;
 export type GtfsDownload = Awaited<ReturnType<typeof fetchDownload>>;
-export type FullCheck = NonNullable<GtfsDownload['feed']>;
 
 /** The TCQSM buckets the backend accepts by name (`TCQSMTimeWindow`). */
 export const TCQSM_TIME_WINDOWS = [
