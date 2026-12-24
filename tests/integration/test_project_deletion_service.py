@@ -427,11 +427,11 @@ def test_the_owner_can_delete_again_after_a_failed_deletion(
     project_id = _seed_project(backend, control)
     with monkeypatch.context() as broken:
         broken.setattr(backend, "remove_project_storage_if_present", denied)
-        first = service.request_and_start(project_id, requested_by=None)
+        first = service.request_and_start(str(project_id), requested_by=None)
         reconcile()
     assert service.get_operation(first.id).stage == "failed"
 
-    again = service.request_and_start(project_id, requested_by=None)
+    again = service.request_and_start(str(project_id), requested_by=None)
     reconcile()
 
     assert service.get_operation(again.id).stage == "done"
