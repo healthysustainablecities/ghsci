@@ -59,6 +59,13 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
     yield asked
 
 
+@pytest.fixture(autouse=True)
+def _retry_a_busy_deletion_soon(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deletion that finds its project busy waits 30 s, most of the time
+    :func:`_wait_until_deleted` allows."""
+    monkeypatch.setattr("ghsci.api.deletion_service.BLOCKED_POLL_SECONDS", 1.0)
+
+
 @pytest.fixture
 def client(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[TestClient]:
     """On DuckDB, or the storage engine a test asks for."""

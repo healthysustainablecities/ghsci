@@ -99,7 +99,10 @@ def admin_deployment_client(
         else "",
     )
     monkeypatch.setenv(
-        "GHSCI_AUTH__TOTP_ENCRYPTION_KEYS", deployment.auth.totp_encryption_keys or ""
+        "GHSCI_AUTH__TOTP_ENCRYPTION_KEYS",
+        deployment.auth.totp_encryption_keys.get_secret_value()
+        if deployment.auth.totp_encryption_keys
+        else "",
     )
 
     # `enforced` refuses to start against a store that was never activated —

@@ -57,12 +57,14 @@ class DatasetMetadata(BaseModel):
     custom uploads.
     """
 
-    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
 
     title: str | None = None
     short_name: str | None = None
 
-    citations: list[str] = []
+    citations: list[str] = Field(default_factory=list)
     attribution: str | None = None
     license: str | None = None
     methodology_url: HttpUrl | None = None

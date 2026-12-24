@@ -11,10 +11,12 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import model_validator
+
+from ghsci.settings._base import SettingsModel
 
 
-class Threshold(BaseModel):
+class Threshold(SettingsModel):
     """A configurable minimum-value filter. ``enabled=False`` (default) is off —
     the layer keeps every feature. When enabled, features whose filtered
     attribute is ``< value`` are dropped in the Filter phase.
@@ -25,8 +27,6 @@ class Threshold(BaseModel):
     treat it as failing the gate). A layer whose attribute can legitimately be
     absent — e.g. a sample-point origin outside the population grid carries no
     ``cell_population`` — exposes this as an advanced choice."""
-
-    model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
     value: float | None = None

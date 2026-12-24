@@ -248,7 +248,6 @@
           "title": "Attribution"
         },
         "citations": {
-          "default": [],
           "items": {
             "type": "string"
           },
@@ -661,6 +660,7 @@
       "properties": {
         "round_value": {
           "default": false,
+          "description": "Store ``round(raw)`` whole-person counts on a raster-pixel grid. Legacy\nGHSCI's grid (``aggregation.method=\"legacy_grid\"``) always stores whole\npeople; the allocated grids reject rounding because it breaks\nconservation.",
           "title": "Round Value",
           "type": "boolean",
           "x-ui": {
@@ -674,6 +674,7 @@
             "on_missing": "keep",
             "value": null
           },
+          "description": "VISUALISATION filter: hide grid cells with fewer than ``value`` people from\nthe population MAPS (Explore choropleth + results density). It never touches\nthe data \u2014 the curated grid, all indicator results, and the region/\nneighbourhood aggregates keep every cell (so aggregations stay unbiased). Off\nby default. Advanced setting.\n\n**This field is NOT threaded to the loader.**\n``RasterGridLoaderParams.threshold`` has the same name and IS an ingest-time\ncell drop, so it reads as if this forwarded to it. It does not:\n``apply_resolution.raster_grid_params`` spreads this section with\n``exclude={\"threshold\"}``, and the resolver strips a stale ``threshold``\nout of ``sources.population.params`` too. Anything reasoning about what\nchanges the *built* grid (an idempotency key, a staleness fingerprint)\nmust leave this field out, or a display toggle forces a re-ingest.",
           "x-ui": {
             "advanced": true
           }
@@ -1342,6 +1343,7 @@
         },
         "dedup_coincident": {
           "default": false,
+          "deprecated": true,
           "description": "NOT READ. The methodology decides whether coincident sample points (the\nduplicates emitted where several edges share a start node) are dropped:\n``dedup_junctions`` is on in ``legacy_v4_16`` and off in ``legacy_v0``,\nand the resolver hands it to the sample-point loader as ``dedup_coincident``,\nwhatever this says. Kept so that saved configurations stay valid, and because\nhonouring an explicit value would let the editor's ``false`` (written by \"Restore\ndefault settings\") switch the dedup off under a methodology that has it.",
           "title": "Dedup Coincident",
           "type": "boolean"
@@ -1574,18 +1576,9 @@
   "properties": {
     "access_scores": {
       "$ref": "#/$defs/AccessScoresConfig",
-      "default": {
-        "scoring": null,
-        "search_limit_m": 2000,
-        "slope": null
-      },
       "description": "Project-level access-score method (``scoring`` + optional ``slope``),\nseeded into every access-score indicator (sample-point and grid families)\nunder per-slug ``indicators.overrides``. Omitted = catalog defaults\n(binary, the published GHSCI method)."
     },
     "aggregation": {
-      "default": {
-        "active_grid_name": "g1_mollweide_100m",
-        "method": "canonical"
-      },
       "description": "The project's aggregation support \u2014 the analysis lattice every\ngrid-grain result reports on (choropleth cells, the ``grid_cell`` grain of\nthe indicator pyramid). A project-level choice independent of any data\nsource; population and every other gridded source are allocated onto it.\nDefaults to the canonical 100 m grid (``canonical``, Settings \u203a Aggregation\n\u203a Custom; ADR 0021). Legacy GHSCI's 100 m population grid (``legacy_grid``,\nStandard) reproduces legacy's population figures. Threaded to\n``RasterGridLoader`` by the same typed channel as ``sample_points`` /\n``open_space``. See ``ghsci.settings.aggregation``.",
       "discriminator": {
         "mapping": {
@@ -1664,32 +1657,15 @@
       "title": "Description"
     },
     "documentation": {
-      "$ref": "#/$defs/ProjectDocumentation",
-      "default": {
-        "authors": [],
-        "contact_email": null,
-        "contact_name": null,
-        "contact_position": null,
-        "project_url": null
-      }
+      "$ref": "#/$defs/ProjectDocumentation"
     },
     "green_space": {
       "$ref": "#/$defs/GreenSpaceConfig",
-      "default": {
-        "max_scene_cloud_pct": 90.0,
-        "method": "legacy_ee",
-        "ndvi_threshold": 0.2,
-        "year": null
-      },
       "description": "Green space from Sentinel-2 imagery (annual NDVI of open spaces, grid cells\nand the region), measured for every project."
     },
     "indicators": {
       "$ref": "#/$defs/IndicatorSettings",
-      "default": {
-        "display": {},
-        "overrides": {}
-      },
-      "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, per-slug threshold tweaks, etc. live here as per-slug\noverrides; modern defaults apply when omitted. The access-score *method*\nhas a project-level knob (``access_scores``) seeded under these overrides.\nSee ``ghsci.settings.indicators.IndicatorSettings``."
+      "description": "Per-indicator method/parameter configuration (``overrides`` + ``display``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, per-slug threshold tweaks, etc. live here as per-slug\noverrides; modern defaults apply when omitted. The access-score *method*\nhas a project-level knob (``access_scores``) seeded under these overrides.\nSee ``ghsci.settings.indicators.IndicatorSettings``."
     },
     "methodology": {
       "default": "legacy_v0",
@@ -1720,35 +1696,14 @@
     },
     "open_space": {
       "$ref": "#/$defs/OpenSpaceConfig",
-      "default": {
-        "threshold": {
-          "enabled": false,
-          "on_missing": "keep",
-          "value": null
-        }
-      },
       "description": "Operator-facing open-space filter (minimum public area). The open-space\n*definition* stays fixed-legacy and non-configurable; this exposes only the\narea threshold."
     },
     "poi": {
       "$ref": "#/$defs/PoiConfig",
-      "default": {
-        "conflation": "none",
-        "id_presets_dir": null,
-        "layer2_overlay_path": null,
-        "who_destinations_path": null
-      },
       "description": "Per-project POI (destination) taxonomy overlays. Replaces\n``sources.poi_overrides``."
     },
     "population": {
       "$ref": "#/$defs/PopulationConfig",
-      "default": {
-        "round_value": false,
-        "threshold": {
-          "enabled": false,
-          "on_missing": "keep",
-          "value": null
-        }
-      },
       "description": "Operator-facing population value knobs (``round_value`` + the map\ndisplay ``threshold``). The dataset *source* (upload / auto-fetch) is on\n``sources.population``; the analysis lattice is the ``aggregation``\nsection."
     },
     "region": {
@@ -1783,44 +1738,10 @@
     },
     "reporting": {
       "$ref": "#/$defs/ReportingConfig",
-      "default": {
-        "boundary_citation": "",
-        "boundary_layers": {},
-        "cover_image": null,
-        "doi": null,
-        "example": false,
-        "introduction_image": null,
-        "languages": {
-          "en": {
-            "additional_context": null,
-            "city_context": null,
-            "country": null,
-            "demographics_and_health_equity": null,
-            "environmental_disaster_context": null,
-            "name": null,
-            "summary_spatial": null
-          }
-        },
-        "publication_ready": false,
-        "templates": [
-          "spatial"
-        ]
-      },
       "description": "The project's reports (legacy GHSCI's spatial report by default, in\nEnglish) and the text only the project can supply: narrative, photographs,\nDOI. Changing it re-renders the reports, never the analysis."
     },
     "sample_points": {
       "$ref": "#/$defs/SamplePointsConfig",
-      "default": {
-        "clip_to_grid_cells": false,
-        "dedup_coincident": false,
-        "exclude_open_space": false,
-        "interval_m": 30.0,
-        "origin_pop_threshold": {
-          "enabled": false,
-          "on_missing": "keep",
-          "value": null
-        }
-      },
       "description": "Pedestrian walkability sampling (``interval_m``, ``clip_to_grid_cells``).\nReplaces ``sources.sample_points_overrides``."
     },
     "sources": {
@@ -1828,14 +1749,6 @@
     },
     "street_network": {
       "$ref": "#/$defs/StreetNetworkConfig",
-      "default": {
-        "connection_threshold": null,
-        "intersection_count_tolerance_m": 12.0,
-        "pedestrian_sample_model": "network",
-        "profile": "ghsci_pedestrian",
-        "retain_all": false,
-        "simplify": true
-      },
       "description": "How the routable street network is built from OSM (travel-mode profile,\npedestrian sample support, and topology tuning). Replaces the former\n``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults\n(the published GHSCI pedestrian network)."
     },
     "target_year": {
@@ -1846,10 +1759,6 @@
     },
     "urban_heat": {
       "$ref": "#/$defs/UrbanHeatConfig",
-      "default": {
-        "method": "legacy_ee",
-        "year": null
-      },
       "description": "Urban heat from Landsat and Sentinel-2 imagery (the inputs of the heat\nvulnerability index), measured for every project."
     }
   },

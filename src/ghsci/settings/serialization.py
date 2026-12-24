@@ -4,22 +4,24 @@ Per ``docs/architecture/04_CONFIGURATION_MANAGEMENT.md`` "Configuration
 surfaces": YAML, web forms, and the YAML editor all flow through one
 validation path. The helpers here are the YAML edge of that path.
 
-PyYAML's ``safe_load`` rejects arbitrary tags (no Python object
-construction); strict-mode ``ProjectConfig`` rejects unknown fields.
-Together that means a YAML file that round-trips through these helpers
-is, by construction, a normalized config that the rest of the system
-can rely on.
+Uses ``ruamel.yaml`` (YAML 1.2) uniformly for parsing, plain export, and
+annotated export so YAML 1.1 quirks (such as unquoted ``NO`` for Norway
+parsing as ``False``) cannot diverge between import and export.
 """
 
 from __future__ import annotations
 
+import io
 import json
 from collections.abc import Mapping
 from typing import Any
 
-import yaml
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
 
 from ghsci.settings.project_config import ProjectConfig
+
+_MAX_ANNOTATE_DEPTH = 32
 
 
 class YamlParseError(ValueError):
@@ -28,12 +30,19 @@ class YamlParseError(ValueError):
     code = "yaml_parse_error"
 
 
+def _safe_yaml() -> YAML:
+    parser = YAML(typ="safe")
+    parser.default_flow_style = False
+    parser.allow_unicode = True
+    return parser
+
+
 def project_config_from_yaml(text: str) -> ProjectConfig:
-    """Parse + validate a YAML string into a ``ProjectConfig``."""
+    """Parse + validate a YAML 1.2 string into a ``ProjectConfig``."""
 
     try:
-        raw: Any = yaml.safe_load(text) if text.strip() else None
-    except yaml.YAMLError as exc:
+        raw: Any = _safe_yaml().load(text) if text.strip() else None
+    except (YAMLError, RecursionError) as exc:
         raise YamlParseError(str(exc)) from exc
     if raw is None:
         raise YamlParseError("empty YAML document")
@@ -43,21 +52,18 @@ def project_config_from_yaml(text: str) -> ProjectConfig:
 
 
 def _dump_yaml(payload: Any) -> str:
-    """Deterministic block-style YAML: model field order (``sort_keys=False``),
+    """Deterministic block-style YAML 1.2: model field order (``sort_keys=False``),
     no inline flow style — diff-friendly under version control."""
-    return str(
-        yaml.safe_dump(
-            payload,
-            sort_keys=False,
-            default_flow_style=False,
-            allow_unicode=True,
-        )
-    )
+    writer = _safe_yaml()
+    writer.sort_base_mapping_type_on_output = False  # type: ignore[assignment]
+    buffer = io.StringIO()
+    writer.dump(payload, buffer)
+    return buffer.getvalue()
 
 
 def project_config_to_yaml(config: ProjectConfig) -> str:
     """Serialize a validated ``ProjectConfig`` to deterministic YAML."""
-    return _dump_yaml(json.loads(config.model_dump_json(by_alias=True)))
+    return _dump_yaml(config.model_dump(mode="json", by_alias=True))
 
 
 def project_config_json_to_yaml(config_json: str) -> str:
@@ -83,12 +89,22 @@ def project_config_json_to_yaml(config_json: str) -> str:
 
 
 def _annotate(
-    data: Any, path: str, comments: Mapping[str, str], *, top_level: bool
+    data: Any,
+    path: str,
+    comments: Mapping[str, str],
+    *,
+    top_level: bool,
+    depth: int = 0,
 ) -> Any:
     """Rebuild ``data`` as ruamel ``CommentedMap``/``CommentedSeq``, attaching a
     catalog comment (keyed by dotted ``path``) before each key and a blank line
     before each top-level section."""
     from ruamel.yaml.comments import CommentedMap, CommentedSeq
+
+    if depth > _MAX_ANNOTATE_DEPTH:
+        raise ValueError(
+            f"config nesting exceeds maximum annotation depth ({_MAX_ANNOTATE_DEPTH})"
+        )
 
     if isinstance(data, dict):
         out = CommentedMap()
@@ -96,8 +112,11 @@ def _annotate(
         # comments must match that indent or they render flush-left.
         indent = (path.count(".") + 1) * 2 if path else 0
         for index, (key, value) in enumerate(data.items()):
-            child_path = f"{path}.{key}" if path else key
-            out[key] = _annotate(value, child_path, comments, top_level=False)
+            key_str = str(key)
+            child_path = f"{path}.{key_str}" if path else key_str
+            out[key] = _annotate(
+                value, child_path, comments, top_level=False, depth=depth + 1
+            )
             comment = comments.get(child_path, "")
             # A blank line before every top-level section, and before each
             # commented SUB-section (a dict / non-empty list with a comment) — so
@@ -112,7 +131,9 @@ def _annotate(
     if isinstance(data, list):
         out_seq = CommentedSeq()
         for item in data:
-            out_seq.append(_annotate(item, path, comments, top_level=False))
+            out_seq.append(
+                _annotate(item, path, comments, top_level=False, depth=depth + 1)
+            )
         return out_seq
     return data
 
@@ -123,10 +144,6 @@ def project_config_to_annotated_yaml(
     """Render a (possibly partial) config dict as readable YAML: short comments
     from the catalog (``CONFIG_YAML_COMMENTS`` — the single place to edit them)
     plus a blank line before each top-level section."""
-    import io
-
-    from ruamel.yaml import YAML
-
     from ghsci.settings.yaml_comments import CONFIG_YAML_COMMENTS
 
     catalog = CONFIG_YAML_COMMENTS if comments is None else comments
