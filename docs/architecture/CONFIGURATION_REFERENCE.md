@@ -255,6 +255,8 @@ indicator that declares them (a per-slug override still wins):
 
 **`poi: PoiConfig`** — per-project redefinition of which OSM features are
 destinations (overlay files fingerprinted → re-apply re-derives on change).
+Where the deployment sets `storage.uploads_dir`, a run is refused when one of
+these paths is outside the project owner's uploads folder.
 
 | Field | Type | Default | Description |
 |---|---|---|---|

@@ -695,3 +695,42 @@ def test_a_project_whose_name_no_longer_matches_is_refused_naming_general() -> N
             config=config, paths=paths, repo=stored, project_pid=ProjectId(uuid4())
         )
     assert caught.value.context["error_code"] == "project_identity_changed"
+
+
+@pytest.mark.parametrize(
+    "field", ["who_destinations_path", "layer2_overlay_path", "id_presets_dir"]
+)
+def test_uploads_dir_rejects_poi_rule_paths_outside_sandbox(
+    tmp_path: Path, field: str
+) -> None:
+    """The POI loader reads these three paths as given: a project that could
+    name any file of the server would have it parsed and quoted back in the
+    step's failure."""
+    from ghsci.settings.accessibility import PoiConfig
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    pop = uploads / "pop.tif"
+    pop.write_bytes(b"x")
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("secret: value")
+    inside = uploads / "rules.yaml"
+    inside.write_text("schema_version: 1")
+
+    def config(path: Path) -> ProjectConfig:
+        return make_project_config(
+            population=make_population_source(
+                params={"source_path": str(pop), "validate_as_cog": False}
+            ),
+            poi=PoiConfig(**{field: str(path)}),
+        )
+
+    with pytest.raises(UnresolvableConfigError, match=f"poi.{field}"):
+        validate_static_apply_config(
+            config(outside), uploads_dir=uploads, staging_dir=staging
+        )
+    validate_static_apply_config(
+        config(inside), uploads_dir=uploads, staging_dir=staging
+    )
