@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from ghsci.redaction import Redactor
+from ghsci.redaction import Redactor, redact_secrets
 
 
 @pytest.mark.unit
@@ -125,3 +125,35 @@ def test_keys_that_only_end_in_key_are_kept(tmp_path: Path) -> None:
     redactor = Redactor(tmp_path)
     assert redactor.json_value({"artifact_key": "abc"}) == {"artifact_key": "abc"}
     assert "abc" in redactor.text("cache_key=abc")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{'api_key': 'SEKRIT'}",
+        '{"password": "SEKRIT"}',
+        "input_value={'m2m_token': 'SEKRIT'}, input_type=dict",
+        '"transitland_api_key":"SEKRIT"',
+    ],
+)
+def test_a_quoted_key_in_free_text_is_redacted(tmp_path: Path, text: str) -> None:
+    """A dict's repr and a JSON fragment quote the key: an exception that quotes
+    its input (pydantic's ``input_value=``) reaches incidents in that shape."""
+    out = Redactor(tmp_path).text(text)
+    assert "SEKRIT" not in out
+    assert "[redacted]" in out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"password": "SEKRIT"}',
+        "GtfsSettings(transitland_api_key='SEKRIT')",
+        "input_value={'m2m_token': 'SEKRIT'}, input_type=dict",
+    ],
+)
+def test_redacting_twice_changes_nothing_more(text: str) -> None:
+    once = redact_secrets(text)
+    assert redact_secrets(once) == once

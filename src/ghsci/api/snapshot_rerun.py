@@ -34,6 +34,7 @@ from ghsci.api.deletion_service import ProjectDeletionService
 from ghsci.api.errors import SnapshotUnusableError
 from ghsci.api.snapshot_compare import IndicatorVerdict, compare_results
 from ghsci.loaders.builtins.kept_layers import KEPT_DIR, KEPT_NAME
+from ghsci.redaction import redact_secrets
 from ghsci.settings import ProjectConfig
 from ghsci.settings.gtfs_links import feed_source
 from ghsci.storage.errors import NotFoundError, ProjectDbUnavailableError
@@ -489,7 +490,7 @@ class SnapshotReruns:
             raise
         except Exception as exc:  # said, or it would be tried again for ever
             _log.exception("comparing the re-run %s failed", rerun.project.id)
-            return state.model_copy(update={"error": str(exc)}), nothing
+            return state.model_copy(update={"error": redact_secrets(str(exc))}), nothing
         before = manifest["provenance"]["indicator_computation"]
         now = plan.description["provenance"]["indicator_computation"]
         return RerunState(

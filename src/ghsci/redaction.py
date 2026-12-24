@@ -82,7 +82,10 @@ _INLINE_SECRET = re.compile(
     + "|".join(_SENSITIVE_SUFFIXES)
     + r")|"
     + _SECRET_KEY_NAME
-    + r")(?![\w-])(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|\S+)"
+    # An optional quote closes the name: a dict's repr and JSON quote their keys.
+    # A placeholder is a whole value, so a second pass takes no bracket after it.
+    + r")(?![\w-])([\"']?\s*[=:]\s*)"
+    + r"(\[redacted\](?=[\s\"',)}\]]|$)|\"[^\"]*\"|'[^']*'|\S+)"
 )
 
 

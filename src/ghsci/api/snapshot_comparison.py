@@ -43,6 +43,7 @@ from ghsci.api.snapshot_rerun import (
 )
 from ghsci.code_version import code_version
 from ghsci.loaders.builtins.kept_layers import KEPT_NAME
+from ghsci.redaction import redact_secrets
 from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError, ProjectDbUnavailableError
 from ghsci.storage.ids import ProjectId
@@ -311,7 +312,7 @@ class SnapshotComparisons:
                 raise
             except Exception as exc:  # said, or it would be tried again for ever
                 _log.exception("comparing %s failed", name)
-                state = _failed(started, str(exc))
+                state = _failed(started, redact_secrets(str(exc)))
         record = {
             "version": COMPARISON_VERSION,
             "state": state.model_dump(mode="json"),

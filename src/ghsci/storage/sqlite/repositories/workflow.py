@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any
 
 from ghsci.performance import TaskPerformanceMetrics
+from ghsci.redaction import redact_secrets
 from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.workflow import (
     ActiveWorkflowExistsError,
@@ -46,6 +47,13 @@ from ghsci.storage.sqlite._serde import (
     to_uuid_text,
 )
 from ghsci.storage.sqlite.transaction import atomic, execute, fetch_all, fetch_one
+
+
+def _stored(error: str | None) -> str | None:
+    """An error as it is kept: every run, phase and task error is written here, is
+    an exception's own words, and is read by people who did not start the run."""
+    return None if error is None else redact_secrets(error)
+
 
 _WORKFLOW_COLUMNS = (
     "id, project_id, scenario_id, scenario_key, scope, start_phase, target_phase, "
@@ -301,7 +309,7 @@ class SqliteWorkflowRepository:
         params: list[Any] = [status]
         if error is not None:
             clauses.append("error = ?")
-            params.append(error)
+            params.append(_stored(error))
         if completed_at is not None:
             clauses.append("completed_at = ?")
             params.append(to_timestamp_text(completed_at))
@@ -494,7 +502,7 @@ class SqliteWorkflowRepository:
                     (
                         status,
                         to_timestamp_text(now),
-                        error,
+                        _stored(error),
                         warning_count,
                         to_json_text(warning_summary_json),
                         to_uuid_text(phase_run_id),
@@ -801,7 +809,7 @@ class SqliteWorkflowRepository:
                 (
                     attempt_status,
                     to_timestamp_text(now),
-                    error,
+                    _stored(error),
                     token,
                     to_uuid_text(task_run_id),
                     to_uuid_text(task_run_id),
@@ -818,7 +826,7 @@ class SqliteWorkflowRepository:
                 (
                     status,
                     to_timestamp_text(now),
-                    error,
+                    _stored(error),
                     canonical_output_reference,
                     to_uuid_text(task_run_id),
                 ),
@@ -859,7 +867,12 @@ class SqliteWorkflowRepository:
                 "UPDATE task_runs SET status = ?, error = ?, completed_at = ? "
                 "WHERE id = ? AND current_attempt_number = 0 "
                 "AND status IN ('pending', 'blocked', 'ready')",
-                (status, error, to_timestamp_text(now), to_uuid_text(task_run_id)),
+                (
+                    status,
+                    _stored(error),
+                    to_timestamp_text(now),
+                    to_uuid_text(task_run_id),
+                ),
             )
             == 1
         )
@@ -904,7 +917,7 @@ class SqliteWorkflowRepository:
                 "WHERE id = ? AND status = 'running'",
                 (
                     status,
-                    error,
+                    _stored(error),
                     None if requeue else to_timestamp_text(now),
                     to_uuid_text(task_run_id),
                 ),
