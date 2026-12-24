@@ -82,13 +82,13 @@ const frameScripts = (page: Page) =>
 		() => (window as unknown as { __ghsciFrameScripts: FrameScript[] }).__ghsciFrameScripts
 	);
 
-/** MapLibre's chunk in the build under test: the one that names its worker. Read
+/** MapLibre's chunk in the build under test: the one that picks its worker's file. Read
  *  when the test runs, after the web server has built the app. Exactly one, or the
  *  line this test draws between MapLibre's scripts and the app's has moved. */
 function maplibreChunks(): string[] {
 	const chunks = fileURLToPath(new URL('../../../build/_app/immutable/chunks/', import.meta.url));
 	const found = readdirSync(chunks).filter((file) =>
-		readFileSync(join(chunks, file), 'utf8').includes('maplibre-gl-worker')
+		readFileSync(join(chunks, file), 'utf8').includes('maplibre-gl-worker-dev.mjs')
 	);
 	expect(found, "MapLibre's chunk").toHaveLength(1);
 	return found;

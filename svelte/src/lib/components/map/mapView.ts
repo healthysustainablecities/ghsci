@@ -32,11 +32,17 @@ const BUILDINGS = 'map-view-buildings';
 
 /** Move the camera to the view. The building layer is `syncBuildings`'s job. */
 export function applyMapView(map: MlMap, view: MapView): void {
-	map.easeTo({
-		pitch: view === 'flat' ? 0 : view === 'tilted' ? 50 : 60,
-		bearing: view === 'flat' ? 0 : -17,
-		duration: 900
-	});
+	map.easeTo({ ...viewCamera(view), duration: 900 });
+}
+
+export const viewCamera = (view: MapView) => ({
+	pitch: view === 'flat' ? 0 : view === 'tilted' ? 50 : 60,
+	bearing: view === 'flat' ? 0 : -17
+});
+
+/** The buildings, if they are up, over every layer added since. */
+export function raiseBuildings(map: MlMap): void {
+	if (map.getLayer(BUILDINGS)) map.moveLayer(BUILDINGS);
 }
 
 /** The building layer follows the view; a new basemap style drops it, so this

@@ -70,6 +70,7 @@ const ready = (value: string | null, none: string | null = null): MapRaster => (
 	state: 'ready'
 });
 const props: ComponentProps<typeof ProfileMapHarness> = {
+	projectId: 'p1',
 	name: 'Parma',
 	region,
 	measure: WALK,

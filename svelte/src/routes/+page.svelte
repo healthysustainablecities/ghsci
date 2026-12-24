@@ -13,6 +13,8 @@
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	import { instantiateTemplate, projectsQueryOptions } from '#lib/api/queries.js';
 	import { problemOf } from '#lib/api/submit.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import ProjectSelector from '#lib/components/project/ProjectSelector.svelte';
 	import { projectPath, settingsHref } from '#lib/nav/paths.js';
 	import { readPointer } from '#lib/stores/project/persistence.js';
@@ -27,6 +29,11 @@
 	// to the project the user last had open. This is the ONLY consumer of the
 	// pointer now — every other surface reads the id from the URL.
 	let initialIntentHandled = false;
+	/** On the way to the last project: the picker is not drawn, only to be left at once. */
+	let resuming = $state(
+		!['projects', 'new-project', 'example'].some((key) => page.url.searchParams.has(key)) &&
+			readPointer() !== null
+	);
 
 	afterNavigate(({ shallow }) => {
 		if (shallow) return;
@@ -55,8 +62,10 @@
 						}
 					} catch {
 						// List unreachable — stay on the picker rather than guess.
+						resuming = false;
 						return;
 					}
+					resuming = false;
 					projectStore.close();
 				})();
 			}
@@ -188,10 +197,14 @@
 
 <svelte:head><title>GHSCI</title></svelte:head>
 
-<ProjectSelector
-	{deletingTemplateIds}
-	error={deleteError ?? selectorError}
-	onCreateProject={createProject}
-	onInstantiateTemplate={instantiate}
-	onDeleteProject={deleteProject}
-/>
+{#if resuming}
+	<LoadingState message={m.project_opening()} />
+{:else}
+	<ProjectSelector
+		{deletingTemplateIds}
+		error={deleteError ?? selectorError}
+		onCreateProject={createProject}
+		onInstantiateTemplate={instantiate}
+		onDeleteProject={deleteProject}
+	/>
+{/if}

@@ -132,10 +132,23 @@ test('color-relief uses nearest resampling and classRunStops', async () => {
 	expect(props.layout).toEqual({ visibility: 'visible' });
 	expect(props.paint).toEqual({
 		'color-relief-color': classRunStops(scale, tileJson('a'), 10),
-		'color-relief-opacity': 0.5,
-		'color-relief-opacity-transition': { duration: 0 },
+		// In sight from the start: it fades in once its tiles are there.
+		'color-relief-opacity': 0,
+		'color-relief-opacity-transition': { duration: 300 },
 		resampling: 'nearest'
 	});
+});
+
+test('a raster loaded unseen is shown at once', async () => {
+	const live = mount({ opacity: 0 });
+	await vi.waitFor(() => expect(relief()).not.toBeNull());
+	live.opacity = 0.5;
+	await vi.waitFor(() =>
+		expect(propsOf(relief()).paint).toMatchObject({
+			'color-relief-opacity': 0.5,
+			'color-relief-opacity-transition': { duration: 0 }
+		})
+	);
 });
 
 test('new key re-creates source and layer', async () => {

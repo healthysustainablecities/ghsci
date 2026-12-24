@@ -7,6 +7,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import AppTopBar from '#lib/components/nav/AppTopBar.svelte';
+	import { mapStage } from '#lib/components/map/mapStage.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { createAppQueryClient } from '#lib/api/queryClient.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
@@ -179,6 +180,8 @@
 			>
 				{@render children()}
 			</main>
+			<!-- The map the project pages share: there from the first page that has it on. -->
+			<mapStage.component />
 		</div>
 	{/if}
 	<Toaster position="bottom-right" closeButton />

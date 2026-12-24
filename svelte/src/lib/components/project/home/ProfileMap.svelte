@@ -13,6 +13,7 @@
 	import { classesOf, type MeasureMap } from './topics.js';
 
 	let {
+		projectId,
 		name,
 		region,
 		measure,
@@ -22,6 +23,7 @@
 		padding,
 		wide = true
 	}: {
+		projectId: string;
 		/** The city's. */
 		name: string;
 		/** The study area: framed, and drawn as a line. */
@@ -82,6 +84,7 @@
 	<DeferredComponent
 		load={() => import('./ProfileMapImplementation.svelte')}
 		props={{
+			projectId,
 			region,
 			frame,
 			waiting,
@@ -95,7 +98,7 @@
 		failureTitle={m.boundary_map_failed()}
 	>
 		{#snippet pending()}
-			<Skeleton class="absolute inset-0 rounded-none" />
+			<div class="bg-card absolute inset-0"></div>
 		{/snippet}
 	</DeferredComponent>
 	{#if measure}

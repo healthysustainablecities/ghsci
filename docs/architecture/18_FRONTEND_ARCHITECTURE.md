@@ -259,6 +259,10 @@ is layout — it holds no draft state, and every child hands a finished region u
 which owns the single function that applies one. Two rules came out of building it, both worth
 copying:
 
+- **One map for the project pages.** The Overview and Analysis share one live map: `MapStage`,
+  mounted by the root layout, moves it into the open page's `StagedMap` and keeps it, unseen,
+  between pages. So a change of page never builds a map again behind its curtain. Another
+  project, or a map that failed, gets a new one. A page's second map is a plain `BaseMap`.
 - **One map shell.** Every map is `BaseMap` (svelte-maplibre-gl), so theme following, error
   handling, the reveal curtain and the camera behave the same everywhere. `MapPreview` is the
   deferred study-area map built on it: MapLibre stays out of the overview, data and region

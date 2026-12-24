@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Going between the Overview, Analysis and Settings no longer flickers. The two pages share one map, which stays in view and glides to its new place instead of loading again behind "Loading map…". A map's colours fade in together, and a loading message shows only when the wait lasts. Opening a project draws one map, not two, and the GHSCI name in the top bar no longer flashes the project list on its way back to the project.
 - Preferences: **Personal access tokens** is now called **API access**, and says it is only needed to use GHSCI from Python, R or another program. The tokens and the page's address are the same. When you are signed in there is no Appearance page any more: the theme switch is in the account menu. A deployment without accounts keeps the page. Preferences opens on Language.
 - Settings and Preferences on a phone or tablet open on the section itself. The list of sections, which filled the first screen, is behind one button at the top, named after the section you are on. Whether your changes are saved shows in the same strip, at every width.
 - Preferences no longer has a Maps page. The palette, the classification method and the number of classes made the Analysis maps differ from the Overview and the PDF report; the switch that stopped lines and points growing with the zoom only made them hard to see. A layer's own colour, size and opacity stay in the Analysis layer list.
