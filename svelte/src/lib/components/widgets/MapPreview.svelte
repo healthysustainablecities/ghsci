@@ -25,7 +25,7 @@
 			)}
 			role="status"
 		>
-			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
+			<span class="appear-late text-muted-foreground flex items-center gap-2 text-sm font-medium">
 				<Spinner class="size-4" aria-hidden="true" />
 				{m.map_loading()}
 			</span>

@@ -22,6 +22,7 @@
 	import { projectsQueryOptions } from '#lib/api/queries.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
 
 	let { children } = $props();
@@ -123,7 +124,7 @@
 		<a href="/" class="text-foreground text-xs font-medium underline">Choose a project</a>
 	</div>
 {:else if opening || (!projectStore.id && routeProjectId)}
-	<LoadingState message="Opening project…" />
+	<LoadingState message={m.project_opening()} />
 {:else}
 	<!-- Remount on a switch: page state seeded once at init (Settings → Config's
 		 editor, Settings → Region's committed region) would otherwise keep showing

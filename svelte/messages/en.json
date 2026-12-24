@@ -1103,6 +1103,7 @@
 	"project_rename_failed": "Could not rename the project.",
 	"project_rename_submit": "Rename",
 	"project_rename_title": "Rename project",
+	"project_opening": "Opening project…",
 	"project_unnamed": "Unnamed project",
 	"projects_clear_filters": "Clear filters",
 	"projects_count_filtered": "{shown} of {total}",

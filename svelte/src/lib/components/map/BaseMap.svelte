@@ -28,7 +28,14 @@
 	import { fitMapToBbox, isValidBbox, type MapBbox } from './mapCamera';
 	import { MapCamera } from './mapCamera.svelte';
 	import { classifyMapError, isWithdrawn } from './mapErrors';
-	import { applyMapView, MAP_VIEWS, syncBuildings, type MapView } from './mapView';
+	import {
+		applyMapView,
+		MAP_VIEWS,
+		syncBuildings,
+		raiseBuildings,
+		viewCamera,
+		type MapView
+	} from './mapView';
 	import * as m from '#lib/paraglide/messages.js';
 	import { CATALOG_BY_ID } from '#lib/components/layers/layerCatalog.js';
 
@@ -128,7 +135,11 @@
 	const camera = new MapCamera();
 	$effect(() => {
 		if (!autoFit) return;
-		camera.sync(map, refit ? contentBounds : null, fitKey, { loading, fit: autoFitOptions });
+		camera.sync(map, refit ? contentBounds : null, fitKey, {
+			loading,
+			// In the view the user picked: a fit alone keeps whatever tilt the map has.
+			fit: { ...viewCamera(view), ...autoFitOptions }
+		});
 	});
 	$effect(() => () => camera.dispose());
 
@@ -149,6 +160,16 @@
 		sync();
 		target.on('style.load', sync);
 		return () => target.off('style.load', sync);
+	});
+
+	// Another page's turn (`mapStage`) comes with another `fitKey`: the buildings go
+	// back over what it draws, and what went wrong on the page before is not said here.
+	$effect(() => {
+		void fitKey;
+		const on = map;
+		failure = null;
+		// Once its layers are on the map, which svelte-maplibre-gl adds in a microtask.
+		if (on) void tick().then(() => on.style && raiseBuildings(on));
 	});
 
 	// A basemap that loads again (a style pick, a theme flip) takes its banner away.
@@ -320,8 +341,9 @@
 		     machine is shared (MapCamera); only this markup is shell-specific. -->
 		<div
 			class={cn(
-				'absolute inset-0 z-20 flex items-center justify-center transition-all duration-500',
-				!camera.revealed && 'bg-card opacity-100',
+				'absolute inset-0 z-20 flex items-center justify-center',
+				// Down at once, and lifted slowly.
+				camera.revealed ? 'transition-all duration-500' : 'bg-card opacity-100',
 				camera.revealed && veiled && 'bg-background/50 pointer-events-none backdrop-blur-sm',
 				camera.revealed && !veiled && 'pointer-events-none opacity-0'
 			)}
@@ -332,7 +354,7 @@
 			data-revealed={camera.revealed && !veiled}
 		>
 			{#if !camera.revealed || veiled}
-				<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
+				<span class="appear-late text-muted-foreground flex items-center gap-2 text-sm font-medium">
 					<Spinner class="size-4" aria-hidden="true" />
 					Loading map…
 				</span>

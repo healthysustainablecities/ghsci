@@ -13,6 +13,7 @@
 	// `hover` as a placed layer (`HoverLayer.at`), read by `MapHover` with every
 	// other layer: the cell under the pointer, its value as `v` on `tooltip`.
 	import { ColorReliefLayer, getMapContext, RasterDEMTileSource } from 'svelte-maplibre-gl';
+	import { untrack } from 'svelte';
 	import type { SvelteMap } from 'svelte/reactivity';
 
 	import { useRasterTileJson } from '#lib/api/layers.js';
@@ -72,6 +73,31 @@
 		else if (map && tj && scale) return whenSourceReady(map, id, () => onReady(shown));
 	});
 
+	// The first raster on a map takes over from none: it fades in whole, once its tiles
+	// are there, and not square by square. One loaded unseen, behind another, has them.
+	const FADE_MS = 300;
+	const ARRIVE_LIMIT_MS = 1_500;
+	const first = untrack(() => opacity > 0);
+	let arrived = $state(!first);
+	let fading = $state(first);
+	$effect(() => {
+		const map = mapContext.map;
+		if (arrived || !map || !tj || !scale) return;
+		const arrive = () => (arrived = true);
+		const cancel = whenSourceReady(map, id, arrive);
+		// Tiles that hang never hold back the ones that came.
+		const limit = setTimeout(arrive, ARRIVE_LIMIT_MS);
+		return () => {
+			cancel();
+			clearTimeout(limit);
+		};
+	});
+	$effect(() => {
+		if (!arrived || !fading) return;
+		const done = setTimeout(() => (fading = false), FADE_MS + 100);
+		return () => clearTimeout(done);
+	});
+
 	// Registered as soon as it is to be shown, so nothing under it is read in its
 	// place while its TileJSON is fetched: until then its answer is not ready. A cell
 	// left transparent has no value to report: the card never disagrees with the colour
@@ -126,9 +152,9 @@
 				layout={{ visibility: visible ? 'visible' : 'none' }}
 				paint={{
 					'color-relief-color': classRunStops(scale, tj, transparentBelow),
-					'color-relief-opacity': opacity,
-					// At once: a raster takes over from another in one frame.
-					'color-relief-opacity-transition': { duration: 0 },
+					'color-relief-opacity': arrived ? opacity : 0,
+					// At once from then on: a raster takes over from another in one frame.
+					'color-relief-opacity-transition': { duration: fading ? FADE_MS : 0 },
 					resampling: 'nearest'
 				}}
 			/>

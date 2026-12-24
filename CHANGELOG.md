@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Going between the Overview, Analysis and Settings no longer flickers. The two pages share one map, which stays in view and glides to its new place instead of loading again behind "Loading map…". A map's colours fade in together, and a loading message shows only when the wait lasts. Opening a project draws one map, not two, and the GHSCI name in the top bar no longer flashes the project list on its way back to the project.
 - Settings and Preferences on a phone or tablet open on the section itself. The list of sections, which filled the first screen, is behind one button at the top, named after the section you are on. Whether your changes are saved shows in the same strip, at every width.
 - Preferences no longer has a Maps page. The palette, the classification method and the number of classes made the Analysis maps differ from the Overview and the PDF report; the switch that stopped lines and points growing with the zoom only made them hard to see. A layer's own colour, size and opacity stay in the Analysis layer list.
 - WorldPop has one version: constrained, 100 m, 2015 to 2030 (release R2025A), which places people only where there are buildings. The unconstrained one is gone from Settings, Population. A project that used it takes the constrained one at its next run; results already published keep their own source.

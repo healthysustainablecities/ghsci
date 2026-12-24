@@ -34,7 +34,7 @@
 		data-slot="loading-state"
 		role="status"
 		aria-live="polite"
-		class={cn('text-muted-foreground flex items-center gap-2 text-sm', className)}
+		class={cn('appear-late text-muted-foreground flex items-center gap-2 text-sm', className)}
 		{...restProps}
 	>
 		<Spinner class="size-3.5" aria-hidden="true" />
@@ -47,7 +47,7 @@
 		role="status"
 		aria-live="polite"
 		class={cn(
-			'text-muted-foreground flex h-full flex-col items-center justify-center gap-2 text-center text-sm',
+			'appear-late text-muted-foreground flex h-full flex-col items-center justify-center gap-2 text-center text-sm',
 			className
 		)}
 		{...restProps}

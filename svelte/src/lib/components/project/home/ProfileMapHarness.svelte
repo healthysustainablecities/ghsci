@@ -3,6 +3,7 @@
 	// can change one (it unwraps a prop called `props`, which EditorQueryHarness takes).
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
 	import type { ComponentProps } from 'svelte';
+	import { mapStage } from '#lib/components/map/mapStage.svelte.js';
 	import ProfileMap from './ProfileMap.svelte';
 
 	let props: ComponentProps<typeof ProfileMap> = $props();
@@ -11,4 +12,5 @@
 
 <QueryClientProvider {client}>
 	<ProfileMap {...props} />
+	<mapStage.component />
 </QueryClientProvider>

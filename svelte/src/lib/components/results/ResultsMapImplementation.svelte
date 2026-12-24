@@ -7,7 +7,7 @@
 	import type { Snippet } from 'svelte';
 	import { BackgroundLayer } from 'svelte-maplibre-gl';
 	import { SvelteMap } from 'svelte/reactivity';
-	import BaseMap from '#lib/components/map/BaseMap.svelte';
+	import StagedMap from '#lib/components/map/StagedMap.svelte';
 	import type { MapBbox } from '#lib/components/map/mapCamera.js';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
 	import { hoverValue } from '#lib/components/layers/paint.js';
@@ -196,7 +196,8 @@
 	});
 </script>
 
-<BaseMap
+<StagedMap
+	place={projectId}
 	contentBounds={regionBounds}
 	{credits}
 	autoFit
@@ -268,4 +269,4 @@
 	{/if}
 
 	<MapHover layers={hoverLayers} />
-</BaseMap>
+</StagedMap>

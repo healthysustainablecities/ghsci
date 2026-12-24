@@ -1,22 +1,23 @@
 <script lang="ts">
 	// ProfileMap's MapLibre side, loaded on demand: the rasters in crisp squares under
 	// the study-area line, the basemap's names over them, and the pin on top. The
-	// controls are the ones of every map in the app (`BaseMap`).
+	// controls are the ones of every map in the app (`BaseMap`, here the shared `StagedMap`).
 	import type { Geometry } from 'geojson';
 	import type { Map as MlMap, PaddingOptions } from 'maplibre-gl';
 	import { untrack } from 'svelte';
 	import { CircleLayer, GeoJSONSource, LineLayer } from 'svelte-maplibre-gl';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { ChoroplethScale } from '#lib/choropleth/index.js';
-	import BaseMap from '#lib/components/map/BaseMap.svelte';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
 	import { fitMapToBbox } from '#lib/components/map/mapCamera.js';
+	import StagedMap from '#lib/components/map/StagedMap.svelte';
 	import ValueRasterLayer from '#lib/components/map/ValueRasterLayer.svelte';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import { MAP_INK } from './profile.js';
 	import type { MapFrame } from './profileMap.js';
 
 	let {
+		projectId,
 		region,
 		frame,
 		waiting,
@@ -27,6 +28,7 @@
 		name,
 		onShown
 	}: {
+		projectId: string;
 		region: Geometry;
 		/** Null: no raster to draw. */
 		frame: MapFrame | null;
@@ -154,7 +156,12 @@
 		const onMove = (event: { originalEvent?: unknown }) => {
 			if (event.originalEvent) moved = true;
 		};
+		// MapLibre also says so of a map that kept its size: it is not framed again.
+		const size = () => `${on.getContainer().clientWidth}x${on.getContainer().clientHeight}`;
+		let was = size();
 		const onResize = () => {
+			if (size() === was) return;
+			was = size();
 			if (!moved) frameMap(on, false);
 		};
 		on.on('movestart', onMove);
@@ -168,15 +175,25 @@
 		};
 	});
 	// The canvas is the map a reader moves: it says what the map shows.
+	// Other pages have the map after this one: it leaves with the name it came with.
+	$effect(() => {
+		const canvas = map?.getCanvas();
+		const given = canvas?.getAttribute('aria-label');
+		return () => canvas?.setAttribute('aria-label', given ?? '');
+	});
 	$effect(() => map?.getCanvas().setAttribute('aria-label', shown?.label ?? name));
 
 	// The squares over the basemap, and its names over the squares. At every change of the
-	// style: another basemap can come in with its roads over the map's own layers.
+	// style: another basemap can come in with its roads over the map's own layers. The
+	// names go back under and to their own colours when the map goes on to another page.
 	$effect(() => {
 		if (!map) return;
 		const on = map;
 		const { pin: lettering, pinHalo: halo } = ink;
 		const typeOf = (id: string) => on.getLayer(id)?.type;
+		const LETTERING = ['text-color', 'text-halo-color', 'text-halo-width'] as const;
+		/** The names moved: the basemap layer each was under, and its own lettering. */
+		let names: { id: string; under?: string; paint: (string | number | undefined)[] }[] = [];
 		const arrange = () => {
 			const own = on
 				.getLayersOrder()
@@ -188,23 +205,41 @@
 			if (own.length && on.getLayersOrder().indexOf(own[0]) < ground)
 				for (const id of [...own, ...raised]) on.moveLayer(id, on.getLayer(PIN) ? PIN : undefined);
 			const order = on.getLayersOrder();
+			const base = order.filter((id) => ![...own, ...raised, PIN].includes(id));
 			// Moving a layer changes the style again: none left under the line ends it.
 			for (const id of order.slice(0, Math.max(order.indexOf(OUTLINE), 0))) {
 				if (typeOf(id) !== 'symbol') continue;
+				names = names.filter((one) => one.id !== id);
+				names.push({
+					id,
+					under: base[base.indexOf(id) + 1],
+					paint: LETTERING.map(
+						(property) => on.getPaintProperty(id, property) as string | number | undefined
+					)
+				});
 				on.moveLayer(id, on.getLayer(PIN) ? PIN : undefined);
 				// The dark basemap's own lettering is too dim to read on the colours.
-				on.setPaintProperty(id, 'text-color', lettering);
-				on.setPaintProperty(id, 'text-halo-color', halo);
-				on.setPaintProperty(id, 'text-halo-width', 1.5);
+				[lettering, halo, 1.5].forEach((value, i) => on.setPaintProperty(id, LETTERING[i], value));
 			}
 		};
 		arrange();
 		on.on('styledata', arrange);
-		return () => on.off('styledata', arrange);
+		return () => {
+			on.off('styledata', arrange);
+			if (!on.style) return;
+			// The last first: each goes under one that is already back.
+			for (const { id, under, paint } of names.reverse()) {
+				// Another basemap can have a layer of the same name, which is as it should be.
+				if (!on.getLayer(id) || on.getPaintProperty(id, LETTERING[0]) !== lettering) continue;
+				on.moveLayer(id, under && on.getLayer(under) ? under : undefined);
+				paint.forEach((value, i) => on.setPaintProperty(id, LETTERING[i], value));
+			}
+		};
 	});
 </script>
 
-<BaseMap
+<StagedMap
+	place={projectId}
 	bind:map
 	contentBounds={bounds}
 	autoFit
@@ -254,4 +289,4 @@
 			/>
 		</GeoJSONSource>
 	{/if}
-</BaseMap>
+</StagedMap>

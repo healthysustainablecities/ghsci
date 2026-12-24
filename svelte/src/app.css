@@ -243,6 +243,24 @@
 	animation: progress-indeterminate 1.2s ease-in-out infinite;
 }
 
+/* What stands in for something on its way shows only if the wait lasts: most are over
+   sooner, and a message that comes and goes at once reads as a flicker. */
+@keyframes appear {
+	from {
+		opacity: 0;
+	}
+}
+
+.appear-late {
+	animation: appear 0.2s 0.3s both;
+}
+
+.appear-late.animate-pulse {
+	animation:
+		appear 0.2s 0.3s backwards,
+		pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 0.5s infinite;
+}
+
 /* 18_FRONTEND_ARCHITECTURE.md requires reduced motion to be honoured, and exactly
    one module did it (the guided tour). Status dots pulsed and pinged, the
    indeterminate progress chip slid, and the map curtain faded regardless. Doing it

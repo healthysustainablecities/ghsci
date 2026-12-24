@@ -31,7 +31,7 @@
 	} from '#lib/components/project/home/ProjectStateBlock.svelte';
 	import { definitions, topicViews, type TopicInput } from '#lib/components/project/home/topics.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { projectPath, settingsHref } from '#lib/nav/paths.js';
 	import { projectSectionHref } from '#lib/nav/sections.js';
 	import { ONBOARDING_STEPS, stepDone, stepHref } from '#lib/onboarding/manifest.js';
@@ -81,6 +81,7 @@
 	const listing = projectIndicatorsQuery(projectId);
 
 	const analysis = $derived(analysisState.data);
+	const analysisFailure = lastFailure(analysisState);
 	const activeWorkflow = $derived(
 		projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status)
 			? projectWorkflow.data
@@ -284,6 +285,10 @@
 						(catalog.isPending && !catalogFailure.current))))
 	);
 	const showProfile = $derived(profiled && (hasProfile || profilePending));
+	/** The city's profile or the project card: neither, until it is known which. */
+	const undecided = $derived(
+		readiness.complete && analysisState.isPending && !analysisFailure.current
+	);
 	// The area the results were computed over. The settings' own can have changed
 	// since, which is one way results go out of date; it stands in when the published
 	// one cannot be read.
@@ -588,7 +593,9 @@
 
 <svelte:head><title>{cfg.name || 'Project'} — GHSCI</title></svelte:head>
 
-{#if showProfile}
+{#if undecided}
+	<LoadingState message={m.project_opening()} />
+{:else if showProfile}
 	<div class="flex h-full flex-col">
 		{#if bannered}
 			<div class="px-4 pt-4 lg:px-6">
@@ -617,9 +624,11 @@
 		>
 			<div class="relative overflow-hidden md:absolute md:inset-0">
 				{#if holding || (regionPending && !mapArea)}
-					<Skeleton class="absolute inset-0 rounded-none" />
+					<!-- The ground of the map's own curtain, so that one becomes the other. -->
+					<div class="bg-card absolute inset-0"></div>
 				{:else if mapArea}
 					<ProfileMap
+						projectId={projectStore.id}
 						name={cfg.name}
 						region={mapArea}
 						measure={measure?.map ?? null}
