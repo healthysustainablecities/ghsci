@@ -26,6 +26,7 @@ from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support import sentinel2 as s2
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 from tests._support.grid import LATTICE
 
 
@@ -39,14 +40,12 @@ def project_backend(
 
 
 def _source(backend: Any, slot: str) -> Any:
-    return backend.source_catalog.register_or_get_source(
+    return seed_source(
+        backend,
         slot_name=slot,
         provider="derived",
-        storage_type="vector",
         integration_role="custom",
         loader=slot,
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": slot,
             "attribution": "x",

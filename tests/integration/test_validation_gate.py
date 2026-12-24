@@ -23,6 +23,7 @@ from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.storage.errors import ExpectationSuiteFailed
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 
 
 @pytest.fixture
@@ -39,29 +40,20 @@ def _seed(backend: Any) -> dict[str, Any]:
     grid_ftype = backend.feature_type.upsert_feature_type(
         type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
     )
-    region_src = backend.source_catalog.register_or_get_source(
+    region_src = seed_source(
+        backend,
         slot_name="region",
         provider="custom",
-        storage_type="vector",
         integration_role="region",
         loader="region",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
     )
-    raster_grid_src = backend.source_catalog.register_or_get_source(
+    raster_grid_src = seed_source(
+        backend,
         slot_name="population",
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "GHS-POP",
             "attribution": "© JRC",

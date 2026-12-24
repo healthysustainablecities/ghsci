@@ -32,6 +32,7 @@ from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 from tests._support.grid import LATTICE, write_layer
 from tests._support.indicator_results import stored_values
 
@@ -132,20 +133,13 @@ def _seed(backend: Any) -> Any:
         geometry_family="polygon",
         parent_type_slug="region",
     )
-    src = backend.source_catalog.register_or_get_source(
+    src = seed_source(
+        backend,
         slot_name="seed",
         provider="x",
         storage_type="raster",
         integration_role="population",
         loader="x",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
     )
     run = IngestionRunId(uuid4())
     (region,) = backend.feature.bulk_insert_features(

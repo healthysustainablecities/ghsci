@@ -22,6 +22,7 @@ from ghsci.loaders import (
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 
 pytestmark = pytest.mark.unit
 
@@ -58,20 +59,12 @@ def test_fresh_and_reused_results_carry_resolved_params_and_digest(
         ftype = backend.feature_type.upsert_feature_type(
             type_slug="thing", name="Thing", geometry_family="polygon"
         )
-        source = backend.source_catalog.register_or_get_source(
+        source = seed_source(
+            backend,
             slot_name="fetched",
             provider="x",
-            storage_type="vector",
             integration_role="custom",
             loader="x",
-            upstream_version="v1",
-            preset_id=None,
-            citation={
-                "title": "x",
-                "attribution": "x",
-                "license": "CC0-1.0",
-                "citations": ["x"],
-            },
         )
 
         @source_loader(

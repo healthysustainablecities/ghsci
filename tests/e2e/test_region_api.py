@@ -31,6 +31,7 @@ from ghsci.testing import (
 )
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 from tests._support.workflow_plane import make_control_plane
 
 
@@ -87,14 +88,12 @@ def _seed_current_region(backend: Any, project_id: ProjectId) -> None:
     ftype = project_backend.feature_type.upsert_feature_type(
         type_slug="region", name="Region", geometry_family="polygon"
     )
-    source = project_backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        project_backend,
         slot_name="region",
         provider="custom",
-        storage_type="vector",
         integration_role="region",
         loader="region",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "Region",
             "attribution": "Test",

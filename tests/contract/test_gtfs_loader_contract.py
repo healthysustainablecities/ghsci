@@ -20,7 +20,6 @@ import shapely.geometry as sg
 import shapely.wkb
 
 from ghsci.loaders.builtins.gtfs import GtfsLoader, GtfsLoaderParams, GtfsNoStopsInArea
-from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -28,8 +27,8 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ProjectId,
 )
-from ghsci.storage.interfaces.feature import FeatureWrite
-from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import make_region_upstream, seed_source
 
 
 @pytest.fixture
@@ -104,14 +103,12 @@ def _seed_pt_stop_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
         name="Public Transport Stop",
         geometry_family="point",
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="gtfs",
         provider="GTFS",
-        storage_type="vector",
         integration_role="gtfs",
         loader="GtfsLoader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "Test GTFS feed",
             "attribution": "Test",
@@ -124,54 +121,6 @@ def _seed_pt_stop_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
 
 _AOI = sg.box(12.0, 44.5, 13.0, 45.5)
 _AOI_WKB_HEX = shapely.wkb.dumps(_AOI).hex().upper()
-
-
-def _make_region_upstream(backend: Any) -> LoaderRunResult:
-    from ghsci.loaders.decorator import LoaderSpec
-
-    region_ftype = backend.feature_type.upsert_feature_type(
-        type_slug="region", name="Region", geometry_family="polygon"
-    )
-    region_source = backend.source_catalog.register_or_get_source(
-        slot_name="region",
-        provider="x",
-        storage_type="vector",
-        integration_role="region",
-        loader="RegionLoader",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
-    )
-    [region_feature] = backend.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=region_ftype.id,
-                type_slug="region",
-                source_id=region_source.id,
-                ingestion_run_id=ingestion_run(backend),
-                geometry_wkb_hex=_AOI_WKB_HEX,
-                source_record_ref="project_region",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    return LoaderRunResult(
-        loader_cls=type("FakeRegion", (), {}),
-        spec=LoaderSpec(
-            provider="derived",
-            integration_role="region",
-            transformation_steps=["derive"],
-            standardized_contract="vector_v1",
-        ),
-        ingestion_run_id=region_feature.ingestion_run_id,
-        batch=CuratedWriteBatch(),
-        applied={"features": [region_feature]},
-    )
 
 
 def _make_ctx(
@@ -211,7 +160,7 @@ def _derive(
     feed_path: Path,
     **overrides: Any,
 ) -> CuratedWriteBatch:
-    region_upstream = _make_region_upstream(backend)
+    region_upstream = make_region_upstream(backend, _AOI_WKB_HEX)
     ftype, source = _seed_pt_stop_feature_type_and_source(backend)
     ctx = _make_ctx(
         project_id=project_id,

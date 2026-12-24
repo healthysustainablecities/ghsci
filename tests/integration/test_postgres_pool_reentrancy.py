@@ -30,6 +30,7 @@ from ghsci.storage.interfaces.indicator_catalog import (  # noqa: E402
     IndicatorDefinitionRow,
 )
 from tests._support.backends import POSTGRES_DSN_ENV, _unique_schema, open_project  # noqa: E402
+from tests._support.feature_seed import seed_source
 
 _POINT_WKB_HEX = "010100000000000000000000000000000000000000"
 
@@ -60,13 +61,12 @@ def test_sample_point_bulk_insert_resolves_srid_on_the_held_connection(
     ftype = project.feature_type.upsert_feature_type(
         type_slug="sample_point", name="SP", geometry_family="point"
     )
-    source = project.source_catalog.register_or_get_source(
+    source = seed_source(
+        project,
         slot_name="network",
         provider="osm",
-        storage_type="vector",
         integration_role="custom",
         loader="t",
-        upstream_version="v1",
         citation={"title": "t", "attribution": "a", "license": "l"},
     )
     rows = project.feature.bulk_insert_features(
@@ -139,13 +139,12 @@ def test_duplicate_ingestion_run_context_reads_after_the_block(
 ) -> None:
     fixture = open_project(backend)
     project = fixture.backend
-    source = project.source_catalog.register_or_get_source(
+    source = seed_source(
+        project,
         slot_name="dup-slot",
         provider="p",
-        storage_type="vector",
         integration_role="custom",
         loader="t",
-        upstream_version="v1",
         citation={"title": "t", "attribution": "a", "license": "l"},
     )
     kwargs: dict[str, Any] = dict(

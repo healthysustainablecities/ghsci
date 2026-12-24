@@ -29,6 +29,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import make_region_upstream, seed_source
 
 
 @pytest.fixture
@@ -59,14 +60,12 @@ def _seed_sample_point_feature_type_and_source(
         name="Sample Point",
         geometry_family="point",
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="sample_points",
         provider="derived",
-        storage_type="vector",
         integration_role="custom",
         loader="SamplePointLoader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "Synthetic",
             "attribution": "Synthetic",
@@ -78,52 +77,8 @@ def _seed_sample_point_feature_type_and_source(
 
 
 def _make_region_upstream(backend: Any) -> LoaderRunResult:
-    from ghsci.loaders.decorator import LoaderSpec
-
-    region_ftype = backend.feature_type.upsert_feature_type(
-        type_slug="region", name="Region", geometry_family="polygon"
-    )
-    region_source = backend.source_catalog.register_or_get_source(
-        slot_name="region",
-        provider="x",
-        storage_type="vector",
-        integration_role="region",
-        loader="RegionLoader",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
-    )
     aoi = sg.box(0, 0, 1000, 1000)
-    [region_feature] = backend.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=region_ftype.id,
-                type_slug="region",
-                source_id=region_source.id,
-                ingestion_run_id=ingestion_run(backend),
-                geometry_wkb_hex=shapely.wkb.dumps(aoi).hex().upper(),
-                source_record_ref="project_region",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    return LoaderRunResult(
-        loader_cls=type("FakeRegion", (), {}),
-        spec=LoaderSpec(
-            provider="derived",
-            integration_role="region",
-            transformation_steps=["derive"],
-            standardized_contract="vector_v1",
-        ),
-        ingestion_run_id=region_feature.ingestion_run_id,
-        batch=CuratedWriteBatch(),
-        applied={"features": [region_feature]},
-    )
+    return make_region_upstream(backend, shapely.wkb.dumps(aoi).hex().upper())
 
 
 def _make_network_upstream(backend: Any, tmp_path: Path) -> LoaderRunResult:
@@ -132,14 +87,12 @@ def _make_network_upstream(backend: Any, tmp_path: Path) -> LoaderRunResult:
     net_ftype = backend.feature_type.upsert_feature_type(
         type_slug="network", name="Network", geometry_family="polygon"
     )
-    net_source = backend.source_catalog.register_or_get_source(
+    net_source = seed_source(
+        backend,
         slot_name="osm_network",
         provider="OpenStreetMap",
-        storage_type="vector",
         integration_role="osm",
         loader="NetworkLoader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "x",
             "attribution": "x",
@@ -197,20 +150,12 @@ def _make_grid_upstream(backend: Any) -> LoaderRunResult:
     grid_ftype = backend.feature_type.upsert_feature_type(
         type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
     )
-    grid_source = backend.source_catalog.register_or_get_source(
+    grid_source = seed_source(
+        backend,
         slot_name="raster_grid",
         provider="derived",
-        storage_type="vector",
         integration_role="custom",
         loader="RasterGridLoader",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
     )
     # 2x2 grid covering 0..1000 × 0..1000.
     cell_writes = []

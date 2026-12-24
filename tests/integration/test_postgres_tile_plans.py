@@ -31,6 +31,7 @@ from tests._support.backends import (  # noqa: E402
     POSTGRES_DSN_ENV,
     open_project,
 )
+from tests._support.feature_seed import seed_source
 
 _DENSE = 2_000
 
@@ -76,13 +77,12 @@ def rig(tmp_path: Any) -> Iterator[tuple[Any, Any]]:
     try:
         fixture = open_project(backend)
         handle = fixture.backend
-        source = handle.source_catalog.register_or_get_source(
+        source = seed_source(
+            handle,
             slot_name="cells",
             provider="t",
-            storage_type="vector",
             integration_role="custom",
             loader="t",
-            upstream_version="v1",
             citation={"title": "t", "attribution": "a", "license": "l"},
         )
         for slug, count in (("cell", _DENSE),):

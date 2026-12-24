@@ -39,8 +39,8 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ProjectId,
 )
-from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import make_region_upstream, seed_source
 
 
 @pytest.fixture
@@ -154,14 +154,12 @@ def _seed_network_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
         name="Pedestrian Network",
         geometry_family="polygon",
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="osm_network",
         provider="OpenStreetMap",
-        storage_type="vector",
         integration_role="osm",
         loader="NetworkLoader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "OpenStreetMap",
             "attribution": "© OpenStreetMap contributors",
@@ -174,54 +172,6 @@ def _seed_network_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
 
 _AOI = sg.box(12.490, 44.990, 12.510, 45.010)
 _AOI_WKB_HEX = shapely.wkb.dumps(_AOI).hex().upper()
-
-
-def _make_region_upstream(backend: Any) -> LoaderRunResult:
-    from ghsci.loaders.decorator import LoaderSpec
-
-    region_ftype = backend.feature_type.upsert_feature_type(
-        type_slug="region", name="Region", geometry_family="polygon"
-    )
-    region_source = backend.source_catalog.register_or_get_source(
-        slot_name="region",
-        provider="x",
-        storage_type="vector",
-        integration_role="region",
-        loader="RegionLoader",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
-    )
-    [region_feature] = backend.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=region_ftype.id,
-                type_slug="region",
-                source_id=region_source.id,
-                ingestion_run_id=ingestion_run(backend),
-                geometry_wkb_hex=_AOI_WKB_HEX,
-                source_record_ref="project_region",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    return LoaderRunResult(
-        loader_cls=type("FakeRegion", (), {}),
-        spec=LoaderSpec(
-            provider="derived",
-            integration_role="region",
-            transformation_steps=["derive"],
-            standardized_contract="vector_v1",
-        ),
-        ingestion_run_id=region_feature.ingestion_run_id,
-        batch=CuratedWriteBatch(),
-        applied={"features": [region_feature]},
-    )
 
 
 def _make_osm_upstream(pbf_path: Path) -> LoaderRunResult:
@@ -301,7 +251,7 @@ def test_the_network_round_trips_sentinel_through_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     backend, project_id = project_backend
-    region_upstream = _make_region_upstream(backend)
+    region_upstream = make_region_upstream(backend, _AOI_WKB_HEX)
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     net_ftype, net_source = _seed_network_feature_type_and_source(backend)
     params = NetworkLoaderParams(
@@ -341,7 +291,7 @@ def test_network_loader_reapply_retires_prior_sentinel(
     across content-changing re-applies."""
     backend, project_id = project_backend
 
-    region_upstream = _make_region_upstream(backend)
+    region_upstream = make_region_upstream(backend, _AOI_WKB_HEX)
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     net_ftype, net_source = _seed_network_feature_type_and_source(backend)
 
@@ -413,7 +363,7 @@ def test_network_loader_reapply_with_identical_content_is_no_op(
     makes scenarios stable across idempotent re-applies."""
     backend, project_id = project_backend
 
-    region_upstream = _make_region_upstream(backend)
+    region_upstream = make_region_upstream(backend, _AOI_WKB_HEX)
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     net_ftype, net_source = _seed_network_feature_type_and_source(backend)
 
@@ -464,7 +414,7 @@ def test_network_artifact_survives_scratch_cleanup(
     import shutil
 
     backend, project_id = project_backend
-    region_upstream = _make_region_upstream(backend)
+    region_upstream = make_region_upstream(backend, _AOI_WKB_HEX)
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     net_ftype, net_source = _seed_network_feature_type_and_source(backend)
 
@@ -535,7 +485,7 @@ def test_network_loader_raises_clear_error_when_artifact_dir_unset(
     to writing under scratch_dir (which would re-introduce the
     codex slice-4 finding)."""
     backend, project_id = project_backend
-    region_upstream = _make_region_upstream(backend)
+    region_upstream = make_region_upstream(backend, _AOI_WKB_HEX)
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     net_ftype, net_source = _seed_network_feature_type_and_source(backend)
 
@@ -570,7 +520,7 @@ def test_network_loader_failed_run_leaves_no_orphan_in_work_dir(
     Validation runs BEFORE staging, AND any exception during
     promotion cleans up the staging file."""
     backend, project_id = project_backend
-    region_upstream = _make_region_upstream(backend)
+    region_upstream = make_region_upstream(backend, _AOI_WKB_HEX)
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     net_ftype, net_source = _seed_network_feature_type_and_source(backend)
 
@@ -616,7 +566,7 @@ def test_network_graph_build_reused_across_runs_unless_forced(
     expensive graph build (the reported network inefficiency). force_refresh
     rebuilds; the sentinel still resolves to the cached parquet either way."""
     backend, project_id = project_backend
-    region_upstream = _make_region_upstream(backend)
+    region_upstream = make_region_upstream(backend, _AOI_WKB_HEX)
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     net_ftype, net_source = _seed_network_feature_type_and_source(backend)
     params = _net_params(

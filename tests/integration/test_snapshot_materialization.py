@@ -44,6 +44,7 @@ from tests._support.backends import (
     open_backend,
     open_project,
 )
+from tests._support.feature_seed import seed_source
 from tests._support.grid import grid_source, write_grid, write_layer
 from tests._support.indicator_results import seed_grid_result_set
 
@@ -115,14 +116,12 @@ def _seed_regions(backend: Any) -> tuple[Any, list[Any]]:
     rtype = backend.feature_type.upsert_feature_type(
         type_slug="region", name="Region", geometry_family="polygon"
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="region",
         provider="test",
-        storage_type="vector",
         integration_role="region",
         loader="region_loader",
-        upstream_version="v1",
-        preset_id=None,
         citation={"title": "t", "attribution": "t", "license": "t", "citations": []},
     )
     run = ingestion_run(backend)
@@ -168,22 +167,21 @@ def test_each_layer_file_credits_the_generations_data(
     import pyarrow.parquet as pq
 
     _seed(project_backend)
-    project_backend.source_catalog.register_or_get_source(
+    seed_source(
+        project_backend,
         slot_name="osm",
         provider="OpenStreetMap",
-        storage_type="vector",
         integration_role="osm",
         loader="osm_loader",
-        upstream_version="v1",
         citation={"title": "OSM", "attribution": "OSM", "license": "ODbL"},
     )
-    population = project_backend.source_catalog.register_or_get_source(
+    population = seed_source(
+        project_backend,
         slot_name="population",
         provider="WorldPop",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid_loader",
-        upstream_version="v1",
         citation={"title": "P", "attribution": "P", "license": "CC-BY-4.0"},
     )
     run = project_backend.ingestion_run.start_ingestion_run(
@@ -224,14 +222,12 @@ def _seed_areas(backend: Any) -> list[Any]:
     atype = backend.feature_type.upsert_feature_type(
         type_slug="custom_area", name="Custom area", geometry_family="polygon"
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="custom_areas",
         provider="test",
-        storage_type="vector",
         integration_role="custom",
         loader="custom_areas",
-        upstream_version="v1",
-        preset_id=None,
         citation={"title": "t", "attribution": "t", "license": "t", "citations": []},
     )
     run = ingestion_run(backend)

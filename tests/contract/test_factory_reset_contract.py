@@ -28,6 +28,7 @@ from ghsci.loaders.columnar import (
 )
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from tests._support.backends import open_backend, open_project
+from tests._support.feature_seed import seed_source
 from tests._support.workflow_plane import (
     attach_workflow_plane,
     make_control_plane,
@@ -91,13 +92,13 @@ def _batch(handle: Any, n: int) -> ColumnarCuratedBatch:
     ftype = handle.feature_type.upsert_feature_type(
         type_slug="cell", name="Cell", geometry_family="point"
     )
-    source = handle.source_catalog.register_or_get_source(
+    source = seed_source(
+        handle,
         slot_name="population",
         provider="contract",
         storage_type="raster",
         integration_role="population",
         loader="contract",
-        upstream_version="v1",
         citation={"title": "t", "attribution": "a", "license": "l"},
     )
     now = datetime.now(UTC)

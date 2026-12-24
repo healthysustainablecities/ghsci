@@ -45,6 +45,7 @@ from ghsci.storage.duckdb.spatial_session import spatial_session
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 from tests._support.grid import LATTICE, write_layer
 
 # Unit squares in a 4 x 4 extent. Cells 0 and 2 share the lower-left quadrant
@@ -67,14 +68,13 @@ def _seed_layer(backend: Any) -> list[str]:
     ftype = backend.feature_type.upsert_feature_type(
         type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="population",
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
         loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "GHS-POP",
             "attribution": "© JRC",

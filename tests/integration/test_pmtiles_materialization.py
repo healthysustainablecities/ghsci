@@ -23,6 +23,7 @@ from ghsci.spatial.pmtiles import (
 from ghsci.storage.ids import DataSourceId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 
 _POLYGON = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
@@ -33,14 +34,12 @@ def _seed_one_cell(project: Any, geometry_wkb_hex: str = _POLYGON) -> None:
         name="Grid Cell",
         geometry_family="polygon",
     )
-    source = project.source_catalog.register_or_get_source(
+    source = seed_source(
+        project,
         slot_name="population",
         provider="custom",
-        storage_type="vector",
         integration_role="population",
         loader="custom",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "Test",
             "attribution": "Test",
@@ -152,14 +151,12 @@ def test_an_unchanged_layer_is_reused_not_rebuilt(tmp_path: Path) -> None:
             name="Grid Cell",
             geometry_family="polygon",
         )
-        source = project.source_catalog.register_or_get_source(
+        source = seed_source(
+            project,
             slot_name="population",
             provider="custom",
-            storage_type="vector",
             integration_role="population",
             loader="custom",
-            upstream_version="v1",
-            preset_id=None,
             citation={
                 "title": "Test",
                 "attribution": "Test",

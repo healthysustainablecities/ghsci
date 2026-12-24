@@ -6,6 +6,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from ghsci.loaders.decorator import LoaderSpec
+from ghsci.loaders.result import LoaderRunResult
+from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.storage.ids import DataSourceId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import ingestion_run
@@ -26,21 +29,35 @@ def register_type(backend: Any, *, slug: str) -> FeatureTypeId:
     return ftype.id
 
 
+def seed_source(backend: Any, **fields: Any) -> Any:
+    """A source row registered on ``backend``: a vector source at version ``v1``
+    with a placeholder credit, unless ``fields`` say otherwise."""
+    credit = {
+        "title": "x",
+        "attribution": "x",
+        "license": "CC0-1.0",
+        "citations": ["x"],
+    }
+    return backend.source_catalog.register_or_get_source(
+        **{"storage_type": "vector", "upstream_version": "v1", "citation": credit}
+        | fields
+    )
+
+
 def register_source(backend: Any, *, slot: str, role: str) -> DataSourceId:
-    source = backend.source_catalog.register_or_get_source(
+    credit = {
+        "title": "Test",
+        "attribution": "Test",
+        "license": "CC0-1.0",
+        "citations": ["Test"],
+    }
+    source = seed_source(
+        backend,
         slot_name=slot,
         provider="custom",
-        storage_type="vector",
         integration_role=role,
         loader="region",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "Test",
-            "attribution": "Test",
-            "license": "CC0-1.0",
-            "citations": ["Test"],
-        },
+        citation=credit,
     )
     return source.id
 
@@ -117,4 +134,52 @@ def seed_raster_layer(backend: Any, *, slug: str, facts: dict[str, Any]) -> None
     )
     backend.feature.bulk_insert_features(
         [write.model_copy(update={"attributes_json": facts})]
+    )
+
+
+def make_region_upstream(backend: Any, aoi_wkb_hex: str) -> LoaderRunResult:
+    """What RegionLoader leaves for the loaders after it: one stored ``project_region``
+    polygon and the run result that carries it."""
+    region_ftype = backend.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+    region_source = backend.source_catalog.register_or_get_source(
+        slot_name="region",
+        provider="x",
+        storage_type="vector",
+        integration_role="region",
+        loader="RegionLoader",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "x",
+            "attribution": "x",
+            "license": "CC0-1.0",
+            "citations": ["x"],
+        },
+    )
+    [region_feature] = backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=region_ftype.id,
+                type_slug="region",
+                source_id=region_source.id,
+                ingestion_run_id=ingestion_run(backend),
+                geometry_wkb_hex=aoi_wkb_hex,
+                source_record_ref="project_region",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    return LoaderRunResult(
+        loader_cls=type("FakeRegion", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="region",
+            transformation_steps=["derive"],
+            standardized_contract="vector_v1",
+        ),
+        ingestion_run_id=region_feature.ingestion_run_id,
+        batch=CuratedWriteBatch(),
+        applied={"features": [region_feature]},
     )

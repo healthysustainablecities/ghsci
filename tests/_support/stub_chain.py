@@ -28,6 +28,7 @@ from typing import Any
 
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
 from ghsci.storage.interfaces.feature import FeatureWrite
+from tests._support.feature_seed import seed_source
 
 # Unit-square polygon WKB — a GEOS-valid CLOSED ring, because real indicator
 # kernels (e.g. ``population_per_sqkm``) compute areas over these geometries
@@ -79,24 +80,20 @@ def seed_backend_for_stub_chain(backend: Any) -> dict[str, Any]:
         "license": "CC0-1.0",
         "citations": ["stub"],
     }
-    region_src = backend.source_catalog.register_or_get_source(
+    region_src = seed_source(
+        backend,
         slot_name="region",
         provider="stub",
-        storage_type="vector",
         integration_role="region",
         loader="stub",
-        upstream_version="v1",
-        preset_id=None,
         citation=citation,
     )
-    grid_src = backend.source_catalog.register_or_get_source(
+    grid_src = seed_source(
+        backend,
         slot_name="grid_cells",
         provider="stub",
-        storage_type="vector",
         integration_role="custom",
         loader="stub",
-        upstream_version="v1",
-        preset_id=None,
         citation=citation,
     )
     return {

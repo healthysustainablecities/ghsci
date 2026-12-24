@@ -36,6 +36,7 @@ from ghsci.testing import make_project_config
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.event_loop import record_loop_use
+from tests._support.feature_seed import seed_source
 from tests._support.grid import write_grid, write_layer
 from tests._support.workflow_plane import (
     attach_workflow_plane,
@@ -173,14 +174,12 @@ def _seed_features(backend: Any, project_id: ProjectId) -> None:
     ).id
 
     def _src(slot: str, role: str) -> DataSourceId:
-        return pb.source_catalog.register_or_get_source(
+        return seed_source(
+            pb,
             slot_name=slot,
             provider="custom",
-            storage_type="vector",
             integration_role=role,
             loader="region",
-            upstream_version="v1",
-            preset_id=None,
             citation={
                 "title": "Test",
                 "attribution": "Test",
@@ -872,14 +871,12 @@ def test_sample_point_tile_transforms_from_network_metric_crs(tmp_path: Path) ->
         ).id
 
         def _src(slot: str, role: str) -> DataSourceId:
-            return pb.source_catalog.register_or_get_source(
+            return seed_source(
+                pb,
                 slot_name=slot,
                 provider="custom",
-                storage_type="vector",
                 integration_role=role,
                 loader="custom",
-                upstream_version="v1",
-                preset_id=None,
                 citation={
                     "title": "Test",
                     "attribution": "Test",

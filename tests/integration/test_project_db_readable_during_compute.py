@@ -42,6 +42,7 @@ from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
 from tests._support.control_plane import seed_project
+from tests._support.feature_seed import seed_source
 from tests._support.workflow_plane import make_control_plane
 
 _NOW = datetime.now(UTC)
@@ -99,14 +100,12 @@ def _seed_built_project(backend: DuckdbBackend, plane: Any, pid: ProjectId) -> N
         geometry_family="polygon",
         parent_type_slug="region",
     )
-    src = pb.source_catalog.register_or_get_source(
+    src = seed_source(
+        pb,
         slot_name="population",
         provider="synthetic",
-        storage_type="vector",
         integration_role="population",
         loader="region",
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": "T",
             "attribution": "T",

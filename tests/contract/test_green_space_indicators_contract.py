@@ -27,6 +27,7 @@ from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 from tests._support.grid import write_grid, write_layer
 from tests._support.indicator_results import stored_values
 
@@ -48,14 +49,12 @@ def _seed(
     ftype = backend.feature_type.upsert_feature_type(
         type_slug=slug, name=slug, geometry_family="polygon"
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name=slug,
         provider="derived",
-        storage_type="vector",
         integration_role="custom",
         loader=slug,
-        upstream_version="v1",
-        preset_id=None,
         citation={
             "title": slug,
             "attribution": "x",

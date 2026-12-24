@@ -91,3 +91,54 @@ for (const [width, height] of [
 		expect(unhandledEndpointsOf(page)).toEqual([]);
 	});
 }
+
+// The two commands a beta user presses, on the production build with the real
+// API client: Run sends one start request, Cancel one cancel request for the
+// run that is going.
+async function runState(page: Page, sent: string[], initial: ReturnType<typeof workflow> | null) {
+	let state = initial;
+	await page.route('**/api/v1/projects/*/workflow-state', (route) =>
+		route.fulfill({ json: state })
+	);
+	await page.route('**/api/v1/workflow-runs/*', (route) => route.fulfill({ json: state }));
+	await page.route('**/api/v1/projects/*/workflow-runs', (route) => {
+		const request = route.request();
+		if (request.method() !== 'POST') return route.fallback();
+		const keyed = !!request.headers()['idempotency-key'];
+		sent.push(`start ${request.postDataJSON().start_phase} keyed=${keyed}`);
+		state = workflow('running', Date.now(), RUNNING);
+		return route.fulfill({ status: 201, json: { workflow_run_id: 'run-bar' } });
+	});
+	await page.route('**/api/v1/workflow-runs/*/cancel', (route) => {
+		sent.push(`cancel ${new URL(route.request().url()).pathname}`);
+		state = workflow('cancelled', Date.now(), RUNNING);
+		return route.fulfill({ status: 202, json: {} });
+	});
+}
+
+test('Run sends one start request', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.prepared_only);
+	const sent: string[] = [];
+	await runState(page, sent, null);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await page.getByRole('button', { name: /Show run status$/ }).click();
+	const status = page.getByRole('dialog', { name: 'Run status' });
+	await status.getByRole('button', { name: 'Run indicator computation' }).click();
+	await expect.poll(() => sent).toEqual(['start indicator_computation keyed=true']);
+	await expect(page.getByRole('button', { name: /^Computing indicators/ })).toBeVisible();
+	expect(unhandledEndpointsOf(page)).toEqual([]);
+});
+
+test('Cancel sends one cancel request for the run that is going', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.indicator_computation_running);
+	const sent: string[] = [];
+	await runState(page, sent, workflow('running', Date.now() - 20_000, RUNNING));
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+	await cancel.click();
+	await expect.poll(() => sent).toEqual(['cancel /api/v1/workflow-runs/run-bar/cancel']);
+	await expect(cancel).toHaveCount(0);
+	expect(unhandledEndpointsOf(page)).toEqual([]);
+});

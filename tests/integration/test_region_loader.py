@@ -20,6 +20,7 @@ from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.loaders.registry import LoaderRegistryError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.feature_seed import seed_source
 
 
 @pytest.fixture
@@ -33,20 +34,12 @@ def _seed(backend: Any) -> tuple[Any, Any]:
     ftype = backend.feature_type.upsert_feature_type(
         type_slug="region", name="Region", geometry_family="polygon"
     )
-    source = backend.source_catalog.register_or_get_source(
+    source = seed_source(
+        backend,
         slot_name="region",
         provider="custom",
-        storage_type="vector",
         integration_role="region",
         loader="region",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
     )
     return ftype, source
 
