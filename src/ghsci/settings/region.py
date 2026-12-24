@@ -63,6 +63,13 @@ class RegionFromFile(_RegionBase):
         # v2 does not lax-coerce them into ``str``.
         return str(value) if isinstance(value, PurePath) else value
 
+    @field_validator("source_crs", mode="before")
+    @classmethod
+    def _blank_source_crs_is_unset(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
 
 class RegionFromPlace(_RegionBase):
     kind: Literal["place"] = "place"
