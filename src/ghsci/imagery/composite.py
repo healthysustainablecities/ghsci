@@ -64,7 +64,7 @@ def reflectance(
 ) -> npt.NDArray[np.float64]:
     """Digital numbers as reflectance, by the STAC asset's own scale and offset."""
     band = item["assets"][asset].get("raster:bands", [{}])[0]
-    return dn * float(band.get("scale", 1e-4)) + float(band.get("offset", 0.0))
+    return dn * float(band.get("scale", 1e-4)) + float(band.get("offset", 0.0))  # type: ignore[no-any-return]
 
 
 def clear_pixels(

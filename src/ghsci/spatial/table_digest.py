@@ -88,7 +88,7 @@ def packed_bytes(rows: int, *fields: tuple[str, Any]) -> list[bytes]:
     for i, (_kind, values) in enumerate(fields):
         record[f"f{i}"] = values
     width = record.dtype.itemsize
-    return np.frombuffer(record.tobytes(), dtype=f"V{width}").tolist()
+    return np.frombuffer(record.tobytes(), dtype=f"V{width}").tolist()  # type: ignore[no-any-return]
 
 
 def wkb_bytes(geometries: Any) -> list[bytes]:
