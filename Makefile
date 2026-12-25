@@ -20,7 +20,7 @@
 PY ?= .venv/bin/python
 # The import-linter console script next to $(PY); CI overrides it to the
 # runner-installed `lint-imports` the same way it overrides PY (no .venv there).
-LINT_IMPORTS ?= .venv/bin/lint-imports
+LINT_IMPORTS ?= $(dir $(PY))lint-imports
 # uv.lock is the one Python lock. CI (install-locked), release.sh and the
 # Dockerfile each render it with its hashes (`uv export`) and install that with
 # --require-hashes, so there is no second file to drift and Dependabot's uv
@@ -376,7 +376,7 @@ run: .env check-api-port
 	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
 	trap 'kill 0' EXIT; trap 'exit 0' INT TERM; \
 	GHSCI_SERVER__FRONTEND_DIR=svelte/build GHSCI_SERVER__SERVE_FRONTEND=true \
-	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port $(API_PORT) & \
+	$(PY) -m uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port $(API_PORT) & \
 	wait
 
 # Stop a running dev/run stack AND any orphaned apply workers (which otherwise
