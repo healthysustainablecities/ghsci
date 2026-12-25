@@ -30,7 +30,11 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
+from ghsci.storage.errors import (
+    CycleDetectedError,
+    NotFoundError,
+    PreconditionFailedError,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -438,3 +442,20 @@ def test_orphan_relationships_and_closure_retired_on_reapply(
 # Scenario overlay on FeatureRelationship reads is now implemented
 # in slice 6c; see tests/contract/test_relationship_overlay_contract.py
 # for behavioral coverage.
+
+
+@pytest.mark.contract
+def test_an_edge_to_a_missing_feature_is_refused(project_backend: Any) -> None:
+    """No foreign key to ``feature`` checks an edge, so the writer itself must
+    refuse one whose child does not exist."""
+    [a, _b], _ftype, _src, run = seed_features(project_backend, count=2)
+    with pytest.raises(NotFoundError):
+        project_backend.feature_relationship.bulk_upsert_current_relationships(
+            [containment(a, FeatureId(uuid4()), run_id=run)]
+        )
+    assert (
+        project_backend.feature_relationship.list_descendant_ids_of(
+            a, relationship_kind="spatial_containment"
+        )
+        == set()
+    )

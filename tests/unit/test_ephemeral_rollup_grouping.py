@@ -14,6 +14,7 @@ from uuid import UUID
 import pytest
 
 from ghsci.indicators._input_resolver import (
+    InputResolver,
     _parent_index,
     grouped_mean_of_values,
 )
@@ -109,3 +110,26 @@ def test_nothing_to_group() -> None:
 
     assert grouped_mean_of_values({}, parents, parent_of_child) == {}
     assert grouped_mean_of_values(dict.fromkeys(values), parents, parent_of_child) == {}
+
+
+def test_a_baseline_mean_reads_each_childs_parent_not_every_edge() -> None:
+    """No ``list_relationship_lineage_by_kind`` here: asking for it would fail."""
+    backend = SimpleNamespace(
+        feature_relationship=SimpleNamespace(
+            current_parent_by_child=lambda **_: {"a": "p", "b": "q", "c": "p"},
+            digest_current_relationship_lineage=lambda **_: "edges",
+        ),
+        feature=SimpleNamespace(digest_current_features=lambda **_: "parents"),
+    )
+    resolver = InputResolver(backend, registry=SimpleNamespace())  # type: ignore[arg-type]
+    resolved = resolver._mean(
+        {"a": 1.0, "b": 5.0, "c": 2.0},
+        upstream_rs=SimpleNamespace(
+            id="rs", input_fingerprint="fp", lineage_json={}, grid_layer_digest="d"
+        ),
+        child_type_slug="sample_point",
+        parent_type_slug="grid_cell",
+        scenario_id=None,
+        strategy="projection",  # type: ignore[arg-type]
+    )
+    assert resolved.data == {"p": 1.5, "q": 5.0}
