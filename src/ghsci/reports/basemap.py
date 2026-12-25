@@ -35,6 +35,7 @@ import threading
 import warnings
 from collections import defaultdict
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,8 @@ _JPEG_QUALITY = 85
 # how many days are checked over the window (about a second each)
 _CLEAR_SHARE = 0.005
 _DAYS_CHECKED = 10
+# how many of those days are checked at a time
+_DAYS_TOGETHER = 4
 # scene classification (Sentinel-2 L2A): cloud shadow, cloud medium and high
 # probability, thin cirrus
 _CLOUD_CLASSES = (3, 8, 9, 10)
@@ -74,6 +77,27 @@ def zoom_for(extent: Sequence[float], crs: str, max_zoom: int) -> int:
         math.ceil(math.log2(720 / (north - south))),
     )
     return max(0, min(int(zoom) + 1, max_zoom))
+
+
+def clear_day(
+    source: BasemapSource,
+    extent: Sequence[float],
+    crs: str,
+    *,
+    timeout_s: int = 30,
+    fetched_at: datetime | None = None,
+) -> str | None:
+    """The day (YYYY-MM-DD) a STAC source draws ``extent`` from, found without
+    reading its pictures; None for a source that has no days. Raises
+    ``BasemapUnavailable`` when the source does not answer."""
+    from rasterio.warp import transform_bounds
+
+    if not source.stac_collection:
+        return None
+    bbox = [round(v, 7) for v in transform_bounds(crs, "EPSG:4326", *extent)]
+    when = (fetched_at or datetime.now(UTC)).astimezone(UTC)
+    scenes = _scenes(source, bbox, when, timeout_s, None)
+    return str(scenes[0]["properties"]["datetime"][:10])
 
 
 def freeze(
@@ -224,11 +248,23 @@ def _scenes(
     if day in covering:
         chosen = day
     else:
-        checked = []
-        for d in sorted(covering, key=rank)[:_DAYS_CHECKED]:
-            checked.append((_cloud_share(covering[d], bbox, timeout_s), d))
-            if checked[-1][0] < _CLEAR_SHARE:
-                break
+        # a few days at a time, read in order: the same day as one at a time
+        days = sorted(covering, key=rank)[:_DAYS_CHECKED]
+        checked: list[tuple[float, str]] = []
+        with ThreadPoolExecutor(
+            _DAYS_TOGETHER, thread_name_prefix="report-imagery-day"
+        ) as pool:
+            for start in range(0, len(days), _DAYS_TOGETHER):
+                together = days[start : start + _DAYS_TOGETHER]
+                shares = pool.map(
+                    lambda d: _cloud_share(covering[d], bbox, timeout_s), together
+                )
+                for share, d in zip(shares, together, strict=True):
+                    checked.append((share, d))
+                    if share < _CLEAR_SHARE:
+                        break
+                if checked[-1][0] < _CLEAR_SHARE:
+                    break
         chosen = min(checked, key=lambda c: c[0])[1]
     return sorted(covering[chosen], key=lambda s: s["properties"]["eo:cloud_cover"])
 
@@ -361,4 +397,4 @@ def _jpeg(pixels: np.ndarray) -> bytes:
         return out.read_bytes()
 
 
-__all__ = ["BasemapUnavailable", "freeze", "zoom_for"]
+__all__ = ["BasemapUnavailable", "clear_day", "freeze", "zoom_for"]

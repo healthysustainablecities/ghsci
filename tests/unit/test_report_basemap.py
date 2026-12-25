@@ -302,3 +302,41 @@ def test_a_day_cloudy_over_the_window_gives_way_to_a_clear_one(
     monkeypatch.setattr(httpx, "post", search)
     basemap, _ = freeze(STAC, GRID, "EPSG:5635", greyscale=True)
     assert basemap.attribution.endswith("(Sentinel-2, 2025-12-07)")
+
+
+def test_the_days_checked_together_give_the_day_checked_one_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Six cloudy days ranked before a clear one, then a clearer one that is
+    never reached: the first clear day in order is drawn, as before."""
+    import httpx
+
+    from ghsci.reports.basemap import clear_day
+
+    image = imagery_file(
+        tmp_path / "scene.tif",
+        (GRID[0] - 500, GRID[1] - 500, GRID[2] + 500, GRID[3] + 500),
+    )
+    cloud = _classification(tmp_path / "cloud.tif", 9)
+    clear = _classification(tmp_path / "clear.tif", 5)
+    scenes = [
+        _scene(
+            f"c{i}",
+            f"2026-06-{10 + i}",
+            image,
+            cloud=0.1,
+            sun=80 - i,
+            classification=cloud,
+        )
+        for i in range(6)
+    ]
+    scenes.append(
+        _scene("ok", "2026-05-01", image, cloud=0.1, sun=60, classification=clear)
+    )
+    scenes.append(
+        _scene("late", "2026-04-01", image, cloud=0.1, sun=50, classification=clear)
+    )
+    monkeypatch.setattr(httpx, "post", _Search(scenes))
+    assert clear_day(STAC, GRID, "EPSG:5635") == "2026-05-01"
+    basemap, _ = freeze(STAC, GRID, "EPSG:5635", greyscale=True)
+    assert basemap.attribution.endswith("(Sentinel-2, 2026-05-01)")
