@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { createForm, Form, Content, setFormContext, type Schema } from '@sjsf/form';
 	import { setThemeContext } from '@sjsf/shadcn4-theme';
-	import * as components from '@sjsf/shadcn4-theme/new-york';
+	import { components } from '#lib/components/config/formComponents.js';
 	import type { UiSchemaRoot } from '@sjsf/form';
 	import { untrack } from 'svelte';
 

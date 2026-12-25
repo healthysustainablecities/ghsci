@@ -4,7 +4,7 @@
 // `ChoroplethScale` into class-run stops over codes and project a pointer into the
 // lattice for hover.
 import type { ExpressionSpecification } from 'maplibre-gl';
-import proj4, { type Converter } from 'proj4';
+import type { Converter } from 'proj4';
 
 import type { components } from '#lib/api/schema.js';
 import type { ChoroplethScale } from '#lib/choropleth/index.js';
@@ -51,16 +51,27 @@ function relief(runs: [number, number, string][]): ExpressionSpecification {
 	return ['interpolate', ['linear'], ['elevation'], ...stops] as ExpressionSpecification;
 }
 
+// proj4 is 41 KiB Brotli and only a hover needs it: it loads on the first one,
+// not with the map. A load that fails is asked for again by the next read.
+let proj4: ((from: string, to: string) => Converter) | undefined;
+let loading: Promise<void> | undefined;
+export const projectionLoaded = (): boolean => proj4 !== undefined;
+export const loadProjection = (): Promise<void> =>
+	(loading ??= import('proj4').then(
+		(module) => void (proj4 = module.default),
+		() => void (loading = undefined)
+	));
+
 // One converter per lattice CRS: a hover reads a cell per pointer move.
 const converters = new Map<string, Converter>();
 const latticeOf = (crs: string): Converter => {
 	let converter = converters.get(crs);
-	if (!converter) converters.set(crs, (converter = proj4('WGS84', crs)));
+	if (!converter) converters.set(crs, (converter = proj4!('WGS84', crs)));
 	return converter;
 };
 
 /** The lattice cell under `lngLat`, with its outline as a closed lng/lat ring and
- *  its centre, or `null` outside the lattice. */
+ *  its centre, or `null` outside the lattice. Needs `loadProjection()` settled. */
 export function cellAt(
 	lngLat: [number, number],
 	tj: RasterTileJson
