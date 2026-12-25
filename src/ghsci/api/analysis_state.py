@@ -27,10 +27,7 @@ from ghsci.indicators.methodology import DEFAULT_METHODOLOGY
 from ghsci.indicators.metrics import indicator_outputs
 from ghsci.launch.fingerprints import AnalysisFingerprints
 from ghsci.settings import ProjectConfig
-from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
 from ghsci.settings.draft import project_config_from_stored_json
-from ghsci.settings.green_space import GreenSpaceConfig
-from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.errors import (
     NotFoundError,
     ProjectDbUnavailableError,
@@ -293,85 +290,6 @@ def compute_fingerprints(
     from ghsci.reports.build import report_settings_identity
 
     report_payload = report_settings_identity(config)
-    return AnalysisFingerprints(
-        map_layers=canonical_digest(map_payload),
-        indicators=canonical_digest(indicator_payload),
-        reports=canonical_digest(report_payload),
-    )
-
-
-def legacy_fingerprints(
-    config: ProjectConfig, *, population_revisions: bool = True
-) -> AnalysisFingerprints:
-    """The digests :func:`compute_fingerprints` replaced: hand-picked config
-    sections, each phase's including every section of the phases before it.
-    Frozen, for one reason: re-stamping a publication built under them
-    (``api.fingerprint_backfill``), only where they still reproduce the
-    digest it stored. Never compare a draft against them."""
-    map_payload = {
-        "region": _model_dict(config.region),
-        "metric_crs": _model_dict(config.metric_crs),
-        "default_source_crs": _model_dict(config.default_source_crs),
-        "target_year": config.target_year,
-        "country": _model_dict(config.country),
-        "sources": _model_dict(config.sources),
-        # The lattice (`aggregation`) and the value knobs (`population`,
-        # minus `threshold`) both feed `apply_resolution.raster_grid_params`
-        # — omitting either would let a lattice or rounding switch leave the
-        # digest byte-identical while the map reports "current" against the
-        # previous grid.
-        #
-        # `threshold` is excluded, matching the exclude= in
-        # `apply_resolution.raster_grid_params` exactly: it is a client-side
-        # map filter on `population_total`, never threaded to the loader, so
-        # the grid is built complete either way. Hashing it would make a
-        # display toggle invalidate the build and force a full re-apply.
-        # The rule for this payload is what ingestion consumes, not what the
-        # section happens to contain.
-        "aggregation": _model_dict(config.aggregation),
-        "population": config.population.model_dump(
-            mode="json", by_alias=True, exclude={"threshold"}
-        ),
-        "street_network": _model_dict(config.street_network),
-        "sample_points": _model_dict(config.sample_points),
-        "poi": _model_dict(config.poi),
-    }
-    # Everything below changes what a run produces, and was missing: switching
-    # the science version or the open-space filter left both phases "current".
-    # Added only when not the default, so every existing project (all default)
-    # keeps the digest it has and is not flagged out of date by this change.
-    if config.methodology != DEFAULT_METHODOLOGY:
-        map_payload["methodology"] = config.methodology
-    if config.open_space != OpenSpaceConfig():
-        map_payload["open_space"] = _model_dict(config.open_space)
-    if config.green_space != GreenSpaceConfig():
-        map_payload["green_space"] = _model_dict(config.green_space)
-    if config.custom_areas is not None:
-        map_payload["custom_areas"] = _model_dict(config.custom_areas)
-    if config.urban_heat != UrbanHeatConfig():
-        map_payload["urban_heat"] = _model_dict(config.urban_heat)
-    if population_revisions:
-        if revision := _population_fetch_revision(config):
-            map_payload["population_fetch_revision"] = revision
-        if apportioning := _population_apportioning_revision(config):
-            map_payload["population_apportioning_revision"] = apportioning
-    indicator_payload: dict[str, Any] = {
-        "map_layers": map_payload,
-        "indicators": _model_dict(config.indicators),
-    }
-    if config.access_scores != AccessScoresConfig():
-        indicator_payload["access_scores"] = _model_dict(config.access_scores)
-    # The report reads the indicators' results and settings no analysis
-    # reads (the narrative, photographs, boundary layers, the name and the
-    # authors): editing those makes only the report out of date. `version`
-    # re-renders every project's report when the report itself changes.
-    report_payload = {
-        "indicators": indicator_payload,
-        "reporting": _model_dict(config.reporting),
-        "name": config.name,
-        "authors": list(config.documentation.authors),
-        "version": 1,
-    }
     return AnalysisFingerprints(
         map_layers=canonical_digest(map_payload),
         indicators=canonical_digest(indicator_payload),

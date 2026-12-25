@@ -385,7 +385,6 @@
  "tests/unit/test_edition_overlay_hook.py": 0.0,
  "tests/unit/test_ephemeral_rollup_grouping.py": 0.1,
  "tests/unit/test_event_bus_ports.py": 0.0,
- "tests/unit/test_fingerprint_backfill.py": 0.1,
  "tests/unit/test_fingerprint_conformance.py": 0.0,
  "tests/unit/test_frontend_assets.py": 0.1,
  "tests/unit/test_geo_reprojection.py": 0.0,

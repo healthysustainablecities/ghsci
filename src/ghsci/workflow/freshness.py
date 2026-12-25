@@ -3,8 +3,7 @@
 Joins what lives in different places on purpose:
 
 * **what was published** — ``project_phase_state``, written once at publication
-  and never rewritten (but for a change of how the digest is encoded,
-  ``api.fingerprint_backfill``, which never changes what it names);
+  and never rewritten;
 * **what is wanted now** — the fingerprint of the current draft configuration;
 * **what still stands** — the files a phase recorded with its publication
   (``artifact_files``). One that is gone makes it out of date. The project's database
