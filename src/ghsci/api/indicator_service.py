@@ -10,12 +10,14 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.indicators import indicator_registry
+from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.metrics import indicator_outputs
 from ghsci.indicators.planner import catalog_execution_order
 from ghsci.settings import StreetNetworkConfig
 from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.storage.interfaces.indicator_catalog import IndicatorDefinitionRow
 from ghsci.storage.interfaces.project_config import ProjectConfigRepository
 from ghsci.workflow.publication import current_publication
 
@@ -98,6 +100,32 @@ def _draft_profile_or_default(draft: dict[str, object] | None) -> str:
     return StreetNetworkConfig().profile
 
 
+_definitions: tuple[list[IndicatorSpec], list[IndicatorDefinitionRow]] | None = None
+
+
+def _active_definitions() -> list[IndicatorDefinitionRow]:
+    """The active catalog definitions, projected once per registry content: the
+    projection (a JSON schema per indicator, the manifest hash) costs ~18 ms and
+    every workspace poll asks. Compared by identity, so a registration is seen."""
+    global _definitions  # noqa: PLW0603
+    specs = indicator_registry.all_specs()
+    cached = _definitions
+    if (
+        cached is None
+        or len(cached[0]) != len(specs)
+        or any(a is not b for a, b in zip(cached[0], specs, strict=True))
+    ):
+        cached = _definitions = (
+            specs,
+            [
+                definition
+                for definition in indicator_registry.to_manifest().definitions
+                if definition.status == "active"
+            ],
+        )
+    return cached[1]
+
+
 def build_indicator_list(
     *,
     project_id: ProjectId,
@@ -134,11 +162,7 @@ def build_indicator_list(
     else:
         network_mode = _draft_profile_or_default(repo.get_draft(project_id))
 
-    definitions = [
-        definition
-        for definition in indicator_registry.to_manifest().definitions
-        if definition.status == "active"
-    ]
+    definitions = _active_definitions()
     execution_rank = {
         slug: index for index, slug in enumerate(catalog_execution_order())
     }
