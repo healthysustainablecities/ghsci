@@ -5,10 +5,11 @@
 	import { Download, Trash2 } from '@lucide/svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
+	import { citySnapshotsOptions } from '#lib/api/assets.js';
 	import { api } from '#lib/api/client.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	import type { components } from '#lib/api/schema.js';
-	import { problemMessage, settled, unwrap } from '#lib/api/submit.js';
+	import { problemMessage, settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
@@ -25,14 +26,8 @@
 
 	const client = useQueryClient();
 	const snapshots = createQuery(() => ({
-		queryKey: queryKeys.citySnapshots(projectId),
-		enabled: browser && !!projectId,
-		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/city-snapshots', {
-					params: { path: { project_id: projectId } }
-				})
-			)
+		...citySnapshotsOptions(projectId),
+		enabled: browser && !!projectId
 	}));
 
 	let label = $state('');

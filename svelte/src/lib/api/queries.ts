@@ -173,14 +173,20 @@ export async function resolvePlace(place: {
 /** Region preview keyed by the region input. `staleTime: Infinity` because the
  *  result is deterministic for a given input — the same region never needs a
  *  refetch within a session. */
+export function regionPreviewOptions(region: RegionInput | null) {
+	return queryOptions({
+		queryKey: queryKeys.regionPreview(region),
+		staleTime: Infinity,
+		queryFn: () => fetchRegionPreview(region as RegionInput)
+	});
+}
+
 export function regionPreviewQuery(region: () => RegionInput | null) {
 	return createQuery(() => ({
-		queryKey: queryKeys.regionPreview(region()),
+		...regionPreviewOptions(region()),
 		// A service outside the app: asked again by the person, not by the page.
 		refetchInterval: false as const,
-		enabled: browser && region() != null,
-		staleTime: Infinity,
-		queryFn: () => fetchRegionPreview(region() as RegionInput)
+		enabled: browser && region() != null
 	}));
 }
 
@@ -364,13 +370,16 @@ export function uploadProfilesQuery() {
 
 /** The generated ProjectConfig JSON Schema — the YAML editor's validation
  *  contract (and the future schema-driven forms'). Changes only on release. */
-export function configSchemaQuery() {
-	return createQuery(() => ({
+export function configSchemaOptions() {
+	return queryOptions({
 		queryKey: queryKeys.configSchema(),
-		enabled: browser,
 		staleTime: 60 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/config/schema')) as Record<string, unknown>
-	}));
+	});
+}
+
+export function configSchemaQuery() {
+	return createQuery(() => ({ ...configSchemaOptions(), enabled: browser }));
 }
 
 /** The catalogue's timetables for the project's study area, ranked; no feed is

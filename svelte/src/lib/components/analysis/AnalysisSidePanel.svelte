@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	const loadIndicators = () => import('#lib/components/analysis/panels/IndicatorsPanel.svelte');
 	/** The indicators, or one of the panel's drill-ins. */
 	export type SideView = 'indicators' | 'downloads' | 'areas';
 </script>
@@ -57,7 +58,7 @@
 	{#if view === 'indicators'}
 		<div class="min-h-0 flex-1 overflow-y-auto p-3">
 			<DeferredComponent
-				load={() => import('#lib/components/analysis/panels/IndicatorsPanel.svelte')}
+				load={loadIndicators}
 				props={{ workspace, marks, muted }}
 				failureTitle={msg.indicator_list_load_failed()}
 				loadingMessage={msg.indicators_loading()}

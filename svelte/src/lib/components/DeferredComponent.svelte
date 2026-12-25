@@ -1,5 +1,11 @@
+<script lang="ts" module>
+	/** What each `load` brought. A `load` declared once (in a module script) is in place at
+	 *  once the next time, with no frame of its pending state. */
+	const loaded = new WeakMap<object, { default: unknown }>();
+</script>
+
 <script lang="ts" generics="Props extends object">
-	import { onMount, type Component, type Snippet } from 'svelte';
+	import type { Component, Snippet } from 'svelte';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 
@@ -20,41 +26,45 @@
 		failureClass?: string;
 	} = $props();
 
-	let implementation = $state<Promise<{ default: Component<Props> }> | null>(null);
+	type Module = { default: Component<Props> };
 
-	function activate(): void {
-		implementation = load();
+	function start(): Module | Promise<Module> {
+		const from = load;
+		const known = loaded.get(from) as Module | undefined;
+		if (known) return known;
+		return from().then((module) => {
+			loaded.set(from, module);
+			return module;
+		});
 	}
 
-	onMount(activate);
+	let implementation = $state.raw(start());
+
+	function activate(): void {
+		implementation = start();
+	}
 </script>
 
 {#snippet failure(error: unknown, reset: () => void)}
 	<div class={failureClass}><RenderFailure title={failureTitle} {error} {reset} /></div>
 {/snippet}
 
-{#if implementation}
-	{#await implementation}
-		{#if pending}
-			{@render pending()}
-		{:else}
-			<LoadingState message={loadingMessage} />
-		{/if}
-	{:then module}
-		{@const Implementation = module.default}
-		<!-- A feature that throws while rendering fails in place, like one whose
-			 chunk failed to load: the rest of the page keeps working. -->
-		<svelte:boundary onerror={(error) => console.error(`${failureTitle}:`, error)}>
-			<Implementation {...props} />
-			{#snippet failed(error, reset)}
-				{@render failure(error, reset)}
-			{/snippet}
-		</svelte:boundary>
-	{:catch error}
-		{@render failure(error, activate)}
-	{/await}
-{:else if pending}
-	{@render pending()}
-{:else}
-	<LoadingState message={loadingMessage} />
-{/if}
+{#await implementation}
+	{#if pending}
+		{@render pending()}
+	{:else}
+		<LoadingState message={loadingMessage} />
+	{/if}
+{:then module}
+	{@const Implementation = module.default}
+	<!-- A feature that throws while rendering fails in place, like one whose
+		 chunk failed to load: the rest of the page keeps working. -->
+	<svelte:boundary onerror={(error) => console.error(`${failureTitle}:`, error)}>
+		<Implementation {...props} />
+		{#snippet failed(error, reset)}
+			{@render failure(error, reset)}
+		{/snippet}
+	</svelte:boundary>
+{:catch error}
+	{@render failure(error, activate)}
+{/await}

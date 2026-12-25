@@ -11,7 +11,7 @@
 	// Analysis and Data are contextual destinations from Overview, not permanent
 	// global navigation. With no project open it shows only the brand and Help.
 	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { refreshAfterPhases } from '#lib/api/afterPhase.svelte.js';
 	import { projectsQuery } from '#lib/api/queries.js';
 	import { projectWorkflowStateQuery } from '#lib/api/workflow.js';
@@ -44,7 +44,9 @@
 	const route = $derived(projectRouteOf(page.url.pathname));
 
 	function switchTo(projectId: string): void {
-		if (projectId === route.projectId) return;
+		// The project on its way, if there is one: the last choice counts.
+		const heading = projectRouteOf((navigating.to?.url ?? page.url).pathname).projectId;
+		if (projectId === heading) return;
 		// Navigating IS the switch. This used to call projectStore.open() and stay
 		// put; the layout's URL→store effect then saw the address still naming the
 		// OLD project and re-opened it, so the switch silently undid itself. Same
@@ -72,7 +74,7 @@
 	// The run's status chip, on every project page but the Overview, which states
 	// the run as its own condition. On a phone it shrinks to its dot, and on
 	// Analysis the map's pill carries it.
-	const activeSection = $derived(activeProjectSection(page.url.pathname, projectStore.id));
+	const activeSection = $derived(activeProjectSection(page.url.pathname, route.projectId));
 	const wide = new MediaQuery(WIDE_SCREEN, true);
 	// One live region for the run: on a phone the Analysis map's pill carries it.
 	const showChip = $derived(
@@ -92,7 +94,7 @@
 <!-- A surface, not the canvas: on `bg-background` the bar was the exact colour of
 	 the page behind it and only its bottom border proved it existed. `bg-card`
 	 makes it chrome that sits above the content, in both themes. -->
-<header class="bg-card flex h-12 shrink-0 items-center gap-4 border-b px-4">
+<header class="bg-card relative flex h-12 shrink-0 items-center gap-4 border-b px-4">
 	<a href="/" class="text-foreground shrink-0 text-sm font-black tracking-tight">GHSCI</a>
 
 	{#if projectStore.id}
@@ -205,6 +207,16 @@
 		<HelpMenu />
 		<AccountMenu />
 	</div>
+	{#if navigating.to}
+		<!-- The next page is being read; this one stays until it is ready. -->
+		<div class="appear-late absolute inset-x-0 -bottom-px z-10 h-0.5 overflow-hidden">
+			<div
+				role="progressbar"
+				aria-label={m.app_loading()}
+				class="bg-primary animate-progress-indeterminate absolute inset-y-0 w-2/5"
+			></div>
+		</div>
+	{/if}
 </header>
 {#if signals}
 	{#await import('#lib/components/nav/RunSignals.svelte') then { default: RunSignals }}

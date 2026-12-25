@@ -1,7 +1,7 @@
 import { api } from '#lib/api/client.js';
 import { problemMessage } from '#lib/api/submit.js';
 import { baseLocale, getLocale } from '#lib/paraglide/runtime.js';
-import { untrack } from 'svelte';
+import { tick, untrack } from 'svelte';
 
 import {
 	applyGrid,
@@ -106,6 +106,13 @@ export class ProjectStore {
 	private retryDelay = RETRY_BASE_MS;
 	private saving: Promise<void> | null = null;
 	private resumed = false;
+	/** Counts the calls to `open`: an answer to one given up is not applied. */
+	private openings = 0;
+	/** What editors hold back for a moment before writing it here. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing is drawn from it
+	private held = new Set<() => unknown>();
+	/** A draft read before the move to its project: see `standBy`. */
+	private standing: { id: string; draft: ProjectDraftConfig } | null = null;
 
 	constructor() {
 		// SSR render: keep static defaults; all persistence is browser-only.
@@ -172,6 +179,8 @@ export class ProjectStore {
 	 *  resume pointer + offline cache + any queued save. */
 	close(): void {
 		this.cancelSave();
+		this.standing = null;
+		this.giveUpOpening();
 		// Allow the next identity to resume; the layout calls this when the
 		// signed-in user changes.
 		this.resumed = false;
@@ -203,22 +212,15 @@ export class ProjectStore {
 		// selector open and shows the message.
 		// An edit of the project being left, still waiting for the debounce, is
 		// sent first: committing the new project drops it.
+		const opening = ++this.openings;
 		await this.saved();
 		const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
 			params: { path: { project_id: id } }
 		});
+		if (opening !== this.openings) return { ok: false, message: '' };
 
 		if (data && !error) {
-			this.cancelSave();
-			this.id = id;
-			this.hydrating = true; // applyDraft sets config+lastSavedJson atomically → no spurious save
-			try {
-				this.applyDraft(data as Partial<ProjectDraftConfig>);
-				writePointer(id);
-				this.syncStatus = 'synced';
-			} finally {
-				this.hydrating = false;
-			}
+			this.commitSavedDraft(id, withDefaults(data as Partial<ProjectDraftConfig>));
 			return { ok: true };
 		}
 
@@ -240,6 +242,36 @@ export class ProjectStore {
 
 		// Transient error (network/backend down): leave the previous project intact.
 		return { ok: false, message: problemMessage(error, 'Could not open the project.') };
+	}
+
+	/** The reader went back to the open project: one still being opened stays closed. */
+	giveUpOpening(): void {
+		this.openings += 1;
+	}
+
+	/** `id`'s draft, or null: the read that `open` starts with, for a page still showing
+	 *  another project. Nothing changes here. */
+	async readDraft(id: string): Promise<ProjectDraftConfig | null> {
+		const { data, error } = await api.GET('/api/v1/projects/{project_id}/draft', {
+			params: { path: { project_id: id } }
+		});
+		return data && !error ? withDefaults(data as Partial<ProjectDraftConfig>) : null;
+	}
+
+	/** Hold `id`'s draft for the page about to show it, which opens it with
+	 *  `openStanding` in the same frame. The caller sends an edit still waiting first
+	 *  (`saved`). */
+	standBy(id: string, draft: ProjectDraftConfig): void {
+		this.standing = { id, draft };
+	}
+
+	/** Open the project standing by; false when it is not `id`. */
+	openStanding(id: string): boolean {
+		const standing = this.standing;
+		this.standing = null;
+		if (standing?.id !== id) return false;
+		this.commitSavedDraft(id, standing.draft);
+		return true;
 	}
 
 	/** Create a new project: mint an id, seed defaults + the given name, and
@@ -371,8 +403,7 @@ export class ProjectStore {
 	 *  offline cache. The shared success-path of open()/hydrate(); does NOT touch
 	 *  the resume pointer or syncStatus — those differ between the two callers. */
 	private applyDraft(data: Partial<ProjectDraftConfig>): void {
-		const merged = { ...defaultProjectDraft(), ...data };
-		this.config = merged;
+		this.config = withDefaults(data);
 		this.lastSavedJson = JSON.stringify(this.config);
 		writeCachedConfig(this.lastSavedJson);
 	}
@@ -441,10 +472,21 @@ export class ProjectStore {
 		}
 	}
 
+	/** `commit` writes what an editor still holds back: called before the settings are
+	 *  sent or another project is opened, and waited for. Returns how to forget it. */
+	holdBack(commit: () => unknown): () => void {
+		this.held.add(commit);
+		return () => void this.held.delete(commit);
+	}
+
 	/** Save an edit that is still waiting for the debounce, now. `false` when the
 	 *  server does not hold the settings the page shows: a run must not start then,
 	 *  because the server plans it from the draft it holds. */
 	async saved(): Promise<boolean> {
+		if (this.held.size) {
+			await Promise.all([...this.held].map((commit) => commit()));
+			await tick(); // The edit is queued by the autosave effect.
+		}
 		if (this.pending) {
 			clearTimeout(this.saveTimer);
 			await this.flush();
@@ -522,5 +564,11 @@ export class ProjectStore {
 		return false;
 	}
 }
+
+/** A stored draft is partial: what it leaves out is the default. */
+const withDefaults = (draft: Partial<ProjectDraftConfig>): ProjectDraftConfig => ({
+	...defaultProjectDraft(),
+	...draft
+});
 
 export const projectStore = new ProjectStore();

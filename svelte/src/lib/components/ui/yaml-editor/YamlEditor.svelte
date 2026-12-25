@@ -1,3 +1,7 @@
+<script lang="ts" module>
+	const loadEditor = () => import('./YamlEditorImplementation.svelte');
+</script>
+
 <script lang="ts">
 	import { type ComponentProps } from 'svelte';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
@@ -8,10 +12,6 @@
 	let props: Props = $props();
 </script>
 
-<DeferredComponent
-	load={() => import('./YamlEditorImplementation.svelte')}
-	{props}
-	failureTitle="YAML editor failed to load"
->
+<DeferredComponent load={loadEditor} {props} failureTitle="YAML editor failed to load">
 	{#snippet pending()}<Skeleton class="h-[420px] w-full rounded-lg" />{/snippet}
 </DeferredComponent>

@@ -1,9 +1,10 @@
 // TanStack Query factory for a project's indicator catalog and computed status.
 import { browser } from '$app/env';
-import { createQuery } from '@tanstack/svelte-query';
+import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
+import { resultVersion } from '#lib/api/workspace.js';
 import type { components } from '#lib/api/schema.js';
 
 export type IndicatorListItem = components['schemas']['IndicatorListItem'];
@@ -26,15 +27,27 @@ type IndicatorList = components['schemas']['IndicatorListResponse'];
  *  workflow reaches a terminal state. */
 export function projectIndicatorsQuery(projectId: () => string) {
 	return createQuery(() => ({
-		queryKey: queryKeys.projectIndicators(projectId()),
-		enabled: browser && !!projectId(),
+		...projectIndicatorsOptions(projectId()),
+		enabled: browser && !!projectId()
+	}));
+}
+
+export function projectIndicatorsOptions(projectId: string) {
+	return queryOptions({
+		queryKey: queryKeys.projectIndicators(projectId),
 		staleTime: Infinity,
 		retry: false,
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/indicators', {
-					params: { path: { project_id: projectId() } }
+					params: { path: { project_id: projectId } }
 				})
 			) as IndicatorList
-	}));
+	});
 }
+
+/** Names the whole-city results the listing has published; null with none. */
+export const cityResultVersion = (listing: IndicatorList | undefined): string | null =>
+	resultVersion(
+		(listing?.items ?? []).filter((item) => item.computed && item.result_grain === 'region')
+	);

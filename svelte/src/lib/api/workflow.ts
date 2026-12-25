@@ -95,7 +95,7 @@ export function projectWorkflowStateQuery(projectId: () => string | null) {
 	return createQuery<WorkflowState | null>(() => {
 		const id = projectId();
 		return {
-			queryKey: queryKeys.projectWorkflowState(id ?? ''),
+			...projectWorkflowStateOptions(id ?? ''),
 			enabled: !!id,
 			refetchInterval: pollInterval<WorkflowState | null>((current) =>
 				!current || isWorkflowTerminal(current.status) ? false : 1500
@@ -103,20 +103,23 @@ export function projectWorkflowStateQuery(projectId: () => string | null) {
 			// A run is followed from a background tab too: its title, icon and the
 			// notification at the end all read this poll. The browser slows hidden
 			// timers on its own.
-			refetchIntervalInBackground: true,
-			queryFn: async (): Promise<WorkflowState | null> => {
-				if (!id) return null;
-				const { data, error, response } = await api.GET(
-					'/api/v1/projects/{project_id}/workflow-state',
-					{
-						params: { path: { project_id: id } }
-					}
-				);
-				if (error) throwApiProblem(error, response);
-				return data ?? null;
-			}
+			refetchIntervalInBackground: true
 		};
 	});
+}
+
+export function projectWorkflowStateOptions(projectId: string) {
+	return {
+		queryKey: queryKeys.projectWorkflowState(projectId),
+		queryFn: async (): Promise<WorkflowState | null> => {
+			const { data, error, response } = await api.GET(
+				'/api/v1/projects/{project_id}/workflow-state',
+				{ params: { path: { project_id: projectId } } }
+			);
+			if (error) throwApiProblem(error, response);
+			return data ?? null;
+		}
+	};
 }
 
 /** Full per-task detail for one workflow — the opened inspector's query.

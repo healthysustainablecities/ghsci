@@ -3,7 +3,7 @@
 // rendering component mounts/unmounts per layer).
 import type * as GeoJSON from 'geojson';
 import { browser } from '$app/env';
-import { createQuery, useQueryClient } from '@tanstack/svelte-query';
+import { createQuery, queryOptions, useQueryClient } from '@tanstack/svelte-query';
 import { api, apiFetch } from '#lib/api/client.js';
 import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { pollInterval } from '#lib/api/queryClient.js';
@@ -21,26 +21,32 @@ import type { RasterTileJson } from '#lib/map/valueRaster.js';
 export type LayerManifestEntry = components['schemas']['LayerManifestEntry'];
 type LayersManifest = components['schemas']['LayersManifestResponse'];
 
+export function layersManifestOptions(projectId: string) {
+	return queryOptions({
+		queryKey: queryKeys.layers(projectId),
+		staleTime: 30_000,
+		queryFn: async () =>
+			unwrap(
+				await api.GET('/api/v1/projects/{project_id}/layers', {
+					params: { path: { project_id: projectId } }
+				})
+			)
+	});
+}
+
 /** The layer manifest: which layers exist, how to fetch + style each.
  *  Short stale time; invalidate `['layers', projectId]` after an apply. */
 export function layersManifestQuery(projectId: () => string) {
 	return createQuery(() => ({
-		queryKey: queryKeys.layers(projectId()),
+		...layersManifestOptions(projectId()),
 		enabled: browser && !!projectId(),
-		staleTime: 30_000,
 		// While any run holds the project DB the backend flags it — pipeline_running
 		// for an apply (rebuilding the map) or compute_running for an indicator/report
 		// run. Poll so the map / overlay refreshes automatically the moment it
 		// finishes; stop (false) once no run is in flight.
 		refetchInterval: pollInterval<LayersManifest>((data) =>
 			data?.pipeline_running || data?.compute_running ? 2500 : false
-		),
-		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/layers', {
-					params: { path: { project_id: projectId() } }
-				})
-			)
+		)
 	}));
 }
 
@@ -57,19 +63,29 @@ export function layerGeojsonQuery(
 	generation: () => string | null = () => null
 ) {
 	return createQuery(() => ({
-		queryKey: queryKeys.layerGeojson(projectId(), typeSlug(), generation()),
-		enabled: browser && !!projectId() && enabled(),
+		...layerGeojsonOptions(projectId(), typeSlug(), generation()),
+		enabled: browser && !!projectId() && enabled()
+	}));
+}
+
+export function layerGeojsonOptions(
+	projectId: string,
+	typeSlug: string,
+	generation: string | null
+) {
+	return queryOptions({
+		queryKey: queryKeys.layerGeojson(projectId, typeSlug, generation),
 		staleTime: Infinity,
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/layers/{type_slug}/geojson', {
 					params: {
-						path: { project_id: projectId(), type_slug: typeSlug() },
-						query: { v: generation() ?? undefined }
+						path: { project_id: projectId, type_slug: typeSlug },
+						query: { v: generation ?? undefined }
 					}
 				})
 			) as GeoJSON.FeatureCollection
-	}));
+	});
 }
 
 /** A value raster's TileJSON (ADR 0027): its tiles, lattice and encoding. The URL
