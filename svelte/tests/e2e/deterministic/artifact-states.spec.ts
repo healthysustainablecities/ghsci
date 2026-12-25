@@ -1399,3 +1399,41 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 		.click();
 	await expect(page.getByRole('slider')).toBeVisible();
 });
+
+/** Map canvases the page has removed and still holds, after a forced collection. */
+async function heldMapCanvases(page: Page): Promise<number> {
+	const cdp = await page.context().newCDPSession(page);
+	await cdp.send('HeapProfiler.enable');
+	for (let i = 0; i < 3; i += 1) await cdp.send('HeapProfiler.collectGarbage');
+	const { result } = await cdp.send('Runtime.evaluate', {
+		expression: 'HTMLCanvasElement.prototype'
+	});
+	const { objects } = await cdp.send('Runtime.queryObjects', {
+		prototypeObjectId: result.objectId!
+	});
+	const { result: held } = await cdp.send('Runtime.callFunctionOn', {
+		objectId: objects.objectId!,
+		functionDeclaration: `function () {
+			return this.filter((c) => c.classList.contains('maplibregl-canvas') && !c.isConnected).length;
+		}`,
+		returnByValue: true
+	});
+	await cdp.detach();
+	return held.value as number;
+}
+
+test('a map left behind is released: visits to Analysis do not pile maps up', async ({ page }) => {
+	test.setTimeout(120_000);
+	await openGrid(page);
+	await page.getByRole('banner').getByRole('link', { name: 'Settings' }).click();
+	await expect(page).toHaveURL(/settings/);
+	for (let visit = 0; visit < 5; visit += 1) {
+		await page.goBack();
+		await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+		await page.goForward();
+		await expect(page.getByTestId('results-legend')).toHaveCount(0);
+	}
+	// Six maps were made and removed. The query cache may still hold the last
+	// one or two through a query function; six held is a leak.
+	await expect.poll(() => heldMapCanvases(page), { timeout: 20_000 }).toBeLessThanOrEqual(2);
+});
