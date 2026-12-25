@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Analysis with the keyboard: the first Tab reaches "Skip to main content" and then the top bar. Once the indicators had loaded it used to start at Downloads.
 - Libraries updated: Starlette 1.11.2 (an address ending in an encoded newline no longer matches a route), Authlib 1.10.0, psycopg 3.3.11 and MapLibre 6.23.1, which also makes the first map a smaller download.
 - For whoever runs a server: a misspelled `GHSCI_…` setting now stops the start and names itself, where a wrong section or a single underscore used to be ignored. `deploy/reset-db.sh` refuses on PostgreSQL, where it deleted the list of projects and left their data.
 - A city's first report is ready sooner: the satellite pictures under its maps are all fetched together. Pages that ask for a project's state get their answer sooner, and the Overview, Analysis and four Settings pages download less.

@@ -1023,6 +1023,10 @@ test('the application shell exposes locale, landmark, and keyboard bypass contra
 	// pressed then lands nowhere. Under CI load that window was wide enough to flake.
 	await expect(page.locator('#main-content')).toBeAttached();
 	await expect(page.getByRole('main')).toHaveCount(1);
+	// The settled page: a list that scrolls its first row into view as it loads
+	// makes the browser start Tab from that row, past the link and the top bar.
+	await expect(page.getByRole('option').first()).toHaveAttribute('data-selected');
+	await page.waitForTimeout(100); // that scroll follows the selection by a tick
 	await page.keyboard.press('Tab');
 	const skip = page.getByRole('link', { name: 'Skip to main content' });
 	await expect(skip).toBeFocused();
