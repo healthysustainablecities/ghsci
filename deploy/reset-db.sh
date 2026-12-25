@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# GHSCI — reset the data layer to first-run state.
+# GHSCI — reset the data layer of a DuckDB (community) install to first-run state.
+# On PostgreSQL it refuses: use the factory reset, POST /api/v1/system/reset.
 #
 # Recovers a corrupted global DuckDB (journal shows: "database has been
 # invalidated because of a previous fatal error ... must be restarted") and/or
@@ -37,6 +38,15 @@ flock -n 9 || {
 # documented location.
 DATA_DIR="$(grep -E '^GHSCI_STORAGE__DATA_DIR=' "$APP_DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '[:space:]')"
 DATA_DIR="${DATA_DIR:-$APP_DIR/data}"
+
+# The server edition keeps every project's data in PostgreSQL, which nothing
+# below touches. Deleting global.sqlite here would leave those rows with no
+# project to delete them by, and the API would re-seed beside them.
+if grep -qE '^GHSCI_(EDITION=["'\'']?server|STORAGE__BACKEND=postgres|STORAGE__DSN=.)' "$APP_DIR/.env" 2>/dev/null; then
+	echo "refusing: $APP_DIR/.env selects PostgreSQL. This script deletes files only;" >&2
+	echo "use the factory reset (POST /api/v1/system/reset), which also empties the database." >&2
+	exit 1
+fi
 
 # Sanity guard — never wipe a root/app/empty path even if .env is malformed.
 #

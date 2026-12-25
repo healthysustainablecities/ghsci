@@ -179,7 +179,9 @@
 			</div>
 		</div>
 	{:else}
-		<Command.Root {label} class="min-h-0 flex-1 gap-2">
+		<!-- No scroll on arrival: the first row is in view already, and the scroll would
+			 make the browser start Tab from it, past the skip link and the top bar. -->
+		<Command.Root {label} disableInitialScroll class="min-h-0 flex-1 gap-2">
 			{@render top()}
 			<!-- Outside the list: an empty listbox with a paragraph inside breaks ARIA. -->
 			<Command.Empty>{m.grouped_list_empty({ query: search.trim() })}</Command.Empty>

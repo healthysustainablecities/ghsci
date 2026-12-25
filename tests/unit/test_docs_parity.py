@@ -11,9 +11,8 @@ actionable by a reader:
    held 49.
 2. **Environment-variable names.** ``DeploymentConfig`` uses
    ``extra="forbid"``, so a documented variable naming an unknown *field* is a
-   startup crash for whoever copies it. Worse, an unknown *section* — the docs
-   carried ``GHSCI_LOG__LEVEL``, whose section is ``logging`` — is silently
-   ignored, so the reader gets no error and no effect.
+   startup crash for whoever copies it, and so is an unknown *section*: the
+   docs carried ``GHSCI_LOG__LEVEL``, whose section is ``logging``.
 3. **API paths.** ``12_ORCHESTRATION.md`` specified six ``/api/v1/runs/*``
    endpoints, every one of which had been removed by ADR 0003. A documented
    endpoint that 404s is the most expensive kind of stale doc, because the
@@ -90,7 +89,7 @@ _SUBSET_CEILING = 20
 # read by ghsci.code_version, not by DeploymentConfig, and has no nested form.
 _ENV_REF = re.compile(r"GHSCI_([A-Z0-9]+)__([A-Z0-9_]+)")
 
-# Documentation that teaches by counter-example — "GHSCI_LOG__LEVEL sets nothing"
+# Documentation that teaches by counter-example — "GHSCI_LOG__LEVEL does not start"
 # — must be able to name the broken variable. A line saying so is not a
 # recommendation, so it is exempt.
 # A doc may also name an endpoint precisely to record that it is GONE. Doc 12's

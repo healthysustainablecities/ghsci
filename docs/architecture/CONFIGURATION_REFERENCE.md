@@ -388,12 +388,10 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 > Example: `GHSCI_STORAGE__DATA_DIR=/var/lib/ghsci` sets
 > `DeploymentConfig.storage.data_dir`.
 
-> **A misspelled section name does not warn — it does nothing.** `extra="forbid"`
-> rejects an unknown *field* inside a known section (startup fails, which is what
-> you want), but an unknown top-level section is silently ignored. So
-> `GHSCI_LOG__LEVEL` — a plausible-looking guess at §4.8, whose section is
-> `logging` — sets nothing at all and reports no error. Take the section names
-> below literally.
+> **A misspelled name is a startup failure** that names it: an
+> unknown field of a known section, an unknown section (`GHSCI_LOG__LEVEL`, where
+> §4.8's section is `logging`), or one underscore where two belong
+> (`GHSCI_AUTH_MODE`). A misspelled `GHSCI_EDITION` is not caught.
 
 ### 4.1 `DeploymentConfig` top-level
 

@@ -5,7 +5,7 @@ Two ways in. They are not equivalent, so pick deliberately:
 | | **From source** (recommended) | **Docker** |
 |---|---|---|
 | Who it is for | Anyone running, deploying or developing GHSCI | Someone who wants a look without installing Python and Node |
-| You need | Python 3.12+, Node 22, git | Docker only |
+| You need | Python 3.12+, Node (a current LTS), git | Docker only |
 | Get | The whole toolchain — tests, linting, `make dev` hot reload | A running app |
 | Analysis speed | Native | Comparable, as long as you keep the named volume — the data then lives inside Docker's Linux VM. A bind mount to a host path on macOS/Windows is what costs you |
 | Supported for deployment | Yes — [`docs/DEPLOY.md`](docs/DEPLOY.md) is written against it | Not the deployed shape; no TLS, no nginx, no release/rollback |
@@ -51,7 +51,13 @@ source .venv/bin/activate      # Windows: .venv\Scripts\activate
 make install-dev               # the hash-locked pins CI installs, both extras
 
 npm --prefix svelte ci         # ci, not install
+cp .env.example .env
 ```
+
+**Choose the database now.** The template selects PostgreSQL with PostGIS, at
+`postgresql://127.0.0.1:5432/ghsci_local`. Without a PostgreSQL server the API does not
+start: put a `#` before the `GHSCI_EDITION` and `GHSCI_STORAGE__DSN` lines of `.env`, and
+GHSCI keeps its data in DuckDB files instead, with nothing else to install.
 
 Use `npm ci`, not `npm install`. `install` re-solves the tree against *your* platform
 and rewrites `svelte/package-lock.json` — on macOS it drops the Linux-only optional
@@ -278,13 +284,10 @@ section and field), read into `DeploymentConfig`.
 | `GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS` | `false` (default): with sign-in off, answer only this machine. `true` serves other machines too, every one of them able to change and delete every project — see [Reaching it from another machine](#reaching-it-from-another-machine). Compose sets it, with a loopback-only port. |
 | `GHSCI_SERVER__FRONTEND_DIR` | Where the built SPA is. `make run` sets it. |
 
-Two ways to misspell one of these, and they fail differently:
-
-- **Unknown field in a real section** — `GHSCI_STORAGE__DATA_DIRR` — fails at
-  startup with a validation error. Loud, which is what you want: a typo cannot
-  quietly un-set a security knob.
-- **Unknown section** — `GHSCI_LOG__LEVEL`, where the section is `logging` — is
-  **silently ignored**. Nothing fails, and nothing is configured.
+A misspelled name is a startup failure that names it, so a typo
+cannot quietly un-set a security knob: an unknown field (`GHSCI_STORAGE__DATA_DIRR`),
+an unknown section (`GHSCI_LOG__LEVEL`, where the section is `logging`), or one
+underscore where two belong (`GHSCI_AUTH_MODE`).
 
 Full field-by-field reference:
 [`docs/architecture/CONFIGURATION_REFERENCE.md`](docs/architecture/CONFIGURATION_REFERENCE.md).

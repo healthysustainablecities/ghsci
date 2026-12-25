@@ -17,6 +17,8 @@ import logging
 
 import pytest
 
+from ghsci.api.app import create_app_from_deployment
+from ghsci.api.startup_checks import reject_names_that_set_nothing
 from ghsci.settings.deployment import _RETIRED_SETTINGS, DeploymentConfig
 
 pytestmark = pytest.mark.unit
@@ -52,24 +54,33 @@ def test_a_typo_is_still_refused(monkeypatch: pytest.MonkeyPatch) -> None:
         DeploymentConfig()
 
 
-def test_an_unknown_section_is_silently_ignored(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "name",
+    [
+        "GHSCI_NOT_A_SECTION__FIELD",
+        "GHSCI_STORGE__DATA_DIR",
+        "GHSCI_AUTH_MODE",
+        "GHSCI_STORAGE_DATA_DIR",
+    ],
+)
+def test_a_variable_that_would_set_nothing_stops_startup(
+    monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    """Documented because it is surprising, and NOT changed here.
-
-    `extra="forbid"` catches an unknown FIELD inside a known section, but an
-    unknown section never reaches the model at all — `pydantic-settings` only
-    nests a `GHSCI_<x>__<y>` variable when `<x>` is a declared section, so
-    `GHSCI_NOT_A_SECTION__FIELD` is discarded before validation. A whole
-    mistyped section is therefore accepted in silence.
-
-    Pre-existing behaviour, verified against the parent commit. Pinning it here
-    so the gap is a known one rather than a discovery during the next outage.
+    """`pydantic-settings` nests `GHSCI_<x>__<y>` only when `<x>` is a declared
+    section, so a misspelled section, or one underscore written for two, never
+    reaches the model: `GHSCI_AUTH_MODE=enforced` left sign-in off, in silence.
     """
 
-    monkeypatch.setenv("GHSCI_NOT_A_SECTION__FIELD", "1")
+    monkeypatch.setenv(name, "1")
 
-    DeploymentConfig()  # no raise
+    with pytest.raises(ValueError, match=f"{name} sets nothing"):
+        create_app_from_deployment()
+
+
+def test_variables_of_other_parts_of_the_app_are_left_alone() -> None:
+    reject_names_that_set_nothing(
+        ("GHSCI_AUTH_SENTINEL", "GHSCI_APP_DIR", "GHSCI_TEST_POSTGRES_DSN", "PATH")
+    )
 
 
 def test_every_retired_name_is_really_gone() -> None:

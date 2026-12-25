@@ -75,6 +75,12 @@ jobs:
           GHSCI_REQUIRE_POSTGRES_MAINTENANCE_DSN: "1"
         run: make test-integration-e2e
 
+      # An advisory is published against a lock nobody touched: ci.yml audits
+      # only when a change reaches the backend, so this is where that goes red.
+      - name: Known vulnerabilities in the Python locks (pip-audit)
+        if: ${{ !cancelled() }}
+        run: make audit
+
   python-next:
     # Readiness, not a gate: the unit tier on the next CPython, so the day a
     # dependency or a deprecation breaks it is a night's report, not an upgrade
