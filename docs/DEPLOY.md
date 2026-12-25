@@ -473,7 +473,7 @@ journalctl -fu ghsci-deploy                       # merge a trivial PR and watch
 | Resume automatic deploys | `systemctl enable --now ghsci-deploy.timer` |
 | Pause them | `systemctl disable --now ghsci-deploy.timer` |
 | Logs | `journalctl -u ghsci-deploy -u ghsci-api -u ghsci-watchdog -u ghsci-frontend-monitor` |
-| Reset all project data | `deploy/reset-db.sh` (irreversible; refuses while a deploy holds the lock) |
+| Reset all project data | Server edition: the factory reset, `POST /api/v1/system/reset`. Community edition: `deploy/reset-db.sh`, which refuses on PostgreSQL. Both are irreversible |
 
 A commit that failed to build or switch is not retried every minute; the next
 promoted commit is deployed instead. `/var/lib/ghsci-deploy/state` holds the
@@ -827,7 +827,7 @@ Do not restart merely because every slot is occupied: a full worker pool queues
 new phases intentionally. Follow the decision table in
 [`runbooks/network-pipeline-operations.md`](runbooks/network-pipeline-operations.md).
 
-**Corrupted global DuckDB.** (It holds only the layers manifest. Projects live in `global.sqlite`; restore that from backup, do not delete it.) If the journal shows `database has been invalidated because of a previous fatal
+**Corrupted global DuckDB (community edition only; the server edition has none, and the script refuses there).** (It holds only the layers manifest. Projects live in `global.sqlite`; restore that from backup, do not delete it.) If the journal shows `database has been invalidated because of a previous fatal
 error ... must be restarted` (every write 500s while reads still work), the on-disk `global.duckdb` is corrupt
 and a plain restart won't fix it — the file must be replaced. Run the committed reset script on the box:
 

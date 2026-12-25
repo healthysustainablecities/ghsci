@@ -72,3 +72,11 @@ def test_failure_after_stop_makes_a_best_effort_restart(body: str) -> None:
     assert 'if [ "$API_STOPPED" -eq 1 ]; then' in body
     assert "systemctl start ghsci-api || true" in body
     assert "trap - EXIT" in body
+
+
+def test_the_server_edition_is_refused_before_anything_stops(body: str) -> None:
+    """The script deletes files only. On PostgreSQL that would delete the
+    control plane and leave every project's rows in the database."""
+    guard = body.index("STORAGE__BACKEND=postgres|STORAGE__DSN=.)")
+    assert guard < body.index("systemctl stop ghsci-api")
+    assert "POST /api/v1/system/reset" in body[guard:]
