@@ -468,7 +468,13 @@ class PostgresConnections:
             )
 
     def _verify_migrations(self, conn: psycopg.Connection[Any]) -> None:
-        """Runtime startup is read-only, including on an empty/old deployment."""
+        """Runtime startup is read-only, including on an empty/old deployment.
+
+        A migration this release does not know is accepted when it is newer than
+        all of its own: that is this release after a rollback, and
+        `deploy/switch.sh` decides whether going back past it is safe. The
+        embedded runners and `_bootstrap` accept it too.
+        """
         with conn.transaction():
             conn.execute("SET TRANSACTION READ ONLY")
             try:
@@ -487,11 +493,23 @@ class PostgresConnections:
                 resources.files("ghsci_server.storage_postgres.migrations")
             ) as directory:
                 migrations = discover_migrations(Path(directory))
-            if [m.id for m in migrations] != list(_MIGRATIONS) or set(recorded) != set(
-                _MIGRATIONS
+            if [m.id for m in migrations] != list(_MIGRATIONS):
+                raise MigrationError(
+                    "migration directory does not match the adapter's declared order"
+                )
+            if missing := sorted(set(_MIGRATIONS) - set(recorded)):
+                raise MigrationError(
+                    f"Database lacks migrations of this release ({', '.join(missing)}); "
+                    "run the offline migrator"
+                )
+            if foreign := sorted(
+                name
+                for name in set(recorded) - set(_MIGRATIONS)
+                if name < _MIGRATIONS[-1]
             ):
                 raise MigrationError(
-                    "Database migration set differs from this release; run the offline migrator"
+                    "Database has migrations that are not from this release's history "
+                    f"({', '.join(foreign)})"
                 )
             for migration in migrations:
                 if recorded[migration.id] is None:

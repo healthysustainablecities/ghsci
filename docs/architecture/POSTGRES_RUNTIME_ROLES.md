@@ -61,7 +61,8 @@ Do not put the schema-owner credential or `GHSCI_MIGRATION_DSN` in the service's
 environment. Leave `GHSCI_STORAGE__APP_DSN` unset in this profile. Enforce the
 existing authentication configuration; anonymous requests have no principal and
 therefore see no project rows. Both backends must pass startup role and migration
-checks. Missing/stale/unverified migration entries refuse startup without DDL.
+checks. Missing/stale/unverified migration entries refuse startup without DDL;
+entries newer than the release are accepted, which is what a rollback leaves.
 
 For compatibility, `runtime_role=owner` and `migrate_on_start=true` preserve the
 old bootstrap behavior. The older `app_dsn` split is still accepted with a

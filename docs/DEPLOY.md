@@ -732,6 +732,20 @@ it is now checked three times (see
   named restore point) of any release that brings migrations the serving release
   has not run, after the drain and before anything stops.
 
+Going back is checked too. When the serving release ran a destructive migration the
+older one does not have, `switch.sh` refuses before anything stops and names it.
+Restore the database first, or read the migration and decide the older release can run
+without what it removed, then:
+
+```bash
+sudo GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 deploy/switch.sh --rollback
+```
+
+Releases built before this check accept no migration newer than their own: they start,
+but every run fails with "Database migration set differs from this release". To go back
+to one of those, also delete the newer rows from `ghsci._migration`, and only after
+reading what they did.
+
 ### The shared asset store
 
 Hashed assets do **not** live in the release. `/opt/ghsci/current` flips
