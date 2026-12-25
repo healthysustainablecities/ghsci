@@ -14,26 +14,23 @@ still a report.
 **The URL:** <https://ghsci.hpc4ai.unito.it> — one shared instance, nothing to install.
 If the page does not load, tell us and stop there; nothing else will work either.
 
+Choose **Create account** and use the email address we invited. You get a link by email
+to confirm it, and you are in. With another address, an administrator has to accept you
+first.
+
 You can also run it on your own machine (see [`INSTALL.md`](INSTALL.md)), but the
-prepared example is not seeded by default and the analysis takes about 15 minutes, so
-you would be waiting before you saw anything. The URL is much easier.
+analysis of the prepared example takes about 15 minutes there, so you would be waiting
+before you saw anything. The URL is much easier.
 
 Three things to know, because not knowing them turns a normal experience into a bug
 report:
 
-- **There is no login yet, and everyone shares one workspace.** You can see, edit and
-  delete everyone else's projects, and they can do the same to yours. Name anything
-  you create `beta-<your initials>-<city>` so we can tell whose is whose. Please do not
-  pass the URL on — the invitation list is the only access control there is.
-  Accounts are built and will be switched on for this instance during a short
-  maintenance window (`docs/DEPLOY.md`); you will get an invite link by email,
-  and from then on you will see only your own projects.
-- **Do not upload sensitive or unpublished data.** Anyone who can reach the URL can
-  read it. Treat everything on this instance as disposable and public — we will wipe
-  it after the beta.
+- **Your projects are private to your account.** Other testers cannot see them. The
+  administrators who run the server can.
+- **Do not upload sensitive or unpublished data.** This is a test server: projects may be
+  wiped during the beta, and we will wipe them after it. Download what you want to keep.
 - **Analysis is slow on purpose, not broken.** Preparing data for a city-sized region
-  takes about 15 minutes. There are two prepared Las Palmas projects in the list so you
-  do not have to wait to see results.
+  takes about 15 minutes. It runs on the server: you can close the page and come back.
 
 ## What we would like you to do
 
@@ -42,13 +39,9 @@ script to follow and nothing to hand in.
 
 If you want somewhere to start:
 
-- Open the prepared **Las Palmas 2025 — reference run (legacy 4.16 inputs)** project and
-  find a number you would be willing to cite in a paper. It is legacy GHSCI 4.16's own
-  Las Palmas run: every input (map, population, timetable, region) ships with the app
-  and is pinned, so every instance on the same release gives the same figures. The
-  other one, **Las Palmas de Gran Canaria**, fetches the latest OpenStreetMap map, so
-  its numbers move when the map is refreshed; that is the choice for current data, not
-  for a citation.
+- Choose **Use the example** to get your own copy of Las Palmas de Gran Canaria, already
+  set up, and press **Run analysis**. When it finishes, find a number you would be
+  willing to cite in a paper.
 - Compare two indicators for that city — say food access against public transport
   access — and see whether the app lets you reach a conclusion.
 - Set up a project for a small city you know, as far as the app will take you.
@@ -63,8 +56,7 @@ work out how to do something, that *is* the result — tell us rather than askin
 
 These are already on our list. Reporting them buries the findings we do not know about.
 
-- **No scenarios, no city comparison, no report export.** Not built yet.
-- **No login, shared workspace, no privacy.** Deliberate for this beta.
+- **No scenarios, no city comparison.** Not built yet.
 - **Data preparation takes ~15 minutes** on a city-sized region.
 - **"Service unavailable" / 503 while others are working.** The server accepts a
   limited number of concurrent requests and rejects the rest immediately rather than

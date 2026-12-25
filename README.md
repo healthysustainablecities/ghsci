@@ -25,12 +25,12 @@ place name ──▶ region ──▶ population grid ──▶ OSM extract ─�
 
 **Working full-stack application, in closed beta.** A FastAPI service with a
 durable server-owned workflow (survives a closed tab, resumes after a restart), a
-70-slug indicator catalog, and a SvelteKit frontend. The population,
+169-slug indicator catalog, and a SvelteKit frontend. The population,
 OpenStreetMap, network, transit and accessibility pipelines run end to end — from
 a place-name search to ingested map layers and computed indicators.
 
-**Not built yet**, so you will not find them: scenario modelling, city-to-city
-comparison and report export.
+**Not built yet**, so you will not find them: scenario modelling and city-to-city
+comparison.
 
 Accounts are built ([ADR 0004](docs/adr/0004-multi-user-auth.md),
 [`21_MULTI_USER.md`](docs/architecture/21_MULTI_USER.md)): sign-up by invitation,
@@ -47,7 +47,7 @@ full access to every project on it. Turning them on is a cutover, not a setting
 Full instructions, both routes, in **[INSTALL.md](INSTALL.md)**.
 
 **From source** — the supported path, and what deployment and development assume.
-Needs Python 3.12+ and Node 22:
+Needs Python 3.12+ and a current Node LTS (CI builds with 24):
 
 ```bash
 git clone https://github.com/healthysustainablecities/ghsci.git
@@ -55,6 +55,7 @@ cd ghsci
 python3 -m venv .venv && source .venv/bin/activate
 make install-dev
 npm --prefix svelte ci         # `ci`, not `install` — see INSTALL.md
+cp .env.example .env           # selects PostgreSQL; INSTALL.md says how to use DuckDB instead
 make dev                       # http://localhost:5180
 ```
 
@@ -85,7 +86,8 @@ browser is same-origin: no CORS to configure, no proxy hop, no Node at runtime.
 browser ──▶ uvicorn ──┬── /api/*  FastAPI
                       └── /*      the SvelteKit SPA (static files)
                             │
-                            ├── global.duckdb      projects, runs, tasks, config snapshots
+                            ├── global.sqlite      the control plane: projects, workflows, incidents
+                            ├── global.duckdb      the layers manifest
                             └── projects/*.duckdb  one spatial database per project
 ```
 
