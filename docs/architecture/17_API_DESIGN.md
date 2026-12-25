@@ -241,7 +241,8 @@ generated schema so it says what the app answers:
   an example body and, for 429 and 503, the `Retry-After` header.
   `tests/unit/api/test_openapi_error_model.py` checks every route of the
   route-policy registry (`tests/_support/route_policy.py`) documents what its
-  policy class answers.
+  policy class answers. `tests/_support/documented_statuses.py` fails any API or
+  end-to-end test that sees a status the contract does not list for the route.
 
 Non-JSON answers name their media type: `application/vnd.mapbox-vector-tile`,
 `application/vnd.pmtiles`, `image/png` and `application/pdf` as binary;

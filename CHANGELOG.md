@@ -10,6 +10,8 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A city's first report is ready sooner: the satellite pictures under its maps are all fetched together. Pages that ask for a project's state get their answer sooner, and the Overview, Analysis and four Settings pages download less.
+- Settings, Indicators on a phone: a long row keeps its status and its arrow on the screen.
 - Going from one project to another no longer flickers. The page you are on stays until the next project's is ready, two seconds at most, and then that one appears whole, in place of "Opening project…" and one loading state after another; a thin line under the top bar says it is on its way. The city card on the Overview is no longer hidden while its map loads. Settings and Data come up complete in the same way, and Settings, Config no longer shows raw JSON for a moment. If you click something else meanwhile, the last click counts.
 - Going between the Overview, Analysis and Settings no longer flickers. The two pages share one map, which stays in view and glides to its new place instead of loading again behind "Loading map…". A map's colours fade in together, and a loading message shows only when the wait lasts. Opening a project draws one map, not two, and the GHSCI name in the top bar no longer flashes the project list on its way back to the project.
 - Preferences: **Personal access tokens** is now called **API access**, and says it is only needed to use GHSCI from Python, R or another program. The tokens and the page's address are the same. When you are signed in there is no Appearance page any more: the theme switch is in the account menu. A deployment without accounts keeps the page. Preferences opens on Language.

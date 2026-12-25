@@ -62,6 +62,8 @@ performance.
 Each parametrised invocation runs
 `IndicatorWorker.run_indicator(slug=...)` on a session-scoped
 PostgreSQL-backed project (or explicitly selected DuckDB) pre-seeded with synthetic city data. The
+synthetic city is in metres (100 m cells and street segments) since 2026-12-25; its
+timings do not compare with earlier ones, whose coordinates were degrees. The
 benchmark captures:
 
 - Wall-clock time (`mean`, `median`, `min`, `stddev`) via pytest-benchmark
