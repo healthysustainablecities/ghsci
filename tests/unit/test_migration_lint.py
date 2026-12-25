@@ -72,6 +72,7 @@ _KNOWN_DESTRUCTIVE = {
     ],
     "postgres/0027_drop_grid_pyramid.sql": ["drop-table"],
     "postgres/0028_grid_layers.sql": ["delete-rows", "truncate", "update-rows"],
+    "postgres/0030_relationship_without_feature_fk.sql": ["drop-constraint"],
     "embedded/control_sqlite/0008_drop_workflow_events.sql": [
         "drop-column",
         "drop-table",

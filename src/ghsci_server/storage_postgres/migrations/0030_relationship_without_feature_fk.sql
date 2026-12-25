@@ -1,3 +1,8 @@
+-- migration-lint: destructive drop-constraint -- the application makes the same check
+--     in the same transaction, and no data is touched. An older release needs no restore, only
+--     to forget this file, or its runs refuse a migration they do not know (tested):
+--     DELETE FROM ghsci._migration WHERE name = '0030_relationship_without_feature_fk.sql';
+--
 -- 0030: containment and proximity edges stop paying two per-row foreign keys
 -- to `feature`, as indicator results did in 0014.
 --
