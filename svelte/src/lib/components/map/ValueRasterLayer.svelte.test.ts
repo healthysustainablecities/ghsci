@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/svelte-query';
 import { SvelteMap } from 'svelte/reactivity';
 import { render } from 'vitest-browser-svelte';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
 const mapContext = vi.hoisted(() => ({ map: null as unknown }));
 
@@ -17,6 +17,7 @@ vi.mock('svelte-maplibre-gl', async () => {
 import type { ChoroplethScale } from '#lib/choropleth/index.js';
 import type { HoverLayer, PlacedHit } from '#lib/components/map/featureHover.svelte.js';
 import {
+	loadProjection,
 	classRunStops,
 	codeOf,
 	type RasterTileJson,
@@ -90,6 +91,8 @@ afterEach(() => {
 
 // A `$state` object: the harness spreads it onto the layer, so a test changes the
 // layer's props by assigning to it.
+beforeAll(loadProjection);
+
 const mount = (props: Record<string, unknown>) => {
 	const live = $state<Record<string, unknown>>({ url: urlOf('a'), scale, ...props });
 	render(Harness, {

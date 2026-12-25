@@ -3,7 +3,6 @@
 from ghsci.cache.artifacts import (
     CACHE_MANIFEST_NAME,
     ArtifactCache,
-    VerifiedArtifact,
     artifact_cache_for,
     close_artifact_caches,
 )
@@ -20,7 +19,6 @@ def close_cache_services() -> None:
 __all__ = [
     "CACHE_MANIFEST_NAME",
     "ArtifactCache",
-    "VerifiedArtifact",
     "artifact_cache_for",
     "close_cache_services",
 ]

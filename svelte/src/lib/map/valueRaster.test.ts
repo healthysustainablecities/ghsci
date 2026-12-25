@@ -4,12 +4,13 @@ import {
 	type StylePropertySpecification
 } from '@maplibre/maplibre-gl-style-spec';
 import proj4 from 'proj4';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import type { ChoroplethScale } from '#lib/choropleth/index.js';
 
 import {
 	cellAt,
+	loadProjection,
 	classRunStops,
 	codeOf,
 	tilePixel,
@@ -164,6 +165,7 @@ describe('classRunStops', () => {
 });
 
 describe('cellAt', () => {
+	beforeAll(loadProjection);
 	const lattices: [string, string, number[]][] = [
 		[
 			'UTM',

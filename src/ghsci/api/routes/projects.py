@@ -259,7 +259,11 @@ def _latest_activity(card: ProjectCard) -> datetime:
     return max(created, as_utc(card.last_run_at)) if card.last_run_at else created
 
 
-@router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)
+@router.put(
+    "/{project_id}/draft",
+    status_code=status.HTTP_200_OK,
+    responses=problem_responses(404, 409, 422),
+)
 async def save_draft(
     project_id: UUID,
     draft: DraftBody,
@@ -464,7 +468,10 @@ async def get_draft(
 
 
 @router.delete(
-    "/{project_id}", status_code=status.HTTP_202_ACCEPTED, dependencies=[_OWN]
+    "/{project_id}",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[_OWN],
+    responses=problem_responses(409),
 )
 async def delete_project(
     project_id: UUID, request: Request, repo: ProjectConfigRepoDep, gate: DbGateDep
@@ -523,6 +530,7 @@ async def delete_project(
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[_OWN],
     response_class=Response,
+    responses=problem_responses(409),
 )
 async def reset_project(project_id: UUID, request: Request) -> None:
     """Reset a project's DATA but KEEP its config — wipes features/observations/
@@ -547,6 +555,7 @@ async def reset_project(project_id: UUID, request: Request) -> None:
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
     dependencies=[_OWN],
+    responses=problem_responses(409),
 )
 async def audit_project_curated_integrity(
     project_id: UUID, request: Request, gate: DbGateDep
@@ -569,6 +578,7 @@ async def audit_project_curated_integrity(
     status_code=status.HTTP_200_OK,
     response_model=CuratedIntegrityAudit,
     dependencies=[_OWN],
+    responses=problem_responses(409),
 )
 async def repair_project_curated_integrity(
     project_id: UUID, request: Request, gate: DbGateDep

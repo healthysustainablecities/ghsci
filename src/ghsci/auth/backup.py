@@ -34,7 +34,7 @@ from pathlib import Path
 
 from ghsci.auth.activation import sentinel_present
 from ghsci.auth.audit import audit
-from ghsci.auth.env import add_env_file_argument, load_cli_context
+from ghsci.cli_env import add_env_file_argument, load_cli_context
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.interfaces.identity import META_ACTIVATION
 from ghsci.storage.sqlite.backup import online_backup as _online_backup

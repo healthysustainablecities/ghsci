@@ -30,7 +30,7 @@ dependencies = [
     "duckdb==2.0.1",
     "pydantic[email]>=2.13.0",         # M1+ IDL pipeline (everywhere)
     "pydantic-settings>=2.14.0",       # M1 DeploymentConfig
-    "python-dotenv>=1.1",              # direct use in auth/env.py (dotenv_values)
+    "python-dotenv>=1.1",              # direct use in cli_env.py (dotenv_values)
     "packaging>=24.0",                 # startup check of the installed packages (installed_requirements)
     "pyyaml>=6.0.3",                   # M1 ProjectConfig YAML import/export
     "ruamel.yaml>=0.18.0",             # annotated YAML export (schema-description comments)
@@ -149,7 +149,6 @@ validation = [
 test = [
     "pytest>=9.0.0",
     "pytest-asyncio>=1.3.0",
-    "pytest-mock>=3.15.0",
     "pytest-benchmark>=5.3.1",         # per-indicator benchmark suite (tests/perf)
     "pypdf>=6.0",                      # report tests read the rendered PDFs' text
     "pytest-xdist>=3.6.0",             # parallel test execution (-n auto); amortizes
@@ -489,6 +488,7 @@ source_modules = [
     "ghsci.bundled_data",
     "ghsci.cache",
     "ghsci.caching",
+    "ghsci.cli_env",
     "ghsci.catalog",
     "ghsci.code_version",
     "ghsci.diagnostics",
@@ -538,6 +538,7 @@ source_modules = [
     "ghsci.bundled_data",
     "ghsci.cache",
     "ghsci.caching",
+    "ghsci.cli_env",
     "ghsci.catalog",
     "ghsci.code_version",
     "ghsci.diagnostics",
@@ -695,3 +696,10 @@ name = "spatial never imports the indicators"
 type = "forbidden"
 source_modules = ["ghsci.spatial"]
 forbidden_modules = ["ghsci.indicators"]
+
+# storage is below auth: the accounts code reads its stores, never the reverse.
+[[tool.importlinter.contracts]]
+name = "storage never imports auth"
+type = "forbidden"
+source_modules = ["ghsci.storage"]
+forbidden_modules = ["ghsci.auth"]

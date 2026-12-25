@@ -446,7 +446,15 @@ async def list_project_workflow_runs(
     status_code=status.HTTP_202_ACCEPTED,
     # 409: another workflow is active, or a prerequisite phase is not current.
     # 422: the request is invalid, or its Idempotency-Key named another request.
-    responses=problem_responses(409, 422),
+    responses={
+        # 200: every phase through the target is current, so nothing was planned.
+        200: {
+            "model": CreateWorkflowResponse,
+            "description": "Nothing to do: status is nothing_to_do and "
+            "workflow_run_id is empty",
+        },
+        **problem_responses(409, 422),
+    },
 )
 def create_workflow_run(
     project_id: str,

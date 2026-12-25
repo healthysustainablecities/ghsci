@@ -6,13 +6,23 @@
 // tile did not arrive says so (`retryAt`), never that there is no value.
 import { apiFetch } from '#lib/api/client.js';
 
-import { cellAt, type RasterTileJson, tilePixel, valueOf } from './valueRaster';
+import {
+	cellAt,
+	loadProjection,
+	projectionLoaded,
+	type RasterTileJson,
+	tilePixel,
+	valueOf
+} from './valueRaster';
 
 const TILE_CACHE = 16;
 // A tile request that hangs is given up after this; one that failed is unavailable
 // until RETRY_MS later, then asked for again.
 const FETCH_TIMEOUT_MS = 10_000;
 const RETRY_MS = 5_000;
+
+// The time a projection that failed to load is asked for again.
+let projectionRetryAt = 0;
 
 // `retryAt`: the time a failed tile is asked for again.
 type Tile = { data?: Uint8ClampedArray | null; waiting: Set<() => void>; retryAt?: number };
@@ -79,6 +89,16 @@ export function rasterHit(
 	| { retryAt: number }
 	| null
 	| undefined {
+	if (!projectionLoaded()) {
+		// A projection that did not load is unavailable like a tile that did not
+		// arrive: asked for again at `retryAt`, never in a loop.
+		if (Date.now() < projectionRetryAt) return { retryAt: projectionRetryAt };
+		void loadProjection().then(() => {
+			if (!projectionLoaded()) projectionRetryAt = Date.now() + RETRY_MS;
+			wake();
+		});
+		return undefined;
+	}
 	const cell = cellAt(lngLat, tj);
 	if (!cell) return null;
 	const { x, y, px, py } = tilePixel(cell.centre, tj.maxzoom, tj.tileSize);

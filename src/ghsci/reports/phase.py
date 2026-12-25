@@ -385,7 +385,13 @@ class ReportPhase:
                 missing[key] = window
             else:
                 frozen[key], day = kept
-        if missing:  # alone, whether or not a kept window gave the day
+        if missing and day is None and source.stac_collection:
+            # the day first, without its pictures: every window is then fetched
+            # together, and a source that does not answer is asked once
+            day = self._pick_day(next(iter(missing.values())), crs)
+            if day is None:
+                missing.clear()
+        elif missing:  # alone: it finds out whether the source answers
             first = next(iter(missing))
             fetched = self._fetch_imagery(
                 directory, first, missing.pop(first), crs, day
@@ -415,6 +421,30 @@ class ReportPhase:
                 fetched = fetch.result()
                 frozen[key] = fetched[0] if fetched else None
         return [frozen.get(key) for key in keys]
+
+    def _pick_day(self, window: Window, crs: str) -> str | None:
+        """The day the report's imagery shows, chosen over ``window``; None when
+        the source does not give one."""
+        from ghsci.reports.basemap import BasemapUnavailable, clear_day
+
+        source = self._settings.basemap
+        assert source is not None
+        started = time.perf_counter()
+        try:
+            return clear_day(
+                source, window[0], crs, timeout_s=self._settings.basemap_timeout_s
+            )
+        except BasemapUnavailable as exc:
+            _log.warning(
+                "report imagery unavailable; the maps are drawn on white: %s",
+                exc,
+                extra={
+                    "event": "report_basemap_unavailable",
+                    "component": "reports",
+                    "duration_ms": round((time.perf_counter() - started) * 1000),
+                },
+            )
+            return None
 
     def _fetch_imagery(
         self,

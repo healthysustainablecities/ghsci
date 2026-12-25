@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { apiFetch } from '#lib/api/client.js';
 
 import { rasterHit } from './rasterHover';
-import type { RasterTileJson } from './valueRaster';
+import { loadProjection, type RasterTileJson } from './valueRaster';
 
 vi.mock('#lib/api/client.js', () => ({ apiFetch: vi.fn() }));
 const fetchTile = vi.mocked(apiFetch);
@@ -30,6 +30,7 @@ const HERE: [number, number] = [10.5, 49.5];
 const settle = () => new Promise((done) => setTimeout(done, 0));
 
 describe('rasterHit', () => {
+	beforeAll(loadProjection);
 	beforeEach(() => {
 		vi.stubGlobal('window', { location: { origin: 'http://ghsci.test' } });
 		// No image decoder here: every decode fails, as a garbled tile's would.

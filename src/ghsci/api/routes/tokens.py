@@ -41,6 +41,7 @@ from ghsci.api.auth_errors import (
     translate_auth_errors,
 )
 from ghsci.api.errors import field_error
+from ghsci.api.openapi import problem_responses
 from ghsci.api.routes.auth import reread_verified_user
 from ghsci.auth.audit import audit
 from ghsci.auth.errors import InvalidCredentialsError
@@ -246,7 +247,12 @@ def create_token(
     return TokenCreated(**_out(token, now).model_dump(), token=raw)
 
 
-@router.delete("/tokens/{token_id}", status_code=204, response_class=Response)
+@router.delete(
+    "/tokens/{token_id}",
+    status_code=204,
+    response_class=Response,
+    responses=problem_responses(404),
+)
 def revoke_token(
     token_id: str, request: Request, response: Response, identity: CurrentUserDep
 ) -> None:

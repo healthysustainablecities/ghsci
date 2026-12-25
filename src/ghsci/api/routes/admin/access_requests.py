@@ -233,7 +233,11 @@ def convert_access_request(
     )
 
 
-@router.patch("/access-requests/{request_id}", response_model=AccessRequestOut)
+@router.patch(
+    "/access-requests/{request_id}",
+    response_model=AccessRequestOut,
+    responses=problem_responses(404, 409),
+)
 def update_access_request(
     request_id: str,
     body: AccessRequestPatch,

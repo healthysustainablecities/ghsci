@@ -27,10 +27,6 @@ from ghsci.indicators.planner import (
     _resolve_schedulable_indicator_slugs,
     resolve_indicator_run_args,
 )
-from ghsci.orchestration.resolver.apply_provisioning import (
-    Provisioned,
-    provision_apply,
-)
 from ghsci.orchestration.resolver.apply_resolution import (
     ResolvedApplyArgs,
     resolve_apply_args,
@@ -45,12 +41,10 @@ from ghsci.storage.errors import (
 
 __all__ = [
     "IndicatorRunArgs",
-    "Provisioned",
     "ResolvedApplyArgs",
     "StaticApplyConfigResult",
     "UnresolvableConfigError",
     "_resolve_schedulable_indicator_slugs",
-    "provision_apply",
     "resolve_apply_args",
     "resolve_indicator_run_args",
     "validate_static_apply_config",

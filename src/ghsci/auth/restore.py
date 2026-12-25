@@ -26,7 +26,7 @@ from ghsci.auth.backup import (
     default_archive_dir,
     restore,
 )
-from ghsci.auth.env import add_env_file_argument, load_cli_context
+from ghsci.cli_env import add_env_file_argument, load_cli_context
 
 
 def _generations(directory: Path) -> list[str]:

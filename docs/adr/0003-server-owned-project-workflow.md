@@ -249,14 +249,9 @@ which D11 already requires for any output-affecting change, so the two rules are
 one rule.
 
 Fingerprints are stamped at planning and publication and never recomputed.
-One exception, for a change of how the digest is encoded rather than of what it
-names (2026-10: each phase's digest became its own nodes' settings identities):
-`api.fingerprint_backfill` re-stamps a current publication only where the formula
-it was stamped with, over the snapshot it was built from, still reproduces the
-stored digest, and writes the new formula's digest of that same snapshot. A
-publication the old formula does not reproduce keeps its digest. A fingerprint is
-still never re-derived from a draft, or under a formula that disagrees with what
-was stored.
+The one exception, a start-up step that re-stamped publications from before the
+2026-10 change of encoding, was removed in 2026-12; a publication that old reads as
+out of date.
 `compute_fingerprints()` (`analysis_state.py:111-146`) survives as the *desired*
 fingerprint source; `_run_fingerprint()` (`:453-475`) is deleted.
 

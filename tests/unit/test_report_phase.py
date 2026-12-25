@@ -385,6 +385,7 @@ def test_imagery_is_frozen_once_beside_the_reports(
         }
 
     monkeypatch.setattr(basemap, "freeze", freeze)
+    monkeypatch.setattr(basemap, "clear_day", lambda *a, **kw: "2026-06-12")
     settings = ReportingSettings(basemap=COPERNICUS_SENTINEL2)
     runner, progress, _, _ = _phase(root, settings=settings)
     runner._render = lambda *a: True  # type: ignore[method-assign]  # imagery only
@@ -393,7 +394,7 @@ def test_imagery_is_frozen_once_beside_the_reports(
     # the maps share one window: one greyscale image, and the study region's
     # colour one, drawn from the day the first one was
     assert sorted(g for g, _ in fetched) == [False, True]
-    assert [day for _, day in fetched] == [None, "2026-06-12"]
+    assert [day for _, day in fetched] == ["2026-06-12", "2026-06-12"]
     frozen = sorted(p.name for p in P.reports_dir(root, GENERATION).iterdir())
     assert len(frozen) == 4 and all(n.startswith("basemap-") for n in frozen)
 
@@ -414,29 +415,35 @@ def _window(west: float) -> tuple[tuple[float, float, float, float], bool]:
     return (west, 0.0, west + 10.0, 10.0), True
 
 
-def test_the_first_window_picks_the_day_and_the_others_are_fetched_together(
+def test_the_day_is_picked_first_and_every_window_is_fetched_together(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import ghsci.reports.basemap as basemap
 
-    together = threading.Barrier(3, timeout=10)  # breaks if they take turns
+    together = threading.Barrier(4, timeout=10)  # breaks if they take turns
     days: dict[float, str | None] = {}
+    picked: list[float] = []
+
+    def clear_day(source: Any, extent: Any, crs: str, **kw: Any) -> str:
+        picked.append(extent[0])
+        return "2026-06-12"
 
     def freeze(source: Any, extent: Any, crs: str, *, day: Any, **kw: Any) -> Any:
         days[extent[0]] = day
-        if day is not None:
-            together.wait()
+        together.wait()
         return ReportBasemap(jpeg=b"%d" % extent[0], attribution="credit"), {
             "properties": {"datetime": "2026-06-12T11:52:29Z", "attribution": "credit"},
             "assets": {"image": {"href": ""}},
         }
 
     monkeypatch.setattr(basemap, "freeze", freeze)
+    monkeypatch.setattr(basemap, "clear_day", clear_day)
     runner = _phase(root, settings=ReportingSettings(basemap=COPERNICUS_SENTINEL2))[0]
     windows = [_window(w) for w in (1.0, 2.0, 1.0, 3.0, 4.0)]
     frozen = runner._imagery(windows, "EPSG:5635")
 
-    assert days == {1.0: None, 2.0: "2026-06-12", 3.0: "2026-06-12", 4.0: "2026-06-12"}
+    assert picked == [1.0]  # over the first window, once
+    assert days == dict.fromkeys((1.0, 2.0, 3.0, 4.0), "2026-06-12")
     # each window its own picture, in the order asked; a repeated one fetched once
     assert [b.jpeg for b in frozen if b] == [b"1", b"2", b"1", b"3", b"4"]
 
@@ -458,6 +465,7 @@ def test_a_source_that_is_down_is_tried_once_beside_kept_imagery(
         }
 
     monkeypatch.setattr(basemap, "freeze", freeze)
+    monkeypatch.setattr(basemap, "clear_day", lambda *a, **kw: "2026-06-12")
     runner = _phase(root, settings=ReportingSettings(basemap=COPERNICUS_SENTINEL2))[0]
     runner._imagery([_window(1.0)], "EPSG:5635")
     tried.clear()
@@ -480,9 +488,28 @@ def test_a_window_that_fails_leaves_the_others_their_imagery(
         }
 
     monkeypatch.setattr(basemap, "freeze", freeze)
+    monkeypatch.setattr(basemap, "clear_day", lambda *a, **kw: "2026-06-12")
     runner = _phase(root, settings=ReportingSettings(basemap=COPERNICUS_SENTINEL2))[0]
     frozen = runner._imagery([_window(w) for w in (1.0, 2.0, 3.0)], "EPSG:5635")
     assert [b and b.jpeg for b in frozen] == [b"1", None, b"3"]
+
+
+def test_a_source_that_gives_no_day_is_asked_once(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ghsci.reports.basemap as basemap
+
+    asked: list[float] = []
+
+    def clear_day(source: Any, extent: Any, crs: str, **kw: Any) -> str:
+        asked.append(extent[0])
+        raise basemap.BasemapUnavailable("offline")
+
+    monkeypatch.setattr(basemap, "clear_day", clear_day)
+    monkeypatch.setattr(basemap, "freeze", _refuse)
+    runner = _phase(root, settings=ReportingSettings(basemap=COPERNICUS_SENTINEL2))[0]
+    frozen = runner._imagery([_window(w) for w in (1.0, 2.0, 3.0)], "EPSG:5635")
+    assert asked == [1.0] and frozen == [None, None, None]
 
 
 _LATER = "01a1254c-0000-7000-8000-000000000001"
@@ -556,18 +583,19 @@ def test_without_imagery_the_maps_are_drawn_on_white(
 
     tried: list[bool] = []
 
-    def fail(source: Any, extent: Any, crs: str, *, greyscale: bool, **kw: Any) -> Any:
-        tried.append(greyscale)
+    def fail(source: Any, extent: Any, crs: str, **kw: Any) -> Any:
+        tried.append(True)
         raise basemap.BasemapUnavailable("offline")
 
-    monkeypatch.setattr(basemap, "freeze", fail)
+    monkeypatch.setattr(basemap, "clear_day", fail)
+    monkeypatch.setattr(basemap, "freeze", _refuse)
     runner, progress, _, _ = _phase(
         root, settings=ReportingSettings(basemap=COPERNICUS_SENTINEL2)
     )
     runner.dispatch()
 
     assert progress.run.status == "succeeded"
-    # two windows, one attempt: the second doesn't wait on a source that just failed
+    # two windows, one attempt: neither waits on a source that just failed
     assert tried == [True]
     assert [p.suffix for p in P.reports_dir(root, GENERATION).iterdir()] == [".pdf"]
 

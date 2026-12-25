@@ -13,35 +13,24 @@ the duplicate-run guard at task dispatch for resume-after-failure)
 land in subsequent slices.
 """
 
-from ghsci.orchestration.dag import ApplyDagPlan, build_apply_dag
+from ghsci.orchestration.dag import build_apply_dag
 from ghsci.orchestration.events import OrchestrationEventBus
 from ghsci.orchestration.lineage import (
     FileLineageEmitter,
     InMemoryLineageEmitter,
-    LineageEmitter,
-    NullLineageEmitter,
     build_lineage_emitter,
 )
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import (
-    ResolvedApplyArgs,
-    StaticApplyConfigResult,
-    UnresolvableConfigError,
     resolve_apply_args,
     validate_static_apply_config,
 )
 
 __all__ = [
-    "ApplyDagPlan",
     "FileLineageEmitter",
     "InMemoryLineageEmitter",
-    "LineageEmitter",
-    "NullLineageEmitter",
     "Orchestrator",
     "OrchestrationEventBus",
-    "ResolvedApplyArgs",
-    "StaticApplyConfigResult",
-    "UnresolvableConfigError",
     "build_apply_dag",
     "build_lineage_emitter",
     "resolve_apply_args",

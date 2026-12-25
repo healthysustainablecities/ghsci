@@ -1,8 +1,8 @@
 """Tier 3 — the layers manifest: its store, and one entry per layer id.
 
 The materialized manifest store lets ``GET …/layers`` serve from the global DB
-without opening the locked per-project DB. Parameterized over the control-plane
-backends (``duckdb``, ``sqlite``, ``postgres``) per
+without opening the locked per-project DB. Parameterized over the global
+backends (``duckdb``, ``postgres``) per
 ``docs/adr/0003-server-owned-project-workflow.md`` §6.3.
 
 Its entries are layers, not feature types: several can show one composite's bands or

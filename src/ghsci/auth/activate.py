@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING, Any
 from ghsci._hashing import sha256_file
 from ghsci.auth.activation import SENTINEL_CONTENT
 from ghsci.auth.audit import audit
-from ghsci.auth.env import add_env_file_argument, load_cli_context
+from ghsci.cli_env import add_env_file_argument, load_cli_context
 from ghsci.settings import DeploymentConfig
 from ghsci.settings.examples import is_builtin_fixture
 from ghsci.storage.interfaces.identity import META_ACTIVATION

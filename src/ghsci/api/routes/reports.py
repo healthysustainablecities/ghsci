@@ -13,7 +13,7 @@ from starlette.responses import FileResponse
 
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.downloads import immutable_file
-from ghsci.api.openapi import content
+from ghsci.api.openapi import content, problem_responses
 from ghsci.api.project_db import (
     ensure_project_readable,
 )
@@ -36,6 +36,7 @@ router = APIRouter(prefix="/api/v1/projects", tags=["reports"])
             description="The byte range a Range header asked for",
         ),
         304: {"description": "Unchanged since the client's ETag"},
+        **problem_responses(409),
     },
 )
 async def download_report(

@@ -6,14 +6,6 @@ cities — from the immutable GeoParquet snapshots the build plane publishes, so
 that work never competes with serving for the transactional database.
 """
 
-from ghsci.analytics.snapshots import (
-    GenerationSnapshot,
-    SnapshotNotFoundError,
-    open_generation_snapshot,
-)
+from ghsci.analytics.snapshots import SnapshotNotFoundError, open_generation_snapshot
 
-__all__ = [
-    "GenerationSnapshot",
-    "SnapshotNotFoundError",
-    "open_generation_snapshot",
-]
+__all__ = ["SnapshotNotFoundError", "open_generation_snapshot"]

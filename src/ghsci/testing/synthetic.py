@@ -183,8 +183,12 @@ def seed_synthetic_city(
         config_snapshot_id=config_snapshot_id,
     )
 
-    # 4. Region (1°×1° box, equator-anchored to keep math simple) ---
-    region_wkb = _polygon_wkb_hex(0.0, 0.0, 1.0, 1.0)
+    # 4. Region: a square of ``grid_side`` cells of ``_SYNTH_EDGE_M`` metres, its
+    #    corner at (0°, 0°), so distances in the network's CRS are real metres.
+    grid_side = max(1, math.isqrt(n_cells))
+    cell_size = _SYNTH_EDGE_M / _M_PER_DEGREE
+    extent = grid_side * cell_size
+    region_wkb = _polygon_wkb_hex(0.0, 0.0, extent, extent)
     [region_feat] = pb.feature.bulk_insert_features(
         [
             FeatureWrite(
@@ -200,8 +204,6 @@ def seed_synthetic_city(
     )
 
     # 5. Grid cells — tile the region into a sqrt(n)×sqrt(n) lattice.
-    grid_side = max(1, math.isqrt(n_cells))
-    cell_size = 1.0 / grid_side
     cell_feats: list[Any] = []
     cell_batch: list[FeatureWrite] = []
     for i in range(grid_side):
@@ -275,7 +277,8 @@ def seed_synthetic_city(
                     type_slug="sample_point",
                     source_id=src.id,
                     ingestion_run_id=run.id,
-                    geometry_wkb_hex=_point_wkb_hex(px, py),
+                    # Sample points are stored in the network's CRS.
+                    geometry_wkb_hex=_point_wkb_hex(*_to_network_crs(px, py)),
                     source_record_ref=f"synth_sp_{cell.id}_{k}",
                     valid_from=now,
                 )
@@ -294,7 +297,7 @@ def seed_synthetic_city(
 
     # 7. The grid's record, and its population as a layer.
     pb.grid_layers.record_grid(
-        Lattice("EPSG:4326", (cell_size, 0.0, 0.0, 0.0, -cell_size, 1.0))
+        Lattice("EPSG:4326", (cell_size, 0.0, 0.0, 0.0, -cell_size, extent))
     )
     pb.grid_layers.put(
         GridLayerWrite(
@@ -385,8 +388,16 @@ def _polygon_wkb_hex(x0: float, y0: float, x1: float, y1: float) -> str:
 # scale) so the 2000 m search limit / 1000 m cutoffs reach a realistic
 # neighbourhood — the Dijkstra does representative work. Distances aren't semantically
 # meaningful — the benchmark measures compute footprint, not value parity.
-_SYNTH_CRS = "EPSG:4326"
-_SYNTH_EDGE_M = 100.0  # nominal street-segment length per lattice edge
+_SYNTH_CRS = "EPSG:32631"  # UTM 31N: the zone of the region's corner at (0°, 0°)
+_SYNTH_EDGE_M = 100.0  # street-segment length per lattice edge, and the cell's side
+_M_PER_DEGREE = 111_319.49  # one degree of longitude at the equator (WGS 84)
+
+
+def _to_network_crs(lon: float, lat: float) -> tuple[float, float]:
+    from ghsci.spatial.geo import transformer
+
+    x, y = transformer("EPSG:4326", _SYNTH_CRS).transform(lon, lat)
+    return float(x), float(y)
 
 
 def _seed_synthetic_network(
@@ -419,7 +430,8 @@ def _seed_synthetic_network(
 
     for i in range(grid_side + 1):
         for j in range(grid_side + 1):
-            graph.add_node(_nid(i, j), x=i * cell_size, y=j * cell_size)
+            x, y = _to_network_crs(i * cell_size, j * cell_size)
+            graph.add_node(_nid(i, j), x=x, y=y)
     for i in range(grid_side + 1):
         for j in range(grid_side + 1):
             if i + 1 <= grid_side:
@@ -449,7 +461,9 @@ def _seed_synthetic_network(
                 type_slug="network",
                 source_id=source_id,
                 ingestion_run_id=ingestion_run_id,
-                geometry_wkb_hex=_polygon_wkb_hex(0.0, 0.0, 1.0, 1.0),
+                geometry_wkb_hex=_polygon_wkb_hex(
+                    0.0, 0.0, grid_side * cell_size, grid_side * cell_size
+                ),
                 source_record_ref="synth_network",
                 attributes_json={
                     "nodes_path": str(nodes_path),

@@ -38,6 +38,11 @@ PRIVATE_IMMUTABLE = "private, max-age=31536000, immutable"
 #: a short shared cache, then the ETag.
 PUBLIC_SHORT = "public, max-age=300, must-revalidate"
 
+#: What a route answered by :func:`etagged_json` adds to its ``responses``.
+NOT_MODIFIED: dict[int | str, dict[str, Any]] = {
+    304: {"description": "Unchanged since the client's ETag"}
+}
+
 #: What a 304 repeats from the 200 it stands for (RFC 9110 §15.4.5).
 _VALIDATORS = frozenset(
     {

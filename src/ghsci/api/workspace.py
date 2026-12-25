@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.api.access_metric import OPENS_AREAS, access_keys
 from ghsci.api.analysis_state import (
@@ -36,11 +36,9 @@ from ghsci.api.metric_distribution import MetricDistribution, metric_distributio
 from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
 from ghsci.indicators.builtins.composites import published_thresholds
 from ghsci.orchestration.rasters import grid_raster_keys
-from ghsci.settings import ProjectConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.storage.interfaces.feature import block_rule
-from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.registry import PhaseRegistry
 
 ArtifactStatus = Literal["absent", "available", "updating", "stale", "failed"]
@@ -188,19 +186,11 @@ def _actions(state: AnalysisState, *, configured: bool) -> list[WorkspaceAction]
     return ["run_workflow"]
 
 
-def _readiness(
-    plane: SqliteControlPlane, project_id: ProjectId, registry: PhaseRegistry
-) -> WorkspaceReadiness:
+def _readiness(state: AnalysisState, registry: PhaseRegistry) -> WorkspaceReadiness:
     blockers: list[str] = []
-    try:
-        draft = plane.project_config.get_draft(project_id)
-        if draft is None:
-            configured = False
-        else:
-            ProjectConfig.model_validate(draft)
-            configured = True
-    except ValidationError:
-        configured = False
+    # The state already validated the draft: "incomplete" is its only verdict for
+    # a draft that is no ProjectConfig. One read, so the two cannot disagree.
+    configured = state.overall_status != "incomplete"
     if not configured:
         blockers.append("invalid_project_config")
     for phase in registry.phases:
@@ -350,7 +340,7 @@ def build_workspace_manifest(
     ``artifact_root`` is the project's serving-artifact directory, read only to
     check which tile archives and value rasters are published."""
     state = AnalysisStateService(backend, control_plane, registry).get_state(project_id)
-    readiness = _readiness(control_plane, project_id, registry)
+    readiness = _readiness(state, registry)
     indicators = build_indicator_list(
         project_id=project_id,
         repo=control_plane.project_config,

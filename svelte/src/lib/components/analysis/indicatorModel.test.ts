@@ -160,7 +160,7 @@ describe('the indicator panel', () => {
 		expect(upcomingTopics([hidden as ProjectMetric], null)).toEqual([]);
 	});
 
-	it('finds a metric by its summary as well as its name, keeping topics', () => {
+	it('groups the metrics by topic, in the order given', () => {
 		const pickable = [
 			{
 				key: 'a',
@@ -177,12 +177,6 @@ describe('the indicator panel', () => {
 				topicLabel: 'Walkability'
 			}
 		] as unknown as PickableMetric[];
-		expect(metricsByTopic(pickable, 'supermarket')).toEqual([
-			{ topic: 'access', label: 'Access', metrics: [pickable[0]] }
-		]);
-		expect(metricsByTopic(pickable, '').map((group) => group.label)).toEqual([
-			'Access',
-			'Walkability'
-		]);
+		expect(metricsByTopic(pickable).map((group) => group.label)).toEqual(['Access', 'Walkability']);
 	});
 });

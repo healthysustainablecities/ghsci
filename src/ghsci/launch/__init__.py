@@ -28,7 +28,3 @@ Contents:
 Layering rule (enforced by import-linter, ``pyproject.toml``): ``ghsci.api``
 may import ``ghsci.launch``; ``ghsci.launch`` must never import ``ghsci.api``.
 """
-
-from ghsci.launch.fingerprints import AnalysisFingerprints
-
-__all__ = ["AnalysisFingerprints"]

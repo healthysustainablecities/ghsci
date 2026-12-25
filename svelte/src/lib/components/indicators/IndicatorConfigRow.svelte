@@ -34,7 +34,7 @@
 		<div class="flex items-center gap-2">
 			<span class="truncate font-medium">{row.name}</span>
 		</div>
-		<div class="text-muted-foreground font-mono text-xs">{row.slug}</div>
+		<div class="text-muted-foreground truncate font-mono text-xs">{row.slug}</div>
 	</div>
 
 	{#if overrideCount > 0}
@@ -54,7 +54,7 @@
 				type="button"
 				onclick={() => (expanded = !expanded)}
 				aria-expanded={expanded}
-				class="flex flex-1 items-center gap-3 py-2.5 text-left"
+				class="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left"
 			>
 				{@render rowBody()}
 				<ChevronDown
@@ -65,7 +65,7 @@
 				/>
 			</button>
 		{:else}
-			<div class="flex flex-1 items-center gap-3 py-2.5">
+			<div class="flex min-w-0 flex-1 items-center gap-3 py-2.5">
 				{@render rowBody()}
 			</div>
 		{/if}
