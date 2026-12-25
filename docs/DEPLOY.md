@@ -741,10 +741,12 @@ without what it removed, then:
 sudo GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 deploy/switch.sh --rollback
 ```
 
-Releases built before this check accept no migration newer than their own: they start,
-but every run fails with "Database migration set differs from this release". To go back
-to one of those, also delete the newer rows from `ghsci._migration`, and only after
-reading what they did.
+Releases built before this check accept no migration newer than their own: they start
+(with [restricted roles](architecture/POSTGRES_RUNTIME_ROLES.md) they do not), but every
+run fails with "Database migration set differs from this release". To go back to one of
+those, read what the newer migrations did, then save their rows of `ghsci._migration`
+and delete them. Put the rows back before going forward again: without them the newer
+release applies those migrations a second time, and most fail on what already exists.
 
 ### The shared asset store
 
@@ -1077,8 +1079,8 @@ A switch that fails after a release with **destructive** migrations started does
 not roll back by itself: the previous release could corrupt data on the changed
 schema. `switch.sh` leaves the API stopped and `systemctl mask --runtime`ed (so
 the watchdog cannot restart it) and logs a `daemon.crit` line naming this
-section. Restore as below, then `systemctl unmask ghsci-api && deploy/switch.sh
---rollback`; or fix forward with `systemctl unmask ghsci-api && systemctl start
+section. Restore as below, then `systemctl unmask ghsci-api &&
+GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 deploy/switch.sh --rollback`; or fix forward with `systemctl unmask ghsci-api && systemctl start
 ghsci-api`.
 
 **Undo a release's migrations.** This is the most likely case, and it is what the
@@ -1094,7 +1096,7 @@ sudo /opt/ghsci/deploy/backup-run.sh pgbackrest --delta \
 sudo systemctl start postgresql@17-main
 sudo -u postgres psql -p 5433 -XAtc 'SELECT pg_is_in_recovery()'   # f once replay is done
 sudo /opt/ghsci/deploy/backup-run.sh rclone copy --ignore-existing grid: data:   # the grid files, below
-sudo /opt/ghsci/deploy/switch.sh --rollback      # the release that wrote that state
+sudo GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 /opt/ghsci/deploy/switch.sh --rollback   # the release that wrote that state
 sudo systemctl enable --now ghsci-deploy.timer   # once main no longer carries the bad migration
 ```
 

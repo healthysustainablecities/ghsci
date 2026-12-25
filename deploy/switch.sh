@@ -259,11 +259,14 @@ if [ -n "$LIVE_DIR" ] && [ -f "$SCRIPT_DIR/migration_lint.py" ]; then
     --live "$TARGET" --fail-on-destructive)" || GONE_RC=$?
   if [ "$GONE_RC" -eq 3 ]; then
     GONE="$(python3 -c 'import json,sys; print(", ".join(sorted(json.loads(sys.argv[1])["new_destructive"])))' "$GONE")"
-    [ "${GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK:-}" = 1 ] || die \
+    # Nothing has changed yet, so there is nothing to clean up, and cleanup()
+    # starts the watchdog: in the middle of a database restore that would bring
+    # the serving release back up, to migrate the restored database again.
+    [ "${GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK:-}" = 1 ] || { trap - EXIT; die \
       "$PREVIOUS ran destructive migrations that $(basename "$TARGET") does not know: $GONE.
    Restore the database to before them first (docs/DEPLOY.md, 'Restoring the database'),
    or read them and decide the older release can run without what they removed. Then
-   repeat with: sudo GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 deploy/switch.sh $(basename "$TARGET")"
+   repeat with: sudo GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 deploy/switch.sh $(basename "$TARGET")"; }
     echo "  !! going back past destructive migrations, as asked: $GONE" >&2
   fi
 fi

@@ -355,7 +355,8 @@ def test_a_rollback_past_a_destructive_migration_is_refused_before_anything_stop
     assert "postgres/0099_x.sql" in out and "Restoring the database" in out
     assert "GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1" in out
     assert _live(p["app"]) == "old"
-    assert not p["log"].exists() or "stop ghsci-api" not in p["log"].read_text()
+    # Not even the watchdog: mid-restore it would start the newer release again.
+    assert not p["log"].exists(), p["log"].read_text()
 
 
 def test_a_rollback_past_a_destructive_migration_goes_ahead_once_allowed(
