@@ -130,6 +130,22 @@ def _parent_index(relationships: list[Any]) -> tuple[list[Any], dict[Any, int]]:
     return parents, parent_of_child
 
 
+def _parent_index_of(
+    parent_by_child: Mapping[Any, Any],
+) -> tuple[list[Any], dict[Any, int]]:
+    """``_parent_index`` of a ``{child: parent}`` map."""
+    parents: list[Any] = []
+    position: dict[Any, int] = {}
+    parent_of_child: dict[Any, int] = {}
+    for child, parent in parent_by_child.items():
+        index = position.get(parent)
+        if index is None:
+            index = position[parent] = len(parents)
+            parents.append(parent)
+        parent_of_child[child] = index
+    return parents, parent_of_child
+
+
 def _members(relationships: list[Any]) -> dict[Any, list[Any]]:
     """Each containment parent's children, a child under its last edge only."""
     parents, parent_of_child = _parent_index(relationships)
@@ -1059,20 +1075,40 @@ class InputResolver:
     ) -> _ResolvedInput:
         """``{parent: mean}`` of an upstream's ``values``, over the containment edges
         read once per run."""
-        relationships = self._relationships_for_grouping(
-            child_type_slug=child_type_slug,
-            parent_type_slug=parent_type_slug,
-            scenario_id=scenario_id,
-        )
-        parents, parent_of_child = self._cached(
-            (
-                "rels_parent_index",
-                child_type_slug,
-                parent_type_slug,
-                str(scenario_id),
-            ),
-            lambda: _parent_index(relationships),
-        )
+        if scenario_id is None:
+            # The baseline needs each child's parent and nothing else: the same
+            # ``{child: parent}`` read ``_feature_parents`` shares (same edges,
+            # same endpoints current), not the four-id lineage of every edge.
+            parents, parent_of_child = self._cached(
+                ("rels_parent_index", child_type_slug, parent_type_slug, "None"),
+                lambda: _parent_index_of(
+                    self._cached(
+                        ("feature_parents", child_type_slug, parent_type_slug),
+                        lambda: (
+                            self._backend.feature_relationship.current_parent_by_child(
+                                relationship_kind="spatial_containment",
+                                child_type_slug=child_type_slug,
+                                parent_type_slug=parent_type_slug,
+                            )
+                        ),
+                    )
+                ),
+            )
+        else:
+            relationships = self._relationships_for_grouping(
+                child_type_slug=child_type_slug,
+                parent_type_slug=parent_type_slug,
+                scenario_id=scenario_id,
+            )
+            parents, parent_of_child = self._cached(
+                (
+                    "rels_parent_index",
+                    child_type_slug,
+                    parent_type_slug,
+                    str(scenario_id),
+                ),
+                lambda: _parent_index(relationships),
+            )
         data = grouped_mean_of_values(values, parents, parent_of_child)
         if scenario_id is None:
             # The SQL rollup's identity terms: the edges grouped here are the
