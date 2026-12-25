@@ -35,7 +35,7 @@ def validate_feature_ids_current(
 ) -> None:
     """Every referenced feature must exist AND be current.
 
-    The foreign key covers existence; it says nothing about currency, and
+    A foreign key could cover existence but says nothing about currency, and
     currency is the half that matters — a row written against a feature an
     orphaning re-apply just retired would be invisible to every read. Same two
     typed errors as the DuckDB adapter.

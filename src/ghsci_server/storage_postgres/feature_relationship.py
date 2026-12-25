@@ -99,10 +99,9 @@ _BASELINE = "WHERE project_id = %s AND is_current AND scenario_id IS NULL"
 # cost 9010.51 to 16.90 — full index scans of every partition becoming one
 # `(project_id, id)` lookup each.
 #
-# It cannot change any result: `feature_id` implies its project, and since 0011
-# the foreign key is composite, so an edge's endpoints are guaranteed to be in
-# its own project. The predicate only tells the planner what the schema already
-# guarantees.
+# It cannot change any result: `feature_id` implies its project, and both writers
+# refuse an edge whose endpoints are not current features of its own project (no
+# foreign key checks it since 0030). The predicate only tells the planner so.
 _ENDPOINTS_CURRENT = (
     "FROM feature_relationship r "
     "JOIN feature pf ON pf.project_id = r.project_id "
