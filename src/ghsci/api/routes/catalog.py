@@ -19,7 +19,7 @@ from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel
 
 from ghsci.api.dependencies import get_deployment
-from ghsci.api.etag import PUBLIC_SHORT, etagged_json
+from ghsci.api.etag import NOT_MODIFIED, PUBLIC_SHORT, etagged_json
 from ghsci.api.vocabulary import (
     LocaleDep,
     deployment_languages,
@@ -42,7 +42,7 @@ def _etagged(payload: Any, request: Request, language: str | None = None) -> Res
     return etagged_json(payload, request, cache_control=PUBLIC_SHORT, language=language)
 
 
-@router.get("/presets")
+@router.get("/presets", responses=NOT_MODIFIED)
 def list_presets(
     request: Request,
     loader: str | None = Query(default=None),
@@ -52,7 +52,7 @@ def list_presets(
     return _etagged(payload, request)
 
 
-@router.get("/enums")
+@router.get("/enums", responses=NOT_MODIFIED)
 def get_enums(request: Request, locale: LocaleDep) -> Response:
     """Country names in the request's language, from CLDR, and the indicator
     topics' headings in it."""
@@ -75,7 +75,9 @@ class UiLanguagesResponse(BaseModel):
     items: list[UiLanguageEntry]
 
 
-@router.get("/languages", responses={200: {"model": UiLanguagesResponse}})
+@router.get(
+    "/languages", responses={200: {"model": UiLanguagesResponse}, **NOT_MODIFIED}
+)
 def list_languages(request: Request) -> Response:
     """The languages a user can choose for the app, base language first: the
     stable and beta ones, plus the preview ones this deployment lists
@@ -91,7 +93,7 @@ def list_languages(request: Request) -> Response:
     return _etagged(payload.model_dump(mode="json"), request)
 
 
-@router.get("/grids")
+@router.get("/grids", responses=NOT_MODIFIED)
 def list_grids(request: Request) -> Response:
     """The registered canonical lattices (the ``aggregation`` resolution ladder).
 
@@ -110,7 +112,9 @@ def list_grids(request: Request) -> Response:
     return _etagged({"items": items}, request)
 
 
-@router.get("/metrics", responses={200: {"model": PublishedMetricsResponse}})
+@router.get(
+    "/metrics", responses={200: {"model": PublishedMetricsResponse}, **NOT_MODIFIED}
+)
 def list_metrics(request: Request, locale: LocaleDep) -> Response:
     """The **portal metric catalog** — one entry per conceptual indicator, carrying
     the copy a reader needs (label, one-line summary, unit phrase, topic) and the

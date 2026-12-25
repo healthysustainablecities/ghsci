@@ -48,7 +48,7 @@ from ghsci.api.dependencies import (
 )
 from ghsci.api.downloads import file_response
 from ghsci.api.errors import ProblemError
-from ghsci.api.openapi import content
+from ghsci.api.openapi import content, problem_responses
 from ghsci.api.routes.admin._shared import (
     UserNotFoundProblem,
     translate_user_errors,
@@ -491,7 +491,12 @@ def _sweep_state(request: Request) -> Any:
     return state
 
 
-@router.post("/users/usage/refresh", response_model=UsageRefreshStatus, status_code=202)
+@router.post(
+    "/users/usage/refresh",
+    response_model=UsageRefreshStatus,
+    status_code=202,
+    responses=problem_responses(409, 503),
+)
 def refresh_usage(
     request: Request, response: Response, admin: RecentAdminDep
 ) -> UsageRefreshStatus:
@@ -531,7 +536,11 @@ def refresh_usage(
     return UsageRefreshStatus.model_validate(status, from_attributes=True)
 
 
-@router.get("/users/usage/refresh", response_model=UsageRefreshStatus)
+@router.get(
+    "/users/usage/refresh",
+    response_model=UsageRefreshStatus,
+    responses=problem_responses(503),
+)
 def get_usage_refresh(
     request: Request, response: Response, admin: AdminDep
 ) -> UsageRefreshStatus:
@@ -550,7 +559,9 @@ def _oauth_providers(request: Request, user_id: uuid.UUID) -> list[str]:
     return sorted(account.provider for account in accounts)
 
 
-@router.get("/users/{user_id}", response_model=UserDetailOut)
+@router.get(
+    "/users/{user_id}", response_model=UserDetailOut, responses=problem_responses(404)
+)
 async def get_user(
     user_id: uuid.UUID, request: Request, response: Response, admin: AdminDep
 ) -> UserDetailOut:
@@ -711,7 +722,11 @@ async def export_users(
     )
 
 
-@router.get("/users/{user_id}/projects", response_model=list[OwnedProject])
+@router.get(
+    "/users/{user_id}/projects",
+    response_model=list[OwnedProject],
+    responses=problem_responses(404),
+)
 async def list_user_projects(
     user_id: uuid.UUID, request: Request, response: Response, admin: AdminDep
 ) -> list[OwnedProject]:
@@ -731,7 +746,9 @@ async def list_user_projects(
     return projects
 
 
-@router.patch("/users/{user_id}", response_model=UserOut)
+@router.patch(
+    "/users/{user_id}", response_model=UserOut, responses=problem_responses(404, 409)
+)
 def patch_user(
     user_id: uuid.UUID,
     body: UserPatch,
@@ -774,7 +791,12 @@ def patch_user(
     return _user_out(user, totp_confirmed=confirmed)
 
 
-@router.delete("/users/{user_id}", status_code=202, response_model=UserDeletionOut)
+@router.delete(
+    "/users/{user_id}",
+    status_code=202,
+    response_model=UserDeletionOut,
+    responses=problem_responses(404, 409),
+)
 @exclusive_maintenance_endpoint
 async def delete_user(
     user_id: uuid.UUID,
@@ -825,7 +847,11 @@ async def delete_user(
     return await run_in_threadpool(deletion_out, runtime, operation)
 
 
-@router.get("/user-deletions/{operation_id}", response_model=UserDeletionOut)
+@router.get(
+    "/user-deletions/{operation_id}",
+    response_model=UserDeletionOut,
+    responses=problem_responses(404),
+)
 def get_user_deletion(
     operation_id: str, request: Request, response: Response, admin: AdminDep
 ) -> UserDeletionOut:
@@ -841,7 +867,11 @@ def get_user_deletion(
     return deletion_out(runtime, operation)
 
 
-@router.post("/user-deletions/{operation_id}/resume", response_model=UserDeletionOut)
+@router.post(
+    "/user-deletions/{operation_id}/resume",
+    response_model=UserDeletionOut,
+    responses=problem_responses(404, 409),
+)
 def resume_user_deletion(
     operation_id: str, request: Request, response: Response, admin: RecentAdminDep
 ) -> UserDeletionOut:

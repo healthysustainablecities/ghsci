@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.orchestration.resolver import ResolvedApplyArgs
 from ghsci.settings.deployment import DeploymentConfig
+from tests._support.documented_statuses import watch_documented_statuses
 from tests._support.stub_chain import (
     isolate_loaders,
     seed_backend_for_stub_chain,
@@ -47,6 +48,7 @@ __all__ = [
     "seed_draft",
     "start_workflow",
     "wait_for_workflow",
+    "watch_documented_statuses",
     "workflow_config",
 ]
 

@@ -19,7 +19,7 @@ from fastapi.responses import Response
 
 from ghsci.api.body import YAML_CONTENT_TYPES, parse_project_config
 from ghsci.api.dependencies import get_gtfs_link_keys
-from ghsci.api.etag import PUBLIC_SHORT, etagged_json
+from ghsci.api.etag import NOT_MODIFIED, PUBLIC_SHORT, etagged_json
 from ghsci.api.openapi import content
 from ghsci.api.vocabulary import LocaleDep, localized_schema
 from ghsci.settings.gtfs_links import without_link_keys
@@ -178,7 +178,7 @@ async def annotate_config(
     )
 
 
-@router.get("/schema", status_code=status.HTTP_200_OK)
+@router.get("/schema", status_code=status.HTTP_200_OK, responses=NOT_MODIFIED)
 def config_schema(request: Request, locale: LocaleDep) -> Response:
     """The generated JSON Schema (2020-12) for ``ProjectConfig`` — the single UI
     contract for the YAML editor (validation/autocomplete) and the schema-driven

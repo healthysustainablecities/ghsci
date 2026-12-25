@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.attribution import published_credits
 from ghsci.api.dependencies import ReadableProjectBackendDep, get_db_gate
-from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
+from ghsci.api.etag import NOT_MODIFIED, PRIVATE_REVALIDATE, etagged_json
 from ghsci.catalog.attribution import Credit
 
 router = APIRouter(prefix="/api/v1/projects", tags=["attribution"])
@@ -35,6 +35,7 @@ class AttributionResponse(BaseModel):
     "/{project_id}/attribution",
     status_code=status.HTTP_200_OK,
     response_model=AttributionResponse,
+    responses=NOT_MODIFIED,
 )
 async def get_attribution(
     project_id: UUID, project_backend: ReadableProjectBackendDep, request: Request

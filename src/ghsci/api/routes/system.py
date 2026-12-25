@@ -33,6 +33,7 @@ from ghsci.api.dependencies import (
     get_maintenance_backend,
 )
 from ghsci.api.maintenance_service import PinnedProject, StorageUsage
+from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import assert_not_busy
 from ghsci.storage.ids import ProjectId
 
@@ -247,6 +248,7 @@ async def get_pinned_projects(request: Request) -> list[PinnedProject]:
     "/cache",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[_RECENT_ADMIN],
+    responses=problem_responses(409),
     response_class=Response,
 )
 @exclusive_maintenance_endpoint
@@ -272,6 +274,7 @@ async def clear_download_cache(request: Request) -> None:
     "/scratch",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[_RECENT_ADMIN],
+    responses=problem_responses(409),
     response_class=Response,
 )
 @exclusive_maintenance_endpoint
@@ -289,6 +292,7 @@ async def clear_scratch(request: Request) -> None:
     "/indicator-results",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[_RECENT_ADMIN],
+    responses=problem_responses(409),
     response_class=Response,
 )
 @exclusive_maintenance_endpoint
@@ -311,6 +315,7 @@ async def clear_all_indicator_results(request: Request) -> None:
 @router.post(
     "/projects/{project_id}/reclaim",
     dependencies=[_RECENT_ADMIN],
+    responses=problem_responses(409),
     response_model=maintenance_service.ProjectReclaimReport,
 )
 @exclusive_maintenance_endpoint
@@ -361,6 +366,7 @@ class FactoryResetRequest(BaseModel):
     "/reset",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[_RECENT_ADMIN],
+    responses=problem_responses(409),
     response_class=Response,
 )
 @exclusive_maintenance_endpoint

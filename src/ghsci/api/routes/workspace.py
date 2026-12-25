@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request, status
 from starlette.responses import Response
 
 from ghsci.api.dependencies import BackendDep, DbGateDep
-from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
+from ghsci.api.etag import NOT_MODIFIED, PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.project_db import (
     map_backend_or_none,
     open_project_backend_or_404,
@@ -26,6 +26,7 @@ router = APIRouter(prefix="/api/v1/projects", tags=["workspace"])
     "/{project_id}/workspace",
     status_code=status.HTTP_200_OK,
     response_model=ProjectWorkspaceManifest,
+    responses=NOT_MODIFIED,
 )
 async def get_workspace_manifest(
     project_id: UUID,

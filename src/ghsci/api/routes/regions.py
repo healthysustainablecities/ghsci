@@ -14,7 +14,7 @@ from ghsci.api.dependencies import (
     get_deployment,
     get_geocoder,
 )
-from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
+from ghsci.api.etag import NOT_MODIFIED, PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.region_service import (
     CurrentRegionResponse,
     PlaceResolveRequest,
@@ -99,6 +99,7 @@ async def resolve_place_region(
     "/{project_id}/region",
     status_code=status.HTTP_200_OK,
     response_model=CurrentRegionResponse,
+    responses=NOT_MODIFIED,
 )
 def get_current_region(
     project_id: UUID,

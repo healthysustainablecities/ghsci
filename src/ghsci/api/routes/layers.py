@@ -32,6 +32,7 @@ from ghsci.api.errors import (
     TileUnavailableError,
 )
 from ghsci.api.etag import (
+    NOT_MODIFIED,
     PRIVATE_IMMUTABLE,
     PRIVATE_REVALIDATE,
     etagged_json,
@@ -151,6 +152,7 @@ def _analysis_data_state(
     "/{project_id}/layers",
     status_code=status.HTTP_200_OK,
     response_model=LayersManifestResponse,
+    responses=NOT_MODIFIED,
 )
 async def get_layers_manifest(
     project_id: UUID,
@@ -232,7 +234,7 @@ async def get_layers_manifest(
 @router.get(
     "/{project_id}/layers/{type_slug}/geojson",
     status_code=status.HTTP_200_OK,
-    responses=problem_responses(409, 410),
+    responses={**NOT_MODIFIED, **problem_responses(409, 410)},
 )
 async def get_layer_geojson(
     project_id: UUID,

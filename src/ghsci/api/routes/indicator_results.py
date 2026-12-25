@@ -33,7 +33,7 @@ from starlette.responses import FileResponse
 from ghsci.api.attribution import credit_links, published_credits
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.downloads import file_response, geojson_file
-from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
+from ghsci.api.etag import NOT_MODIFIED, PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.layers_service import choropleth_values
 from ghsci.api.maintenance_service import clear_indicator_results
 from ghsci.api.map_generation import published_snapshot, resolve_current_map_generation
@@ -108,6 +108,7 @@ def _reject_compute_intermediate(rs: Any) -> None:
     "/{project_id}/indicator-results",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
+    responses=problem_responses(409),
 )
 async def delete_indicator_results(project_id: UUID, request: Request) -> None:
     """Delete ALL computed indicator results for one project, keeping its
@@ -260,7 +261,7 @@ def _checked_breaks(breaks: list[float]) -> list[float]:
     response_model=IndicatorValuesResponse
     | IndicatorValueSummaryResponse
     | IndicatorValueClassesResponse,
-    responses=problem_responses(409, 422),
+    responses={**NOT_MODIFIED, **problem_responses(409, 422)},
 )
 async def get_indicator_result_values(
     project_id: UUID,

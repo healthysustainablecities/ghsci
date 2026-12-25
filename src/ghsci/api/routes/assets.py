@@ -39,7 +39,7 @@ from pydantic import (
 
 from ghsci._time import as_utc
 from ghsci.api.dependencies import ReadableProjectBackendDep, get_db_gate
-from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
+from ghsci.api.etag import NOT_MODIFIED, PRIVATE_REVALIDATE, etagged_json
 from ghsci.catalog.imagery_datasets import (
     HEAT_DATASETS,
     LAYER_DATASETS,
@@ -534,6 +534,7 @@ def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
     "/{project_id}/assets",
     status_code=status.HTTP_200_OK,
     response_model=AssetListResponse,
+    responses=NOT_MODIFIED,
 )
 async def list_assets(
     project_id: UUID,

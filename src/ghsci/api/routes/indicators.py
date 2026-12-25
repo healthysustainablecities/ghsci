@@ -23,6 +23,7 @@ from ghsci.api.city_summary import (
 )
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_control_plane, get_db_gate
 from ghsci.api.indicator_service import IndicatorListResponse, build_indicator_list
+from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import (
     ensure_project_readable,
     open_project_backend_or_404,
@@ -125,7 +126,11 @@ async def list_indicators(
     return await get_db_gate(request).run(_build, label="indicators:list")
 
 
-@router.get("/{project_id}/city-summary", status_code=status.HTTP_200_OK)
+@router.get(
+    "/{project_id}/city-summary",
+    status_code=status.HTTP_200_OK,
+    responses=problem_responses(409),
+)
 async def get_city_summary(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
@@ -149,7 +154,11 @@ async def get_city_summary(
     return await get_db_gate(request).run(_build, label="indicators:city-summary")
 
 
-@router.get("/{project_id}/area-summary", status_code=status.HTTP_200_OK)
+@router.get(
+    "/{project_id}/area-summary",
+    status_code=status.HTTP_200_OK,
+    responses=problem_responses(409),
+)
 async def get_area_summary(
     project_id: UUID,
     repo: ProjectConfigRepoDep,

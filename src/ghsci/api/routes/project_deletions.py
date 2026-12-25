@@ -23,6 +23,7 @@ from ghsci.api.auth_dependencies import SessionDep, request_identity
 from ghsci.api.deletion_service import ProjectDeletionService
 from ghsci.api.dependencies import DbGateDep
 from ghsci.api.errors import ProblemError
+from ghsci.api.openapi import problem_responses
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.deletion import ProjectDeletionOperation
 
@@ -94,7 +95,11 @@ def _load(request: Request, operation_id: str) -> ProjectDeletionOperation:
     return operation
 
 
-@router.get("/{operation_id}", response_model=ProjectDeletionOut)
+@router.get(
+    "/{operation_id}",
+    response_model=ProjectDeletionOut,
+    responses=problem_responses(403, 404),
+)
 async def get_project_deletion(
     operation_id: str, request: Request, gate: DbGateDep, identity: SessionDep
 ) -> ProjectDeletionOut:
@@ -107,7 +112,11 @@ async def get_project_deletion(
     )
 
 
-@router.post("/{operation_id}/resume", response_model=ProjectDeletionOut)
+@router.post(
+    "/{operation_id}/resume",
+    response_model=ProjectDeletionOut,
+    responses=problem_responses(404, 409),
+)
 async def resume_project_deletion(
     operation_id: str, request: Request, gate: DbGateDep, identity: SessionDep
 ) -> ProjectDeletionOut:
