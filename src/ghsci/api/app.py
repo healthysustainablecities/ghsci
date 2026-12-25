@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -104,7 +105,10 @@ from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
 from ghsci.api.routes.workspace import router as workspace_router
-from ghsci.api.startup_checks import validate_deployment
+from ghsci.api.startup_checks import (
+    reject_names_that_set_nothing,
+    validate_deployment,
+)
 from ghsci.api.token_scopes import index_token_routes, install_token_security
 from ghsci.api.usage_sweep import SweepState
 from ghsci.api.workflow_wiring import install_workflow
@@ -603,7 +607,9 @@ def _build_app(
     an adapter that has not registered by then does not exist yet.
     """
 
-    deployment = deployment or DeploymentConfig()
+    if deployment is None:
+        reject_names_that_set_nothing(os.environ)
+        deployment = DeploymentConfig()
     load_edition_overlay(deployment.edition)
     # Configure structured logging at the composition root, before anything else,
     # so even the startup validation below emits correlated records.

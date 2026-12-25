@@ -9,9 +9,37 @@ tests can compose freely; the production composition root
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from ghsci.auth.activation import check_startup_invariants
 from ghsci.auth.deployment_security import validate_auth_deployment
 from ghsci.settings.deployment import DeploymentConfig
+
+
+def reject_names_that_set_nothing(names: Iterable[str]) -> None:
+    """``pydantic-settings`` nests ``GHSCI_<x>__<y>`` only when ``<x>`` is a
+    section, so ``GHSCI_STORGE__DATA_DIR`` and ``GHSCI_AUTH_MODE`` never reach
+    ``DeploymentConfig``: no error, and the default stays in force. Here and not
+    on the model, whose code is part of every loader's identity."""
+    sections = DeploymentConfig.model_fields
+    for name in names:
+        if not name.upper().startswith("GHSCI_"):
+            continue
+        rest = name[len("GHSCI_") :].lower()
+        section, nested, _ = rest.partition("__")
+        if nested:
+            if section not in sections:
+                raise ValueError(
+                    f"{name} sets nothing: {section!r} is not a settings section"
+                )
+            continue
+        for known, field in sections.items():
+            fields = getattr(field.annotation, "model_fields", {})
+            if rest.startswith(f"{known}_") and rest[len(known) + 1 :] in fields:
+                raise ValueError(
+                    f"{name} sets nothing: a section and its field are "
+                    f"joined by two underscores (GHSCI_{known.upper()}__...)"
+                )
 
 
 def validate_deployment(deployment: DeploymentConfig) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from pydantic import Field, model_validator
@@ -41,9 +42,11 @@ class DeploymentConfig(BaseSettings):
     Read once at process start. Standard ``pydantic-settings`` loading:
     ``GHSCI_<section>__<field>`` environment variables populate the nested
     models (precedence: explicit kwargs > env > defaults). ``extra="forbid"``
-    rejects unknown ``GHSCI_*`` vars (typo / removed-knob detection); env vars
-    without the ``GHSCI_`` prefix are ignored, so web-server vars (``PORT``,
-    ``ORIGIN``, …) can share the same ``.env`` without colliding.
+    rejects an unknown field of a known section, and
+    ``_reject_variables_that_set_nothing`` a misspelled section and a single
+    underscore written for two; env vars without the ``GHSCI_`` prefix are
+    ignored, so web-server vars (``PORT``, ``ORIGIN``, …) can share the same
+    ``.env`` without colliding.
     """
 
     model_config = SettingsConfigDict(
@@ -68,6 +71,32 @@ class DeploymentConfig(BaseSettings):
 
     storage: StorageSettings = Field(default_factory=StorageSettings)
     queue: QueueSettings = Field(default_factory=QueueSettings)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_variables_that_set_nothing(cls, data: Any) -> Any:
+        """``pydantic-settings`` nests ``GHSCI_<x>__<y>`` only when ``<x>`` is a
+        section, so ``GHSCI_STORGE__DATA_DIR`` and ``GHSCI_AUTH_MODE`` never
+        reach the model: no error, and the default stays in force."""
+        for name in os.environ:
+            if not name.upper().startswith("GHSCI_"):
+                continue
+            rest = name[len("GHSCI_") :].lower()
+            section, nested, _ = rest.partition("__")
+            if nested:
+                if section not in cls.model_fields:
+                    raise ValueError(
+                        f"{name} sets nothing: {section!r} is not a settings section"
+                    )
+                continue
+            for known, field in cls.model_fields.items():
+                fields = getattr(field.annotation, "model_fields", {})
+                if rest.startswith(f"{known}_") and rest[len(known) + 1 :] in fields:
+                    raise ValueError(
+                        f"{name} sets nothing: a section and its field are "
+                        f"joined by two underscores (GHSCI_{known.upper()}__...)"
+                    )
+        return data
 
     @model_validator(mode="before")
     @classmethod
