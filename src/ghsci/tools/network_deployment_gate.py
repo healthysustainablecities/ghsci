@@ -27,7 +27,7 @@ from typing import Any, Literal
 
 import psutil
 
-from ghsci.auth.env import add_env_file_argument, load_cli_context
+from ghsci.cli_env import add_env_file_argument, load_cli_context
 from ghsci.orchestration.resource_budget import (
     available_storage_bytes,
     effective_apply_capacity,

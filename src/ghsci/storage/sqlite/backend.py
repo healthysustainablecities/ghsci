@@ -26,7 +26,6 @@ from ghsci.storage.sqlite.repositories import (
     SqlitePhaseOutputRepository,
     SqliteProjectConfigRepository,
     SqliteProjectDeletionRepository,
-    SqliteProjectLayersManifestRepository,
     SqliteProjectSecretRepository,
     SqliteRegionThumbnailRepository,
     SqliteUserStorageUsageRepository,
@@ -74,7 +73,6 @@ class SqliteControlPlane:
         self.cache_catalog = SqliteCacheCatalogRepository(self._con)
         self.incident = SqliteIncidentRepository(self._con)
         self.isolation = SqliteIsolationRepository(self._con)
-        self.project_layers_manifest = SqliteProjectLayersManifestRepository(self._con)
         self.project_deletion = SqliteProjectDeletionRepository(self._con)
         self.project_secret = SqliteProjectSecretRepository(self._con)
         self.workflow = SqliteWorkflowRepository(self._con)

@@ -26,9 +26,9 @@ from datetime import UTC, datetime, timedelta
 from pydantic import EmailStr, TypeAdapter, ValidationError
 
 from ghsci.auth.emails import normalize_email
-from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.auth.mail import invite_url
 from ghsci.auth.passwords import hash_token, new_token
+from ghsci.cli_env import add_env_file_argument, load_cli_context
 from ghsci.settings import DeploymentConfig
 from ghsci.settings.examples import BUILTIN_EXAMPLE_CODENAMES
 from ghsci.storage.ids import AuthInviteId, new_row_id

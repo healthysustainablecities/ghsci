@@ -55,7 +55,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ghsci.auth.env import add_env_file_argument, load_cli_context
+from ghsci.cli_env import add_env_file_argument, load_cli_context
 from ghsci.storage._migrations import discover_migrations
 from ghsci.storage.sqlite.auth_store import AUTH_MIGRATIONS, default_auth_db_path
 from ghsci.storage.sqlite.backend import default_control_db_path

@@ -113,21 +113,12 @@ export function upcomingTopics(
 	return [...topics.values()];
 }
 
-/** The picker's metrics in their topics, filtered by a search over label and
- *  summary — the words a reader knows are rarely the ones in the title. */
+/** The picker's metrics in their topics, in the order given. */
 export function metricsByTopic(
-	metrics: readonly PickableMetric[],
-	query: string
+	metrics: readonly PickableMetric[]
 ): { topic: string; label: string; metrics: PickableMetric[] }[] {
-	const needle = query.trim().toLowerCase();
 	const groups = new Map<string, { topic: string; label: string; metrics: PickableMetric[] }>();
 	for (const metric of metrics) {
-		if (
-			needle &&
-			!metric.label.toLowerCase().includes(needle) &&
-			!metric.summary.toLowerCase().includes(needle)
-		)
-			continue;
 		const group = groups.get(metric.topic) ?? {
 			topic: metric.topic,
 			label: metric.topicLabel,

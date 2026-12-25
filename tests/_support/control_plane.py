@@ -24,7 +24,7 @@ from tests._support.backends import POSTGRES_DSN_ENV, _unique_schema
 from tests._support.duckdb_backend import duckdb_backend
 
 # Every backend that implements ``ProjectLayersManifestRepository``.
-CONTROL_PLANE_BACKENDS = ("duckdb", "sqlite", "postgres")
+CONTROL_PLANE_BACKENDS = ("duckdb", "postgres")
 
 
 class ControlPlane(Protocol):

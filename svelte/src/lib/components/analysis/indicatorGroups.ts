@@ -5,7 +5,7 @@ import { topicIcon } from '#lib/components/indicators/families.js';
 import { metricsByTopic, type PickableMetric } from './indicatorModel.js';
 
 export function indicatorGroups(metrics: readonly PickableMetric[]): ListGroup<PickableMetric>[] {
-	return metricsByTopic(metrics, '').map((group) => ({
+	return metricsByTopic(metrics).map((group) => ({
 		key: group.topic,
 		label: group.label,
 		chip: group.label.replace(/^Access to destinations$/, 'Access'),

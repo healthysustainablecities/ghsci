@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from ghsci.auth.env import default_env_paths, load_cli_context, load_env_file
+from ghsci.cli_env import default_env_paths, load_cli_context, load_env_file
 from ghsci.settings import DeploymentConfig
 
 pytestmark = pytest.mark.unit
