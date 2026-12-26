@@ -17,6 +17,8 @@
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { conditionTextClass } from '#lib/components/ui/status-pill/index.js';
+	import * as m from '#lib/paraglide/messages.js';
+	import { formatDate } from '#lib/utils.js';
 	import { leftOut } from '#lib/workflow/runStatus.js';
 	import { SvelteSet } from 'svelte/reactivity';
 	import ConditionIcon from './ConditionIcon.svelte';
@@ -66,6 +68,8 @@
 	const halted = $derived(phaseHalted(phase));
 	const condition = $derived(leftOut(phase) ? 'attention' : phaseState(phase).condition);
 	const line = $derived(phaseLine(phase));
+	/** The day it ran, where the run shown did not include it and only its result stands. */
+	const before = $derived(phase.inRun === false && phase.completedAt);
 	const took = $derived(showsDuration(phase) ? runDuration(phase, now) : null);
 	const going = $derived(
 		condition === 'busy' && !open ? tasks.filter((task) => task.status === 'running') : []
@@ -77,6 +81,11 @@
 	<span class="min-w-0 flex-1">
 		<span class="block truncate text-sm font-medium">{phase.label}</span>
 		{#if line}<span class="text-muted-foreground block text-xs">{line}</span>{/if}
+		{#if before}
+			<span class="text-muted-foreground block text-xs">
+				{m.phase_from_earlier({ date: formatDate(before) })}
+			</span>
+		{/if}
 	</span>
 	{#if took}
 		<span class="text-muted-foreground shrink-0 text-xs tabular-nums" title={runTimes(phase)}>

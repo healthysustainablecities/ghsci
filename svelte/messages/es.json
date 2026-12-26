@@ -927,6 +927,7 @@
 	"overview_see_failure": "Ver qué ocurrió",
 	"phase_compute": "Calcular los indicadores",
 	"phase_compute_active": "Calculando los indicadores",
+	"phase_from_earlier": "De una ejecución anterior, {date}",
 	"phase_indicators": "Indicadores: {count}",
 	"phase_indicators_missing": "Indicadores: {done} calculados, faltan {lost}",
 	"phase_prepare": "Preparar los datos",

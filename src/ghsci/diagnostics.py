@@ -33,9 +33,16 @@ FailureRole = Literal["default", "invalidation_root", "invalidation_consequence"
 _UNKNOWN_CODE = "unknown_error"
 
 _FETCH_CODE = "source_fetch_failed"
-# What a download raises once its attempts are spent without an HTTP library's
-# own error: the OSM loader's ``_TransientOsmDownloadError`` (a 5xx or a 429).
-_FETCH_MESSAGE_PREFIX = "upstream returned HTTP "
+# What a failed download says when it is not an HTTP library's own error: the OSM
+# loader's ``_TransientOsmDownloadError`` (a 5xx or a 429), and the population
+# fetch where a server that is down answers 200 with a web page instead of the
+# file. Matched by text because that fetch is in the raster loader's code identity:
+# a typed error there would recompute every project.
+_FETCH_MESSAGES = (
+    "upstream returned HTTP ",
+    "The population data service is unavailable",
+    " did not download as a GeoTIFF",
+)
 
 _BUSY_MESSAGE = "The project database is temporarily in use. Try again shortly."
 
@@ -61,9 +68,9 @@ _USER_MESSAGES = {
         "settings and try again."
     ),
     _FETCH_CODE: (
-        "A data source could not be downloaded: its server did not answer or "
-        "refused the request, or the connection dropped. Nothing was changed. Run "
-        "the analysis again; if it fails again, the source may have moved or its "
+        "A data source could not be downloaded: its server did not answer, "
+        "refused the request or sent something else, or the connection dropped. "
+        "Nothing was changed. Run the analysis again; if it fails again, the source may have moved or its "
         "server may be down."
     ),
     "worker_process_crash": (
@@ -209,9 +216,10 @@ class FailureEnvelopeFactory:
 
             from ghsci.loaders._download import DownloadHTTPError  # noqa: PLC0415
 
-            return isinstance(exc, (httpx.HTTPError, DownloadHTTPError)) or str(
-                exc
-            ).startswith(_FETCH_MESSAGE_PREFIX)
+            if isinstance(exc, (httpx.HTTPError, DownloadHTTPError)):
+                return True
+            text = str(exc)
+            return any(message in text for message in _FETCH_MESSAGES)
         except Exception:  # noqa: BLE001
             return False
 
