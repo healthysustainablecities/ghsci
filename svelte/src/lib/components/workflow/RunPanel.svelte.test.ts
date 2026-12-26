@@ -8,7 +8,6 @@ const { get, pageState } = vi.hoisted(() => ({
 	pageState: { url: new URL('http://localhost/projects/p1/data') }
 }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get } }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: pageState }));
 
 import EditorQueryHarness from '#lib/test/EditorQueryHarness.svelte';
@@ -190,9 +189,28 @@ test('an earlier run tells its own story, with nothing to press about it, and le
 test('on the Overview it explains the run and leads to Analysis, where the commands are', async () => {
 	pageState.url.pathname = '/projects/p1';
 	await open();
-	await expect.element(page.getByRole('button', { name: 'Open Analysis' })).toBeVisible();
+	await expect
+		.element(page.getByRole('link', { name: 'Open Analysis' }))
+		.toHaveAttribute('href', '/projects/p1/analysis');
 	expect(page.getByRole('button', { name: /^Run / }).query()).toBeNull();
 	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();
+});
+
+test('a run between two phases has not stopped', async () => {
+	const waiting = recorded('w2', 'running');
+	Object.assign(waiting.phases[1], { status: 'blocked', started_at: null, completed_at: null });
+	Object.assign(waiting.phases[2], { status: 'blocked', started_at: null, completed_at: null });
+	await open({ running: true }, { latest: waiting });
+	await expect.element(heading()).toBeVisible();
+	expect(page.getByText(/stopped after/).query()).toBeNull();
+});
+
+test('asked for again, it goes from an earlier run to the latest', async () => {
+	await open();
+	await page.getByTestId('earlier-runs').getByRole('button').click();
+	await expect.element(heading()).toHaveTextContent('Run cancelled');
+	currentRun.open();
+	await expect.element(heading()).toHaveTextContent('Up to date');
 });
 
 test('offline: it says so and offers nothing', async () => {

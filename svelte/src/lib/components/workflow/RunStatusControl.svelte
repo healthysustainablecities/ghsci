@@ -19,13 +19,13 @@
 	const status = $derived(run.status);
 	const ask = $derived(commands ? status.ask : null);
 
-	// The live region says the phase as it changes, then "complete" when a run
-	// watched here succeeds, held for a while (not cleared by the clock's ticks).
+	// The live region says the phase as it changes, then how a run watched here ended,
+	// held for a while (not cleared by the clock's ticks). A cancelled one was a choice.
 	let wasRunning = false;
 	let finished = $state(false);
 	$effect(() => {
 		const running = run.running;
-		if (wasRunning && !running && untrack(() => status.condition) === 'ok') finished = true;
+		if (wasRunning && !running && untrack(() => status.condition) !== 'none') finished = true;
 		if (running) finished = false;
 		wasRunning = running;
 	});
@@ -37,7 +37,10 @@
 </script>
 
 <!-- The one live region for the run. -->
-<span class="sr-only" role="status">{status.announce || (finished ? m.run_complete() : '')}</span>
+<span class="sr-only" role="status">
+	{status.announce ||
+		(finished ? (status.condition === 'ok' ? m.run_complete() : status.answer) : '')}
+</span>
 
 <div class="relative flex h-8 min-w-0 items-center rounded-full border text-sm">
 	{#if status.percent !== null}

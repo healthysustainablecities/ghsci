@@ -146,12 +146,12 @@ export const ARTIFACT_SCENARIOS = {
 		hasLayers: true,
 		hasRenderableResults: true
 	}),
-	preparation_failed: artifactScenario(/last run stopped/i, {
+	preparation_failed: artifactScenario(/last run didn't finish/i, {
 		overall: 'failed',
 		mapLayers: 'failed',
 		reasons: ['previous_run_failed']
 	}),
-	indicator_computation_failed: artifactScenario(/last run stopped/i, {
+	indicator_computation_failed: artifactScenario(/last run didn't finish/i, {
 		overall: 'failed',
 		mapLayers: 'current',
 		indicators: 'failed',

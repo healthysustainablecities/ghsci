@@ -279,14 +279,14 @@ describe('what the panel says first', () => {
 	});
 
 	test('a report that failed leaves the results usable', () => {
-		const status = answer(at('report_generation', { status: 'failed', freshness: 'failed' }), {
-			lastStatus: 'failed'
-		});
+		const phases = at('report_generation', { status: 'failed', freshness: 'failed' });
+		const status = answer(phases, { lastStatus: 'failed', retry: true });
+		expect(answer(phases, { lastStatus: 'failed', retry: false }).ask).toBeNull();
 		expect(status).toMatchObject({
 			condition: 'attention',
 			headline: 'Report not made',
 			answer: 'Up to date, but the report could not be made',
-			ask: { kind: 'report', label: 'Update report' }
+			ask: { kind: 'report', label: 'Make the report' }
 		});
 	});
 

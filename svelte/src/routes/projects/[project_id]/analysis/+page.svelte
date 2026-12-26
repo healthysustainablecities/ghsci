@@ -265,7 +265,7 @@
 
 	// --- per-indicator state ------------------------------------------------
 	// Out of date and failed, from server data; failed wins. Looking at an
-	// earlier run in the log changes neither the list nor the legend. While a run
+	// earlier run in the panel changes neither the list nor the legend. While a run
 	// goes the list is plain: the run is about to change both.
 	const marks = $derived(
 		!run || run.running

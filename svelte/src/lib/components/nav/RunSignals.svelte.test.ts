@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 const { goto, pageState, toast } = vi.hoisted(() => ({
 	goto: vi.fn(),
 	pageState: { url: { pathname: '/projects/p1/settings/general' } },
-	toast: { success: vi.fn(), error: vi.fn() }
+	toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
 }));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({ page: pageState }));
@@ -96,6 +96,7 @@ beforeEach(() => {
 	pageState.url.pathname = '/projects/p1/settings/general';
 	toast.success.mockReset();
 	toast.error.mockReset();
+	toast.warning.mockReset();
 });
 afterEach(() => vi.useRealTimers());
 
@@ -129,6 +130,17 @@ test('a run that ends in a hidden tab keeps a tick in the title and says so on r
 		'While you were away, the analysis finished in 20m 20s.'
 	);
 	await expect.poll(() => document.title).toBe('Settings — GHSCI');
+});
+
+test('a run that left something out is not told as complete', async () => {
+	render(RunSignals);
+	workflowActivity.state = RUNNING;
+	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
+	const [first, ...rest] = DONE.phases!;
+	workflowActivity.state = { ...DONE, phases: [{ ...first, warning_count: 1 }, ...rest] };
+	await expect.poll(() => toast.warning.mock.calls.length).toBe(1);
+	expect(toast.warning.mock.calls[0][0]).toBe('Results incomplete');
+	expect(toast.success).not.toHaveBeenCalled();
 });
 
 test('a watched run that ends well toasts "Run complete" with a way to its details', async () => {

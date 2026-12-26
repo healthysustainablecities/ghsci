@@ -138,8 +138,9 @@
 	 *  would say that a chapter is absent for that reason. */
 	const missing = $derived.by(() => {
 		if (running || analysis?.overall_status === 'failed') return null;
-		const what = missingResults(currentRun.current?.phases ?? [])?.what;
-		if (!what) return null;
+		const found = missingResults(currentRun.current?.phases ?? []);
+		if (!found?.count) return null;
+		const { what } = found;
 		return what === 'heat'
 			? m.overview_missing_heat()
 			: what === 'green'
@@ -555,6 +556,16 @@
 				reasons: (analysis.reasons.length ? analysis.reasons : analysis.results.reason_codes).map(
 					reasonText
 				)
+			};
+		}
+
+		if (analysis?.overall_status === 'failed' && projectWorkflow.data?.status === 'cancelled') {
+			return {
+				condition: 'none',
+				conditionLabel: m.status_cancelled(),
+				action: { label: m.run_command_update(), href: runHref },
+				title: m.run_bar_cancelled(),
+				detail: currentRun.current?.seen ?? ''
 			};
 		}
 

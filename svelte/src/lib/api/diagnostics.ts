@@ -48,7 +48,6 @@ export type FailurePresentation = {
 	message: string;
 	action: FailureAction;
 	showRetry: boolean;
-	showRebuild: boolean;
 	/** The settings section that fixes it; unset is General's "Edit configuration". */
 	settings?: { section: string; label: string };
 };
@@ -228,8 +227,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 					: 'Project storage stopped safely',
 			message,
 			action: 'rebuild',
-			showRetry: false,
-			showRebuild: true
+			showRetry: false
 		};
 	}
 
@@ -243,8 +241,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 						: 'Internal error',
 			message,
 			action: 'operator',
-			showRetry: false,
-			showRebuild: false
+			showRetry: true
 		};
 	}
 
@@ -255,8 +252,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title: m.source_pin_unavailable_title(),
 			message: m.source_pin_unavailable_message({ dataset: pinnedDataset(step) }),
 			action: 'update',
-			showRetry: false,
-			showRebuild: false
+			showRetry: false
 		};
 	}
 
@@ -267,7 +263,6 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			message: fix.message,
 			action: 'settings',
 			showRetry: false,
-			showRebuild: false,
 			settings: { section: fix.section, label: fix.label }
 		};
 	}
@@ -277,8 +272,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title: 'Configuration incomplete',
 			message,
 			action: 'settings',
-			showRetry: false,
-			showRebuild: false
+			showRetry: false
 		};
 	}
 
@@ -287,8 +281,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title: 'A data check did not pass',
 			message,
 			action: 'settings',
-			showRetry: true,
-			showRebuild: false
+			showRetry: true
 		};
 	}
 
@@ -297,8 +290,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title: 'Busy — try again',
 			message,
 			action: 'retry',
-			showRetry: true,
-			showRebuild: false
+			showRetry: true
 		};
 	}
 
@@ -309,8 +301,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title: 'The analysis stopped',
 			message,
 			action: 'operator',
-			showRetry: false,
-			showRebuild: false
+			showRetry: true
 		};
 	}
 
@@ -318,8 +309,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		title: 'The analysis stopped',
 		message,
 		action: 'retry',
-		showRetry: true,
-		showRebuild: false
+		showRetry: true
 	};
 }
 

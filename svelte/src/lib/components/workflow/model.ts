@@ -34,7 +34,6 @@ export type WorkflowPhaseView = {
 	stepsTotal?: number;
 	stepsDone?: number;
 	warningCount?: number;
-	error?: string | null;
 	/** ISO instants the phase began and stopped executing; each absent until it
 	 *  happens. Same pair as a task carries — {@link runDuration} reads either. */
 	startedAt?: string | null;
@@ -53,7 +52,6 @@ export type WorkflowTaskView = {
 	attempt?: number;
 	startedAt?: string | null;
 	completedAt?: string | null;
-	error?: string | null;
 	download?: TaskDownloadView | null;
 	/** Bytes the step fetched, from its transfer counters once it ended. */
 	bytesDownloaded?: number | null;

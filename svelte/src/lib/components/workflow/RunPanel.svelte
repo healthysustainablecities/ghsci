@@ -4,9 +4,9 @@
 	// Beside the page where there is room, over it where there is not and on the Overview,
 	// whose layout follows the window; on a phone, a sheet from the bottom.
 	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
-	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
+	import type { HistoryRun } from '#lib/api/runHistory.svelte.js';
 	import { workflowRunDetailQuery } from '#lib/api/workflow.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
@@ -16,10 +16,10 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { WIDE_SCREEN } from '#lib/utils.js';
 	import { clock } from '#lib/workflow/clock.svelte.js';
-	import { currentRun, RUN_DETAILS } from '#lib/workflow/currentRun.svelte.js';
+	import { BESIDE, currentRun, RUN_DETAILS } from '#lib/workflow/currentRun.svelte.js';
 	import type { ProjectRun } from '#lib/workflow/projectRun.svelte.js';
 	import { leftOut, runOutcome } from '#lib/workflow/runStatus.js';
-	import { onMount, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import ConditionIcon from './ConditionIcon.svelte';
 	import { runPurpose, runSpan, stamp } from './model';
@@ -33,7 +33,7 @@
 	const run = untrack(() => given);
 
 	const wide = new MediaQuery(WIDE_SCREEN, true);
-	const roomy = new MediaQuery('min-width: 80rem', true);
+	const roomy = new MediaQuery(BESIDE, true);
 	const overview = $derived(activeProjectSection(page.url.pathname, run.projectId) === 'overview');
 
 	// An earlier run being looked at: its own result, and nothing to do about it.
@@ -51,10 +51,26 @@
 	const phases = $derived(
 		!earlierId ? run.phases : earlier.data ? run.viewOfRun(earlier.data) : []
 	);
+	/** A run by its entry in the history, which has no steps. */
+	const outcomeOf = (one: HistoryRun) =>
+		runOutcome(
+			one.status,
+			(one.phases ?? [])
+				.filter((phase) => phase.in_run)
+				.map((phase) => ({
+					key: phase.phase_key,
+					label: '',
+					status: phase.status,
+					warningCount: phase.warning_count
+				}))
+		);
 	const answer = $derived.by(() => {
-		if (!earlierId)
+		if (!earlierId || !shown)
 			return { condition: status.condition, icon: status.icon, answer: status.answer };
-		return { icon: null, ...runOutcome(shown?.status ?? '', phases) };
+		return {
+			icon: null,
+			...(phases.length ? runOutcome(shown.status, phases) : outcomeOf(shown))
+		};
 	});
 	/** The run's purpose, date and duration, or how far it is. */
 	const about = $derived.by(() => {
@@ -69,7 +85,7 @@
 			runPurpose(shown),
 			going && at >= 0 ? m.run_phase_of({ index: at + 1, total: own.length }) : null,
 			start === null ? null : stamp(start),
-			took && (shown.status === 'succeeded' ? took : m.run_took_stopped({ time: took }))
+			!going && took && (shown.status === 'succeeded' ? took : m.run_took_stopped({ time: took }))
 		]
 			.filter(Boolean)
 			.join(' · ');
@@ -83,6 +99,11 @@
 			: [
 					run.notice?.kind === 'offline' || run.notice?.kind === 'capacity'
 						? run.notice.text
+						: null,
+					!run.running &&
+					run.latest?.status === 'failed' &&
+					!phases.some(({ status }) => status === 'failed')
+						? (run.latest.error ?? null)
 						: null,
 					run.setup && !run.running ? m.run_setup_required({ setting: run.setup.label }) : null,
 					status.also,
@@ -102,11 +123,15 @@
 	const ask = $derived(actor && !wide.current && status.ask?.kind !== 'cancel' ? status.ask : null);
 
 	let heading = $state<HTMLElement>();
-	onMount(() => heading?.focus());
 	function show(id: string | null): void {
 		earlierId = id;
 		heading?.focus();
 	}
+	// On opening, and when asked for again while an earlier run is on screen.
+	$effect(() => {
+		void currentRun.asked;
+		untrack(() => show(null));
+	});
 	const back = (event: Event) => {
 		event.preventDefault();
 		document.getElementById(RUN_DETAILS)?.focus();
@@ -188,7 +213,7 @@
 		{/if}
 		{#each lines as line (line)}<p class="text-sm">{line}</p>{/each}
 		{#if ask?.kind === 'link'}
-			<Button class="mt-2 w-full" href={ask.href} onclick={currentRun.close}>{ask.label}</Button>
+			<Button class="mt-2 w-full" href={ask.href} onclick={currentRun.leave}>{ask.label}</Button>
 		{:else if ask}
 			<Button class="mt-2 w-full" disabled={ask.disabled} onclick={() => void run.act(ask.kind)}>
 				{ask.label}
@@ -232,15 +257,7 @@
 					{@const span = runSpan(
 						own.map((phase) => ({ startedAt: phase.started_at, completedAt: phase.completed_at }))
 					)}
-					{@const outcome = runOutcome(
-						one.status,
-						own.map((phase) => ({
-							key: phase.phase_key,
-							label: '',
-							status: phase.status,
-							warningCount: phase.warning_count
-						}))
-					)}
+					{@const outcome = outcomeOf(one)}
 					<li>
 						<button
 							type="button"
@@ -268,7 +285,8 @@
 		<div class="shrink-0 border-t px-4 py-3">
 			<Button
 				variant="outline"
-				onclick={() => void goto(projectSectionHref(run.projectId, 'analysis'))}
+				href={projectSectionHref(run.projectId, 'analysis')}
+				onclick={currentRun.leave}
 			>
 				{m.run_open_analysis()}
 			</Button>

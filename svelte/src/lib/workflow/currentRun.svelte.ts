@@ -6,9 +6,14 @@ import type { ProjectRun } from './projectRun.svelte';
 /** The control that opens the panel, to which focus returns. */
 export const RUN_DETAILS = 'run-details';
 
+/** Where the panel has room beside the page. */
+export const BESIDE = '(min-width: 80rem)';
+
 class CurrentRun {
 	current = $state.raw<ProjectRun | null>(null);
 	panelOpen = $state(false);
+	/** Counts the requests to open: each one shows the latest run, open already or not. */
+	asked = $state(0);
 
 	/** Put `run` here; the returned function takes it away, and its panel with it. */
 	enter(run: ProjectRun): () => void {
@@ -22,11 +27,17 @@ class CurrentRun {
 
 	open = (): void => {
 		this.panelOpen = true;
+		this.asked++;
 	};
 
 	close = (): void => {
 		this.panelOpen = false;
 		document.getElementById(RUN_DETAILS)?.focus();
+	};
+
+	/** Following a link out of the panel: it goes too, unless it stands beside the page. */
+	leave = (): void => {
+		if (!window.matchMedia(BESIDE).matches) this.close();
 	};
 }
 

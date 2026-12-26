@@ -17,6 +17,7 @@
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { settingsHref } from '#lib/nav/paths.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import type { ProjectRun } from '#lib/workflow/projectRun.svelte.js';
 	import { loaderStepName, sentenceCase } from '#lib/workflow/vocabulary.js';
 	import type { WorkflowPhaseView } from './model';
@@ -99,6 +100,7 @@
 				size="sm"
 				variant="outline"
 				href={settingsHref(run.projectId, shown.settings?.section ?? 'general')}
+				onclick={currentRun.leave}
 			>
 				{shown.settings?.label ?? m.problem_edit_config()}
 			</Button>

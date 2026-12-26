@@ -64,10 +64,10 @@ const LAUNCHES: ProjectWorkspaceManifest['actions'] = [
 
 export type ProjectRun = ReturnType<typeof createProjectRun>;
 
-/** The run of one project: its state, and the sole place that starts, repeats, cancels and
- *  rebuilds it. `RunHost` makes it, and reads it out to every page of the project. */
 const UNSTARTED = new Set(['pending', 'blocked']);
 
+/** The run of one project: its state, and the sole place that starts, repeats, cancels and
+ *  rebuilds it. `RunHost` makes it, and reads it out to every page of the project. */
 export function createProjectRun(projectId: string) {
 	const id = () => projectId;
 	const queryClient = useQueryClient();
@@ -184,9 +184,17 @@ export function createProjectRun(projectId: string) {
 	);
 	const diagnostics = runDiagnosticsQuery(() => troubled?.runId ?? null);
 	const diagnosticsFailure = lastFailure(diagnostics);
+	// Whether what went wrong is still about the settings as they are now. Once they have
+	// changed, the server no longer holds the failure against them.
+	const standing = $derived(
+		troubled?.status === 'failed'
+			? !!analysis?.last_failed_phase_run_id
+			: analysis?.overall_status === 'current'
+	);
 	// Unknown until the reasons are read; where they cannot be, nothing speaks against it.
+	// A run can also fail as its results are published, with every phase done.
 	const retry = $derived.by(() => {
-		if (!troubled) return undefined;
+		if (!troubled || !standing) return true;
 		if (!troubled.runId || diagnosticsFailure.current) return true;
 		if (!diagnostics.data) return undefined;
 		const step = decidingStep(failedStepsOf(diagnostics.data));
@@ -199,7 +207,10 @@ export function createProjectRun(projectId: string) {
 	const notice = $derived<RunNotice | null>(
 		offline
 			? { kind: 'offline', text: m.run_notice_offline() }
-			: analysis === undefined || workflowState.data === undefined
+			: analysis === undefined ||
+				  workflowState.data === undefined ||
+				  // At rest the command comes with it.
+				  (!running && workspace.data === undefined)
 				? { kind: 'loading', text: m.spinner_loading() }
 				: observed?.waiting_reason
 					? { kind: 'capacity', text: observed.waiting_reason }
@@ -362,6 +373,8 @@ export function createProjectRun(projectId: string) {
 	$effect(() => {
 		// `1`: the run the project's state asks for; `report`: the report step alone.
 		const autorun = page.url.searchParams.get('autorun');
+		// Off the address: the next one to arrive is a new request.
+		if (autorun === null) autorunConsumed = false;
 		if (autorunConsumed || (autorun !== '1' && autorun !== 'report') || projectStore.resuming)
 			return;
 		const consume = () => {

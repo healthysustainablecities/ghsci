@@ -109,7 +109,6 @@ function taskViews(
 			attempt: task.current_attempt_number,
 			startedAt: task.started_at,
 			completedAt: task.completed_at,
-			error: task.error,
 			download: task.download
 				? { bytesDone: task.download.bytes_done, bytesTotal: task.download.bytes_total ?? null }
 				: null,
@@ -138,7 +137,6 @@ export function buildAnalysisWorkflowView(input: TimelineInput): WorkflowPhaseVi
 		stepsTotal: phase.steps_total,
 		stepsDone: phase.steps_done,
 		warningCount: phase.warning_count,
-		error: phase.error,
 		startedAt: phase.started_at,
 		completedAt: phase.completed_at,
 		inRun: phase.in_run,

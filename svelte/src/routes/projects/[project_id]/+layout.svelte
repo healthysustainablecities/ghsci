@@ -1,3 +1,7 @@
+<script module lang="ts">
+	const loadRunHost = () => import('#lib/workflow/RunHost.svelte');
+</script>
+
 <script lang="ts">
 	// Everything under a project. The URL is the INPUT; the store stays the state
 	// holder.
@@ -23,6 +27,7 @@
 	import { atMost, warmPage } from '#lib/nav/warm.js';
 	import { projectsQueryOptions } from '#lib/api/queries.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
+	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
@@ -157,11 +162,13 @@
 		 the previous project — SvelteKit reuses components across param-only
 		 navigations. -->
 	{#key routeProjectId}
-		{#await import('#lib/workflow/RunHost.svelte') then { default: RunHost }}
-			<RunHost projectId={routeProjectId} />
-		{:catch}
-			<!-- No run status: the pages still show what there is. -->
-		{/await}
+		<DeferredComponent
+			load={loadRunHost}
+			props={{ projectId: routeProjectId }}
+			failureTitle={m.run_status_failed()}
+		>
+			{#snippet pending()}{/snippet}
+		</DeferredComponent>
 		{@render children?.()}
 	{/key}
 {/if}

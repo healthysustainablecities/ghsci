@@ -94,7 +94,7 @@ const failedPhase = (phases: RunStatusInput['phases'], keys: readonly string[]) 
 export const leftOut = (phase: WorkflowPhaseView): boolean =>
 	phase.status === 'succeeded' && (phase.warningCount ?? 0) > 0;
 
-/** What a finished run left out: `indicators` with how many. Null when nothing. */
+/** What a finished run left out, and how many steps: 0 until its steps are read. */
 export function missingResults(
 	phases: RunStatusInput['phases']
 ): { what: 'heat' | 'green' | 'indicators' | 'some'; count: number } | null {
@@ -235,7 +235,10 @@ export function runStatus({
 		all.push(
 			state('error', m.run_bar_stopped(), repair, { ...rest, answer: stoppedAnswer(phases) })
 		);
-	else if (lastStatus === 'cancelled') all.push(state('none', m.run_bar_cancelled(), run, rest));
+	else if (lastStatus === 'cancelled')
+		all.push(
+			state('none', m.run_bar_cancelled(), run && { ...run, label: m.run_command_update() }, rest)
+		);
 	// A phase that never ran, after or before one that did, needs a run too.
 	else if (
 		data === 'attention' ||
@@ -245,21 +248,22 @@ export function runStatus({
 		all.push(state('attention', m.run_bar_update(), run, rest));
 	if (missing)
 		all.push(state('attention', m.run_bar_partial(), repair, { ...rest, answer: missing }));
-	const update: RunAsk | null = run && {
-		...run,
-		label: m.download_update_report(),
-		kind: 'report'
-	};
+	const makeReport = (label: string): RunAsk | null => run && { ...run, label, kind: 'report' };
 	if (reportFailed)
 		all.push(
-			state('attention', m.run_bar_report_failed(), update, {
-				...rest,
-				answer: m.run_answer_report_failed()
-			})
+			state(
+				'attention',
+				m.run_bar_report_failed(),
+				retry ? makeReport(m.download_make_report()) : null,
+				{
+					...rest,
+					answer: m.run_answer_report_failed()
+				}
+			)
 		);
 	else if (report === 'attention')
 		all.push(
-			state('attention', m.run_bar_report(), update, {
+			state('attention', m.run_bar_report(), makeReport(m.download_update_report()), {
 				...rest,
 				answer: m.run_answer_report_stale()
 			})

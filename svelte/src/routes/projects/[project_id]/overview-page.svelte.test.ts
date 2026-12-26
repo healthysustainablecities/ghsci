@@ -555,6 +555,24 @@ test('incomplete: the project card, not the profile', async () => {
 	expectOneWayForward();
 });
 
+test('a cancelled run is called cancelled, as in the top bar, and offers an update', async () => {
+	wirePublished('failed');
+	const answer = get.getMockImplementation()!;
+	get.mockImplementation((path: string, ...rest: unknown[]) =>
+		path.endsWith('/workflow-state')
+			? Promise.resolve({
+					data: { workflow_run_id: 'w1', status: 'cancelled', phases: [] },
+					error: undefined,
+					response: new Response()
+				})
+			: answer(path, ...rest)
+	);
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('Run cancelled')).toBeInTheDocument();
+	expect(screen.getByText("Last run didn't finish").query()).toBeNull();
+	await expect.element(screen.getByRole('link', { name: 'Update analysis' })).toBeInTheDocument();
+});
+
 test('failed over earlier results: the profile stays, under what happened', async () => {
 	wirePublished('failed');
 	const screen = await render(Harness, { client: new QueryClient() });

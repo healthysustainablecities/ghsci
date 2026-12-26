@@ -38,7 +38,9 @@ const routeGet = (
 ): Promise<unknown> =>
 	url === '/api/v1/projects'
 		? Promise.resolve(listResponse())
-		: Promise.resolve(draftFor(opts!.params!.path!.project_id!));
+		: url.endsWith('/workflow-runs')
+			? Promise.resolve({ data: { items: [] }, error: undefined, response: { status: 200 } })
+			: Promise.resolve(draftFor(opts!.params!.path!.project_id!));
 
 beforeEach(() => {
 	get.mockReset();

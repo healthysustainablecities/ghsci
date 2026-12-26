@@ -13,7 +13,8 @@
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 	import { runNotify } from '#lib/workflow/notify.svelte.js';
 
-	type Ended = { ok: boolean; took: string };
+	/** `partial`: it finished and left something out. */
+	type Ended = { ok: boolean; partial: boolean; took: string };
 
 	// A run that ended while the tab was hidden, until the tab is seen again.
 	let unseen = $state<Ended | null>(null);
@@ -98,7 +99,11 @@
 			currentRun.current
 				? currentRun.open()
 				: void goto(`${projectSectionHref(projectStore.id, 'analysis')}?panel=workflow`);
-		if (ended.ok)
+		if (ended.partial)
+			toast.warning(m.run_bar_partial(), {
+				action: { label: m.run_details_title(), onClick }
+			});
+		else if (ended.ok)
 			toast.success(away ? m.run_away_ready({ time: ended.took }) : m.run_toast_complete(), {
 				action: { label: m.run_details_title(), onClick }
 			});
@@ -123,7 +128,9 @@
 		if (watched !== state.workflow_run_id) return;
 		watched = null;
 		if (state.status === 'cancelled') return;
-		const ended = { ok: state.status === 'succeeded', took: took(state) };
+		const ok = state.status === 'succeeded';
+		const partial = ok && (state.phases ?? []).some((phase) => phase.in_run && phase.warning_count);
+		const ended = { ok, partial, took: took(state) };
 		if (!document.hidden) {
 			if (!currentRun.panelOpen) tell(ended, false);
 			return;
@@ -133,7 +140,7 @@
 		if (ended.ok)
 			runNotify.show(
 				m.run_notify_ready_title({ project }),
-				m.run_notify_ready_body({ time: ended.took })
+				ended.partial ? m.run_bar_partial() : m.run_notify_ready_body({ time: ended.took })
 			);
 		else runNotify.show(m.run_notify_stopped_title({ project }), m.run_notify_stopped_body());
 	});

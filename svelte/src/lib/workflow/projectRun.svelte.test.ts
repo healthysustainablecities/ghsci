@@ -15,6 +15,7 @@ const { api, server, toast } = vi.hoisted(() => {
 			reports: part
 		} as Record<string, unknown>,
 		workflow: null as unknown,
+		diagnostics: { failed_steps: [], root_incident: null } as unknown,
 		reset: () => {}
 	};
 	const answer = (data: unknown) => ({ data, error: undefined, response: new Response() });
@@ -29,6 +30,7 @@ const { api, server, toast } = vi.hoisted(() => {
 					city_indicators: { items: [] },
 					area_indicators: { items: [] }
 				});
+			if (path.endsWith('/diagnostics')) return answer(server.diagnostics);
 			return answer({ items: [] });
 		}),
 		POST: vi.fn(async (path: string, _options: unknown) => {
@@ -41,13 +43,20 @@ const { api, server, toast } = vi.hoisted(() => {
 	return { api, server, toast: { error: vi.fn(), info: vi.fn() } };
 });
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/projects/p1') } }));
+vi.mock('$app/state', async () => ({
+	page: (await import('../../routes/projects/[project_id]/pageMock.svelte.js')).page
+}));
 vi.mock('#lib/api/client.js', () => ({ api }));
+vi.mock('#lib/settings/readiness.js', () => ({
+	getProjectReadiness: () => ({ complete: true, missingRequired: [] })
+}));
 vi.mock('svelte-sonner', () => ({ toast }));
 
 import InClient from '#lib/test/InClient.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { phaseState, type WorkflowPhaseView } from '#lib/components/workflow/model.js';
+import { setUrl } from '../../routes/projects/[project_id]/pageMock.svelte.js';
+import { tick } from 'svelte';
 import { createProjectRun, type ProjectRun } from './projectRun.svelte.js';
 
 function own(): ProjectRun {
@@ -64,6 +73,8 @@ beforeEach(() => {
 	api.POST.mockClear();
 	toast.error.mockClear();
 	server.workflow = null;
+	server.diagnostics = { failed_steps: [], root_incident: null };
+	setUrl('/projects/p1');
 	projectStore.id = 'p1';
 	projectStore.syncStatus = 'synced';
 });
@@ -132,4 +143,67 @@ test('what a run has not reached is waiting, and in an earlier run never started
 	await expect.poll(() => compute(run.phases)).toEqual({ label: 'Waiting', condition: 'none' });
 	const earlier = run.viewOfRun({ ...workflow, status: 'failed' } as never);
 	expect(compute(earlier)).toEqual({ label: 'Not started', condition: 'none' });
+});
+
+const failedRun = (phases: [string, string][], over: object = {}) => ({
+	workflow_run_id: 'w1',
+	status: 'failed',
+	phases: phases.map(([phase_key, status]) => ({
+		id: `r-${phase_key}`,
+		phase_key,
+		status,
+		in_run: true,
+		tasks: []
+	})),
+	...over
+});
+
+test('a failure its settings caused offers no run, until the settings change', async () => {
+	server.workflow = failedRun([['data_preparation', 'failed']]);
+	server.diagnostics = {
+		root_incident: null,
+		failed_steps: [
+			{
+				task_id: 't1',
+				node_ref: 'OpenStreetMap.osm.raw_fetch',
+				incident_id: 'i1',
+				error_code: 'expectation_failure',
+				error_subtype: 'osm_source_coverage_insufficient',
+				user_message: '',
+				technical_summary: ''
+			}
+		]
+	};
+	const before = server.analysis;
+	server.analysis = {
+		...before,
+		overall_status: 'failed',
+		last_failed_phase_run_id: 'r-data_preparation'
+	};
+	const stuck = own();
+	await expect.poll(() => stuck.status.headline).toBe("Last run didn't finish");
+	await expect.poll(() => stuck.stuckPhase).toBe('data_preparation');
+	expect(stuck.status.ask).toBeNull();
+
+	server.analysis = { ...before, last_failed_phase_run_id: null };
+	const changed = own();
+	await expect.poll(() => changed.status.ask).toMatchObject({ kind: 'run', label: 'Run again' });
+	expect(changed.stuckPhase).toBeNull();
+	server.analysis = before;
+});
+
+test('a run that failed as its results were published can be run again', async () => {
+	server.workflow = failedRun([['data_preparation', 'succeeded']]);
+	const run = own();
+	await expect.poll(() => run.status.ask).toMatchObject({ kind: 'run', label: 'Run again' });
+});
+
+test('each request to run, one after the other, starts a run', async () => {
+	own();
+	for (const count of [1, 2]) {
+		setUrl('/projects/p1?autorun=1');
+		await expect.poll(() => starts().length).toBe(count);
+		setUrl('/projects/p1');
+		await tick();
+	}
 });
