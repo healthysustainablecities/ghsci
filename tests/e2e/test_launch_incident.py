@@ -46,3 +46,23 @@ def test_a_map_projection_in_degrees_leaves_an_incident_naming_the_setting(
     assert root["error_code"] == "unresolvable_config"
     # What the failure screen routes on: Settings > Region.
     assert root["error_subtype"] == "metric_crs_invalid"
+
+
+def test_a_phase_the_stopping_api_does_not_start_leaves_no_incident(
+    workflow_client: TestClient,
+    tmp_path: Path,
+    stub_apply_chain,
+) -> None:
+    """It runs at the next start. An incident would outrank the cause of a later
+    failure on the failure screen."""
+    pid = str(uuid4())
+    seed_draft(workflow_client, pid, workflow_config(tmp_path))
+    workflow_client.app.state.worker_supervisor.shutdown()
+
+    response = workflow_client.post(f"/api/v1/projects/{pid}/workflow-runs", json={})
+    assert response.status_code < 300, response.text
+    phase = phase_of(response.json(), "data_preparation")
+    assert phase["status"] in ("ready", "running")
+
+    diagnostics = workflow_client.get(f"/api/v1/runs/{phase['id']}/diagnostics").json()
+    assert diagnostics["root_incident"] is None

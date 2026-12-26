@@ -30,6 +30,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from ghsci.code_version import code_version
+from ghsci.orchestration.worker_runner import ExecutionStoppingError
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.storage.errors import ProjectDbUnavailableError
 from ghsci.storage.interfaces.workflow import (
@@ -712,6 +713,10 @@ class WorkflowExecutionEngine:
         self._launched_phase_ids.add(phase.id)
         try:
             self._launch(LaunchRequest(workflow=workflow, phase=phase))
+        except ExecutionStoppingError:
+            # The API is stopping, which says nothing about the run: the phase is
+            # left as it is, and startup recovery launches it.
+            return
         except Exception as exc:
             # The phase is durably ready but nothing is running it. Failing it
             # here is what keeps the workflow from looking merely slow.

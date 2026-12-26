@@ -22,6 +22,7 @@ import pytest
 
 from ghsci.domain import SourceUpdateMode
 from ghsci.launch.fingerprints import AnalysisFingerprints
+from ghsci.orchestration.worker_runner import ExecutionStoppingError
 from ghsci.storage.errors import DbLockedError
 from ghsci.storage.interfaces.workflow import (
     PhaseOutputRow,
@@ -326,6 +327,32 @@ def test_a_launcher_that_raises_fails_the_phase_rather_than_hanging(
     assert stored.status == "failed"
     assert "launch failed" in (stored.error or "")
     assert _status(plane, workflow.id) == "failed"
+
+
+def test_a_phase_the_stopping_api_could_not_start_waits_for_the_next_one(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """Nothing went wrong with the run: the API was stopped as its turn came."""
+
+    def refuse(_request: LaunchRequest) -> None:
+        raise ExecutionStoppingError("execution supervisor is shutting down")
+
+    engine = WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        registry=build_default_registry(data_preparation=_impl()),
+        launch=refuse,
+        boot_id="boot-1",
+    )
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA, INDICATORS))
+
+    engine.advance(workflow.id)
+
+    stored = plane.workflow.get_phase(phases[0].id)
+    assert stored is not None
+    assert (stored.status, stored.error) == ("ready", None)
+    assert _status(plane, workflow.id) != "failed"
+    assert plane.workflow.reset_phase_for_resume(stored.id)
 
 
 # --- Claims and resume ------------------------------------------------

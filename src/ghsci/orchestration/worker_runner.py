@@ -186,6 +186,10 @@ def apply_event(
     return None
 
 
+class ExecutionStoppingError(RuntimeError):
+    """Nothing new starts: the API is stopping. The next start takes the phase up."""
+
+
 class WorkerHandle:
     """Owns one data-preparation worker subprocess and its fd-3 reader thread.
 
@@ -225,6 +229,8 @@ class WorkerHandle:
         # stop was a user cancel (no ``_termination_reason``).
         self._kill_at: float | None = None
         self._stop_requested = False
+        # Set by ``abandon``: the API is stopping, and its cut is not a verdict.
+        self._abandoned = False
         self._resource_budget = resource_budget or WorkerResourceBudget()
         self._scratch_root = scratch_root
         self._scratch_baseline = (
@@ -301,6 +307,18 @@ class WorkerHandle:
                 self._kill_at = time.monotonic() + _STOP_GRACE_S
                 self._termination_reason = reason
                 self._stop_requested = True
+        self.terminate()
+
+    def abandon(self) -> None:
+        """Stop this worker because the API is stopping.
+
+        What the stop cuts is not recorded, so the phase stays ``running`` as after
+        an API crash, and the next start takes it up again
+        (``WorkflowReconciler.on_startup``). A run already being stopped, by its
+        user or by a ceiling, keeps that ending.
+        """
+        with self._resource_lock:
+            self._abandoned = self._kill_at is None
         self.terminate()
 
     def _monitor_resources(self) -> None:
@@ -478,6 +496,14 @@ class WorkerHandle:
                         # state to replay onto the control plane.
                         self.last_heartbeat_at = event.ts
                         continue
+                    if (
+                        self._abandoned
+                        and isinstance(event, TaskComplete | RunComplete)
+                        and event.status != "succeeded"
+                    ):
+                        # The unwind reports what the stop cut as cancelled. What
+                        # succeeded first is kept: the next start does not redo it.
+                        continue
                     # A breached ceiling is parent-authoritative. SIGTERM asks the
                     # worker to unwind cleanly, and that unwind may emit an
                     # ordinary cancelled/failed RunComplete. Do not let it erase
@@ -542,7 +568,7 @@ class WorkerHandle:
         # The worker has exited (its IPC pipe hit EOF); drop our liveness write end
         # so the fd doesn't leak across the API process's many applies.
         self._close_liveness()
-        if self.terminal_status is None:
+        if self.terminal_status is None and not self._abandoned:
             self._finalize_unreported(rc)
         self.completed.set()
         if self._on_done is not None:
@@ -951,7 +977,7 @@ class WorkerSupervisor:
         thread = threading.Thread(target=_run, name=name, daemon=False)
         with self._lock:
             if not self._accepting:
-                raise RuntimeError("execution supervisor is shutting down")
+                raise ExecutionStoppingError("execution supervisor is shutting down")
             if execution_id in self._in_process:
                 raise RuntimeError(f"execution {execution_id} is already active")
             self._in_process[execution_id] = thread
@@ -1018,7 +1044,7 @@ class WorkerSupervisor:
 
         with self._condition:
             if not self._accepting:
-                raise RuntimeError("execution supervisor is shutting down")
+                raise ExecutionStoppingError("execution supervisor is shutting down")
             self._spawning += 1
 
         try:
@@ -1135,7 +1161,8 @@ class WorkerSupervisor:
         return True
 
     def shutdown(self, *, grace_seconds: float = 0.5) -> None:
-        """Terminate — then kill — every live worker (FastAPI lifespan stop).
+        """Terminate — then kill — every live worker (FastAPI lifespan stop). Their
+        phases stay ``running`` for the next start (:meth:`WorkerHandle.abandon`).
         Best-effort: a worker also self-exits when the API dies via its liveness
         pipe, so this is the graceful fast path; the watchdog covers crashes."""
         with self._condition:
@@ -1147,7 +1174,7 @@ class WorkerSupervisor:
             in_process = list(self._in_process.values())
         for handle in handles:
             try:
-                handle.terminate()
+                handle.abandon()
             except Exception:  # noqa: BLE001 - best-effort shutdown
                 pass
         deadline = time.monotonic() + grace_seconds
@@ -1187,4 +1214,10 @@ class WorkerSupervisor:
             )
 
 
-__all__ = ["WorkerHandle", "WorkerSupervisor", "apply_event", "spawn_worker"]
+__all__ = [
+    "ExecutionStoppingError",
+    "WorkerHandle",
+    "WorkerSupervisor",
+    "apply_event",
+    "spawn_worker",
+]

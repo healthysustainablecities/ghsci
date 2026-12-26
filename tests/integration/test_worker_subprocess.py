@@ -10,6 +10,7 @@ live verification.)
 from __future__ import annotations
 
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -17,9 +18,10 @@ from uuid import UUID, uuid4
 import pytest
 
 from ghsci.orchestration.worker_ipc import WorkerJob
-from ghsci.orchestration.worker_runner import spawn_worker
+from ghsci.orchestration.worker_runner import WorkerSupervisor, spawn_worker
 from ghsci.settings import DeploymentConfig
-from ghsci.storage.ids import ProjectId, RunId
+from ghsci.storage.ids import ProjectId, RunId, TaskId
+from ghsci.storage.interfaces.task import TaskWrite
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.progress import plane_progress
 
@@ -123,6 +125,34 @@ _SLEEPER = [
 ]
 
 
+# Finishes one step, then answers SIGTERM as the real worker does: the step that was
+# done stays ``succeeded``, the one in hand and the run end as the job's config says.
+_UNWINDS = [
+    sys.executable,
+    "-c",
+    "import json, os, signal, sys, time\n"
+    "from datetime import datetime, timezone\n"
+    "job = json.loads(sys.stdin.read())\n"
+    "out = os.fdopen(int(os.environ['GHSCI_WORKER_IPC_FD']), 'w', buffering=1)\n"
+    "now = lambda: datetime.now(timezone.utc).isoformat()\n"
+    "say = lambda **e: out.write(json.dumps(e) + '\\n')\n"
+    "done, cut = job['config_snapshot_id'], job['scratch_dir'].split('/')[-1]\n"
+    "ends = json.loads(job['config_json'])\n"
+    "def stop(*_):\n"
+    "    say(type='task_complete', task_id=done, status='succeeded',\n"
+    "        completed_at=now())\n"
+    "    say(type='task_complete', task_id=cut, status=ends[0],\n"
+    "        completed_at=now())\n"
+    "    say(type='run_complete', run_id=job['run_id'], status=ends[1],\n"
+    "        completed_at=now())\n"
+    "    out.close(); os._exit(0)\n"
+    "signal.signal(signal.SIGTERM, stop)\n"
+    "say(type='run_running', run_id=job['run_id'], started_at=now())\n"
+    "for t in (done, cut): say(type='task_running', task_id=t, started_at=now())\n"
+    "time.sleep(60)\n",
+]
+
+
 def _wait_until(condition: Any, timeout: float = 10.0) -> None:
     import time
 
@@ -130,6 +160,80 @@ def _wait_until(condition: Any, timeout: float = 10.0) -> None:
     while not condition() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert condition()
+
+
+@pytest.mark.integration
+def test_stopping_the_api_leaves_a_running_phase_for_the_next_start(
+    plane: SqliteControlPlane, tmp_path: Path
+) -> None:
+    """A clean stop must do what a crash does: leave the phase resumable."""
+    pid = ProjectId(uuid4())
+    progress, run = _open_run(plane, pid)
+    supervisor = WorkerSupervisor(spawn=partial(spawn_worker, _argv=_SLEEPER))
+    supervisor.spawn(_job(run.id, pid, tmp_path), backend=progress, bus=None)
+    _wait_until(lambda: progress.run.get(run.id).status == "running")
+
+    supervisor.shutdown(grace_seconds=0.2)
+
+    phase = plane.workflow.get_phase(str(run.id))
+    assert phase is not None and phase.status == "running" and phase.error is None
+    assert plane.workflow.reset_phase_for_resume(phase.id)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "ends", ['["cancelled", "cancelled"]', '["failed", "partial_success"]']
+)
+def test_a_stop_keeps_the_step_that_was_done_and_not_the_one_it_cut(
+    plane: SqliteControlPlane, tmp_path: Path, ends: str
+) -> None:
+    pid = ProjectId(uuid4())
+    progress, run = _open_run(plane, pid)
+    done, cut = (TaskId(uuid4()) for _ in range(2))
+    progress.task.bulk_insert_tasks(
+        [
+            TaskWrite(id=task, run_id=run.id, kind="loader_step", node_ref=str(task))
+            for task in (done, cut)
+        ]
+    )
+    progress.task.transition_ready([done, cut])
+    job = _job(run.id, pid, tmp_path)
+    job = job.model_copy(
+        update={
+            "config_snapshot_id": done,
+            "scratch_dir": str(tmp_path / str(cut)),
+            "config_json": ends,
+        }
+    )
+    supervisor = WorkerSupervisor(spawn=partial(spawn_worker, _argv=_UNWINDS))
+    supervisor.spawn(job, backend=progress, bus=None)
+
+    def statuses() -> dict[Any, str]:
+        return {t.id: t.status for t in progress.task.list_for_run(run.id)}
+
+    _wait_until(lambda: statuses() == {done: "running", cut: "running"})
+
+    supervisor.shutdown(grace_seconds=5)
+
+    assert statuses() == {done: "succeeded", cut: "running"}
+    assert progress.run.get(run.id).status == "running"
+
+
+@pytest.mark.integration
+def test_stopping_the_api_does_not_bring_back_a_cancelled_run(
+    plane: SqliteControlPlane, tmp_path: Path
+) -> None:
+    """The user stopped it; the API stopping inside the grace changes nothing."""
+    pid = ProjectId(uuid4())
+    progress, run = _open_run(plane, pid)
+    supervisor = WorkerSupervisor(spawn=partial(spawn_worker, _argv=_SLEEPER))
+    supervisor.spawn(_job(run.id, pid, tmp_path), backend=progress, bus=None)
+    _wait_until(lambda: progress.run.get(run.id).status == "running")
+
+    assert supervisor.cancel(run.id)
+    supervisor.shutdown(grace_seconds=0.2)
+
+    assert progress.run.get(run.id).status == "cancelled"
 
 
 @pytest.mark.integration

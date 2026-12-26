@@ -836,7 +836,7 @@ recover by hand:
 ```
 journalctl -t ghsci-readiness -n 20     # confirm persistent readiness failure
 journalctl -u ghsci-api -n 100          # look for an in-flight apply / stuck run
-systemctl restart ghsci-api             # last resort — may drop in-flight apply work
+systemctl restart ghsci-api             # last resort — cuts the running steps; the runs resume by themselves (three times at most)
 ```
 
 Do not restart merely because every slot is occupied: a full worker pool queues

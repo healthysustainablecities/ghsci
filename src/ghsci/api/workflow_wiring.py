@@ -29,6 +29,7 @@ from ghsci.auth.key_ring import KeyRing
 from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.launch.run_launcher import should_use_worker
 from ghsci.orchestration.resource_budget import ApplyAdmission
+from ghsci.orchestration.worker_runner import ExecutionStoppingError
 from ghsci.redaction import Redactor
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.settings.deployment import DeploymentConfig
@@ -406,9 +407,10 @@ def install_workflow(
         def _launch(request: Any) -> None:
             try:
                 launch(request)
-            except PhaseAlreadyFailedError:
+            except (PhaseAlreadyFailedError, ExecutionStoppingError):
                 # A relaunch refused because a task already failed: that task's
                 # incident is the cause, and a run-scoped one would outrank it.
+                # An API that is stopping failed nothing: the phase runs later.
                 raise
             except Exception as exc:
                 _record_phase_incident(
