@@ -113,7 +113,7 @@
 				<DropdownMenu.Trigger
 					aria-label={m.topbar_switch_project()}
 					title={m.topbar_switch_project()}
-					class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2"
+					class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring touch-area inline-flex size-6 shrink-0 items-center pointer-coarse:min-h-6 pointer-coarse:min-w-6 justify-center rounded-md outline-hidden focus-visible:ring-2"
 				>
 					<ChevronDown class="size-3.5" />
 				</DropdownMenu.Trigger>
@@ -183,7 +183,7 @@
 				title={m.topbar_project_settings()}
 				aria-current={activeSection === 'settings' ? 'page' : undefined}
 				class={cn(
-					'inline-flex size-7 items-center justify-center rounded-md',
+					'touch-area inline-flex size-7 items-center justify-center rounded-md',
 					activeSection === 'settings'
 						? 'bg-primary text-primary-foreground'
 						: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
@@ -200,7 +200,7 @@
 			aria-label={m.preferences_title()}
 			title={m.preferences_title()}
 			aria-current={page.url.pathname.startsWith('/preferences') ? 'page' : undefined}
-			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-flex size-7 items-center justify-center rounded-md"
+			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground touch-area inline-flex size-7 items-center justify-center rounded-md"
 		>
 			<SlidersHorizontal class="size-4" />
 		</a>

@@ -228,6 +228,19 @@
 	}
 }
 
+/* A touch reaches this far around a small icon in a tight bar, whose look stays as it is:
+   about 40 by 44 px around a 28 px button. Elsewhere `ui/button` grows itself. */
+@utility touch-area {
+	@media (pointer: coarse) {
+		position: relative;
+		&::after {
+			content: '';
+			position: absolute;
+			inset: -0.5rem -0.375rem;
+		}
+	}
+}
+
 /* Indeterminate progress: a chip that slides across the track (used by ui/progress
    when `value` is null/undefined). Plain CSS so it is always emitted by Tailwind v4. */
 @keyframes progress-indeterminate {
