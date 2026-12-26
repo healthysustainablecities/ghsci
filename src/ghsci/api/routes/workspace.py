@@ -10,9 +10,9 @@ from starlette.responses import Response
 from ghsci.api.dependencies import BackendDep, DbGateDep
 from ghsci.api.etag import NOT_MODIFIED, PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.project_db import (
+    blocking_phase_key,
     map_backend_or_none,
     open_project_backend_or_404,
-    project_db_locked,
 )
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.api.workspace import ProjectWorkspaceManifest, build_workspace_manifest
@@ -40,7 +40,7 @@ async def get_workspace_manifest(
     def _build() -> Response:
         plane = request.app.state.control_plane
         registry = request.app.state.phase_registry
-        locked = project_db_locked(request, project_id)
+        blocker = blocking_phase_key(request, project_id)
         manifest = build_workspace_manifest(
             backend=backend,
             control_plane=plane,
@@ -48,12 +48,13 @@ async def get_workspace_manifest(
             project_id=ProjectId(project_id),
             project_backend_factory=(
                 None
-                if locked
+                if blocker is not None
                 else lambda: open_project_backend_or_404(request, project_id)
             ),
             map_backend=lambda: map_backend_or_none(request, project_id),
             artifact_root=resolve_paths(request, ProjectId(project_id)).artifact_root,
         )
+        manifest.indicator_reads_paused = blocker == "indicator_computation"
         payload = manifest.model_dump(mode="json")
         layers = payload["prepared_layers"]
         layers["items"] = localized_layer_names(layers["items"], locale)

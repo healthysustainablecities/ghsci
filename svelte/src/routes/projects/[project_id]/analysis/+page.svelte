@@ -59,6 +59,7 @@
 	const results = createAnalysisResultsController(
 		projectId,
 		() =>
+			(projectWorkspace.isError && projectWorkspace.data?.indicator_reads_paused) ||
 			[401, 403, 404].includes(statusOf(projectWorkspace.error) ?? 0)
 				? undefined
 				: projectWorkspace.data,

@@ -139,6 +139,8 @@ class WorkspaceReportArtifacts(BaseModel):
 class ProjectWorkspaceManifest(BaseModel):
     """The complete, lightweight capability contract for one project workspace."""
 
+    indicator_reads_paused: bool = False
+
     model_config = ConfigDict(extra="forbid")
 
     schema_version: int = 1

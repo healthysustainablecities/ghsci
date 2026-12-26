@@ -1,3 +1,5 @@
+import { useQueryClient } from '@tanstack/svelte-query';
+import { queryKeys } from '#lib/api/queryKeys.js';
 import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 import { statusOf } from '#lib/api/submit.js';
@@ -26,7 +28,12 @@ import { SvelteMap } from 'svelte/reactivity';
 
 type PublishedIndicators = Pick<
 	ProjectWorkspaceManifest,
-	'map_indicators' | 'city_indicators' | 'prepared_layers'
+	| 'map_indicators'
+	| 'city_indicators'
+	| 'prepared_layers'
+	| 'project_id'
+	| 'active_workflow_id'
+	| 'indicator_reads_paused'
 >;
 
 export type ResultFrame = {
@@ -89,10 +96,31 @@ export function createAnalysisResultsController(
 	/** The `?metric=` of the address: a metric key to open on, or null. */
 	requestedMetric: () => string | null = () => null
 ): AnalysisResultsController {
-	const published = $derived([
-		...(manifest()?.map_indicators.items ?? []),
-		...(manifest()?.city_indicators.items ?? [])
-	]);
+	const client = useQueryClient();
+	const heldFrame = new HeldFrame<ResultFrame>();
+	// Only the already painted result can bridge a worker lock. A cold tab,
+	// withdrawal or missing credits must never reconstruct a publication.
+	const paused = $derived.by(() => {
+		const w = manifest();
+		const generation = w?.prepared_layers.generation;
+		return (
+			w?.indicator_reads_paused &&
+			w.active_workflow_id &&
+			w.project_id === projectId() &&
+			generation &&
+			w.prepared_layers.status === 'available' &&
+			w.map_indicators.status === 'updating' &&
+			!w.map_indicators.items?.length &&
+			client.getQueryState(queryKeys.projectAttribution(projectId(), generation))?.status ===
+				'success'
+		);
+	});
+	const previous = $derived(paused ? heldFrame.current : null);
+	const published = $derived(
+		previous
+			? [previous.item, ...(previous.city ? [previous.city] : [])]
+			: [...(manifest()?.map_indicators.items ?? []), ...(manifest()?.city_indicators.items ?? [])]
+	);
 	const metricsQuery = projectMetricsQuery(() => ({
 		projectId: projectId(),
 		savedDisplay: savedDisplay(projectStore.lastSavedJson),
@@ -105,7 +133,6 @@ export function createAnalysisResultsController(
 	const metrics = $derived(buildPickableMetrics(metricsQuery.data?.items ?? [], published));
 	const metricByKey = $derived(new SvelteMap(metrics.map((metric) => [metric.key, metric])));
 
-	const heldFrame = new HeldFrame<ResultFrame>();
 	let selectedFamilyKey = $state<string | null>(null);
 	let indicatorVisible = $state(true);
 	/** The `?metric=` link already acted on; a new link is a new request, the same
@@ -194,6 +221,7 @@ export function createAnalysisResultsController(
 	// never paints a blank map, and the legend changes with it.
 	// Both ids must come from the same publication, even while the next run is active.
 	const city = $derived.by(() => {
+		if (previous) return previous.city;
 		const distribution = selectedItem?.distribution;
 		const items = manifest()?.city_indicators.items;
 		if (!distribution || !items) return null;
@@ -204,6 +232,7 @@ export function createAnalysisResultsController(
 		);
 	});
 	const target = $derived.by(() => {
+		if (previous) return previous;
 		const summary = summaryQuery.data;
 		if (!selectedItem || summary?.resultSetId !== selectedResultSetId) return null;
 		return { item: selectedItem, summary, city };
@@ -276,6 +305,7 @@ export function createAnalysisResultsController(
 			heldFrame.reset();
 			return;
 		}
+		if (previous) return;
 		// The worker publishes the result IDs before writing their rasters.
 		// Keep the last grid only for this metric until the next workspace poll.
 		if (current.map_indicators.status === 'updating' && !url) {

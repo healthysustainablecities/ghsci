@@ -16339,6 +16339,11 @@
       },
       "ProjectWorkspaceManifest": {
         "properties": {
+          "indicator_reads_paused": {
+            "type": "boolean",
+            "title": "Indicator Reads Paused",
+            "default": false
+          },
           "schema_version": {
             "type": "integer",
             "title": "Schema Version",

@@ -75,6 +75,9 @@ def test_published_layers_stay_listed_only_where_reads_are_safe(
         response = TestClient(app).get(f"/api/v1/projects/{project_id}/workspace")
 
     assert response.status_code == 200, response.text
+    assert response.json()["indicator_reads_paused"] == (
+        kind == "duckdb" and phase_key == "indicator_computation"
+    )
     prepared = response.json()["prepared_layers"]
     if kind == "postgres" and phase_key == "indicator_computation":
         assert prepared["status"] == "available"

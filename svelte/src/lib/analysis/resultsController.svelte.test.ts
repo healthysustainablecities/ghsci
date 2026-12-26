@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { QueryClient } from '@tanstack/svelte-query';
 import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
@@ -28,6 +29,7 @@ vi.mock('#lib/api/valuesTransport.js', () => ({
 
 function workspace(id: string, status = 'updating', generation = 'p') {
 	return {
+		project_id: 'project',
 		prepared_layers: { generation, status: 'available' },
 		map_indicators: {
 			status,
@@ -46,7 +48,7 @@ function workspace(id: string, status = 'updating', generation = 'p') {
 		city_indicators: { status, items: [{ slug: 'mean', result_set_id: 'city-' + id }] }
 	} as unknown as ProjectWorkspaceManifest;
 }
-async function open() {
+async function open(credited = true) {
 	let data = $state.raw<ProjectWorkspaceManifest | undefined>(workspace('a'));
 	let results!: ReturnType<typeof createAnalysisResultsController>;
 	summary.mockImplementation(async (_: string, id: string) => ({
@@ -55,6 +57,7 @@ async function open() {
 		values: new Float64Array([1])
 	}));
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	if (credited) client.setQueryData(['project-attribution', 'project', 'p'], { credits: [{}] });
 	await render(InClient, {
 		client,
 		setup: () => {
@@ -140,3 +143,40 @@ test('a new ID listed before its raster is written never blanks the previous pub
 	results.tilesReady('b.json');
 	await expect.poll(() => results.paintFrame?.rasterUrl).toBe('b.json');
 });
+
+function paused(): ProjectWorkspaceManifest {
+	return { ...workspace(''), indicator_reads_paused: true, active_workflow_id: 'run' };
+}
+test('a blocked indicator read preserves only the credited frame until replacement', async () => {
+	const { results, update } = await open();
+	await expect.poll(() => results.frame?.item.result_set_id).toBe('a');
+	const frame = results.frame;
+	update(paused());
+
+	await tick();
+	expect(results.frame).toBe(frame);
+	expect(results.refreshing).toBe(true);
+	expect(results.paintedLabel).toBe('Index');
+	update(workspace('b', 'available'));
+	await expect.poll(() => results.stagedFrame?.rasterUrl).toBe('b.json');
+	results.tilesReady('b.json');
+	await expect.poll(() => results.frame?.city?.result_set_id).toBe('city-b');
+});
+test.each(['credits', 'withdrawal', 'access', 'project', 'generation', 'inactive', 'preparation'])(
+	'a paused read cannot revive a frame after losing %s',
+	async (reason) => {
+		const { results, update } = await open(reason !== 'credits');
+		await expect.poll(() => results.paintFrame?.rasterUrl).toBe('a.json');
+		const w = paused();
+		if (reason === 'withdrawal') w.indicator_reads_paused = false;
+		if (reason === 'project') w.project_id = 'other';
+		if (reason === 'generation') w.prepared_layers.generation = 'new';
+		if (reason === 'inactive') w.active_workflow_id = null;
+		if (reason === 'preparation') w.prepared_layers.status = 'updating';
+		update(reason === 'access' ? undefined : w);
+		await expect.poll(() => results.frame).toBeNull();
+		update(paused());
+		await tick();
+		expect(results.frame).toBeNull();
+	}
+);
