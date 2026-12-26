@@ -26,7 +26,8 @@ special principal string. No additional package, broker or database is needed.
    purge globally or clean orphaned rows without surviving ownership evidence.
 4. An offline migrator receives the migration credential separately. In the
    restricted profile, startup verifies migration history read-only, including
-   checksums and the complete release migration set. Application and maintenance
+   checksums and the complete release migration set (newer migrations are
+   accepted, so a rolled-back release still works). Application and maintenance
    logins can read, but cannot rewrite, the ledger. Owner startup remains a
    compatibility mode, not a claim of privilege separation.
 5. The trusted launcher resolves the actual project owner. Worker IPC carries

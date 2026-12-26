@@ -22,7 +22,8 @@
 # release has not, pre-switch-snapshot.sh takes the database's way back after
 # the drain and before anything stops. A switch that fails after such a candidate
 # started does not roll back at all: the API stays stopped and masked for a
-# person (rollback()).
+# person (rollback()). A switch BACK past one is refused before anything stops,
+# unless GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 says the database is ready for it.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -149,7 +150,7 @@ rollback() {
     # previous release reads, so starting that release could corrupt data. Keep
     # the API down (masked, so the watchdog cannot restart it) and page.
     local msg
-    msg="SWITCH FAILED after $(basename "$TARGET") ran destructive migrations: NOT rolling back to ${PREVIOUS:-the previous release}. The API is STOPPED and masked. Restore the database to the pre-switch restore point (docs/DEPLOY.md, 'Restoring the database'), then: systemctl unmask ghsci-api && deploy/switch.sh --rollback. Or fix forward: systemctl unmask ghsci-api && systemctl start ghsci-api."
+    msg="SWITCH FAILED after $(basename "$TARGET") ran destructive migrations: NOT rolling back to ${PREVIOUS:-the previous release}. The API is STOPPED and masked. Restore the database to the pre-switch restore point (docs/DEPLOY.md, 'Restoring the database'), then: systemctl unmask ghsci-api && GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 deploy/switch.sh --rollback. Or fix forward: systemctl unmask ghsci-api && systemctl start ghsci-api."
     echo "  !! $msg" >&2
     logger -t ghsci-switch -p daemon.crit "$msg" 2>/dev/null || true
     sudo systemctl stop ghsci-api || true
@@ -246,6 +247,29 @@ else
 fi
 [ -d "$TARGET" ] || die "$TARGET does not exist"
 [ -f "$TARGET/release-manifest.json" ] || die "$TARGET has no manifest (build incomplete?)"
+
+# Going back: the serving release ran destructive migrations the target does not
+# have, so the target would start on a schema that lost something it uses. The
+# deploy gate asks the same question of a NEWER release; here it is asked in
+# reverse. Refused before anything stops, unless a person says the database is
+# ready for the target.
+if [ -n "$LIVE_DIR" ] && [ -f "$SCRIPT_DIR/migration_lint.py" ]; then
+  GONE_RC=0
+  GONE="$(python3 "$SCRIPT_DIR/migration_lint.py" compare --candidate "$LIVE_DIR" \
+    --live "$TARGET" --fail-on-destructive)" || GONE_RC=$?
+  if [ "$GONE_RC" -eq 3 ]; then
+    GONE="$(python3 -c 'import json,sys; print(", ".join(sorted(json.loads(sys.argv[1])["new_destructive"])))' "$GONE")"
+    # Nothing has changed yet, so there is nothing to clean up, and cleanup()
+    # starts the watchdog: in the middle of a database restore that would bring
+    # the serving release back up, to migrate the restored database again.
+    [ "${GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK:-}" = 1 ] || { trap - EXIT; die \
+      "$PREVIOUS ran destructive migrations that $(basename "$TARGET") does not know: $GONE.
+   Restore the database to before them first (docs/DEPLOY.md, 'Restoring the database'),
+   or read them and decide the older release can run without what they removed. Then
+   repeat with: sudo GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 deploy/switch.sh $(basename "$TARGET")"; }
+    echo "  !! going back past destructive migrations, as asked: $GONE" >&2
+  fi
+fi
 
 say "re-verifying artifact hashes against the manifest"
 # Recomputed here, immediately before the flip. Recording a hash at build time

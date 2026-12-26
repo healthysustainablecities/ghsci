@@ -153,16 +153,19 @@ def _switch(
     new_destructive: bool = False,
     fail_public: bool = False,
     rollback_to: str | None = None,
+    live_destructive: bool = False,
+    allow_destructive_rollback: bool = False,
     closed_release: bool = False,
 ) -> tuple[int, str, dict[str, Path]]:
     app = tmp_path / "app"
     _release(app, "old", "server_tokens off; # old\n")
     _release(app, "new", new_nginx)
-    if new_destructive:
+    if new_destructive or live_destructive:
+        brings, lacks = ("new", "old") if new_destructive else ("old", "new")
         for name, files, destructive in (
-            ("old", {}, {}),
+            (lacks, {}, {}),
             (
-                "new",
+                brings,
                 {"postgres/0099_x.sql": "h"},
                 {"postgres/0099_x.sql": ["drop-table"]},
             ),
@@ -217,6 +220,9 @@ def _switch(
             "GHSCI_NGINX_DIR": str(etc_nginx),
             "GHSCI_ASSET_STORE": str(tmp_path / "assets"),
             "GHSCI_AUTH_SENTINEL": str(tmp_path / "no-sentinel"),
+            "GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK": "1"
+            if allow_destructive_rollback
+            else "",
         },
     )
     paths = {"app": app, "systemd": etc_systemd, "nginx": etc_nginx, "log": log}
@@ -337,3 +343,31 @@ def test_a_destructive_release_that_comes_up_switches_as_usual(tmp_path: Path) -
     assert rc == 0, out
     assert _live(p["app"]) == "new"
     assert "mask" not in p["log"].read_text()
+
+
+def test_a_rollback_past_a_destructive_migration_is_refused_before_anything_stops(
+    tmp_path: Path,
+) -> None:
+    """``old`` serves and has dropped something; ``new`` is the release to go back to."""
+    rc, out, p = _switch(tmp_path, rollback_to="new", live_destructive=True)
+
+    assert rc != 0
+    assert "postgres/0099_x.sql" in out and "Restoring the database" in out
+    assert "GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1" in out
+    assert _live(p["app"]) == "old"
+    # Not even the watchdog: mid-restore it would start the newer release again.
+    assert not p["log"].exists(), p["log"].read_text()
+
+
+def test_a_rollback_past_a_destructive_migration_goes_ahead_once_allowed(
+    tmp_path: Path,
+) -> None:
+    rc, out, p = _switch(
+        tmp_path,
+        rollback_to="new",
+        live_destructive=True,
+        allow_destructive_rollback=True,
+    )
+
+    assert rc == 0, out
+    assert _live(p["app"]) == "new"
