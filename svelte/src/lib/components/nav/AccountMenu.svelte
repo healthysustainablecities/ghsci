@@ -62,7 +62,7 @@
 		<DropdownMenu.Trigger
 			aria-label={m.account_label()}
 			title={authStore.user.email}
-			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-flex size-7 items-center justify-center rounded-md"
+			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-flex size-7 items-center justify-center rounded-md touch-area pointer-coarse:min-h-7 pointer-coarse:min-w-7"
 		>
 			<CircleUser class="size-4" />
 		</DropdownMenu.Trigger>

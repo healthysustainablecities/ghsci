@@ -53,7 +53,7 @@
 	<DropdownMenu.Trigger
 		aria-label={m.help_menu()}
 		title={m.help_menu()}
-		class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring inline-flex size-7 items-center justify-center rounded-md outline-hidden focus-visible:ring-2"
+		class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring inline-flex size-7 items-center justify-center rounded-md outline-hidden touch-area pointer-coarse:min-h-7 pointer-coarse:min-w-7 focus-visible:ring-2"
 	>
 		<CircleHelp class="size-4" />
 	</DropdownMenu.Trigger>

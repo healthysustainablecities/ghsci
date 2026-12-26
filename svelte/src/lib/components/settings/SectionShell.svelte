@@ -107,13 +107,13 @@
 		class="bg-background/95 supports-[backdrop-filter]:bg-background/80 sticky top-0 z-20 border-b backdrop-blur"
 	>
 		<div
-			class="mx-auto flex h-11 w-full max-w-6xl items-center gap-2 px-4 text-sm sm:gap-3 sm:px-6"
+			class="mx-auto flex h-11 w-full max-w-6xl pointer-coarse:h-13 items-center gap-2 px-4 text-sm sm:gap-3 sm:px-6"
 		>
 			<nav aria-label={m.settings_breadcrumb_label()} class="flex shrink-0 items-center gap-1.5">
 				<a
 					href={back.href}
 					data-testid="settings-breadcrumb-back"
-					class="text-muted-foreground hover:text-foreground flex items-center transition-colors max-lg:-ml-2 max-lg:size-9 max-lg:justify-center"
+					class="text-muted-foreground hover:text-foreground flex items-center transition-colors max-lg:-ml-2 max-lg:size-9 max-lg:justify-center pointer-coarse:max-lg:size-11"
 				>
 					<ArrowLeft class="size-4 lg:hidden" aria-hidden="true" />
 					<span class="max-lg:sr-only">{back.label}</span>
@@ -163,7 +163,7 @@
 	<div class="mx-auto flex w-full max-w-6xl flex-1 gap-8 px-4 pt-5 pb-10 sm:px-6 lg:pt-8">
 		<!-- Its own scrollbar: the sections and the meter can outgrow a short window. -->
 		<nav
-			class="sticky top-11 max-h-[calc(100dvh-8rem)] w-52 shrink-0 space-y-5 self-start overflow-y-auto max-lg:hidden"
+			class="sticky top-11 pointer-coarse:top-13 max-h-[calc(100dvh-8rem)] w-52 shrink-0 space-y-5 self-start overflow-y-auto max-lg:hidden"
 			aria-label={listLabel}
 		>
 			{@render list()}
