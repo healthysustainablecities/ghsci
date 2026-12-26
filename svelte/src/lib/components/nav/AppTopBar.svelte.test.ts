@@ -122,26 +122,32 @@ test('marks the global preferences destination current on every Preferences page
 		.toHaveAttribute('aria-current', 'page');
 });
 
-test('the project name is a link to that project’s Overview', async () => {
-	pageState.url.pathname = '/projects/p1/settings/network';
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	// The Overview needs a labelled address in the chrome. The brand cannot be it:
-	// it points at `/`, which resolves through the resume pointer — the last project
-	// opened in ANY tab, not the one this address names.
-	await expect
-		.element(screen.getByRole('link', { name: 'Alpha City' }))
-		.toHaveAttribute('href', '/projects/p1');
-	expect(screen.getByRole('link', { name: 'Alpha City' }).query()).not.toHaveAttribute(
-		'aria-current'
-	);
-});
-
-test('the project name is marked current on the Overview itself', async () => {
-	pageState.url.pathname = '/projects/p1';
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	await expect
-		.element(screen.getByRole('link', { name: 'Alpha City' }))
-		.toHaveAttribute('aria-current', 'page');
+test('the project’s pages are always in the bar, and the current one is marked', async () => {
+	for (const [width, path, current] of [
+		[1280, '/projects/p1', 'Overview'],
+		[1280, '/projects/p1/settings/network', null],
+		[390, '/projects/p1/data', 'Data']
+	] as const) {
+		await page.viewport(width, 844);
+		pageState.url.pathname = path;
+		const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+		const links = screen.getByRole('navigation', { name: 'Project pages' }).getByRole('link');
+		expect(
+			links.elements().map((link) => [link.textContent?.trim(), link.getAttribute('href')])
+		).toEqual([
+			['Overview', '/projects/p1'],
+			['Analysis', '/projects/p1/analysis'],
+			['Data', '/projects/p1/data']
+		]);
+		expect(
+			links
+				.elements()
+				.filter((link) => link.getAttribute('aria-current') === 'page')
+				.map((link) => link.textContent?.trim())
+		).toEqual(current ? [current] : []);
+		await screen.unmount();
+	}
+	await page.viewport(1280, 844);
 });
 
 test('the project switcher opens and lists the other projects', async () => {
@@ -207,7 +213,7 @@ test('no project open → the brand and Preferences, but no section nav', async 
 	projectStore.id = '';
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('link', { name: 'GHSCI' })).toBeInTheDocument();
-	expect(screen.getByRole('link', { name: 'Explore' }).query()).toBeNull();
+	expect(screen.getByRole('navigation').query()).toBeNull();
 	// Preferences are app/device settings (theme, map display), so the link must
 	// survive with no project open — the project-scoped Settings link must not.
 	await expect.element(screen.getByRole('link', { name: 'Preferences' })).toBeInTheDocument();
@@ -240,7 +246,7 @@ test('the Overview states the run itself: no chip there', async () => {
 	pageState.url.pathname = '/projects/p1';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('link', { name: 'Alpha City' })).toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: /alpha city/i })).toBeInTheDocument();
 	expect(chip(screen).query()).toBeNull();
 });
 
@@ -418,7 +424,7 @@ test('on Analysis on a phone the top bar shows no chip: the map pill has it', as
 	pageState.url.pathname = '/projects/p1/analysis';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('link', { name: 'Alpha City' })).toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: /alpha city/i })).toBeInTheDocument();
 	expect(chip(screen).query()).toBeNull();
 	expect(
 		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')

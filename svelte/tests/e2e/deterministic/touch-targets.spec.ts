@@ -15,6 +15,7 @@ const PROJECT = `/projects/${FIXTURE_PROJECT_ID}`;
 for (const path of [
 	'',
 	'/analysis',
+	'/data',
 	'/settings/region',
 	'/settings/general',
 	'/settings/maintenance',
@@ -23,7 +24,7 @@ for (const path of [
 	test(`buttons are big enough to touch: ${path || '/overview'}`, async ({ page }) => {
 		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
 		await page.goto(PROJECT + path);
-		const buttons = page.locator('main [data-slot="button"]:visible');
+		const buttons = page.locator('main [data-slot="button"]:visible, header nav a');
 		await expect(buttons.first()).toBeVisible();
 		await page.waitForLoadState('networkidle');
 

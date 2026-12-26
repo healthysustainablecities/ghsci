@@ -195,7 +195,7 @@
 
 <div class="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-8">
 	<header>
-		<h1 class="text-2xl font-semibold tracking-tight">Data inventory</h1>
+		<h1 class="text-2xl font-semibold tracking-tight">Data and saved snapshots</h1>
 		<p class="text-muted-foreground mt-1 text-sm">
 			Sources, provenance, licenses, coverage, and retrieval history for this project.
 		</p>

@@ -1,10 +1,11 @@
+import * as m from '#lib/paraglide/messages.js';
 import { projectPath, projectRouteOf } from './paths';
 
 type ProjectSectionId = 'overview' | 'analysis' | 'data' | 'settings';
 
 type ProjectSection = {
 	id: ProjectSectionId;
-	label: string;
+	label: () => string;
 	/** Path relative to `/projects/{id}`. */
 	path: string;
 	/** Top-level route segment used for boundary-safe active matching. */
@@ -14,20 +15,28 @@ type ProjectSection = {
 	statesWorkflow: boolean;
 };
 
-/** The four durable project intents. Labels, paths and activity ownership live
- * here even when a surface deliberately renders only a subset of them. */
+/** The four durable project intents: labels, paths and activity ownership. */
 const projectSections = [
-	{ id: 'overview', label: 'Overview', path: '', match: '', statesWorkflow: true },
-	{ id: 'analysis', label: 'Analysis', path: 'analysis', match: 'analysis', statesWorkflow: true },
-	{ id: 'data', label: 'Data', path: 'data', match: 'data', statesWorkflow: false },
+	{ id: 'overview', label: m.topbar_overview, path: '', match: '', statesWorkflow: true },
+	{
+		id: 'analysis',
+		label: m.topbar_analysis,
+		path: 'analysis',
+		match: 'analysis',
+		statesWorkflow: true
+	},
+	{ id: 'data', label: m.topbar_data, path: 'data', match: 'data', statesWorkflow: false },
 	{
 		id: 'settings',
-		label: 'Settings',
+		label: m.topbar_settings,
 		path: 'settings/general',
 		match: 'settings',
 		statesWorkflow: false
 	}
 ] as const satisfies readonly ProjectSection[];
+
+/** The project's pages, in the top bar's order. Settings is the bar's gear. */
+export const projectTabs = projectSections.filter(({ id }) => id !== 'settings');
 
 function projectSection(id: ProjectSectionId): ProjectSection {
 	return projectSections.find((section) => section.id === id)!;
