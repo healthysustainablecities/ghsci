@@ -6965,6 +6965,20 @@ export interface components {
             scope: string;
             /** Target Phase */
             target_phase: string;
+            /** Start Phase */
+            start_phase?: string | null;
+            /**
+             * Recompute Policy
+             * @default if_changed
+             * @enum {string}
+             */
+            recompute_policy: "if_changed" | "always";
+            /**
+             * Source Update Mode
+             * @default use_available
+             * @enum {string}
+             */
+            source_update_mode: "use_available" | "check_for_updates" | "force_redownload";
             /** Error */
             error?: string | null;
             /** Waiting Reason */

@@ -19393,6 +19393,36 @@
             "type": "string",
             "title": "Target Phase"
           },
+          "start_phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Phase"
+          },
+          "recompute_policy": {
+            "type": "string",
+            "enum": [
+              "if_changed",
+              "always"
+            ],
+            "title": "Recompute Policy",
+            "default": "if_changed"
+          },
+          "source_update_mode": {
+            "type": "string",
+            "enum": [
+              "use_available",
+              "check_for_updates",
+              "force_redownload"
+            ],
+            "title": "Source Update Mode",
+            "default": "use_available"
+          },
           "error": {
             "anyOf": [
               {

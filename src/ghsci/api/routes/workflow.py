@@ -186,6 +186,11 @@ class WorkflowStateResponse(BaseModel):
     status: str
     scope: str
     target_phase: str
+    # What the run was asked to do, which `scope` alone does not say: a run that
+    # looks for newer sources and one that runs every step again share a scope.
+    start_phase: str | None = None
+    recompute_policy: RecomputePolicy = "if_changed"
+    source_update_mode: SourceUpdateMode = "use_available"
     error: str | None = None
     # Set only while a phase is queued and the host cannot take it: an apply
     # worker's full budget does not fit, or the concurrency ceiling is reached.
@@ -332,6 +337,9 @@ def _workflow_state_response(
         status=workflow.status,
         scope=workflow.scope,
         target_phase=workflow.target_phase,
+        start_phase=workflow.start_phase,
+        recompute_policy=workflow.recompute_policy,
+        source_update_mode=workflow.source_update_mode,
         error=workflow.error,
         # Why the next phase cannot start, if capacity is what holds it. The
         # engine decides which phase is next and probes the box (a memory probe
