@@ -48,7 +48,6 @@
 	import { WIDE_SCREEN } from '#lib/utils.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { useRasterTileJson } from '#lib/api/layers.js';
-	import { statusOf } from '#lib/api/submit.js';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { refetchFailedReads } from '#lib/api/queryClient.js';
 	import { rasterReady } from '#lib/async/rasterReady.svelte.js';
@@ -59,8 +58,7 @@
 	const results = createAnalysisResultsController(
 		projectId,
 		() =>
-			(projectWorkspace.isError && projectWorkspace.data?.indicator_reads_paused) ||
-			[401, 403, 404].includes(statusOf(projectWorkspace.error) ?? 0)
+			projectWorkspace.isError && projectWorkspace.data?.indicator_reads_paused
 				? undefined
 				: projectWorkspace.data,
 		() => page.url.searchParams.get('metric')

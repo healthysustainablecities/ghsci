@@ -13,10 +13,14 @@ export type Credit = components['schemas']['Credit'];
 /** `generation` names the published map (the layers manifest's version): one
  *  generation's credits never change, so they never go stale; null = none
  *  published, nothing to credit. 409s while a run holds the project DB. */
-export function projectAttributionQuery(projectId: () => string, generation: () => string | null) {
+export function projectAttributionQuery(
+	projectId: () => string,
+	generation: () => string | null,
+	observeOnly = false
+) {
 	return createQuery(() => ({
 		queryKey: queryKeys.projectAttribution(projectId(), generation() ?? ''),
-		enabled: browser && !!projectId() && !!generation(),
+		enabled: !observeOnly && browser && !!projectId() && !!generation(),
 		staleTime: Infinity,
 		retry: false,
 		queryFn: async () =>

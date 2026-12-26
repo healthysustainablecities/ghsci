@@ -1,3 +1,5 @@
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { ApiProblemError } from '#lib/api/submit.js';
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
@@ -177,11 +179,10 @@ test('a project in the list still opens when its draft is missing', async () => 
 	// the row's identity is what keeps it from being adopted as "Untitled project".
 	// Refusing unknown ids must not start refusing this.
 	get.mockImplementation((url: string, opts: { params: { path: { project_id: string } } }) => {
-		if (url === '/api/v1/projects') return Promise.resolve(listResponse());
-		if (opts.params.path.project_id === 'p2') {
+		if (url.endsWith('/draft') && opts.params.path.project_id === 'p2') {
 			return Promise.resolve({ data: undefined, error: {}, response: { status: 404 } });
 		}
-		return Promise.resolve(draftFor(opts.params.path.project_id));
+		return routeGet(url, opts);
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 
@@ -189,4 +190,52 @@ test('a project in the list still opens when its draft is missing', async () => 
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
 	expect(projectStore.id).toBe('p2');
 	expect(projectStore.config.name).not.toBe('Untitled project');
+});
+
+test.each([401, 403, 404])(
+	'workspace %i closes the project even with cached data',
+	async (status) => {
+		const client = new QueryClient();
+		const queryKey = queryKeys.projectWorkspace('p1');
+		const credits = queryKeys.projectAttribution('p1', 'generation');
+		client.setQueryData(queryKey, { project_id: 'p1' });
+		client.setQueryData(credits, { credits: ['private'] });
+		const screen = await render(Harness, { client });
+		await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
+		await expect(
+			client.fetchQuery({
+				queryKey,
+				staleTime: 0,
+				retry: false,
+				queryFn: async () => {
+					throw new ApiProblemError(undefined, status);
+				}
+			})
+		).rejects.toMatchObject({ status });
+		await expect.poll(() => projectStore.id, { timeout: 800 }).toBe('');
+		await expect.element(screen.getByTestId('project-body')).not.toBeInTheDocument();
+		expect(client.getQueryData(credits)).toBeUndefined();
+		expect(client.getQueryData(queryKey)).toBeUndefined();
+	}
+);
+
+test('transient workspace errors and a different project’s denial leave this project open', async () => {
+	const client = new QueryClient();
+	const screen = await render(Harness, { client });
+	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
+	for (const [id, status] of [
+		['p1', 503],
+		['p2', 404]
+	] as const) {
+		await expect(
+			client.fetchQuery({
+				queryKey: queryKeys.projectWorkspace(id),
+				retry: false,
+				queryFn: async () => {
+					throw new ApiProblemError(undefined, status);
+				}
+			})
+		).rejects.toMatchObject({ status });
+		await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
+	}
 });

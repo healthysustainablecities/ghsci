@@ -1,3 +1,4 @@
+import { queryKeys } from '#lib/api/queryKeys.js';
 import { tick } from 'svelte';
 import { QueryClient } from '@tanstack/svelte-query';
 import { render } from 'vitest-browser-svelte';
@@ -57,7 +58,8 @@ async function open(credited = true) {
 		values: new Float64Array([1])
 	}));
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	if (credited) client.setQueryData(['project-attribution', 'project', 'p'], { credits: [{}] });
+	if (credited)
+		client.setQueryData(queryKeys.projectAttribution('project', 'p'), { credits: [{}] });
 	await render(InClient, {
 		client,
 		setup: () => {
@@ -69,6 +71,7 @@ async function open(credited = true) {
 	});
 	return {
 		results,
+		client,
 		update: (value?: ProjectWorkspaceManifest) => {
 			data = value;
 		}
@@ -180,3 +183,21 @@ test.each(['credits', 'withdrawal', 'access', 'project', 'generation', 'inactive
 		expect(results.frame).toBeNull();
 	}
 );
+
+test('losing attribution during a lock drops the held result', async () => {
+	const { results, update, client } = await open();
+	await expect.poll(() => results.frame?.item.result_set_id).toBe('a');
+	update(paused());
+	await tick();
+	expect(results.frame).not.toBeNull();
+	await client
+		.fetchQuery({
+			queryKey: queryKeys.projectAttribution('project', 'p'),
+			staleTime: 0,
+			queryFn: async () => {
+				throw new Error('credits denied');
+			}
+		})
+		.catch(() => {});
+	await expect.poll(() => results.frame, { timeout: 800 }).toBeNull();
+});

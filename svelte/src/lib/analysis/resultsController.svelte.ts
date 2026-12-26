@@ -1,5 +1,4 @@
-import { useQueryClient } from '@tanstack/svelte-query';
-import { queryKeys } from '#lib/api/queryKeys.js';
+import { projectAttributionQuery } from '#lib/api/attribution.js';
 import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 import { statusOf } from '#lib/api/submit.js';
@@ -96,7 +95,12 @@ export function createAnalysisResultsController(
 	/** The `?metric=` of the address: a metric key to open on, or null. */
 	requestedMetric: () => string | null = () => null
 ): AnalysisResultsController {
-	const client = useQueryClient();
+	// Observe the map's credits without issuing a second request.
+	const credits = projectAttributionQuery(
+		projectId,
+		() => manifest()?.prepared_layers.generation ?? null,
+		true
+	);
 	const heldFrame = new HeldFrame<ResultFrame>();
 	// Only the already painted result can bridge a worker lock. A cold tab,
 	// withdrawal or missing credits must never reconstruct a publication.
@@ -111,8 +115,7 @@ export function createAnalysisResultsController(
 			w.prepared_layers.status === 'available' &&
 			w.map_indicators.status === 'updating' &&
 			!w.map_indicators.items?.length &&
-			client.getQueryState(queryKeys.projectAttribution(projectId(), generation))?.status ===
-				'success'
+			credits.isSuccess
 		);
 	});
 	const previous = $derived(paused ? heldFrame.current : null);
