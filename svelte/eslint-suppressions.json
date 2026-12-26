@@ -44,11 +44,6 @@
       "count": 36
     }
   },
-  "src/lib/components/analysis/RunFailureImplementation.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 6
-    }
-  },
   "src/lib/components/analysis/panels/IndicatorsPanel.svelte": {
     "ghsci/no-raw-text": {
       "count": 2
@@ -87,11 +82,6 @@
   "src/lib/components/project/home/ProjectRegionPreview.svelte": {
     "ghsci/no-raw-text": {
       "count": 1
-    }
-  },
-  "src/lib/components/workflow/WorkflowInspectorImplementation.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 4
     }
   },
   "src/routes/(auth)/invite/+page.svelte": {

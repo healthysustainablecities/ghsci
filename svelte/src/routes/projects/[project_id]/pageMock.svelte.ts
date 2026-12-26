@@ -3,7 +3,7 @@
 // the address CHANGING, so a plain object would make every assertion a no-op.
 //
 // A real URL, not `{ pathname }`: the Analysis page reads `page.url.searchParams`
-// (the workflow inspector's `?panel`, the Overview's one-shot `?autorun`), and a
+// (the run panel's `?panel`, the Overview's one-shot `?autorun`), and a
 // bare object makes those throw rather than fail an assertion — which reads as a
 // page crash, not as a missing stub. `SvelteURL` because a plain URL is a mutable
 // built-in whose parts are invisible to the reactivity graph.

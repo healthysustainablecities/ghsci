@@ -20,6 +20,7 @@ vi.mock('#lib/api/client.js', () => ({
 
 import RunSignals from './RunSignals.svelte';
 import type { WorkflowState } from '#lib/api/workflow.js';
+import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
@@ -56,6 +57,8 @@ function run(status: string, phases: ReturnType<typeof phase>[]): WorkflowState 
 		workflow_run_id: 'wf1',
 		status,
 		scope: 'required',
+		recompute_policy: 'if_changed',
+		source_update_mode: 'use_available',
 		target_phase: 'report_generation',
 		error: null,
 		phases
@@ -88,6 +91,8 @@ beforeEach(() => {
 	projectStore.id = 'p1';
 	projectStore.config = { ...projectStore.config, name: 'London' };
 	workflowActivity.state = null;
+	currentRun.current = null;
+	currentRun.panelOpen = false;
 	pageState.url.pathname = '/projects/p1/settings/general';
 	toast.success.mockReset();
 	toast.error.mockReset();
@@ -126,7 +131,7 @@ test('a run that ends in a hidden tab keeps a tick in the title and says so on r
 	await expect.poll(() => document.title).toBe('Settings — GHSCI');
 });
 
-test('a watched run that ends well toasts "Run complete" with a Run log action', async () => {
+test('a watched run that ends well toasts "Run complete" with a way to its details', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
 	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
@@ -134,25 +139,39 @@ test('a watched run that ends well toasts "Run complete" with a Run log action',
 	await expect.poll(() => toast.success.mock.calls.length).toBe(1);
 	const [text, options] = toast.success.mock.calls[0];
 	expect(text).toBe('Run complete · Results are up to date');
-	expect(options.action.label).toBe('Run log');
+	expect(options.action.label).toBe('Run details');
 	options.action.onClick();
 	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?panel=workflow');
 });
 
-test('seen as it ends on a page that does not show the run, a toast says it', async () => {
+test('a run that stops says so in a toast', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
 	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
 	workflowActivity.state = { ...DONE, status: 'failed' };
 	await expect.poll(() => toast.error.mock.calls.length).toBe(1);
 	expect(toast.error.mock.calls[0][0]).toBe('The analysis stopped.');
-	// "See why" opens the run log, on the failed phase.
+	// "See why" opens the run's details: outside the project's pages, with the Analysis page.
 	toast.error.mock.calls[0][1].action.onClick();
 	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?panel=workflow');
 });
 
-test('on the page that shows the run, its end is left to that page', async () => {
-	pageState.url.pathname = '/projects/p1/analysis';
+test('on a project page, the toast opens the run panel there', async () => {
+	currentRun.current = {} as NonNullable<typeof currentRun.current>;
+	goto.mockReset();
+	render(RunSignals);
+	workflowActivity.state = RUNNING;
+	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
+	workflowActivity.state = { ...DONE, status: 'failed' };
+	await expect.poll(() => toast.error.mock.calls.length).toBe(1);
+	toast.error.mock.calls[0][1].action.onClick();
+	expect(currentRun.panelOpen).toBe(true);
+	expect(goto).not.toHaveBeenCalled();
+});
+
+test('while the run panel is open, it says how the run ended, not a toast', async () => {
+	currentRun.current = {} as NonNullable<typeof currentRun.current>;
+	currentRun.panelOpen = true;
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
 	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');

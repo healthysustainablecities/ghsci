@@ -7,7 +7,7 @@ import {
 } from './artifact-fixtures';
 
 // The map is one layout through a run. Starting, running and finishing change
-// the run chip's words, colours and fill, never the map's box: the old workflow
+// the run status's words, colours and fill, never the map's box: the old workflow
 // bar above it swapped a 44 px stepper for a 90 px strip and a 66 px bar, so the
 // map jumped three times every run. Measured with the real CSS.
 
@@ -74,9 +74,8 @@ for (const [width, height] of [
 		await page.route('**/api/v1/workflow-runs/*', (route) => route.fulfill({ json: state }));
 
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-		// The run's status: the top bar's chip, or on a phone the map pill's dot.
-		const chip = page.getByRole('button', { name: /Show run status$/ });
-		await expect(chip).toHaveAccessibleName('Results ready. Show run status');
+		const chip = page.getByRole('button', { name: /Details$/ });
+		await expect(chip).toHaveAccessibleName('Up to date Details');
 		const rest = await shape(page);
 		expect(rest).not.toBeNull();
 
@@ -86,7 +85,7 @@ for (const [width, height] of [
 		expect(await shape(page)).toEqual(rest);
 
 		state = workflow('succeeded', runStart, DONE);
-		await expect(chip).toHaveAccessibleName(/^Results ready/);
+		await expect(chip).toHaveAccessibleName(/^Up to date/);
 		expect(await shape(page)).toEqual(rest);
 		expect(unhandledEndpointsOf(page)).toEqual([]);
 	});
@@ -122,9 +121,9 @@ test('Run sends one start request', async ({ page }) => {
 	const sent: string[] = [];
 	await runState(page, sent, null);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await page.getByRole('button', { name: /Show run status$/ }).click();
-	const status = page.getByRole('dialog', { name: 'Run status' });
-	await status.getByRole('button', { name: 'Run indicator computation' }).click();
+	await page.getByRole('button', { name: /Details$/ }).click();
+	const status = page.getByTestId('run-panel');
+	await status.getByRole('button', { name: 'Run the indicators only' }).click();
 	await expect.poll(() => sent).toEqual(['start indicator_computation keyed=true']);
 	await expect(page.getByRole('button', { name: /^Computing indicators/ })).toBeVisible();
 	expect(unhandledEndpointsOf(page)).toEqual([]);
@@ -140,5 +139,63 @@ test('Cancel sends one cancel request for the run that is going', async ({ page 
 	await cancel.click();
 	await expect.poll(() => sent).toEqual(['cancel /api/v1/workflow-runs/run-bar/cancel']);
 	await expect(cancel).toHaveCount(0);
+	expect(unhandledEndpointsOf(page)).toEqual([]);
+});
+
+for (const width of [390, 768, 1280])
+	test(`the project's name can be read beside the status (${width} px)`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 844 });
+		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+		await expect(page.locator('#run-details')).toBeVisible();
+		const name = page
+			.getByRole('button', { name: /Switch project/ })
+			.locator('span')
+			.first();
+		expect((await name.boundingBox())!.width).toBeGreaterThan(80);
+	});
+
+test('on a phone the one action is in the panel, and the status keeps its words', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.settings_stale);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	const details = page.getByRole('button', { name: /^Needs an update.*Details/ });
+	const update = page.getByRole('button', { name: 'Update analysis' });
+	await expect(details).toBeVisible();
+	await expect(update).toHaveCount(0);
+	await details.click();
+	await expect(page.getByTestId('run-panel').and(page.getByRole('dialog'))).toBeVisible();
+	await expect(update).toBeVisible();
+});
+
+test('the panel stands beside the map, stays from page to page and gives the map back', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	await runState(page, [], workflow('succeeded', Date.now() - 90_000, DONE));
+	// As the end-of-run message leads here.
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis?panel=workflow`);
+	const panel = page.getByTestId('run-panel');
+	await expect(panel.getByRole('heading', { level: 2 })).toHaveText('Up to date');
+	await expect(page).toHaveURL(/analysis$/);
+	const beside = await shape(page);
+	const box = await panel.boundingBox();
+	expect(beside!.x + beside!.width).toBeLessThanOrEqual(Math.round(box!.x));
+
+	const tabs = page.getByRole('navigation', { name: 'Project pages' });
+	await tabs.getByRole('link', { name: 'Data' }).click();
+	await expect(page).toHaveURL(/\/data$/);
+	await expect(panel).toBeVisible();
+	await tabs.getByRole('link', { name: 'Analysis' }).click();
+	await expect.poll(() => shape(page)).toEqual(beside);
+
+	await panel.getByRole('heading', { level: 2 }).focus();
+	await page.keyboard.press('Escape');
+	await expect(panel).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Details$/ })).toBeFocused();
+	await expect.poll(async () => (await shape(page))!.width).toBe(beside!.width + 400);
 	expect(unhandledEndpointsOf(page)).toEqual([]);
 });

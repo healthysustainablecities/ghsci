@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { foundAlreadyHere, loaderGroup } from './workflowModel';
+import { loaderGroup, unchangedStep } from './workflowModel';
 
 describe('the stage of a data-preparation step', () => {
 	it('gets what comes from outside the app', () => {
@@ -34,26 +34,25 @@ describe('the stage of a data-preparation step', () => {
 	});
 });
 
-describe('a step that found its result already here', () => {
-	it('is any step that reused its result or its cached file, satellite layers included', () => {
-		expect(foundAlreadyHere('derived.ndvi_year.derive', { reused_ingestion: 1 })).toBe(true);
-		expect(foundAlreadyHere('derived.landsat_hot_season.derive', { artifact_cache_hit: 1 })).toBe(
-			true
-		);
-		expect(foundAlreadyHere('derived.gtfs.download', { artifact_cache_hit: 1 })).toBe(true);
+describe('a step that changed nothing', () => {
+	it('is a download that fetched nothing', () => {
+		expect(unchangedStep('OpenStreetMap.osm.download', {})).toBe(true);
+		expect(unchangedStep('OpenStreetMap.osm.download', undefined)).toBe(true);
+		expect(unchangedStep('derived.gtfs.download', { artifact_cache_hit: 1 })).toBe(true);
 	});
 
-	it('is a download that fetched nothing, as before', () => {
-		expect(foundAlreadyHere('OpenStreetMap.osm.download', {})).toBe(true);
-		expect(foundAlreadyHere('OpenStreetMap.osm.download', undefined)).toBe(true);
+	it('is a build step whose stored result was still right', () => {
+		expect(unchangedStep('derived.ndvi_year.derive', { rehydrated_noop: 1 })).toBe(true);
 	});
 
-	it('is not a step that built or fetched anything', () => {
+	it('is not a step that wrote, built or fetched anything', () => {
+		// Its input came from the cache; its own table was written again.
+		expect(unchangedStep('derived.ndvi_year.derive', { reused_ingestion: 1 })).toBe(false);
 		expect(
-			foundAlreadyHere('derived.gtfs.derive', { artifact_cache_built: 1, artifact_cache_hit: 1 })
+			unchangedStep('derived.gtfs.derive', { artifact_cache_built: 1, artifact_cache_hit: 1 })
 		).toBe(false);
-		expect(foundAlreadyHere('derived.ndvi_year.derive', { artifact_cache_forced: 1 })).toBe(false);
-		expect(foundAlreadyHere('derived.osm.download', { bytes_downloaded: 5 })).toBe(false);
-		expect(foundAlreadyHere('derived.network.derive', {})).toBe(false);
+		expect(unchangedStep('derived.ndvi_year.derive', { artifact_cache_forced: 1 })).toBe(false);
+		expect(unchangedStep('derived.osm.download', { bytes_downloaded: 5 })).toBe(false);
+		expect(unchangedStep('derived.network.derive', {})).toBe(false);
 	});
 });

@@ -23,10 +23,10 @@ test.describe('Project overview', () => {
 		await page.goto(`/projects/${project.id}`);
 		await waitForMapReady(page);
 
-		// The run is told once, by the top-bar chip; the Overview states the run as
+		// The run is told once, by the top bar; the Overview states the run as
 		// its own condition and draws no progress bar with a second denominator to
-		// disagree with the chip's step count.
-		await expect(page.getByRole('button', { name: /Show run status/ })).toHaveCount(1);
+		// disagree with its step count.
+		await expect(page.getByRole('button', { name: /Details$/ })).toHaveCount(1);
 		await expect(page.getByRole('progressbar')).toHaveCount(0);
 	});
 

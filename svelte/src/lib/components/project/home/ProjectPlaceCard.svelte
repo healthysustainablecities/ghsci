@@ -33,7 +33,7 @@
 		description?: string;
 		condition: Condition;
 		conditionLabel: string;
-		action: { label: string; href: string };
+		action: { label: string; href?: string; onclick?: () => void };
 		editHref: string;
 		facts?: CityFact[];
 		/** What the project holds, as links, when the outputs need no other word. */
@@ -109,7 +109,13 @@
 		</dl>
 	{/if}
 
-	<Button href={action.href} data-role="next-action" size="lg" class="mt-4 h-11 w-full text-sm">
+	<Button
+		href={action.href}
+		onclick={action.onclick}
+		data-role="next-action"
+		size="lg"
+		class="mt-4 h-11 w-full text-sm"
+	>
 		{action.label}
 		<ArrowRight class="size-4" aria-hidden="true" />
 	</Button>

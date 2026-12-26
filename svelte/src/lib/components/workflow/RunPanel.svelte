@@ -1,0 +1,298 @@
+<script lang="ts">
+	// The run in full, beside the page it is about. From the top: whether the results can be
+	// used, what each phase did, what went wrong and what to do about it, the earlier runs.
+	// Beside the page where there is room, over it where there is not and on the Overview,
+	// whose layout follows the window; on a phone, a sheet from the bottom.
+	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
+	import { workflowRunDetailQuery } from '#lib/api/workflow.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { fromSummary, runProgress } from '#lib/workflow/progress.js';
+	import { activeProjectSection, projectSectionHref } from '#lib/nav/sections.js';
+	import * as m from '#lib/paraglide/messages.js';
+	import { WIDE_SCREEN } from '#lib/utils.js';
+	import { clock } from '#lib/workflow/clock.svelte.js';
+	import { currentRun, RUN_DETAILS } from '#lib/workflow/currentRun.svelte.js';
+	import type { ProjectRun } from '#lib/workflow/projectRun.svelte.js';
+	import { leftOut, runOutcome } from '#lib/workflow/runStatus.js';
+	import { onMount, untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import ConditionIcon from './ConditionIcon.svelte';
+	import { runPurpose, runSpan, stamp } from './model';
+	import PhaseProblems from './PhaseProblems.svelte';
+	import RunNotifySwitch from './RunNotifySwitch.svelte';
+	import RunPhase from './RunPhase.svelte';
+
+	let { run: given, inert = false }: { run: ProjectRun; inert?: boolean } = $props();
+	// One run for as long as this stands (the caller keys it): in the flush that takes a
+	// project's run away, what is already queued here must not read an empty one.
+	const run = untrack(() => given);
+
+	const wide = new MediaQuery(WIDE_SCREEN, true);
+	const roomy = new MediaQuery('min-width: 80rem', true);
+	const overview = $derived(activeProjectSection(page.url.pathname, run.projectId) === 'overview');
+
+	// An earlier run being looked at: its own result, and nothing to do about it.
+	let earlierId = $state<string | null>(null);
+	const earlier = workflowRunDetailQuery(
+		() => earlierId,
+		() => true
+	);
+	const earlierFailure = lastFailure(earlier);
+
+	const status = $derived(run.status);
+	const shown = $derived(
+		earlierId ? (run.history.find((one) => one.workflow_run_id === earlierId) ?? null) : run.latest
+	);
+	const phases = $derived(
+		!earlierId ? run.phases : earlier.data ? run.viewOfRun(earlier.data) : []
+	);
+	const answer = $derived.by(() => {
+		if (!earlierId)
+			return { condition: status.condition, icon: status.icon, answer: status.answer };
+		return { icon: null, ...runOutcome(shown?.status ?? '', phases) };
+	});
+	/** The run's purpose, date and duration, or how far it is. */
+	const about = $derived.by(() => {
+		if (!shown) return '';
+		const own = (shown.phases ?? []).filter((phase) => phase.in_run);
+		const { start, took } = runSpan(
+			own.map((phase) => ({ startedAt: phase.started_at, completedAt: phase.completed_at }))
+		);
+		const going = !earlierId && run.running;
+		const at = own.findIndex((phase) => ['ready', 'running', 'cancelling'].includes(phase.status));
+		return [
+			runPurpose(shown),
+			going && at >= 0 ? m.run_phase_of({ index: at + 1, total: own.length }) : null,
+			start === null ? null : stamp(start),
+			took && (shown.status === 'succeeded' ? took : m.run_took_stopped({ time: took }))
+		]
+			.filter(Boolean)
+			.join(' · ');
+	});
+	const progress = $derived(
+		!earlierId && run.running && shown ? runProgress((shown.phases ?? []).map(fromSummary)) : null
+	);
+	const lines = $derived(
+		earlierId
+			? []
+			: [
+					run.notice?.kind === 'offline' || run.notice?.kind === 'capacity'
+						? run.notice.text
+						: null,
+					run.setup && !run.running ? m.run_setup_required({ setting: run.setup.label }) : null,
+					status.also,
+					...run.changed,
+					status.condition !== 'none' || run.latest || run.running || run.notice
+						? null
+						: m.run_never_hint(),
+					run.seen
+				].filter((line): line is string => !!line)
+	);
+	const others = $derived(
+		run.history.filter((one) => one.workflow_run_id !== run.latest?.workflow_run_id)
+	);
+	/** Null where nothing can be done from here. */
+	const actor = $derived(earlierId || overview || run.notice?.kind === 'offline' ? null : run);
+	/** On a phone the status in the top bar has no room for it. */
+	const ask = $derived(actor && !wide.current && status.ask?.kind !== 'cancel' ? status.ask : null);
+
+	let heading = $state<HTMLElement>();
+	onMount(() => heading?.focus());
+	function show(id: string | null): void {
+		earlierId = id;
+		heading?.focus();
+	}
+	const back = (event: Event) => {
+		event.preventDefault();
+		document.getElementById(RUN_DETAILS)?.focus();
+	};
+</script>
+
+{#if wide.current}
+	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+	<section
+		{inert}
+		aria-label={m.run_details_title()}
+		data-testid="run-panel"
+		onkeydown={(event) => {
+			if (event.key === 'Escape' && !event.defaultPrevented) currentRun.close();
+		}}
+		class={[
+			'bg-card text-card-foreground z-40 flex w-100 max-w-full shrink-0 flex-col border-l',
+			!(roomy.current && !overview) && 'absolute inset-y-0 right-0 shadow-xl'
+		]}
+	>
+		{@render body()}
+	</section>
+{:else}
+	<Sheet.Root bind:open={() => true, (open) => !open && currentRun.close()}>
+		<Sheet.Content
+			class="flex flex-col overflow-hidden px-0 pb-0"
+			data-testid="run-panel"
+			onOpenAutoFocus={(event: Event) => {
+				event.preventDefault();
+				heading?.focus();
+			}}
+			onCloseAutoFocus={back}
+		>
+			<Sheet.Title class="sr-only">{m.run_details_title()}</Sheet.Title>
+			{@render body()}
+		</Sheet.Content>
+	</Sheet.Root>
+{/if}
+
+{#snippet body()}
+	<div class="flex shrink-0 items-center justify-between pt-1.5 pr-2 pl-4">
+		{#if earlierId}
+			<Button variant="ghost" size="sm" class="-ml-2.5" onclick={() => show(null)}>
+				<ChevronLeft aria-hidden="true" />
+				{m.run_log_latest()}
+			</Button>
+		{:else}
+			<span class="text-muted-foreground text-xs">
+				{run.latest ? m.run_log_latest() : m.run_details_title()}
+			</span>
+		{/if}
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			aria-label={m.run_details_close()}
+			onclick={currentRun.close}
+		>
+			<X aria-hidden="true" />
+		</Button>
+	</div>
+
+	<div class="shrink-0 space-y-1 border-b px-4 pb-3">
+		<h2
+			bind:this={heading}
+			tabindex="-1"
+			class="flex items-start gap-2 text-base leading-snug font-semibold outline-hidden"
+		>
+			<span class="mt-0.5"><ConditionIcon condition={answer.condition} icon={answer.icon} /></span>
+			{answer.answer}
+		</h2>
+		{#if about}<p class="text-muted-foreground text-xs tabular-nums">{about}</p>{/if}
+		{#if progress?.fraction != null}
+			<div class="bg-muted my-2 h-1 overflow-hidden rounded-full" aria-hidden="true">
+				<div
+					class="bg-busy-foreground/70 h-full transition-[width] duration-500"
+					style:width="{status.percent}%"
+				></div>
+			</div>
+		{/if}
+		{#each lines as line (line)}<p class="text-sm">{line}</p>{/each}
+		{#if ask?.kind === 'link'}
+			<Button class="mt-2 w-full" href={ask.href} onclick={currentRun.close}>{ask.label}</Button>
+		{:else if ask}
+			<Button class="mt-2 w-full" disabled={ask.disabled} onclick={() => void run.act(ask.kind)}>
+				{ask.label}
+			</Button>
+		{/if}
+	</div>
+
+	<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-2">
+		{#if earlierId && !earlier.data}
+			{#if earlierFailure.current}
+				<p class="text-muted-foreground py-2 text-sm">{m.run_earlier_failed()}</p>
+			{:else}
+				<Spinner class="my-2" aria-label={m.spinner_loading()} />
+			{/if}
+		{:else}
+			<ol class={['divide-y', run.notice?.kind === 'offline' && !earlierId && 'opacity-60']}>
+				{#each phases as phase (`${earlierId}/${phase.key}`)}
+					<li class="py-0.5">
+						<RunPhase
+							{phase}
+							now={clock.now}
+							onRerun={actor && status.canRerunPhase && run.stuckPhase !== phase.key
+								? () => void run.rerunPhase(phase.key)
+								: null}
+						/>
+						{#if phase.status === 'failed' || leftOut(phase)}
+							<PhaseProblems {phase} run={actor} />
+						{/if}
+					</li>
+				{/each}
+			</ol>
+		{/if}
+
+		{#if !earlierId && others.length}
+			<h3 class="text-muted-foreground mt-3 border-t pt-3 pb-1 text-xs font-medium">
+				{m.run_earlier()}
+			</h3>
+			<ul data-testid="earlier-runs">
+				{#each others as one (one.workflow_run_id)}
+					{@const own = (one.phases ?? []).filter((phase) => phase.in_run)}
+					{@const span = runSpan(
+						own.map((phase) => ({ startedAt: phase.started_at, completedAt: phase.completed_at }))
+					)}
+					{@const outcome = runOutcome(
+						one.status,
+						own.map((phase) => ({
+							key: phase.phase_key,
+							label: '',
+							status: phase.status,
+							warningCount: phase.warning_count
+						}))
+					)}
+					<li>
+						<button
+							type="button"
+							onclick={() => show(one.workflow_run_id)}
+							class="hover:bg-accent focus-visible:ring-ring -mx-1.5 flex min-h-11 w-[calc(100%+0.75rem)] items-center gap-2.5 rounded-lg px-1.5 py-1 text-left outline-hidden focus-visible:ring-2"
+						>
+							<ConditionIcon condition={outcome.condition} />
+							<span class="min-w-0 flex-1">
+								<span class="block truncate text-sm">{runPurpose(one)}</span>
+								<span class="text-muted-foreground block text-xs tabular-nums">
+									{span.start === null ? '' : stamp(span.start)}
+									<span class="sr-only">{outcome.answer}</span>
+								</span>
+							</span>
+							<span class="text-muted-foreground shrink-0 text-xs tabular-nums">{span.took}</span>
+							<ChevronRight class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</div>
+
+	{#if overview && !earlierId}
+		<div class="shrink-0 border-t px-4 py-3">
+			<Button
+				variant="outline"
+				onclick={() => void goto(projectSectionHref(run.projectId, 'analysis'))}
+			>
+				{m.run_open_analysis()}
+			</Button>
+		</div>
+	{:else if actor && run.running}
+		<div class="flex shrink-0 flex-col gap-2 border-t px-4 py-3">
+			<RunNotifySwitch />
+			{#if status.ask?.kind === 'cancel'}
+				<Button
+					variant="outline"
+					class="self-end"
+					disabled={status.ask.disabled}
+					onclick={() => void run.act('cancel')}
+				>
+					{status.ask.disabled ? status.ask.label : m.run_cancel()}
+				</Button>
+			{/if}
+		</div>
+	{:else if actor && status.canCheckUpdates}
+		<div class="shrink-0 space-y-2 border-t px-4 py-3">
+			<p class="text-muted-foreground text-xs">{m.run_newer_hint()}</p>
+			<Button variant="outline" size="sm" onclick={() => void run.getNewerData()}>
+				{m.run_newer()}
+			</Button>
+		</div>
+	{/if}
+{/snippet}

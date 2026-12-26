@@ -345,32 +345,23 @@ test.describe('Analysis workspace', () => {
 		expect(runs, 'a tour must never launch a run').toEqual([]);
 	});
 
-	test('the run log closes from its button and from Escape', async ({ page, project }) => {
-		// Regression, and it survived one wrong fix: closing wrote the panel-less URL
-		// with shallow routing's `replaceState`, which updates the address bar and
-		// `page.state` but NOT `page.url` — the value the open/closed derivation reads.
-		// The bar said the panel was gone and the panel stayed put, so every way of
-		// closing it read as dead. Only a real
-		// browser shows it: the component tier stubs `$app/navigation` and its
-		// `page.url` is a stand-in that no navigation drives.
-		const log = page.getByRole('region', { name: 'Run log' });
-
-		// A DEEP-LINKED panel — what the project overview's "Inspect the failure"
-		// link opens. No history entry of our own, so closing cannot lean on Back.
+	test('the run panel opens from a link, and closes from its button and from Escape', async ({
+		page,
+		project
+	}) => {
+		// Only a real browser shows whether an address that asks for the panel leaves it
+		// closable: the component tier stubs `$app/navigation`, and its `page.url` is a
+		// stand-in that no navigation drives.
+		const panel = page.getByTestId('run-panel');
 		await page.goto(`/projects/${project.id}/analysis?panel=workflow`);
-		await expect(log).toBeVisible();
-		await log.getByRole('button', { name: 'Map' }).click();
-		await expect(log).toBeHidden();
+		await expect(panel).toBeVisible();
 		await expect(page).toHaveURL(/analysis(?!.*panel=workflow)/);
+		await panel.getByRole('button', { name: 'Close run details' }).click();
+		await expect(panel).toBeHidden();
 
-		// And a LOCALLY opened one: the chip's summary opens it, Escape closes it.
-		await page.getByRole('button', { name: /Show run status/ }).click();
-		await page
-			.getByRole('dialog', { name: 'Run status' })
-			.getByRole('button', { name: 'Log' })
-			.click();
-		await expect(log).toBeVisible();
+		await page.getByRole('button', { name: /Details$/ }).click();
+		await expect(panel).toBeVisible();
 		await page.keyboard.press('Escape');
-		await expect(log).toBeHidden();
+		await expect(panel).toBeHidden();
 	});
 });

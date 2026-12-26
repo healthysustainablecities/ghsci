@@ -3,7 +3,7 @@ import type { components } from '#lib/api/schema.js';
 import type { WorkflowState } from '#lib/api/workflow.js';
 import type { TaskGroup, WorkflowPhaseView } from '#lib/components/workflow/model.js';
 import { topicCard, type Topic } from '#lib/components/indicators/families.js';
-import { activePhase } from '#lib/workflow/phase.js';
+import * as m from '#lib/paraglide/messages.js';
 import {
 	FETCHED_ROLES,
 	LOADER_ORDER,
@@ -26,11 +26,6 @@ type TimelineInput = {
 	topics: readonly Topic[];
 	updating: boolean;
 	running: boolean;
-};
-
-type AnalysisWorkflowView = {
-	timeline: WorkflowPhaseView[];
-	currentStepLabel: string | null;
 };
 
 function componentRunStatus(status: string | undefined, blocked = false): string {
@@ -59,21 +54,18 @@ export function loaderGroup(nodeRef: string): TaskGroup {
 	return isDownloadStep(nodeRef) || FETCHED_ROLES.includes(loaderRole(nodeRef)) ? 'get' : 'build';
 }
 
-/** Whether a data-preparation step finished without fetching or building
- *  anything, from the counters every step records: it reused its earlier result
- *  (`reused_ingestion`) or found its file in the shared cache (`artifact_cache_hit`),
- *  and built nothing new. A download that fetched nothing found its file too.
- *  One rule for every source, downloads and satellite layers alike. */
-export function foundAlreadyHere(
+/** Whether a data-preparation step had nothing to do: a download that fetched nothing
+ *  because its file was here, or a step whose earlier result was kept as it is
+ *  (`rehydrated_noop`). Finding its input in the cache (`artifact_cache_hit`) is not
+ *  enough: the step may still have worked for a while on it. */
+export function unchangedStep(
 	nodeRef: string,
 	counters: Readonly<Record<string, number>> | null | undefined
 ): boolean {
 	const count = (name: string) => counters?.[name] ?? 0;
 	if (count('bytes_downloaded') || count('artifact_cache_built') || count('artifact_cache_forced'))
 		return false;
-	return (
-		isDownloadStep(nodeRef) || count('reused_ingestion') > 0 || count('artifact_cache_hit') > 0
-	);
+	return isDownloadStep(nodeRef) || count('rehydrated_noop') > 0;
 }
 
 /** The panel's order, not node_ref order: the API sorts by key, which put the
@@ -122,7 +114,7 @@ function taskViews(
 				? { bytesDone: task.download.bytes_done, bytesTotal: task.download.bytes_total ?? null }
 				: null,
 			bytesDownloaded: task.performance_json?.counters?.bytes_downloaded ?? null,
-			reused: !indicator && foundAlreadyHere(task.node_ref, task.performance_json?.counters),
+			reused: !indicator && unchangedStep(task.node_ref, task.performance_json?.counters),
 			pinMoved: (task.performance_json?.counters?.source_pin_moved ?? 0) > 0,
 			group,
 			waitingOn: group === 'build' && pendingSources.has(role) ? sourceName(role) : null,
@@ -133,12 +125,13 @@ function taskViews(
 	return views.sort((a, b) => a.rank - b.rank).map(({ rank: _rank, ...view }) => view);
 }
 
-export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflowView {
+export function buildAnalysisWorkflowView(input: TimelineInput): WorkflowPhaseView[] {
 	const detailTasks = new Map(
 		(input.detail?.phases ?? []).map((phase) => [phase.phase_key, phase.tasks ?? []])
 	);
 	const planned: WorkflowPhaseView[] = (input.workflow?.phases ?? []).map((phase) => ({
 		key: phase.phase_key,
+		runId: phase.id,
 		label: phaseName(phase.phase_key),
 		status: phase.status,
 		freshness: phase.freshness,
@@ -177,46 +170,41 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 		inRun: false
 	};
 	const busy = input.updating || input.running;
-	const timeline: WorkflowPhaseView[] = [
+	return [
 		{
 			...prepare,
 			action: {
-				label: 'Run data preparation',
+				label: m.phase_run_prepare(),
 				disabled: busy,
-				hint: 'Only this step. Indicators and the report will need to run again.'
+				hint: m.phase_run_prepare_hint()
 			}
 		},
 		{
 			...indicators,
 			action: {
-				label: 'Run indicator computation',
+				label: m.phase_run_compute(),
 				disabled: busy || input.analysis?.map_layers.status !== 'current',
 				hint:
 					input.analysis?.map_layers.status === 'current'
-						? 'Only this step. The report will need to run again.'
-						: 'Prepare the data first.'
+						? m.phase_run_compute_hint()
+						: m.phase_run_compute_blocked()
 			}
 		},
 		{
 			...report,
 			action: {
-				label: 'Run report generation',
+				label: m.phase_run_report(),
 				disabled:
 					busy ||
 					report.freshness === 'unavailable' ||
 					input.analysis?.indicators.status !== 'current',
 				hint:
 					report.freshness === 'unavailable'
-						? 'Not available in this version.'
+						? m.phase_run_unavailable()
 						: input.analysis?.indicators.status === 'current'
-							? 'Only this step.'
-							: 'Compute the indicators first.'
+							? undefined
+							: m.phase_run_report_blocked()
 			}
 		}
 	];
-	const current = activePhase(input.workflow?.phases ?? []);
-	return {
-		timeline,
-		currentStepLabel: planned.find((step) => step.key === current?.phase_key)?.label ?? null
-	};
 }

@@ -19,7 +19,8 @@
 		projectTabs
 	} from '#lib/nav/sections.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import { cn, WIDE_SCREEN } from '#lib/utils.js';
+	import { cn } from '#lib/utils.js';
+	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
@@ -67,18 +68,8 @@
 		() => projectWorkflow.data
 	);
 
-	// The run's status chip, on every project page but the Overview, which states
-	// the run as its own condition. On a phone it shrinks to its dot, and on
-	// Analysis the map's pill carries it.
 	const activeSection = $derived(activeProjectSection(page.url.pathname, route.projectId));
-	const wide = new MediaQuery(WIDE_SCREEN, true);
 	const tabsBeside = new MediaQuery('min-width: 64rem', true);
-	// One live region for the run: on a phone the Analysis map's pill carries it.
-	const showChip = $derived(
-		!!projectStore.id &&
-			activeSection !== 'overview' &&
-			(activeSection !== 'analysis' || wide.current)
-	);
 	// The run's signals load the first time a run is seen, and they stay: they
 	// have to see the run end. Every page's first download carries this bar, and
 	// most visits see no run at all.
@@ -92,7 +83,10 @@
 	 the page behind it and only its bottom border proved it existed. `bg-card`
 	 makes it chrome that sits above the content, in both themes. -->
 {#snippet tabs()}
-	<nav aria-label={m.topbar_project_pages()} class="flex h-12 shrink-0 max-lg:h-11 max-lg:border-t">
+	<nav
+		aria-label={m.topbar_project_pages()}
+		class="flex h-12 shrink-0 max-lg:h-[calc(--spacing(11)+1px)] max-lg:border-t"
+	>
 		{#each projectTabs as { id, label } (id)}
 			<a
 				href={projectSectionHref(projectStore.id, id)}
@@ -106,15 +100,25 @@
 {/snippet}
 
 <header class="bg-card relative shrink-0 border-b">
-	<div class="flex h-12 items-center gap-4 px-4">
-		<a href="/" class="text-foreground shrink-0 text-sm font-black tracking-tight">GHSCI</a>
+	<div class="flex h-12 items-center gap-2 px-4 sm:gap-4">
+		<!-- On a phone, an open project's name needs the room; its menu leads to all projects. -->
+		<a
+			href="/"
+			class={cn(
+				'text-foreground shrink-0 text-sm font-black tracking-tight',
+				projectStore.id && 'max-sm:hidden'
+			)}
+		>
+			GHSCI
+		</a>
 
 		{#if projectStore.id}
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger
+					size="sm"
 					aria-label={m.topbar_switch_project_from({ name: projectName })}
 					title={m.topbar_switch_project()}
-					class="text-foreground hover:bg-accent data-[state=open]:bg-accent focus-visible:ring-ring touch-area flex min-w-0 items-center gap-1 rounded-md px-2 py-1 text-sm font-medium outline-hidden focus-visible:ring-2"
+					class="text-foreground hover:bg-accent data-[state=open]:bg-accent focus-visible:ring-ring touch-area min-w-0 shrink rounded-md text-sm font-medium outline-hidden focus-visible:ring-2"
 				>
 					<span class="max-w-[14rem] truncate">{projectName}</span>
 					<ChevronDown class="text-muted-foreground size-3.5 shrink-0" />
@@ -163,12 +167,19 @@
 
 			{#if tabsBeside.current}{@render tabs()}{/if}
 
-			{#if showChip}
-				<div class="flex min-w-0" data-tour={TOUR_ANCHORS.run}>
-					{#await import('#lib/components/nav/TopBarRunChip.svelte') then { default: TopBarRunChip }}
-						<TopBarRunChip wide={wide.current} />
+			{#if currentRun.current}
+				<div class="flex min-w-0 max-sm:shrink-0" data-tour={TOUR_ANCHORS.run}>
+					{#await import('#lib/components/workflow/RunStatusControl.svelte') then { default: RunStatusControl }}
+						{#key currentRun.current}
+							{#if currentRun.current}
+								<RunStatusControl
+									run={currentRun.current}
+									commands={activeSection !== 'overview'}
+								/>
+							{/if}
+						{/key}
 					{:catch}
-						<!-- No chip: the page's own status still says how the run stands. -->
+						<!-- The page's own status still says how the run stands. -->
 					{/await}
 				</div>
 			{/if}

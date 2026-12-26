@@ -1,0 +1,220 @@
+import { QueryClient } from '@tanstack/svelte-query';
+import { render } from 'vitest-browser-svelte';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+
+const { get, pageState } = vi.hoisted(() => ({
+	get: vi.fn(),
+	pageState: { url: new URL('http://localhost/projects/p1/data') }
+}));
+vi.mock('#lib/api/client.js', () => ({ api: { GET: get } }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/state', () => ({ page: pageState }));
+
+import EditorQueryHarness from '#lib/test/EditorQueryHarness.svelte';
+import { currentRun } from '#lib/workflow/currentRun.svelte.js';
+import type { ProjectRun } from '#lib/workflow/projectRun.svelte.js';
+import { runStatus, type RunStatusInput } from '#lib/workflow/runStatus.js';
+import type { WorkflowPhaseView } from './model';
+import RunPanel from './RunPanel.svelte';
+
+const LABELS: Record<string, string> = {
+	data_preparation: 'Prepare data',
+	indicator_computation: 'Compute indicators',
+	report_generation: 'Generate report'
+};
+const views = (over: Record<string, Partial<WorkflowPhaseView>> = {}): WorkflowPhaseView[] =>
+	Object.entries(LABELS).map(([key, label]) => ({
+		key,
+		label,
+		runId: `r-${key}`,
+		status: 'succeeded',
+		freshness: 'current',
+		startedAt: '2026-12-18T10:00:00Z',
+		completedAt: '2026-12-18T10:15:00Z',
+		tasks: [{ key: `${key}.one`, label: `${label}: a step`, status: 'succeeded' }],
+		action: { label: `Run ${label}` },
+		...over[key]
+	}));
+const recorded = (id: string, status = 'succeeded', phaseStatus = status) => ({
+	workflow_run_id: id,
+	status,
+	scope: 'required',
+	target_phase: 'report_generation',
+	recompute_policy: 'if_changed',
+	source_update_mode: 'use_available',
+	phases: Object.keys(LABELS).map((phase_key) => ({
+		id: `${id}-${phase_key}`,
+		phase_key,
+		status: phaseStatus,
+		in_run: true,
+		steps_total: 1,
+		steps_done: 1,
+		warning_count: 0,
+		started_at: '2026-12-10T10:00:00Z',
+		completed_at: '2026-12-10T10:20:00Z',
+		tasks: []
+	}))
+});
+
+const act = vi.fn();
+const rerunPhase = vi.fn();
+const getNewerData = vi.fn();
+function open(over: Partial<RunStatusInput> = {}, more: object = {}) {
+	const input: RunStatusInput = {
+		phases: views(),
+		running: false,
+		action: { label: 'Update analysis', kind: 'run' },
+		setup: null,
+		notice: null,
+		lastStatus: 'succeeded',
+		...over
+	};
+	const run = {
+		projectId: 'p1',
+		status: runStatus(input),
+		phases: input.phases,
+		running: input.running,
+		notice: input.notice,
+		setup: input.setup,
+		latest: recorded('w2'),
+		history: [recorded('w2'), recorded('w1', 'cancelled')],
+		viewOfRun: () => views({ report_generation: { status: 'cancelled' } }),
+		seen: null,
+		changed: [],
+		stuckPhase: null,
+		rebuilding: false,
+		act,
+		rerunPhase,
+		getNewerData,
+		...more
+	};
+	currentRun.panelOpen = true;
+	return render(EditorQueryHarness, {
+		props: {
+			client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+			editor: RunPanel as never,
+			props: { run: run as unknown as ProjectRun }
+		}
+	});
+}
+const heading = () => page.getByRole('heading', { level: 2 });
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	pageState.url.pathname = '/projects/p1/data';
+	get.mockImplementation(async (path: string) =>
+		path.endsWith('/diagnostics')
+			? { data: { failed_steps: [], root_incident: null } }
+			: { data: recorded('w1', 'cancelled') }
+	);
+	return page.viewport(1280, 800);
+});
+
+test('opens on the answer, with the three phases folded', async () => {
+	await open();
+	await expect.element(heading()).toHaveTextContent('Up to date');
+	await expect.element(heading()).toHaveFocus();
+	const phase = page.getByRole('button', { name: /^Compute indicators/ });
+	await expect.element(phase).toHaveAttribute('aria-expanded', 'false');
+	expect(page.getByText('Compute indicators: a step').query()).toBeNull();
+	await phase.click();
+	await expect.element(page.getByText('Compute indicators: a step')).toBeVisible();
+});
+
+test('one phase is run again from its row; newer data is looked for at the foot', async () => {
+	await open();
+	await page.getByRole('button', { name: 'Run Compute indicators' }).click();
+	expect(rerunPhase).toHaveBeenCalledWith('indicator_computation');
+	await page.getByRole('button', { name: 'Get newer data and update' }).click();
+	expect(getNewerData).toHaveBeenCalledOnce();
+});
+
+test('a phase that would stop in the same way is not offered again', async () => {
+	await open(
+		{ phases: views({ data_preparation: { status: 'failed' } }), lastStatus: 'failed' },
+		{ stuckPhase: 'data_preparation' }
+	);
+	await expect.element(heading()).toHaveTextContent('Stopped while preparing data');
+	await expect.element(page.getByRole('button', { name: 'Run Compute indicators' })).toBeVisible();
+	expect(page.getByRole('button', { name: 'Run Prepare data' }).query()).toBeNull();
+});
+
+test('while it runs: what is running now, Cancel, and no other command', async () => {
+	await open({
+		running: true,
+		action: { label: 'Cancel', kind: 'cancel' },
+		phases: views({
+			indicator_computation: {
+				status: 'running',
+				completedAt: null,
+				tasks: [
+					{ key: 'a', label: 'Population density', status: 'running' },
+					{ key: 'b', label: 'Street density', status: 'pending' }
+				]
+			}
+		})
+	});
+	await expect.element(heading()).toHaveTextContent('Computing indicators');
+	await expect.element(page.getByText('Population density')).toBeVisible();
+	expect(page.getByText('Street density').query()).toBeNull();
+	expect(page.getByRole('button', { name: 'Run Prepare data' }).query()).toBeNull();
+	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();
+	await page.getByRole('button', { name: 'Cancel run' }).click();
+	expect(act).toHaveBeenCalledWith('cancel');
+});
+
+test('says why the results are out of date and which ones are seen', async () => {
+	await open(
+		{ phases: views({ indicator_computation: { freshness: 'stale' } }) },
+		{ changed: ['Settings changed', 'Updates: 1 indicator'], seen: 'You see those of 3 May.' }
+	);
+	for (const text of ['Settings changed', 'Updates: 1 indicator', 'You see those of 3 May.'])
+		await expect.element(page.getByText(text)).toBeVisible();
+});
+
+test('an earlier run tells its own story, with nothing to press about it, and leads back', async () => {
+	await open();
+	const earlier = page.getByTestId('earlier-runs').getByRole('button');
+	expect(earlier.elements()).toHaveLength(1);
+	await earlier.click();
+	await expect.element(heading()).toHaveTextContent('Run cancelled');
+	await expect.element(heading()).toHaveFocus();
+	await expect.element(page.getByRole('button', { name: /^Compute indicators/ })).toBeVisible();
+	expect(page.getByRole('button', { name: /^Run / }).query()).toBeNull();
+	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();
+	await page.getByRole('button', { name: 'Latest run' }).click();
+	await expect.element(heading()).toHaveTextContent('Up to date');
+});
+
+test('on the Overview it explains the run and leads to Analysis, where the commands are', async () => {
+	pageState.url.pathname = '/projects/p1';
+	await open();
+	await expect.element(page.getByRole('button', { name: 'Open Analysis' })).toBeVisible();
+	expect(page.getByRole('button', { name: /^Run / }).query()).toBeNull();
+	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();
+});
+
+test('offline: it says so and offers nothing', async () => {
+	await open({ notice: { kind: 'offline', text: 'Lost contact with the server.' } });
+	await expect.element(page.getByText('Lost contact with the server.')).toBeVisible();
+	expect(page.getByRole('button', { name: /^Run / }).query()).toBeNull();
+	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();
+});
+
+test('Escape closes it', async () => {
+	await open();
+	await expect.element(heading()).toHaveFocus();
+	await userEvent.keyboard('{Escape}');
+	expect(currentRun.panelOpen).toBe(false);
+});
+
+test('phone: a sheet, with the action the top bar has no room for', async () => {
+	await page.viewport(390, 800);
+	await open({ phases: views({ indicator_computation: { freshness: 'stale' } }) });
+	const sheet = page.getByRole('dialog', { name: 'Run details' });
+	await sheet.getByRole('button', { name: 'Update analysis' }).click();
+	expect(act).toHaveBeenCalledWith('run');
+	await sheet.getByRole('button', { name: 'Close run details' }).click();
+	expect(currentRun.panelOpen).toBe(false);
+});

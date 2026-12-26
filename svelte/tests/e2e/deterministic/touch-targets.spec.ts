@@ -57,3 +57,21 @@ for (const path of [
 			await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 		).toBe(0);
 	});
+
+test('the run panel is big enough to touch, and fits the phone', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
+	await page.goto(`${PROJECT}/data`);
+	await page.getByRole('button', { name: /Details$/ }).click();
+	const sheet = page.getByRole('dialog', { name: 'Run details' });
+	await expect(sheet.getByRole('heading', { level: 2, name: /./ }).last()).toBeVisible();
+	const small = await sheet.locator('button:visible, a:visible').evaluateAll((all) =>
+		all
+			.map((one) => ({ box: one.getBoundingClientRect(), html: one.outerHTML.slice(0, 160) }))
+			.filter(({ box }) => box.width < 44 || box.height < 44)
+			.map(({ box, html }) => `${box.width} x ${box.height}: ${html}`)
+	);
+	expect(small).toEqual([]);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(
+		0
+	);
+});

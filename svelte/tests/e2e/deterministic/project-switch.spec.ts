@@ -109,9 +109,9 @@ test('a second click on the way wins', async ({ page }) => {
 	release();
 	await page.waitForTimeout(2500); // Past the longest a page waits.
 	await expect(page.getByRole('heading', { level: 1, name: 'General' })).toBeVisible();
-	await expect(page.locator(`header a[href="${OVERVIEW}"]`).last()).toHaveText(
-		'Deterministic City'
-	);
+	await expect(
+		page.getByRole('button', { name: 'Deterministic City. Switch project' })
+	).toBeVisible();
 });
 
 test('the project one is on can be chosen again on the way to another', async ({ page }) => {

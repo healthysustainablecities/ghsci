@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	activeProjectSection,
-	projectSectionHref,
-	projectSectionStatesWorkflow,
-	projectSwitchHref
-} from './sections';
+import { activeProjectSection, projectSectionHref, projectSwitchHref } from './sections';
 
 describe('project navigation registry', () => {
 	it('encodes the durable project destinations', () => {
@@ -25,11 +20,5 @@ describe('project navigation registry', () => {
 			'/projects/p2/settings/network'
 		);
 		expect(projectSwitchHref('/preferences', 'p2')).toBe('/projects/p2');
-	});
-
-	it('states workflow ownership from the registry', () => {
-		expect(projectSectionStatesWorkflow('/projects/p1', 'p1')).toBe(true);
-		expect(projectSectionStatesWorkflow('/projects/p1/analysis', 'p1')).toBe(true);
-		expect(projectSectionStatesWorkflow('/projects/p1/data', 'p1')).toBe(false);
 	});
 });

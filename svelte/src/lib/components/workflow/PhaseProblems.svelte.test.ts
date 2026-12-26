@@ -19,7 +19,19 @@ vi.mock('#lib/api/diagnostics.js', async (importOriginal) => ({
 	})
 }));
 
-import RunFailureImplementation from './RunFailureImplementation.svelte';
+import type { ProjectRun } from '#lib/workflow/projectRun.svelte.js';
+import PhaseProblems from './PhaseProblems.svelte';
+import type { WorkflowPhaseView } from './model';
+
+const rebuild = vi.fn();
+const getNewerData = vi.fn();
+const phase = (over: Partial<WorkflowPhaseView> = {}): WorkflowPhaseView => ({
+	key: 'data_preparation',
+	label: 'Prepare data',
+	status: 'failed',
+	runId: 'r1',
+	...over
+});
 
 function step(error_subtype: string | null, error_code = 'expectation_failure'): FailedStep {
 	return {
@@ -64,11 +76,13 @@ function incident(error_subtype: string | null, overrides: Partial<Incident> = {
 	};
 }
 
-function show(steps: FailedStep[], root: Incident | null = null, onCheckForUpdates = () => {}) {
+function show(steps: FailedStep[], root: Incident | null = null, over = {}, act = true) {
 	mocks.steps = steps;
 	mocks.root = root;
-	return render(RunFailureImplementation, {
-		props: { projectId: 'p1', runId: 'r1', onRebuild: () => {}, onCheckForUpdates }
+	const run = { projectId: 'p1', running: false, rebuilding: false, rebuild, getNewerData };
+	return render(PhaseProblems, {
+		phase: phase(over),
+		run: act ? (run as unknown as ProjectRun) : null
 	});
 }
 
@@ -93,23 +107,16 @@ test.each([
 	await expect
 		.element(page.getByRole('link', { name: label }))
 		.toHaveAttribute('href', `/projects/p1/settings/${section}`);
-	// The same run fails the same way: running again would only repeat it.
-	await expect.element(page.getByText(/Use Run again/)).not.toBeInTheDocument();
 });
 
-test('a source that is gone offers the run menu’s source update check', async () => {
-	const check = vi.fn();
-	await show(
-		[
-			{
-				...step('source_pin_unavailable', 'unknown_error'),
-				node_ref: 'derived.gtfs.download',
-				dataset: 'Transit timetable f-1'
-			}
-		],
-		null,
-		check
-	);
+test('a source that is gone offers to look for newer data', async () => {
+	await show([
+		{
+			...step('source_pin_unavailable', 'unknown_error'),
+			node_ref: 'derived.gtfs.download',
+			dataset: 'Transit timetable f-1'
+		}
+	]);
 
 	await expect
 		.element(page.getByText('A source this project was prepared from is gone'))
@@ -120,8 +127,8 @@ test('a source that is gone offers the run menu’s source update check', async 
 	await expect
 		.element(page.getByRole('link', { name: 'Edit configuration' }))
 		.not.toBeInTheDocument();
-	await page.getByRole('button', { name: 'Check for source updates' }).click();
-	expect(check).toHaveBeenCalledOnce();
+	await page.getByRole('button', { name: 'Get newer data and update' }).click();
+	expect(getNewerData).toHaveBeenCalledOnce();
 });
 
 test('a run refused before any step ran is explained by its run incident', async () => {
@@ -145,14 +152,17 @@ test('a failed step outranks the run incident', async () => {
 		.not.toBeInTheDocument();
 });
 
-test('storage lost before any step ran offers a rebuild, not a retry', async () => {
+test('storage lost before any step ran offers a rebuild, once confirmed', async () => {
 	await show(
 		[],
 		incident(null, { error_code: 'db_invalidated', severity: 'fatal', database_invalidated: true })
 	);
 
 	await expect.element(page.getByRole('button', { name: 'Rebuild project data' })).toBeVisible();
-	await expect.element(page.getByText(/Use Run again/)).not.toBeInTheDocument();
+	await page.getByRole('button', { name: 'Rebuild project data' }).click();
+	expect(rebuild).not.toHaveBeenCalled();
+	await page.getByRole('button', { name: 'Rebuild', exact: true }).click();
+	expect(rebuild).toHaveBeenCalledOnce();
 });
 
 test('a subtype the screen does not know opens General', async () => {
@@ -173,19 +183,39 @@ test('any other data check still opens General', async () => {
 		.toHaveAttribute('href', '/projects/p1/settings/general');
 });
 
-test('a failure worth repeating points at the run control instead of adding one', async () => {
-	await show([step(null, 'db_locked')]);
-
-	await expect.element(page.getByText('Use Run again at the top to try again.')).toBeVisible();
-	await expect.element(page.getByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
+test('steps that failed for one reason are one block, named as the phase’s rows are', async () => {
+	const cause = (task_id: string, node_ref: string): FailedStep => ({
+		...step(null, 'unknown_error'),
+		task_id,
+		incident_id: task_id,
+		node_ref,
+		user_message: 'Something went wrong.'
+	});
+	const screen = await show([cause('t1', 'a'), cause('t2', 'b')], null, {
+		key: 'indicator_computation',
+		tasks: [
+			{ key: 'a', label: 'Population density', status: 'failed' },
+			{ key: 'b', label: 'Street density', status: 'failed' }
+		]
+	});
+	expect(screen.container.querySelectorAll('[data-testid="run-problem"]')).toHaveLength(1);
+	await expect.element(page.getByText('2 steps failed for the same reason')).toBeVisible();
+	await expect.element(page.getByText('Steps: Population density, Street density')).toBeVisible();
 });
 
-test('the card names a step the way the workflow panel does', async () => {
-	await show([
-		{ ...step('osm_network_graph_empty'), task_id: 't1', node_ref: 'derived.network.derive' },
-		{ ...step(null, 'unknown_error'), task_id: 't2', node_ref: 'OpenStreetMap.osm.download' }
-	]);
+test('the raw error is folded away, with a way to pass it on', async () => {
+	await show([step(null, 'db_locked')]);
+	const raw = page.getByText(/ExpectationSuiteFailed/);
+	await expect.element(raw).not.toBeVisible();
+	await page.getByText('Technical details').click();
+	await expect.element(raw).toBeVisible();
+	await expect.element(page.getByRole('button', { name: 'Copy details' })).toBeVisible();
+});
 
-	await expect.element(page.getByText('Street network', { exact: true })).toBeVisible();
-	await expect.element(page.getByText('OpenStreetMap', { exact: true })).toBeVisible();
+test('an earlier run is explained, with nothing to press about it', async () => {
+	await show([step('metric_crs_invalid')], null, {}, false);
+	await expect
+		.element(page.getByText('The map projection does not fit this study area'))
+		.toBeVisible();
+	expect(page.getByRole('link').query()).toBeNull();
 });

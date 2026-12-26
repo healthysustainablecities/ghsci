@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
 	FETCHED_ROLES,
 	LOADER_ORDER,
-	PHASES,
 	REASONS,
+	reasonText,
 	affectedLine,
 	isDownloadStep,
 	loaderStepName,
@@ -145,7 +145,7 @@ describe('statusCondition', () => {
 
 describe('phases', () => {
 	it('derives the noun and the gerund from one record', () => {
-		for (const key of Object.keys(PHASES)) {
+		for (const key of ['data_preparation', 'indicator_computation', 'report_generation']) {
 			expect(phaseName(key), key).not.toBe('');
 			expect(phaseActivity(key), key).not.toBe('');
 			expect(phaseActivity(key), key).not.toBe(phaseName(key));
@@ -162,7 +162,7 @@ describe('phases', () => {
 describe('reasons', () => {
 	it('has copy for every reason code the API can send', () => {
 		for (const code of ALL_REASONS) {
-			expect(REASONS[code], code).toBeTruthy();
+			expect(reasonText(code), code).not.toBe('');
 		}
 		expect(Object.keys(REASONS).sort()).toEqual([...ALL_REASONS].sort());
 	});
@@ -174,15 +174,15 @@ describe('reasons', () => {
 describe('loaderStepName names a data-preparation step', () => {
 	it('names the step a loader runs, dropping the provider and the step chain', () => {
 		expect(loaderStepName('OpenStreetMap.osm.raw_fetch|standardize_to_geoparquet')).toBe(
-			'Map features'
+			'OpenStreetMap features'
 		);
 		expect(loaderStepName('derived.sample_points.derive')).toBe('Sample points');
 		expect(loaderStepName('derived.region.derive')).toBe('Boundary');
 	});
 
 	it('names a source download by the dataset it fetches', () => {
-		expect(loaderStepName('OpenStreetMap.osm.download')).toBe('OpenStreetMap');
-		expect(loaderStepName('derived.raster_grid.download')).toBe('Population');
+		expect(loaderStepName('OpenStreetMap.osm.download')).toBe('OpenStreetMap data');
+		expect(loaderStepName('derived.raster_grid.download')).toBe('Population data');
 		expect(isDownloadStep('derived.raster_grid.download')).toBe(true);
 		expect(isDownloadStep('derived.raster_grid.derive')).toBe(false);
 	});
@@ -255,7 +255,7 @@ describe('affectedLine', () => {
 				node('loader:raster_grid', 'will_check'),
 				node('indicator:walkability', 'will_check')
 			])
-		).toBe('Updates: Region, OpenStreetMap · Checks: Population, 1 indicator');
+		).toBe('Updates: Region, OpenStreetMap data · Checks: Population, 1 indicator');
 		expect(affectedLine([node('loader:air_quality', 'will_check')])).toBe('Checks: Air quality');
 	});
 

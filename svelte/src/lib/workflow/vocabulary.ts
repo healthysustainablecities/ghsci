@@ -24,53 +24,52 @@ export type Condition = 'none' | 'ok' | 'busy' | 'attention' | 'error';
 /** Phase keys as users hear them. The noun and the gerund derive from ONE record
  *  so they cannot drift — three spellings of "compute indicators" is how the
  *  vocabularies multiplied in the first place. */
-export const PHASES = {
-	data_preparation: { name: 'Prepare data', active: 'Preparing data' },
-	indicator_computation: { name: 'Compute indicators', active: 'Computing indicators' },
-	report_generation: { name: 'Generate report', active: 'Generating report' }
-} as const;
+const PHASES: Record<string, { name: () => string; active: () => string }> = {
+	data_preparation: { name: m.phase_prepare, active: m.phase_prepare_active },
+	indicator_computation: { name: m.phase_compute, active: m.phase_compute_active },
+	report_generation: { name: m.phase_report, active: m.phase_report_active }
+};
 
 export function phaseName(phaseKey: string | null | undefined): string {
-	return PHASES[phaseKey as keyof typeof PHASES]?.name ?? '';
+	return PHASES[phaseKey ?? '']?.name() ?? '';
 }
 
 /** What a phase is doing right now. '' when nothing maps — callers that need a
  *  fallback use `|| '…'` (NOT `??`: '' is not nullish, and that bug once rendered
  *  a blank detail line under "Running…"). */
 export function phaseActivity(phaseKey: string | null | undefined): string {
-	return PHASES[phaseKey as keyof typeof PHASES]?.active ?? '';
+	return PHASES[phaseKey ?? '']?.active() ?? '';
 }
 
-/** Data-preparation steps, named by the thing each one gets or makes: the panel's
- *  stage title ("Get data", "Build") says what is done to it. Keyed by the loader's
- *  integration role — the middle segment of a `provider.role.step|step` node_ref;
- *  provider and steps are addressing. */
-const STEPS: Record<string, string> = {
-	region: 'Boundary',
-	custom_areas: 'Custom areas',
-	ndvi_year: 'Sentinel-2 images, year',
-	heat_season: 'MODIS temperature, hot season',
-	landsat_hot_season: 'Landsat images, hot season',
-	s2_hot_season: 'Sentinel-2 images, hot season',
-	osm: 'Map features',
-	raster_grid: 'Population grid',
-	network: 'Street network',
-	sample_points: 'Sample points',
-	poi: 'Destinations',
-	gtfs: 'Transit stops',
-	open_space: 'Open spaces',
-	greenness: 'Greenness per grid cell',
-	urban_heat: 'Heat data per grid cell'
+/** Data-preparation steps, named by the thing each one gets or makes. Keyed by the
+ *  loader's integration role — the middle segment of a `provider.role.step|step`
+ *  node_ref; provider and steps are addressing. */
+const STEPS: Record<string, () => string> = {
+	region: m.step_boundary,
+	custom_areas: m.step_custom_areas,
+	ndvi_year: m.step_ndvi_year,
+	heat_season: m.step_heat_season,
+	landsat_hot_season: m.step_landsat,
+	s2_hot_season: m.step_s2,
+	osm: m.step_osm,
+	raster_grid: m.step_grid,
+	network: m.step_network,
+	sample_points: m.step_sample_points,
+	poi: m.step_poi,
+	gtfs: m.step_gtfs,
+	open_space: m.step_open_space,
+	greenness: m.step_greenness,
+	urban_heat: m.step_urban_heat
 };
 
 /** The datasets with a download step of their own, by the role that reads them. */
-const SOURCES: Record<string, string> = {
-	osm: 'OpenStreetMap',
-	raster_grid: 'Population',
-	gtfs: 'Transit timetable'
+const SOURCES: Record<string, () => string> = {
+	osm: m.source_osm,
+	raster_grid: m.source_population,
+	gtfs: m.source_gtfs
 };
 
-/** The loaders whose step is in the panel's "Get data" stage beside the downloads:
+/** The loaders whose step is among the panel's "Sources" beside the downloads:
  *  each brings in something from outside the app (the boundary and the custom areas
  *  the project names, the satellite images read from their provider). */
 export const FETCHED_ROLES: readonly string[] = [
@@ -113,7 +112,7 @@ export function isDownloadStep(nodeRef: string): boolean {
 
 /** The dataset a source download fetches. */
 export function sourceName(role: string): string {
-	return SOURCES[role] ?? sentenceCase(role);
+	return SOURCES[role]?.() ?? sentenceCase(role);
 }
 
 /** What a `loader_step` task is called in the workflow panel. Unknown roles — a
@@ -127,7 +126,7 @@ export function loaderStepName(nodeRef: string): string {
 	if (provider === 'report' && language) return languageName(language);
 	const role = loaderRole(nodeRef);
 	if (isDownloadStep(nodeRef)) return sourceName(role);
-	return STEPS[role] ?? sentenceCase(role);
+	return STEPS[role]?.() ?? sentenceCase(role);
 }
 
 /** `raster_grid` → `Raster grid`. Sentence case, not the CSS `capitalize` the
@@ -138,31 +137,31 @@ export function sentenceCase(value: string): string {
 	return words ? words[0].toUpperCase() + words.slice(1) : value;
 }
 
-const RUN_LABELS: Record<string, string> = {
-	not_started: 'Not started',
-	pending: 'Queued',
-	blocked: 'Waiting',
-	ready: 'Queued',
-	running: 'Running',
-	cancelling: 'Cancelling',
-	succeeded: 'Completed',
+const RUN_LABELS: Record<string, () => string> = {
+	not_started: m.status_not_started,
+	pending: m.status_queued,
+	blocked: m.status_waiting,
+	ready: m.status_queued,
+	running: m.status_running,
+	cancelling: m.status_cancelling,
+	succeeded: m.status_completed,
 	// "Stopped", not "Failed" — the toast and the failure banner on Analysis have
 	// always said stopped, while the table beside them said failed.
-	failed: 'Stopped',
-	cancelled: 'Cancelled',
-	skipped: 'Skipped'
+	failed: m.status_stopped,
+	cancelled: m.status_cancelled,
+	skipped: m.status_skipped
 };
 
-const FRESHNESS_LABELS: Record<string, string> = {
-	unavailable: 'Unavailable',
-	missing: 'Not run',
-	current: 'Up to date',
-	stale: 'Out of date',
+const FRESHNESS_LABELS: Record<string, () => string> = {
+	unavailable: m.status_unavailable,
+	missing: m.status_not_run,
+	current: m.status_current,
+	stale: m.status_stale,
 	// Partially produced is not usable, and the user's question is the same one.
-	incomplete: 'Out of date',
-	blocked: 'Waiting',
-	running: 'Running',
-	failed: 'Stopped'
+	incomplete: m.status_stale,
+	blocked: m.status_waiting,
+	running: m.status_running,
+	failed: m.status_stopped
 };
 
 /** The imperative for the app's ONE run command, keyed by the same freshness axis
@@ -175,34 +174,32 @@ const FRESHNESS_LABELS: Record<string, string> = {
  *  No `running` entry, on purpose: while a workflow runs there is no run to
  *  start (the bar shows Cancel), so a fallback here could only name a command
  *  that is not being offered. */
-const RUN_COMMANDS: Record<string, string> = {
-	failed: 'Run again',
-	stale: 'Update analysis',
+const RUN_COMMANDS: Record<string, () => string> = {
+	failed: m.run_again,
+	stale: m.run_command_update,
 	// Partially produced is a repair, not a first run — and it is the same repair
 	// `stale` asks for, exactly as `freshnessLabel` says the same thing about both.
-	incomplete: 'Update analysis',
-	// Never "Re-run analysis": `current` means the CONFIGURATION has not changed,
-	// and this command forces a full re-run through every descendant. The old
-	// wording promised a no-op the reconciler refuses to honour.
-	current: 'Re-run workflow'
+	incomplete: m.run_command_update,
+	// `current` means the settings have not changed; the command runs every phase again.
+	current: m.run_command_full
 };
 
 /** A run's or task's own status. */
 export function runLabel(status: string | null | undefined): string {
 	if (!status) return '';
-	return RUN_LABELS[status] ?? status;
+	return RUN_LABELS[status]?.() ?? status;
 }
 
 /** What the button that starts the workflow should say. See `RUN_COMMANDS`. */
 export function runCommandLabel(overallStatus: string | null | undefined): string {
-	return RUN_COMMANDS[overallStatus ?? ''] ?? 'Run analysis';
+	return (RUN_COMMANDS[overallStatus ?? ''] ?? m.run_command_first)();
 }
 
 /** Whether an output is usable — `PhaseSummary.freshness` and every
  *  `AnalysisComponentState.status`, including `overall_status`. */
 export function freshnessLabel(status: string | null | undefined): string {
 	if (!status) return '';
-	return FRESHNESS_LABELS[status] ?? status;
+	return FRESHNESS_LABELS[status]?.() ?? status;
 }
 
 const CONDITIONS: Record<string, Condition> = {
@@ -238,10 +235,10 @@ export function projectStatus(overallStatus: string | null | undefined): {
 	condition: Condition;
 	label: string;
 } {
-	if (overallStatus === 'incomplete') return { condition: 'none', label: 'Not set up' };
+	if (overallStatus === 'incomplete') return { condition: 'none', label: m.status_not_set_up() };
 	return {
 		condition: statusCondition(overallStatus),
-		label: freshnessLabel(overallStatus) || 'Not run'
+		label: freshnessLabel(overallStatus) || m.status_not_run()
 	};
 }
 
@@ -249,21 +246,21 @@ export type ReasonCode = components['schemas']['AnalysisComponentState']['reason
 
 /** Why an output stopped being up to date. The API has always sent these; nothing
  *  rendered them, so "Out of date" was a verdict with no cause attached. */
-export const REASONS: Record<ReasonCode, string> = {
-	missing_map_layers: 'The input layers are missing',
-	missing_indicator_results: 'There are no indicator results',
-	missing_report: 'The report has not been made yet',
-	settings_changed: 'A project setting changed',
-	region_changed: 'The study area changed',
-	population_source_changed: 'The population data was updated',
-	indicator_settings_changed: 'The indicator settings changed',
-	upstream_output_changed: 'An earlier step was updated or needs an update',
-	previous_run_failed: 'The previous run stopped before finishing',
-	code_changed: 'The app was updated since this was built'
+export const REASONS: Record<ReasonCode, () => string> = {
+	missing_map_layers: m.reason_map_layers,
+	missing_indicator_results: m.reason_results,
+	missing_report: m.reason_report,
+	settings_changed: m.reason_settings,
+	region_changed: m.reason_region,
+	population_source_changed: m.reason_population,
+	indicator_settings_changed: m.reason_indicator_settings,
+	upstream_output_changed: m.reason_upstream,
+	previous_run_failed: m.reason_previous_failed,
+	code_changed: m.reason_code
 };
 
 export function reasonText(code: string): string {
-	return REASONS[code as ReasonCode] ?? code;
+	return REASONS[code as ReasonCode]?.() ?? code;
 }
 
 type AffectedNode = components['schemas']['AffectedNode'];

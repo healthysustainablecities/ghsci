@@ -156,5 +156,12 @@
 		 editor, Settings → Region's committed region) would otherwise keep showing
 		 the previous project — SvelteKit reuses components across param-only
 		 navigations. -->
-	{#key routeProjectId}{@render children?.()}{/key}
+	{#key routeProjectId}
+		{#await import('#lib/workflow/RunHost.svelte') then { default: RunHost }}
+			<RunHost projectId={routeProjectId} />
+		{:catch}
+			<!-- No run status: the pages still show what there is. -->
+		{/await}
+		{@render children?.()}
+	{/key}
 {/if}

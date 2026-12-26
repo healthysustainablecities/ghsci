@@ -1,13 +1,16 @@
 // The run in every state, read once: the words, colour, icon and the one action
-// the run-status chip shows, and the rows its summary lists. Pure: the source
-// supplies `now`; the chip owns only the "run complete" announcement.
+// the top bar's status and the run panel show. Pure.
 import { isWorkflowTerminal } from '#lib/api/workflow.js';
 import type { components } from '#lib/api/schema.js';
-import type { WorkflowBarAction, WorkflowPhaseView } from '#lib/components/workflow/model.js';
-import { barTrack, runView, type TrackCell } from '#lib/components/workflow/runView.js';
+import {
+	phaseState,
+	type WorkflowBarAction,
+	type WorkflowPhaseView
+} from '#lib/components/workflow/model.js';
+import { runView } from '#lib/components/workflow/runView.js';
 import * as m from '#lib/paraglide/messages.js';
 import { runProgress } from './progress';
-import { affectedLine, runCommandLabel, type Condition } from './vocabulary';
+import { affectedLine, loaderRole, type Condition } from './vocabulary';
 
 type Analysis = components['schemas']['AnalysisState'];
 type Workflow = components['schemas']['WorkflowStateResponse'];
@@ -39,27 +42,18 @@ export type RunNotice = { kind: 'capacity' | 'offline' | 'loading'; text: string
 export type RunStatusInput = {
 	phases: ReadonlyArray<WorkflowPhaseView>;
 	running: boolean;
-	/** From the controller / source. */
+	/** The run or cancel command the server allows now. */
 	action: WorkflowBarAction | null;
+	/** Whether running again may help a run that failed or left something out: false when
+	 *  it is known that it cannot, undefined until its diagnostics are read. */
+	retry?: boolean;
 	setup: { label: string; href: string } | null;
 	notice: RunNotice | null;
 	/** The run on screen: 'succeeded' | 'failed' | 'cancelled' | … */
 	lastStatus: string | null;
-	now: number;
 };
 
-/** What the run-status chip reads: the run, plus what its controls do. */
-export type RunStatusSource = RunStatusInput & {
-	/** The "what the next run updates" line. */
-	affected: string;
-	/** Does what the attached action (`RunStatus.ask`) says. */
-	onAction?: (kind: RunActionKind) => void | Promise<void>;
-	onCheckForUpdates?: () => void | Promise<void>;
-	onPhaseAction?: (phaseKey: string) => void | Promise<void>;
-	onOpenLog: () => void;
-};
-
-/** `report`: only the report is out of date, so only that step runs. */
+/** `report`: that phase alone. */
 export type RunActionKind = WorkflowBarAction['kind'] | 'report';
 
 export type RunAsk =
@@ -67,144 +61,215 @@ export type RunAsk =
 	| { label: string; kind: 'link'; href: string };
 
 export type RunStatus = {
-	/** Dot colour. */
 	condition: Condition;
-	icon: 'dot' | 'spinner' | 'clock';
+	/** The state's shape; at rest it follows the condition. */
+	icon: 'spinner' | 'clock' | 'offline' | null;
+	/** The state in a few words, for the top bar. */
 	headline: string;
+	/** The state as the panel's first sentence. */
+	answer: string;
+	/** A second thing that is true, or null. */
+	also: string | null;
 	/** "12 of 49 done" while running, else null. */
 	detail: string | null;
-	/** The chip's bottom-edge line. */
+	/** The run's progress, 0–100. */
 	percent: number | null;
-	/** The one attached action, or null. */
+	/** The one action the state asks for, or null. */
 	ask: RunAsk | null;
-	/** Summary rows. */
-	track: TrackCell[];
 	/** Live-region text. */
 	announce: string;
-	/** The ↻ per phase: not in setup, offline or while running. */
+	/** At rest, online and set up: a phase can be run again. */
 	canRerunPhase: boolean;
-	/** Check for updates: once a run has ended, not in setup, offline or while running. */
+	/** The same, once a run has ended: newer source data can be looked for. */
 	canCheckUpdates: boolean;
-	/** When the last phase ended (ms since the epoch), or null if none has. */
-	lastRunAt: number | null;
-	/** The red box's lines: failed steps' reasons, only when failed or partly failed. */
-	reasons: string[];
 };
+
+const HEAT = new Set(['heat_season', 'landsat_hot_season', 's2_hot_season', 'urban_heat']);
+const GREEN = new Set(['ndvi_year', 'greenness']);
+
+const failedPhase = (phases: RunStatusInput['phases'], keys: readonly string[]) =>
+	phases.find((phase) => phase.status === 'failed' && keys.includes(phase.key));
+
+/** Whether a phase that ended well left something out: an optional step failed. */
+export const leftOut = (phase: WorkflowPhaseView): boolean =>
+	phase.status === 'succeeded' && (phase.warningCount ?? 0) > 0;
+
+/** What a finished run left out: `indicators` with how many. Null when nothing. */
+export function missingResults(
+	phases: RunStatusInput['phases']
+): { what: 'heat' | 'green' | 'indicators' | 'some'; count: number } | null {
+	const partial = phases.filter(leftOut);
+	if (!partial.length) return null;
+	const lost = partial.flatMap(
+		(phase) =>
+			phase.tasks?.filter((task) => task.status === 'failed' || task.status === 'skipped') ?? []
+	);
+	const indicators = lost.filter((task) => task.kind === 'indicator_compute').length;
+	const roles = lost
+		.filter((task) => task.kind !== 'indicator_compute')
+		.map((task) => loaderRole(task.key));
+	const count = lost.length;
+	if (roles.length && !indicators) {
+		if (roles.every((role) => HEAT.has(role))) return { what: 'heat', count };
+		if (roles.every((role) => GREEN.has(role))) return { what: 'green', count };
+	}
+	return { what: indicators && !roles.length ? 'indicators' : 'some', count };
+}
+
+/** The same, as the run panel's first sentence. */
+export function missingAnswer(phases: RunStatusInput['phases']): string | null {
+	const missing = missingResults(phases);
+	if (!missing) return null;
+	if (missing.what === 'heat') return m.run_answer_missing_heat();
+	if (missing.what === 'green') return m.run_answer_missing_green();
+	return missing.what === 'indicators'
+		? m.run_answer_missing_indicators({ count: missing.count })
+		: m.run_answer_missing_some();
+}
+
+function stoppedAnswer(phases: RunStatusInput['phases']): string {
+	if (failedPhase(phases, ['data_preparation'])) return m.run_answer_stopped_prepare();
+	if (failedPhase(phases, ['indicator_computation'])) return m.run_answer_stopped_compute();
+	return m.run_answer_stopped();
+}
+
+/** What an earlier run did, from that run alone: never the project's state today. */
+export function runOutcome(
+	status: string,
+	phases: RunStatusInput['phases']
+): { condition: Condition; answer: string } {
+	if (status === 'cancelled') return { condition: 'none', answer: m.run_bar_cancelled() };
+	if (status === 'failed')
+		return failedPhase(phases, ['report_generation'])
+			? { condition: 'attention', answer: m.run_answer_report_failed_run() }
+			: { condition: 'error', answer: stoppedAnswer(phases) };
+	const missing = missingAnswer(phases);
+	return missing
+		? { condition: 'attention', answer: missing }
+		: { condition: 'ok', answer: m.run_answer_finished() };
+}
 
 export function runStatus({
 	phases,
 	running,
 	action,
+	retry,
 	setup,
 	notice,
-	lastStatus,
-	now
+	lastStatus
 }: RunStatusInput): RunStatus {
-	const view = running
-		? runView(
-				runProgress(phases),
-				phases.map((phase) => ({
-					key: phase.key,
-					startedAt: phase.startedAt,
-					completedAt: phase.completedAt,
-					stepsTotal: phase.stepsTotal,
-					stepsDone: phase.stepsDone
-				})),
-				{
-					cancelling:
-						phases.some((phase) => phase.status === 'cancelling') ||
-						(action?.kind === 'cancel' && !!action.disabled)
-				}
-			)
-		: null;
-	const track = barTrack(phases, view, now);
-	const conditions = new Set(track.map((cell) => cell.condition));
-	const cancel = running && action?.kind === 'cancel' ? action : null;
-	const runAgain = action && { ...action, label: runCommandLabel('failed') };
-	const ends = phases
-		.map((phase) => Date.parse(phase.completedAt ?? ''))
-		.filter((time) => !Number.isNaN(time));
-	const lastRunAt = ends.length ? Math.max(...ends) : null;
-	const stepReasons = phases.flatMap(
-		(phase) =>
-			phase.tasks
-				?.filter((task) => task.status === 'failed' && task.error)
-				.map((task) => `${task.label}: ${task.error}`) ?? []
-	);
-	const locked = { canRerunPhase: false, canCheckUpdates: false };
-
-	const rest = {
-		icon: 'dot' as const,
-		detail: null,
-		percent: null,
-		track,
-		announce: '',
-		canRerunPhase: true,
-		canCheckUpdates: lastRunAt !== null,
-		lastRunAt,
-		reasons: [] as string[]
-	};
 	const state = (
 		condition: Condition,
 		headline: string,
 		ask: RunAsk | null,
 		extra: Partial<RunStatus> = {}
-	): RunStatus => ({ ...rest, condition, headline, ask, ...extra });
+	): RunStatus => ({
+		condition,
+		icon: null,
+		headline,
+		answer: headline,
+		also: null,
+		detail: null,
+		percent: null,
+		ask,
+		announce: '',
+		canRerunPhase: false,
+		canCheckUpdates: false,
+		...extra
+	});
 
-	if (notice?.kind === 'loading') return state('none', notice.text, null, locked);
-	// A run already going keeps its chip: a required field cleared mid-run (the
-	// draft autosaves) must not take away Cancel and the progress.
-	if (setup && !running)
-		return state(
-			'attention',
-			m.run_bar_setup(),
-			{ label: m.run_finish_setup(), kind: 'link', href: setup.href },
-			locked
-		);
-	if (notice?.kind === 'offline') {
-		const headline = m.run_bar_offline();
-		return state('none', headline, null, {
-			icon: 'spinner',
-			...locked,
-			announce: running ? headline : ''
+	if (notice?.kind === 'loading') return state('none', notice.text, null);
+	if (notice?.kind === 'offline')
+		return state('none', m.run_bar_offline(), null, {
+			icon: 'offline',
+			announce: running ? m.run_bar_offline() : ''
 		});
-	}
-	if (running && notice?.kind === 'capacity') {
-		const headline = m.run_bar_queued();
-		return state('busy', headline, cancel, { icon: 'clock', announce: headline, ...locked });
-	}
-	if (view)
+	// A run already going keeps its status: a required field cleared mid-run (the
+	// draft autosaves) must not take away Cancel and the progress.
+	if (running) {
+		const cancel = action?.kind === 'cancel' ? action : null;
+		const cancelling = !!cancel?.disabled || phases.some((phase) => phase.status === 'cancelling');
+		if (notice?.kind === 'capacity' && !cancelling)
+			return state('busy', m.run_bar_queued(), cancel, {
+				icon: 'clock',
+				announce: m.run_bar_queued()
+			});
+		const view = runView(runProgress(phases), phases, { cancelling });
 		return state('busy', view.headline, cancel, {
 			icon: 'spinner',
-			detail: view.stepShort,
+			detail: cancelling ? null : view.stepShort,
 			percent: view.percent,
-			announce: view.headline,
-			...locked
+			announce: view.headline
 		});
-	if (lastStatus === 'cancelled') return state('none', m.run_bar_cancelled(), action);
-	const failed = phases.find((phase) => phase.status === 'failed');
-	if (failed)
-		return state('error', m.run_bar_stopped(), runAgain, {
-			reasons: stepReasons.length
-				? stepReasons
-				: [failed.error ?? m.run_phase_stopped({ phase: failed.label })]
-		});
-	const compute = phases.find((phase) => phase.key === 'indicator_computation');
-	if (compute?.status === 'succeeded' && (compute.warningCount ?? 0) > 0)
-		return state('attention', m.run_bar_partial(), runAgain, { reasons: stepReasons });
-	if (conditions.has('attention')) {
-		// Only the report: the project list calls this project up to date, as its results are.
-		const reportOnly = track.every(
-			(cell) => cell.condition === (cell.key === 'report_generation' ? 'attention' : 'ok')
-		);
-		return reportOnly
-			? state(
-					'attention',
-					m.run_bar_report(),
-					action && { ...action, label: m.download_update_report(), kind: 'report' }
-				)
-			: state('attention', m.run_bar_update(), action);
 	}
-	if (!conditions.has('ok')) return state('none', m.run_bar_never(), action);
-	return state('ok', m.run_bar_ready(), null);
+	if (setup)
+		return state('attention', m.run_bar_setup(), {
+			label: m.run_finish_setup(),
+			kind: 'link',
+			href: setup.href
+		});
+
+	const conditionOf = (key: string) => {
+		const phase = phases.find((one) => one.key === key);
+		return phase ? phaseState(phase).condition : 'none';
+	};
+	const data = conditionOf('data_preparation');
+	const indicators = conditionOf('indicator_computation');
+	const report = conditionOf('report_generation');
+	const never = [data, indicators, report].every((one) => one === 'none');
+	const reportFailed = !!failedPhase(phases, ['report_generation']);
+	const run = action?.kind === 'run' ? action : null;
+	const repair = run && retry ? { ...run, label: m.run_again() } : null;
+	const missing = missingAnswer(phases);
+	const rest = {
+		canRerunPhase: true,
+		canCheckUpdates: phases.some((phase) => !!phase.completedAt)
+	};
+
+	// Everything that is true, most pressing first. The first one speaks.
+	const all: RunStatus[] = [];
+	if (
+		failedPhase(phases, ['data_preparation', 'indicator_computation']) ||
+		(lastStatus === 'failed' && !reportFailed)
+	)
+		all.push(
+			state('error', m.run_bar_stopped(), repair, { ...rest, answer: stoppedAnswer(phases) })
+		);
+	else if (lastStatus === 'cancelled') all.push(state('none', m.run_bar_cancelled(), run, rest));
+	// A phase that never ran, after or before one that did, needs a run too.
+	else if (
+		data === 'attention' ||
+		indicators === 'attention' ||
+		((data === 'none' || indicators === 'none') && !never)
+	)
+		all.push(state('attention', m.run_bar_update(), run, rest));
+	if (missing)
+		all.push(state('attention', m.run_bar_partial(), repair, { ...rest, answer: missing }));
+	const update: RunAsk | null = run && {
+		...run,
+		label: m.download_update_report(),
+		kind: 'report'
+	};
+	if (reportFailed)
+		all.push(
+			state('attention', m.run_bar_report_failed(), update, {
+				...rest,
+				answer: m.run_answer_report_failed()
+			})
+		);
+	else if (report === 'attention')
+		all.push(
+			state('attention', m.run_bar_report(), update, {
+				...rest,
+				answer: m.run_answer_report_stale()
+			})
+		);
+	const [first, second] = all;
+	if (!first)
+		return never
+			? state('none', m.run_bar_never(), run, rest)
+			: state('ok', m.run_bar_ready(), null, rest);
+	// Out of date already covers the report; what is missing is news beside anything.
+	const also = second && (second.answer === missing || first.answer === missing);
+	return also ? { ...first, also: second.answer } : first;
 }

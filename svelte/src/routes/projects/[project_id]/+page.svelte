@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { ArrowRight } from '@lucide/svelte';
+	import { ArrowRight, TriangleAlert } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { accessViewQuery, walkingMap } from '#lib/api/access.js';
 	import type { AddressLookupResponse } from '#lib/api/addressLookup.js';
@@ -38,6 +38,8 @@
 	import { regionKindLabel, regionPreviewable } from '#lib/region/previewable.js';
 	import { getProjectReadiness } from '#lib/settings/readiness.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
+	import { missingResults } from '#lib/workflow/runStatus.js';
 	import { activePhase, progressPct } from '#lib/workflow/phase.js';
 	import { cn, formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -54,12 +56,12 @@
 	// With results, current or out of date, the Overview is the city's profile. In
 	// every other state it is the project card: the project's single current condition,
 	// the single next action, and the two outputs at a glance. It carries no progress
-	// bar: the run chip owns progress and counts a different denominator per
+	// bar: the run's status owns progress and counts a different denominator per
 	// phase, so a second bar here could only disagree with it.
 	//
-	// It holds no run CONTROL — Analysis still owns every one, and this page sends
-	// no request that starts work (the address lookup only reads). But two of its branches now ISSUE the command, by linking to
-	// `analysis?autorun=1`: a CTA reading "Run analysis" that lands the user on a
+	// It holds no run CONTROL, and this page sends no request that starts work (the
+	// address lookup only reads). But two of its branches now ISSUE the command, by
+	// linking to `analysis?autorun=1`: a CTA reading "Run analysis" that lands the user on a
 	// page where they must find a second, much smaller button also reading "Run
 	// analysis" asks for one decision twice. Analysis consumes that intent exactly
 	// once and remains the only executor.
@@ -131,6 +133,19 @@
 	const cfg = $derived(projectStore.config);
 	// Anything to say before the figures: why they are out of date, or a run.
 	const bannered = $derived(running || analysis?.overall_status !== 'current');
+
+	/** What the last run could not make, though it finished: no other word on the page
+	 *  would say that a chapter is absent for that reason. */
+	const missing = $derived.by(() => {
+		if (running || analysis?.overall_status === 'failed') return null;
+		const what = missingResults(currentRun.current?.phases ?? [])?.what;
+		if (!what) return null;
+		return what === 'heat'
+			? m.overview_missing_heat()
+			: what === 'green'
+				? m.overview_missing_green()
+				: m.overview_missing_some();
+	});
 
 	// The topics and the generation they state. The last ones stay while the next
 	// generation is read, so a run's end does not take the page from under its reader.
@@ -250,14 +265,14 @@
 	]);
 
 	// --- the city profile -----------------------------------------------------
-	// Shown for results that are current or out of date, and through a re-run over
-	// them; a failed run or an unfinished configuration needs the project card. A
-	// project with no results yet never gets an empty one.
+	// Shown for results that can be read, whatever the last run did to them: a stopped
+	// run leaves the earlier ones in place. An unfinished configuration needs the project
+	// card, and a project with no results yet never gets an empty profile.
 	const profiled = $derived(
 		readiness.complete &&
 			!!analysis &&
 			hasResults &&
-			(running || ['current', 'stale'].includes(analysis.overall_status))
+			(running || ['current', 'stale', 'failed'].includes(analysis.overall_status))
 	);
 	const profilePending = $derived(
 		profiled &&
@@ -409,7 +424,7 @@
 
 	const stages = $derived.by<StageSummary[]>(() => {
 		// A phase that is executing right now reports the run; a settled one reports
-		// whether its output is usable. Same rule the run chip applies.
+		// whether its output is usable. Same rule the run's status applies.
 		const dataStatus =
 			executingPhase?.phase_key === 'data_preparation' ? 'running' : analysis?.map_layers.status;
 		const indicatorStatus =
@@ -443,7 +458,7 @@
 	type OverviewState = {
 		condition: Condition;
 		conditionLabel: string;
-		action: { label: string; href: string };
+		action: { label: string; href?: string; onclick?: () => void };
 		title: string;
 		detail?: string;
 		note?: string;
@@ -495,7 +510,7 @@
 					: previousResults
 						? m.profile_previous_results()
 						: 'The workflow continues in the background, whether or not this page is open.',
-				// A tally, not a bar. The run chip owns progress and counts a
+				// A tally, not a bar. The run's status owns progress and counts a
 				// different denominator per phase; a second bar here could only
 				// disagree with it.
 				note: total ? `${m.run_step({ done, total })} · ${progressPct(done, total)}%` : ''
@@ -504,8 +519,8 @@
 
 		if (analysis?.overall_status === 'current') {
 			return {
-				condition,
-				conditionLabel,
+				condition: missing ? 'attention' : condition,
+				conditionLabel: missing ? m.run_bar_partial() : conditionLabel,
 				action: { label: 'Explore results', href: analysisHref },
 				title: 'Results are up to date',
 				// No state block: "Up to date" is the pill, and the counts are these links.
@@ -547,11 +562,9 @@
 			return {
 				condition,
 				conditionLabel,
-				// Deep-links straight into the inspector rather than dropping the user
-				// on the workspace to go looking for the failure.
-				action: { label: 'Inspect the failure', href: `${analysisHref}?panel=workflow` },
-				title: 'The last run stopped',
-				detail: 'Analysis shows the task that stopped and can resume from it.'
+				action: { label: m.overview_see_failure(), onclick: currentRun.open },
+				title: m.run_bar_stopped(),
+				detail: [currentRun.current?.seen, m.overview_failed_detail()].filter(Boolean).join(' ')
 			};
 		}
 
@@ -592,18 +605,37 @@
 						note={overview.note ?? ''}
 						reasons={overview.reasons ?? []}
 					/>
-					<Button href={overview.action.href} data-role="next-action" size="sm">
+					<Button
+						href={overview.action.href}
+						onclick={overview.action.onclick}
+						data-role="next-action"
+						size="sm"
+					>
 						{overview.action.label}
 						<ArrowRight aria-hidden="true" />
 					</Button>
 				</div>
 			</div>
 		{/if}
+		{#if missing}
+			<p class="flex flex-wrap items-center gap-x-2 px-4 py-2 text-sm lg:px-6">
+				<TriangleAlert class="text-attention-foreground size-4 shrink-0" aria-hidden="true" />
+				{missing}
+				<button
+					type="button"
+					class="touch-area underline underline-offset-2"
+					onclick={currentRun.open}
+				>
+					{m.overview_see_failure()}
+				</button>
+			</p>
+		{/if}
 		<!-- One screen: the map, and the card over it; on a phone the card under it. -->
 		<div
 			class={cn(
 				'relative grid flex-1 grid-rows-[minmax(18rem,1fr)_auto] md:block md:min-h-120',
-				bannered && 'mt-4 border-t'
+				bannered && !missing && 'mt-4',
+				(bannered || missing) && 'border-t'
 			)}
 		>
 			<div class="relative overflow-hidden md:absolute md:inset-0">

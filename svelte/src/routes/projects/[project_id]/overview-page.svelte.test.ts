@@ -22,6 +22,7 @@ vi.mock('#lib/components/project/home/ProfileMap.svelte', async () => ({
 }));
 
 import Harness from './ProjectOverviewTestHarness.svelte';
+import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { FOUND } from '#lib/test/addressLookup.js';
 
@@ -124,9 +125,6 @@ const BRANCHES: { status: string; label: RegExp; autorun: boolean }[] = [
 	// Not a run verb: this one would fire a forced full re-run over results the
 	// user came to read.
 	{ status: 'current', label: /^explore results$/i, autorun: false },
-	// Not a run verb: the restart phase is chosen from state this page never reads,
-	// and the user has a retry-or-rebuild decision to make first.
-	{ status: 'failed', label: /^inspect the failure$/i, autorun: false },
 	{ status: 'running', label: /^follow progress$/i, autorun: false }
 ];
 
@@ -547,17 +545,35 @@ test('display choices that cannot be read: the project card, with no figure', as
 	expectOneWayForward();
 });
 
-for (const overall of ['failed', 'incomplete']) {
-	test(`${overall}: the project card, not the profile`, async () => {
-		wirePublished(overall);
-		const screen = await render(Harness, { client: new QueryClient() });
+test('incomplete: the project card, not the profile', async () => {
+	wirePublished('incomplete');
+	const screen = await render(Harness, { client: new QueryClient() });
 
-		await expect.element(screen.getByTestId('project-state')).toBeInTheDocument();
-		await expect.element(screen.getByRole('link', { name: 'Edit region' })).toBeInTheDocument();
-		expect(screen.getByTestId('profile-map').query()).toBeNull();
-		expectOneWayForward();
-	});
-}
+	await expect.element(screen.getByTestId('project-state')).toBeInTheDocument();
+	await expect.element(screen.getByRole('link', { name: 'Edit region' })).toBeInTheDocument();
+	expect(screen.getByTestId('profile-map').query()).toBeNull();
+	expectOneWayForward();
+});
+
+test('failed over earlier results: the profile stays, under what happened', async () => {
+	wirePublished('failed');
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByTestId('profile-map')).toBeInTheDocument();
+	await expect.element(screen.getByText("Last run didn't finish")).toBeInTheDocument();
+	await screen.getByRole('button', { name: 'See what happened' }).click();
+	expect(currentRun.panelOpen).toBe(true);
+	expectOneWayForward();
+});
+
+test('failed with nothing to show: the project card', async () => {
+	wirePublished('failed', { listed: () => false, results: 'missing' });
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByTestId('project-state')).toBeInTheDocument();
+	expect(screen.getByTestId('profile-map').query()).toBeNull();
+	expectOneWayForward();
+});
 
 test('before a first analysis there is no empty profile', async () => {
 	wirePublished('stale', { listed: () => false, results: 'missing' });

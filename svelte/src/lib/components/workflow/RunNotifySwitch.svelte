@@ -11,7 +11,7 @@
 </script>
 
 {#if runNotify.supported}
-	<div class="flex flex-col gap-1 border-t pt-3">
+	<div class="flex flex-col gap-1">
 		<div class="flex items-center gap-2.5 text-sm">
 			<Bell class="text-muted-foreground size-4" aria-hidden="true" />
 			<span id="{id}-label" class="flex-1">{m.run_notify()}</span>

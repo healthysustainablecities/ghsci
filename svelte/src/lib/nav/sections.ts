@@ -10,28 +10,23 @@ type ProjectSection = {
 	path: string;
 	/** Top-level route segment used for boundary-safe active matching. */
 	match: string;
-	/** This destination states a run's end itself, so the end-of-run toast
-	 * stays away from it. */
-	statesWorkflow: boolean;
 };
 
 /** The four durable project intents: labels, paths and activity ownership. */
 const projectSections = [
-	{ id: 'overview', label: m.topbar_overview, path: '', match: '', statesWorkflow: true },
+	{ id: 'overview', label: m.topbar_overview, path: '', match: '' },
 	{
 		id: 'analysis',
 		label: m.topbar_analysis,
 		path: 'analysis',
-		match: 'analysis',
-		statesWorkflow: true
+		match: 'analysis'
 	},
-	{ id: 'data', label: m.topbar_data, path: 'data', match: 'data', statesWorkflow: false },
+	{ id: 'data', label: m.topbar_data, path: 'data', match: 'data' },
 	{
 		id: 'settings',
 		label: m.topbar_settings,
 		path: 'settings/general',
-		match: 'settings',
-		statesWorkflow: false
+		match: 'settings'
 	}
 ] as const satisfies readonly ProjectSection[];
 
@@ -60,9 +55,4 @@ export function projectSwitchHref(pathname: string, targetProjectId: string): st
 	return current.projectId
 		? projectPath(targetProjectId, current.section)
 		: projectPath(targetProjectId);
-}
-
-export function projectSectionStatesWorkflow(pathname: string, projectId: string): boolean {
-	const active = activeProjectSection(pathname, projectId);
-	return active ? projectSection(active).statesWorkflow : false;
 }

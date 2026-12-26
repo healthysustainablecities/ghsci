@@ -19,7 +19,6 @@ test('the words, the figure and the fill are one count', () => {
 	const view = viewOf(58, 116);
 	expect(view.stepShort).toBe('58 of 116 done');
 	expect(view.percent).toBe(50);
-	expect(view.labels[0].meta).toBe('58/116');
 });
 
 test('the count says what is done, not which step runs: none done reads 0', () => {
