@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test';
 import {
 	ARTIFACT_SCENARIOS,
 	FIXTURE_PROJECT_ID,
@@ -11,6 +12,15 @@ import { expect, test } from './fixtures';
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
 const PROJECT = `/projects/${FIXTURE_PROJECT_ID}`;
+
+/** The controls under 44 pixels. A box is measured in fractions: 43.9999 is 44. */
+const tooSmall = (controls: Locator) =>
+	controls.evaluateAll((all) =>
+		all
+			.map((one) => ({ box: one.getBoundingClientRect(), html: one.outerHTML.slice(-120) }))
+			.filter(({ box }) => box.width < 43.9 || box.height < 43.9)
+			.map(({ box, html }) => `${box.width} x ${box.height}: ${html}`)
+	);
 
 for (const path of [
 	'',
@@ -46,13 +56,7 @@ for (const path of [
 		);
 		expect(missed).toEqual([]);
 
-		const small = await buttons.evaluateAll((all) =>
-			all
-				.map((one) => ({ box: one.getBoundingClientRect(), html: one.outerHTML.slice(-120) }))
-				.filter(({ box }) => box.width < 44 || box.height < 44)
-				.map(({ box, html }) => `${box.width} x ${box.height}: ${html}`)
-		);
-		expect(small).toEqual([]);
+		expect(await tooSmall(buttons)).toEqual([]);
 		expect(
 			await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 		).toBe(0);
@@ -64,13 +68,7 @@ test('the run panel is big enough to touch, and fits the phone', async ({ page }
 	await page.getByRole('button', { name: /Details$/ }).click();
 	const sheet = page.getByRole('dialog', { name: 'Run details' });
 	await expect(sheet.getByRole('heading', { level: 2, name: /./ }).last()).toBeVisible();
-	const small = await sheet.locator('button:visible, a:visible').evaluateAll((all) =>
-		all
-			.map((one) => ({ box: one.getBoundingClientRect(), html: one.outerHTML.slice(0, 160) }))
-			.filter(({ box }) => box.width < 44 || box.height < 44)
-			.map(({ box, html }) => `${box.width} x ${box.height}: ${html}`)
-	);
-	expect(small).toEqual([]);
+	expect(await tooSmall(sheet.locator('button:visible, a:visible'))).toEqual([]);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(
 		0
 	);
