@@ -105,7 +105,7 @@ test('a run still preparing the data says the indicators come next', async () =>
 	expect(screen.getByRole('combobox').query()).toBeNull();
 });
 
-test('during a recomputation the published list remains usable and marked as updating', async () => {
+test('during a recomputation the published list remains usable', async () => {
 	const screen = await render(IndicatorsPanel, {
 		workspace: workspace({
 			metrics: [metric('Walkability index', 'Walkability')],
@@ -113,5 +113,5 @@ test('during a recomputation the published list remains usable and marked as upd
 		})
 	});
 	await expect.element(screen.getByText('Walkability index')).toBeVisible();
-	await expect.element(screen.getByText(/previous results/i)).toBeVisible();
+	await expect.element(screen.getByRole('combobox')).toBeEnabled();
 });

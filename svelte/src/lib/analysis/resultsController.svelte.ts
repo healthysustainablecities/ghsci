@@ -1,5 +1,6 @@
 import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
+import { statusOf } from '#lib/api/submit.js';
 import { isHeldByRun } from '#lib/api/queryClient.js';
 import { resultClassesQuery, resultSummaryQuery } from '#lib/api/results.js';
 import type { ClassCounts, ValueSummary } from '#lib/api/valuesTransport.js';
@@ -238,15 +239,29 @@ export function createAnalysisResultsController(
 	);
 
 	const summaryFailure = lastFailure(summaryQuery);
-	const failed = $derived(!!summaryFailure.current && !isHeldByRun(summaryFailure.current));
+	const failed = $derived.by(() => {
+		const error = summaryFailure.current;
+		// A transient refetch failure doesn't invalidate the same published grid.
+		return (
+			!!error && !isHeldByRun(error) && (!target || [401, 403, 404].includes(statusOf(error) ?? 0))
+		);
+	});
 
 	// Preparation withdraws the publication. An indicator-only run can still
 	// advertise a complete, readable grid. A locked store lists no such grid.
 	const context = $derived(JSON.stringify([projectId(), manifest()?.prepared_layers.generation]));
 	let previousContext: string | undefined;
+	// A full rebuild can list the old IDs again before its indicators settle.
+	let rebuilding = false;
 	$effect(() => {
 		const current = manifest();
 		const url = selectedItem?.raster_url;
+		if (
+			current?.prepared_layers.status === 'updating' ||
+			(previousContext && previousContext !== context)
+		)
+			rebuilding = true;
+		if (current?.map_indicators.status !== 'updating') rebuilding = false;
 		if (context !== previousContext) {
 			heldFrame.reset();
 			previousContext = context;
@@ -256,9 +271,15 @@ export function createAnalysisResultsController(
 			!selectedResultSetId ||
 			failed ||
 			current.prepared_layers.status === 'updating' ||
-			(current.map_indicators.status === 'updating' && !url)
+			rebuilding
 		) {
 			heldFrame.reset();
+			return;
+		}
+		// The worker publishes the result IDs before writing their rasters.
+		// Keep the last grid only for this metric until the next workspace poll.
+		if (current.map_indicators.status === 'updating' && !url) {
+			if (!replacing) heldFrame.reset();
 			return;
 		}
 		heldFrame.sync(

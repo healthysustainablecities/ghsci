@@ -72,8 +72,7 @@
 		const map = mapContext.map;
 		const shown = url;
 		if (!onReady) return;
-		if (!visible) onReady(shown);
-		else if (tileJson.failed) onReady(shown);
+		if (!visible || tileJson.failed) onReady(shown);
 		else if (map && tj && scale) {
 			const facts = tj;
 			const points = readPoints;

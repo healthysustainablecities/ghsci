@@ -176,7 +176,7 @@ function wireGet(
 		reports?: { status: string; items: Record<string, unknown>[] };
 		/** GET /area-summary. */
 		areaSummary?: Record<string, unknown>;
-		/** GET /city-summary's figures. */
+		/** Single-row summaries from the listed region result sets. */
 		cityFigures?: { slug: string; value: number }[];
 		/** GET /projects/{id}/workflow-runs: the run history, newest first. */
 		history?: Record<string, unknown>[];
@@ -381,6 +381,7 @@ function wireGet(
 			if (path.endsWith('/city-summary')) {
 				return Promise.resolve({ data: { figures: opts.cityFigures ?? [] }, error: undefined });
 			}
+
 			// The /values columns transport is mocked at the module seam below, not here.
 			// Run progress — the chain effect waits on a TERMINAL status here.
 			if (path === '/api/v1/runs/{run_id}/tasks') {
@@ -409,11 +410,13 @@ function wireGet(
 
 	// The bounded distribution, here simply the sorted values.
 	const toSummary = (rsid: string, record: Record<string, number>) => {
-		const values = Float64Array.from(Object.values(record)).sort();
+		const item = opts.indicators?.find((i) => i.result_set_id === rsid);
+		const region = opts.cityFigures?.find((i) => i.slug === item?.slug);
+		const values = Float64Array.from(region ? [region.value] : Object.values(record)).sort();
 		return {
 			resultSetId: rsid,
-			indicatorSlug: 'x',
-			grain: 'grid_cell',
+			indicatorSlug: item?.slug ?? 'x',
+			grain: item?.result_grain ?? 'grid_cell',
 			count: values.length,
 			finiteCount: values.length,
 			values
@@ -1311,7 +1314,7 @@ test('a summary a run is holding back is waiting, not a failed indicator', async
 		indicators: [densityItem],
 		resultsStatus: 'running'
 	});
-	rejectPopulationSummary();
+	rejectPopulationSummary(new ApiProblemError({ code: 'pipeline_running' }, 409));
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const screen = await render(Harness, { client });
 
@@ -1818,9 +1821,8 @@ const runPhase = (phase_key: string, position: number, status: string) => ({
 	freshness: status === 'succeeded' ? 'current' : 'stale'
 });
 
-test('a recompute that reuses the result set paints it again when the run settles', async () => {
-	// The frame is dropped while the indicators update. A set reused from cache keeps
-	// its id, so nothing but the run settling can tell the map to paint it again.
+test('an indicator-only recompute keeps a reused grid visible and labels it until settled', async () => {
+	// The workspace still lists the same usable grid during the worker run.
 	const client = new QueryClient();
 	const wire = (resultsStatus: string) =>
 		wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
@@ -1836,10 +1838,13 @@ test('a recompute that reuses the result set paints it again when the run settle
 
 	wire('running');
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
-	await expect.element(map).toHaveAttribute('data-raster-url', '');
+	const updating = screen.getByText(/Showing previous results/);
+	await expect.element(updating).toBeVisible();
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 
 	wire('current');
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect.element(updating).not.toBeInTheDocument();
 	await expect.element(map).toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 });
 
@@ -3061,6 +3066,7 @@ test('another metric brings its own distribution with it', async () => {
 		indicators: [
 			spreadItem,
 			cityMean,
+			{ ...cityMean, slug: 'pop_walkability', result_set_id: 'rs-city-pop_walkability' },
 			{
 				...spreadItem,
 				slug: walk,
@@ -3115,6 +3121,7 @@ test('two metrics on the same fixed scale never mix their people', async () => {
 		indicators: [
 			{ ...spreadItem, unit: 'score_0_100' },
 			cityMean,
+			{ ...cityMean, slug: 'two', result_set_id: 'rs-city-two' },
 			{
 				...spreadItem,
 				unit: 'score_0_100',

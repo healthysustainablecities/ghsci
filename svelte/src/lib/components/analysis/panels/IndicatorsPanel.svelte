@@ -69,9 +69,6 @@
 		<p class="text-muted-foreground text-2xs">{msg.analysis_preview_hint()}</p>
 		{@render topicRows(msg.analysis_preview_label(), true)}
 	{:else}
-		{#if workspace.indicatorProgress}<p class="text-muted-foreground text-xs">
-				{msg.analysis_previous_results()}
-			</p>{/if}
 		<IndicatorList {workspace} {marks} {muted} />
 	{/if}
 </div>

@@ -125,3 +125,18 @@ test('a stuck grid request times out and releases the previous frame', async () 
 		deadline.mockRestore();
 	}
 });
+
+test('a new ID listed before its raster is written never blanks the previous publication', async () => {
+	const { results, update } = await open();
+	await expect.poll(() => results.paintFrame?.rasterUrl).toBe('a.json');
+	const publishing = workspace('b');
+	publishing.map_indicators.items![0].raster_url = null;
+	update(publishing);
+	await expect.poll(() => summary.mock.calls.some(([, id]) => id === 'b')).toBe(true);
+	expect(results.paintFrame?.rasterUrl).toBe('a.json');
+	expect(results.refreshing).toBe(true);
+	update(workspace('b', 'available'));
+	await expect.poll(() => results.stagedFrame?.rasterUrl).toBe('b.json');
+	results.tilesReady('b.json');
+	await expect.poll(() => results.paintFrame?.rasterUrl).toBe('b.json');
+});
