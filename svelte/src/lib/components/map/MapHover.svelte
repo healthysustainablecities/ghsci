@@ -33,10 +33,22 @@
 	import FeatureTooltip from './FeatureTooltip.svelte';
 	import { tooltipRows, tooltipTitle } from './tooltip';
 
-	let { layers }: { layers: ReadonlyMap<string, HoverLayer> } = $props();
+	let {
+		layers,
+		onRead
+	}: { layers: ReadonlyMap<string, HoverLayer>; onRead?: (points: [number, number][]) => void } =
+		$props();
 
 	const mapContext = getMapContext();
 	const hover = createFeatureHover(() => mapContext.map ?? undefined, { layers: () => layers });
+
+	$effect(() => {
+		onRead?.(
+			[hover.current, hover.pinned].flatMap((hit) =>
+				hit?.layer.slot === 'result' ? [hit.lngLat] : []
+			)
+		);
+	});
 
 	// The map's keys, told to a screen reader when it lands on the map.
 	const hintId = $props.id();

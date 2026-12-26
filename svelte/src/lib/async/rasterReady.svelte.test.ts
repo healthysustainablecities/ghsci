@@ -54,3 +54,24 @@ test('waits anew at a new address, and at one it has shown before', () => {
 	vi.advanceTimersByTime(1);
 	expect(raster.ready).toBe(false);
 });
+
+test('tiles wait for the other parts of the frame only up to the existing deadline', () => {
+	let complete = false;
+	const dispose = $effect.root(() => {
+		raster = rasterReady(
+			() => url,
+			() => complete
+		);
+	});
+	show('a');
+	raster.tilesReady('a');
+	expect(raster.ready).toBe(false);
+	complete = true;
+	expect(raster.ready).toBe(true);
+	complete = false;
+	show('b');
+	raster.tilesReady('b');
+	vi.advanceTimersByTime(RASTER_WAIT_MS);
+	expect(raster.ready).toBe(true);
+	dispose();
+});

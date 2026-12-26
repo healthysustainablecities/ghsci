@@ -39,7 +39,7 @@
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
-	import { projectWorkspaceQuery, resultVersion } from '#lib/api/workspace.js';
+	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import { areaTally } from '#lib/components/analysis/areaModel.js';
 	import { nextShown } from '#lib/components/layers/surfaces.js';
@@ -57,7 +57,7 @@
 	const projectWorkspace = projectWorkspaceQuery(projectId);
 	const results = createAnalysisResultsController(
 		projectId,
-		() => projectWorkspace.data,
+		() => (projectWorkspace.isError ? undefined : projectWorkspace.data),
 		() => page.url.searchParams.get('metric')
 	);
 	const layerState = createAnalysisLayersController(
@@ -283,11 +283,6 @@
 			? frame
 			: null
 	);
-	/** Not read while a run replaces them: the reads are refused until it ends. */
-	const cityVersion = $derived.by(() => {
-		const city = projectWorkspace.data?.city_indicators;
-		return city?.status === 'updating' ? null : resultVersion(city?.items);
-	});
 </script>
 
 <svelte:head><title>{msg.analysis_page_title()}</title></svelte:head>
@@ -461,7 +456,7 @@
 						scale,
 						label: paintedLabel,
 						unit: paintedUnit,
-						cityVersion,
+						city: distribution.city,
 						class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
 					}}
 					failureTitle={msg.distribution_load_failed()}
@@ -479,6 +474,11 @@
 					showAccessControl || distribution ? 'top-16 max-sm:top-28' : 'top-4 max-sm:top-16'
 				]}
 			>
+				{#if results.refreshing && !areaFrame && results.indicatorVisible}
+					<p role="status" class="bg-background/90 rounded-full border px-3 py-1 text-xs shadow-md">
+						{msg.analysis_previous_results()}
+					</p>
+				{/if}
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
 					 its raster file is not written. Gone as soon as the file is. There is
 					 nothing to do but wait. -->

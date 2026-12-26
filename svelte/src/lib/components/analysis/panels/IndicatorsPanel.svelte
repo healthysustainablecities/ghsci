@@ -44,7 +44,7 @@
 {/snippet}
 
 <div class="min-w-0 space-y-3" data-testid="indicators-panel" data-tour={TOUR_ANCHORS.indicator}>
-	{#if workspace.indicatorProgress}
+	{#if workspace.indicatorProgress && !workspace.metrics.length}
 		<!-- No tally here: the run's status counts the steps. -->
 		<div class="space-y-1">
 			<div class="flex items-center gap-2 text-sm">
@@ -69,6 +69,9 @@
 		<p class="text-muted-foreground text-2xs">{msg.analysis_preview_hint()}</p>
 		{@render topicRows(msg.analysis_preview_label(), true)}
 	{:else}
+		{#if workspace.indicatorProgress}<p class="text-muted-foreground text-xs">
+				{msg.analysis_previous_results()}
+			</p>{/if}
 		<IndicatorList {workspace} {marks} {muted} />
 	{/if}
 </div>

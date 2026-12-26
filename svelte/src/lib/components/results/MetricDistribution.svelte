@@ -6,15 +6,13 @@
 	// The headline is the city's published figure, so it reads as on the Overview and
 	// in the report. The bars count the people of whole squares, as the legend does.
 	import MapControlBar from '#lib/components/map/MapControlBar.svelte';
-	import { citySummaryQuery } from '#lib/api/citySummary.js';
+
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
-	import { resultClassesQuery } from '#lib/api/results.js';
+	import { distributionQueries } from '#lib/analysis/distribution.svelte.js';
 	import type { ValueSummary } from '#lib/api/valuesTransport.js';
 	import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 	import {
 		distributionBars,
-		distributionLimits,
-		fixedScaleFor,
 		type ChoroplethScale,
 		type DistributionBar
 	} from '#lib/choropleth/index.js';
@@ -29,7 +27,7 @@
 		scale,
 		label,
 		unit,
-		cityVersion,
+		city,
 		class: className = ''
 	}: {
 		projectId: string;
@@ -39,32 +37,18 @@
 		scale: ChoroplethScale;
 		label: string;
 		unit: string;
-		/** The published city results; null while a run replaces them. */
-		cityVersion: string | null;
+		/** The regional figure published with this grid. */
+		city: WorkspaceIndicatorDescriptor | null;
 		class?: string;
 	} = $props();
 
 	const target = $derived(item.distribution?.target ?? null);
-	const limits = $derived(
-		distributionLimits(
-			summary.values,
-			fixedScaleFor(item.unit)?.domain ?? null,
-			target?.value ?? null
-		)
-	);
-	const counts = resultClassesQuery(
+	const { counts, figure, limits } = distributionQueries(
 		() => projectId,
-		() => (limits.length ? summary.resultSetId : null),
-		() => limits,
-		() => null
+		() => ({ item, summary, city })
 	);
-	const city = citySummaryQuery(
-		() => projectId,
-		() => cityVersion
-	);
-
 	const countsFailure = lastFailure(counts);
-	const cityFailure = lastFailure(city);
+	const cityFailure = lastFailure(figure);
 
 	const exact = (value: number) => formatNumber(value, { maximumFractionDigits: 2 });
 
@@ -79,35 +63,40 @@
 	const current = $derived.by<Shown | null | undefined>(() => {
 		// Both read every time, before any return: a query announces only the fields
 		// read so far, so one skipped while the other loads would never be seen.
-		const [tally, figures] = [counts.data, city.data?.figures];
-		// A later read that fails takes nothing away: what is held is still right.
-		const failed =
-			(!tally && countsFailure.current !== null) || (!figures && cityFailure.current !== null);
-		if (!limits.length || failed) return null;
-		// For an instant after a switch the counts are still the last metric's.
-		if (!tally || !figures || tally.resultSetId !== summary.resultSetId) return undefined;
-		const figure = (slug: string | undefined) =>
-			figures.find((entry) => entry.slug === slug)?.value;
-		const bars = distributionBars(limits, tally, scale);
+		const [tally, regional] = [counts.data, figure.data];
+		if (
+			!limits().length ||
+			!city?.result_set_id ||
+			(!tally && countsFailure.current) ||
+			(!regional && cityFailure.current)
+		)
+			return null;
+		if (tally?.resultSetId !== summary.resultSetId || regional?.resultSetId !== city.result_set_id)
+			return undefined;
+		if (
+			regional.indicatorSlug !== city.slug ||
+			regional.grain !== 'region' ||
+			regional.finiteCount !== 1
+		)
+			return null;
+		const valueOfCity = regional.values[0];
+		const bars = distributionBars(limits(), tally, scale);
 		if (!bars) return bars;
 		const chart = {
 			bars,
 			target: target?.value ?? null,
 			label: m.distribution_label({ label })
 		};
-		// The share is missing when the project does not compute it.
-		const met = figure(target?.share_slug);
-		if (target && met !== undefined) {
-			const share = `${formatHeadline(met, '%')} %`;
+		if (target && city.slug === target.share_slug) {
+			const share = `${formatHeadline(valueOfCity, '%')} %`;
 			return {
 				...chart,
 				readout: share,
 				sentence: m.distribution_explain_target({ share, target: exact(target.value), unit })
 			};
 		}
-		const mean = figure(item.distribution?.city_slug);
-		if (mean === undefined) return null;
-		const value = formatHeadline(mean, unit);
+		if (city.slug !== item.distribution?.city_slug) return null;
+		const value = formatHeadline(valueOfCity, unit);
 		return {
 			...chart,
 			readout: m.distribution_readout_average({ value }),
@@ -118,8 +107,12 @@
 	// While the next metric is read the last one stays, whole and dimmed, so the
 	// chart, its headline and its target are always of the same metric.
 	let last: Shown | null = null;
+	let previousSlug: string | undefined;
 	const shown = $derived.by(() => {
-		if (current !== undefined) last = current;
+		if (current !== undefined) {
+			last = current;
+			previousSlug = item.slug;
+		} else if (item.slug === previousSlug) return null;
 		return last;
 	});
 </script>

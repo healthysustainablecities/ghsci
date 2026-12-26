@@ -162,6 +162,7 @@
 	// raster input, which register themselves here while they show), then the
 	// visible vector inputs. Draw order decides: a result cell wins over the inputs
 	// under it, and one with no value lets them answer.
+	let readPoints = $state.raw<[number, number][]>([]);
 	const rasterHover = new SvelteMap<string, HoverLayer>();
 	const hoverLayers = $derived.by(() => {
 		const entries: [string, HoverLayer][] = [];
@@ -244,6 +245,7 @@
 			tooltip={tooltipDescriptor}
 			hover={shown ? rasterHover : undefined}
 			onReady={shown ? undefined : onTilesReady}
+			readPoints={shown ? undefined : readPoints}
 		/>
 	{/each}
 
@@ -268,5 +270,5 @@
 		/>
 	{/if}
 
-	<MapHover layers={hoverLayers} />
+	<MapHover layers={hoverLayers} onRead={(points) => (readPoints = points)} />
 </StagedMap>

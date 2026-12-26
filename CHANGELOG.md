@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Analysis keeps the last published map available while indicators update when the server can still serve it. Its regional figure follows the displayed results.
 - **Overview**, **Analysis** and **Data** are tabs in the top bar, on every page of a project. The Data page, with the source files and the saved snapshots, had no link of its own.
 - The run log is now a panel, opened with **Details** beside the run's status in the top bar, on every page of a project. It says first whether the results can be used, then what each of the three phases did, what went wrong and what to do about it. It stays open while you go from page to page: beside the page on a wide screen, over it on a tablet, from the bottom on a phone. The earlier runs are listed under it, each with what it was for, and open in full. The three-step summary in Analysis's side panel and the failure card there are gone.
 - A run that finished without the heat or greenness data, or without some indicators, says "Results incomplete" and names what is missing, on the Overview too. It used to say "Up to date".
