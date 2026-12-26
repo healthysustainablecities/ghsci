@@ -27,7 +27,7 @@ class _FakeHandle:
         self.terminal_status: str | None = None
         self.completed = threading.Event()
 
-    def terminate(self) -> None:
+    def abandon(self) -> None:
         self.terminated += 1
 
     def stop(self) -> None:

@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A run in progress goes on by itself after the server restarts. A planned stop used to end it as failed or cancelled, where a crash did not. Finished steps are kept and the one that was cut starts again, sometimes after a wait of up to 90 seconds; a run you cancelled stays cancelled.
 - For whoever runs a server: after going back to the previous release, runs work again. They failed whenever the newer release had changed the PostgreSQL database. `deploy/switch.sh` now refuses to go back past a change that removed something the older release may use, before anything stops, unless told the database is ready. This holds from this release on. No figure changes; every project shows "Needs an update" once.
 - Analysis with the keyboard: the first Tab reaches "Skip to main content" and then the top bar. Once the indicators had loaded it used to start at Downloads.
 - Libraries updated: Starlette 1.11.2 (an address ending in an encoded newline no longer matches a route), Authlib 1.10.0, psycopg 3.3.11 and MapLibre 6.23.1, which also makes the first map a smaller download.
