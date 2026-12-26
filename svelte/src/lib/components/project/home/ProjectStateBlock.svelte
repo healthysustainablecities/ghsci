@@ -31,7 +31,7 @@
 	// out of date, or the setup steps still to do.
 	//
 	// What it deliberately does NOT have: a run control (Analysis owns every one)
-	// and a progress bar (the run chip owns progress; a second bar with a
+	// and a progress bar (the run's status owns progress; a second bar with a
 	// second denominator is what made the old surfaces disagree).
 	//
 	// `stages` is the glance tier of the two outputs — Shneiderman's overview to

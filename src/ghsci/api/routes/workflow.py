@@ -130,7 +130,7 @@ class TaskSummary(BaseModel):
     required: bool
     status: str
     current_attempt_number: int = 0
-    # What the inspector reports per row. The attempt number is a retry detail
+    # What the run panel reports per row. The attempt number is a retry detail
     # that reads as noise at "Attempt 1" — how long the step took is the thing
     # a user watching a half-hour data preparation actually wants.
     started_at: datetime | None = None
@@ -186,6 +186,11 @@ class WorkflowStateResponse(BaseModel):
     status: str
     scope: str
     target_phase: str
+    # What the run was asked to do, which `scope` alone does not say: a run that
+    # looks for newer sources and one that runs every step again share a scope.
+    start_phase: str | None = None
+    recompute_policy: RecomputePolicy = "if_changed"
+    source_update_mode: SourceUpdateMode = "use_available"
     error: str | None = None
     # Set only while a phase is queued and the host cannot take it: an apply
     # worker's full budget does not fit, or the concurrency ceiling is reached.
@@ -267,7 +272,7 @@ def _workflow_state_response(
     rows = list(plane.workflow.list_phases(workflow.id))
     # A phase-only run plans rows for its own phases and nothing else, so
     # serving just the run's rows erased every sibling phase from the client
-    # timeline — no start time in the bar, no task list in the inspector —
+    # timeline — no start time in the bar, no task list in the run panel —
     # even though the run that last executed the phase is durably recorded.
     # Backfill each absent registry phase from the run that produced its
     # current output. No output (never ran, or reset away) stays absent, and
@@ -296,7 +301,7 @@ def _workflow_state_response(
     for phase in rows:
         steps_total, steps_done = stats.get(phase.id, (0, 0))
         # The full task rows ride only on the per-run detail endpoint, polled
-        # while the inspector is open. The always-on summary poll pays for two
+        # while the run panel is open. The always-on summary poll pays for two
         # integers, not N serialized rows per tick: the indicator phase reads its
         # rows to count them, and sends the integers.
         tasks = plane.workflow.list_tasks(phase.id) if include_tasks else []
@@ -332,6 +337,9 @@ def _workflow_state_response(
         status=workflow.status,
         scope=workflow.scope,
         target_phase=workflow.target_phase,
+        start_phase=workflow.start_phase,
+        recompute_policy=workflow.recompute_policy,
+        source_update_mode=workflow.source_update_mode,
         error=workflow.error,
         # Why the next phase cannot start, if capacity is what holds it. The
         # engine decides which phase is next and probes the box (a memory probe
@@ -354,7 +362,7 @@ async def get_project_workflow_state(
     a reload must not erase the user's execution history from the Analysis UI.
 
     This is the always-on summary poll: task *counts* per phase, no task rows
-    — the per-run detail endpoint carries those for the opened inspector.
+    — the per-run detail endpoint carries those for the open run panel.
     """
 
     def read() -> WorkflowStateResponse | None:
@@ -579,7 +587,7 @@ async def get_workflow_run(
     Read from the control plane, not from process memory, so a client that
     reconnects after a restart — or one that was never connected — sees the same
     answer as one that watched the whole thing. Polled only while the task
-    inspector is open, which is why the task rows ride here and not on the
+    run panel is open, which is why the task rows ride here and not on the
     project summary.
     """
 

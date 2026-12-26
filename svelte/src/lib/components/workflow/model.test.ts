@@ -188,10 +188,10 @@ describe('a task row', () => {
 		expect(row).toEqual({ icon: 'done', text: '625 MB · 1m 40s' });
 	});
 
-	it('calls any step that found its result already here cached', () => {
-		const cached = { icon: 'cached', text: 'Cached' };
+	it('says of a step that changed nothing that it is unchanged', () => {
+		const cached = { icon: 'cached', text: 'Unchanged' };
 		expect(taskStatus({ status: 'succeeded', reused: true }, now)).toEqual(cached);
-		// a satellite layer found again takes seconds: still cached, not a time
+		// a satellite layer found again takes seconds: still unchanged, not a time
 		expect(
 			taskStatus(
 				{
@@ -246,7 +246,7 @@ describe('a task row', () => {
 });
 
 describe('the data-preparation list', () => {
-	it('reads as two numbered stages: what is fetched, then what is built', () => {
+	it('reads as two groups: the sources, then what is made from them', () => {
 		const tasks = [
 			{ key: 'b', label: 'Map features', status: 'pending', group: 'build' as const },
 			{ key: 'a', label: 'OpenStreetMap', status: 'running', group: 'get' as const },
@@ -254,23 +254,21 @@ describe('the data-preparation list', () => {
 			{ key: 'c', label: 'Boundary', status: 'succeeded', group: 'get' as const }
 		];
 		expect(
-			taskGroups(tasks).map((block) => [block.stage, block.title, block.tasks.map((t) => t.label)])
+			taskGroups(tasks).map((block) => [block.title, block.tasks.map((t) => t.label)])
 		).toEqual([
-			[1, 'Get data', ['OpenStreetMap', 'Sentinel-2 images, year', 'Boundary']],
-			[2, 'Build', ['Map features']]
+			['Sources', ['OpenStreetMap', 'Sentinel-2 images, year', 'Boundary']],
+			['Made from them', ['Map features']]
 		]);
 	});
 
-	it('keeps its number for a stage that stands alone', () => {
+	it('keeps the name of a group that stands alone', () => {
 		const tasks = [{ key: 'b', label: 'Map features', status: 'pending', group: 'build' as const }];
-		expect(taskGroups(tasks).map((block) => [block.stage, block.title])).toEqual([[2, 'Build']]);
+		expect(taskGroups(tasks).map((block) => block.title)).toEqual(['Made from them']);
 	});
 
 	it('keeps an ungrouped list (the indicators) as one untitled block', () => {
 		const tasks = [{ key: 'x', label: 'Population density', status: 'running' }];
-		expect(taskGroups(tasks)).toEqual([
-			{ key: 'all', title: null, family: null, tasks, stage: null }
-		]);
+		expect(taskGroups(tasks)).toEqual([{ key: 'all', title: null, family: null, tasks }]);
 	});
 });
 

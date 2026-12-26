@@ -1,3 +1,7 @@
+<script module lang="ts">
+	const loadRunPanel = () => import('#lib/components/workflow/RunPanel.svelte');
+</script>
+
 <script lang="ts">
 	import '../app.css';
 	import type { Snippet } from 'svelte';
@@ -6,7 +10,9 @@
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import AppTopBar from '#lib/components/nav/AppTopBar.svelte';
+	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import { mapStage } from '#lib/components/map/mapStage.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { createAppQueryClient } from '#lib/api/queryClient.js';
@@ -23,6 +29,8 @@
 	import { beforeNavigate, goto, onNavigate } from '$app/navigation';
 	import { projectRouteOf } from '#lib/nav/paths.js';
 	import { atMost, warmPage } from '#lib/nav/warm.js';
+	import { WIDE_SCREEN } from '#lib/utils.js';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { getLocale, getTextDirection } from '#lib/paraglide/runtime.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -124,6 +132,8 @@
 		}
 	});
 
+	const wide = new MediaQuery(WIDE_SCREEN, true);
+
 	// The page on screen stays until the next one can be drawn whole, for a while at
 	// most; the line under the top bar says that something is on its way.
 	let moves = 0;
@@ -206,17 +216,38 @@
 				{m.skip_to_main()}
 			</a>
 			<AppTopBar />
-			<main
-				id="main-content"
-				tabindex="-1"
-				inert={leaving}
-				class="min-h-0 flex-1 overflow-auto overscroll-contain focus:outline-hidden"
-			>
-				{@render children()}
-			</main>
+			<div class="relative flex min-h-0 flex-1">
+				<main
+					id="main-content"
+					tabindex="-1"
+					inert={leaving}
+					class="min-w-0 flex-1 overflow-auto overscroll-contain focus:outline-hidden"
+				>
+					{@render children()}
+				</main>
+				<!-- Here and not in a page, so that it stays open from page to page. -->
+				{#if currentRun.current && currentRun.panelOpen}
+					{#key currentRun.current}
+						{#if currentRun.current}
+							<DeferredComponent
+								load={loadRunPanel}
+								props={{ run: currentRun.current, inert: leaving }}
+								failureTitle={m.run_details_failed()}
+								failureClass="wrap-anywhere bg-card absolute inset-y-0 right-0 z-40 w-100 max-w-full border-l"
+							>
+								{#snippet pending()}{/snippet}
+							</DeferredComponent>
+						{/if}
+					{/key}
+				{/if}
+			</div>
 			<!-- The map the project pages share: there from the first page that has it on. -->
 			<mapStage.component />
 		</div>
 	{/if}
-	<Toaster position="bottom-right" closeButton />
+	<!-- Away from the run panel, whose commands are at its foot. -->
+	<Toaster
+		position={!currentRun.panelOpen ? 'bottom-right' : wide.current ? 'bottom-left' : 'top-center'}
+		closeButton
+	/>
 </QueryClientProvider>

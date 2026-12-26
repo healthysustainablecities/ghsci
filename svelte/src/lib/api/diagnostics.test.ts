@@ -49,7 +49,7 @@ test('a gone source the failure does not name is called by its step', () => {
 		error_subtype: 'source_pin_unavailable',
 		technical_summary: 'SourcePinUnavailable: OpenStreetMap extract: gone'
 	});
-	expect(gone.message).toMatch(/^The OpenStreetMap this project was prepared from/);
+	expect(gone.message).toMatch(/^The OpenStreetMap data this project was prepared from/);
 });
 
 test('a run-scoped failure keeps the source its incident names', () => {

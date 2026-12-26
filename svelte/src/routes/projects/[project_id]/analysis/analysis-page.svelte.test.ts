@@ -39,7 +39,7 @@ vi.mock('#lib/api/valuesTransport.js', () => ({
 const { goto, replaceState } = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto, replaceState }));
 // A real, drivable address. This page reads `page.url.searchParams` for the
-// inspector's `?panel` and the Overview's one-shot `?autorun`, so the address has
+// run panel's `?panel` and the Overview's one-shot `?autorun`, so the address has
 // to be settable per test rather than a constant.
 vi.mock('$app/state', async () => await import('../pageMock.svelte'));
 // Stub the map so the page renders without MapLibre/WebGL.
@@ -52,6 +52,7 @@ import { scaleColours } from '#lib/colours/index.js';
 import { setUrl } from '../pageMock.svelte';
 import { createAppQueryClient } from '#lib/api/queryClient.js';
 import { ApiProblemError } from '#lib/api/submit.js';
+import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 
 /** Run launches only. The page also POSTs `/regions/preview` for the study-area
@@ -500,6 +501,7 @@ beforeEach(() => {
 	replaceState.mockReset();
 	// No intent by default — every test that wants one opts in.
 	setUrl('/projects/p1/analysis');
+	currentRun.panelOpen = false;
 	projectStore.id = 'p1';
 	// Readiness-COMPLETE by default. The seed used to be `{ ...config, name }` over
 	// `defaultProjectDraft()`, which leaves `country: null` and an unresolved region
@@ -534,8 +536,9 @@ beforeEach(() => {
 /** The indicator list marks the mapped row: aria-checked. */
 const mapped = (row: { query(): Element | null }) =>
 	row.query()?.getAttribute('aria-checked') === 'true';
-/** The top bar's run chip (the harness stands in for the app top bar). */
-const topChip = (screen: Awaited<ReturnType<typeof render>>) => screen.getByTestId('top-bar-chip');
+/** The run's status in the top bar (the harness stands in for the layouts). */
+const topChip = (screen: Awaited<ReturnType<typeof render>>) => screen.getByTestId('top-bar-run');
+const runPanel = (screen: Awaited<ReturnType<typeof render>>) => screen.getByTestId('run-panel');
 /** The page itself, without the top bar. */
 const pageArea = (screen: Awaited<ReturnType<typeof render>>) =>
 	screen.getByTestId('analysis-page');
@@ -619,9 +622,9 @@ test('out-of-date results → the run summary says what the run would update', a
 		.element(topChip(screen).getByRole('button', { name: /update analysis/i }))
 		.toBeInTheDocument();
 	await topChip(screen)
-		.getByRole('button', { name: /Show run status/ })
+		.getByRole('button', { name: /Details$/ })
 		.click();
-	const summary = screen.getByRole('dialog', { name: 'Run status' });
+	const summary = runPanel(screen);
 	await expect.element(summary.getByText('Updates: 1 indicator')).toBeInTheDocument();
 	await expect.element(summary.getByText('Compute indicators')).toBeInTheDocument();
 	await expect.element(summary.getByText('Out of date').first()).toBeInTheDocument();
@@ -862,21 +865,21 @@ test('a failed run → the chip says so and offers Run again; the map carries no
 	expect(screen.getByText(/internal database detail/i).query()).toBeNull();
 });
 
-test('?panel=workflow shows the run log over the map, and ← Map closes it', async () => {
+test('?panel=workflow opens the run panel beside the map, once', async () => {
 	setUrl('/projects/p1/analysis?panel=workflow');
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	const log = screen.getByRole('region', { name: 'Run log' });
-	await expect.element(log).toBeVisible();
-	// The map stays mounted under it.
+	await expect.element(runPanel(screen)).toBeVisible();
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
-	await log.getByRole('button', { name: 'Map' }).click();
 	const [url, opts] = goto.mock.calls.at(-1) as [URL, { replace?: boolean }];
 	expect(new URL(url).searchParams.has('panel')).toBe(false);
 	expect(opts.replace).toBe(true);
+	await runPanel(screen).getByRole('button', { name: 'Close run details' }).click();
+	expect(runPanel(screen).query()).toBeNull();
+	await expect.element(topChip(screen).getByRole('button', { name: /Details$/ })).toHaveFocus();
 });
 
 test('the map element survives a run reaching a terminal state', async () => {
@@ -2053,9 +2056,9 @@ test('the run summary keeps data preparation visible after indicators are recomp
 
 	const screen = await render(Harness, { client: new QueryClient() });
 	await topChip(screen)
-		.getByRole('button', { name: /Show run status/ })
+		.getByRole('button', { name: /Details$/ })
 		.click();
-	const timeline = screen.getByRole('dialog', { name: 'Run status' });
+	const timeline = runPanel(screen);
 	await expect.element(timeline.getByText('Prepare data')).toBeInTheDocument();
 	await expect.element(timeline.getByText('Compute indicators')).toBeInTheDocument();
 	await expect.element(timeline.getByText('Generate report')).toBeInTheDocument();
@@ -2069,10 +2072,9 @@ test('running data preparation alone does not auto-run descendants', async () =>
 	const screen = await render(Harness, { client: new QueryClient() });
 
 	await topChip(screen)
-		.getByRole('button', { name: /Show run status/ })
+		.getByRole('button', { name: /Details$/ })
 		.click();
-	await screen
-		.getByRole('dialog', { name: 'Run status' })
+	await runPanel(screen)
 		.getByRole('button', { name: /run data preparation/i })
 		.click();
 
@@ -2121,12 +2123,9 @@ test('checking source updates is explicit and revalidates without forcing downlo
 	const screen = await render(Harness, { client: new QueryClient() });
 
 	await topChip(screen)
-		.getByRole('button', { name: /Show run status/ })
+		.getByRole('button', { name: /Details$/ })
 		.click();
-	await screen
-		.getByRole('dialog', { name: 'Run status' })
-		.getByRole('button', { name: 'Check for updates' })
-		.click();
+	await runPanel(screen).getByRole('button', { name: 'Get newer data and update' }).click();
 
 	await expect.poll(() => runCalls().length).toBe(1);
 	expect(post).toHaveBeenCalledWith('/api/v1/projects/{project_id}/workflow-runs', {
@@ -2424,16 +2423,14 @@ test('a run the host cannot start yet says so, instead of spinning silently', as
 	// The number is the point: "waiting" alone is not actionable, and the person
 	// looking at this screen is usually the one who can free the disk.
 	await topChip(screen)
-		.getByRole('button', { name: /Show run status/ })
+		.getByRole('button', { name: /Details$/ })
 		.click();
-	await expect
-		.element(screen.getByRole('dialog', { name: 'Run status' }).getByText(/23\.1 GB free/))
-		.toBeInTheDocument();
+	await expect.element(runPanel(screen).getByText(/23\.1 GB free/)).toBeInTheDocument();
 });
 
 // --- the map-first layout -----------------------------------------------------
 
-test('no rail, no status bar, no Details: a side panel with the list and a Downloads drill-in', async () => {
+test('no rail, no status bar: a side panel with the list and a Downloads drill-in', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
@@ -2443,7 +2440,6 @@ test('no rail, no status bar, no Details: a side panel with the list and a Downl
 	await expect
 		.element(side.getByRole('option', { name: 'Population density' }))
 		.toBeInTheDocument();
-	expect(screen.getByRole('button', { name: 'Details' }).query()).toBeNull();
 	expect(screen.getByTestId('workflow-status-bar').query()).toBeNull();
 	expect(screen.getByRole('progressbar', { name: 'Analysis run' }).query()).toBeNull();
 	expect(screen.container.querySelector('[data-testid^="rail-icon-"]')).toBeNull();
@@ -2545,9 +2541,8 @@ test('a later data-only run keeps the failed mark; the legend says it and links 
 	expect(screen.getByTestId('results-legend').query()).toBeNull();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'false');
 
-	await card.getByRole('button', { name: 'See why in the log' }).click();
-	const [url] = goto.mock.calls.at(-1) as [URL];
-	expect(new URL(url).searchParams.get('panel')).toBe('workflow');
+	await card.getByRole('button', { name: 'See why' }).click();
+	await expect.element(runPanel(screen)).toBeVisible();
 });
 
 test('an out-of-date indicator is marked on the list and on the legend', async () => {
@@ -2604,7 +2599,7 @@ test.each<[string, string, Parameters<typeof wireGet>[1], (() => void)?]>([
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const screen = await render(Harness, { client });
 	await expect
-		.element(topChip(screen).getByRole('button', { name: `${says}. Show run status` }))
+		.element(topChip(screen).getByRole('button', { name: `${says} Details` }))
 		.toBeInTheDocument();
 	for (const text of [
 		'Setup incomplete',
@@ -2615,7 +2610,7 @@ test.each<[string, string, Parameters<typeof wireGet>[1], (() => void)?]>([
 		expect(pageArea(screen).getByText(text).query()).toBeNull();
 });
 
-test('phone: the map takes the screen, a pill opens the list and the run', async () => {
+test('phone: the map takes the screen, a pill opens the list', async () => {
 	await page.viewport(375, 812);
 	onTestFinished(() => page.viewport(1280, 800));
 	const intersections = {
@@ -2631,13 +2626,10 @@ test('phone: the map takes the screen, a pill opens the list and the run', async
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	expect(screen.getByRole('complementary').query()).toBeNull();
-	expect(screen.getByTestId('top-bar-chip').query()).toBeNull();
-	// The tour's run step points at the pill's dot here.
-	expect(screen.container.querySelectorAll('[data-tour="analysis-run"]')).toHaveLength(1);
-	// …and its panel steps at the indicator button, with the sheet closed.
+	// The tour's panel steps point at the indicator button, with the sheet closed.
 	for (const name of ['analysis-rail', 'analysis-indicator'])
 		expect(screen.container.querySelectorAll(`[data-tour="${name}"]`)).toHaveLength(1);
-	// One live region: the pill's dot.
+	// One live region: the top bar's.
 	expect(
 		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')
 	).toHaveLength(1);
@@ -2650,8 +2642,8 @@ test('phone: the map takes the screen, a pill opens the list and the run', async
 		.element(screen.getByTestId('results-map'))
 		.toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 
-	await screen.getByRole('button', { name: /Show run status/ }).click();
-	await expect.element(screen.getByRole('dialog', { name: 'Run status' })).toBeVisible();
+	await screen.getByRole('button', { name: /Details$/ }).click();
+	await expect.element(screen.getByRole('dialog', { name: 'Run details' })).toBeVisible();
 });
 
 // --- marks follow the run --------------------------------------------------------

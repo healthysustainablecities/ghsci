@@ -335,6 +335,28 @@ def test_run_history_lists_every_run_newest_first(
     ]
 
 
+def test_a_run_says_what_it_was_asked_to_do(client: TestClient, project: str) -> None:
+    created = _post(
+        client,
+        project,
+        scope="through_descendants",
+        start_phase="data_preparation",
+        target_phase="report_generation",
+        recompute_policy="always",
+        source_update_mode="check_for_updates",
+    ).json()
+
+    asked = {
+        "start_phase": "data_preparation",
+        "recompute_policy": "always",
+        "source_update_mode": "check_for_updates",
+    }
+    run = client.get(f"/api/v1/workflow-runs/{created['workflow_run_id']}").json()
+    history = client.get(f"/api/v1/projects/{project}/workflow-runs").json()["items"]
+    assert asked.items() <= run.items()
+    assert asked.items() <= history[0].items()
+
+
 def test_workflow_pins_and_mirrors_one_immutable_snapshot(
     app: FastAPI, client: TestClient, project: str
 ) -> None:

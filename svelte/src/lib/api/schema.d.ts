@@ -917,7 +917,7 @@ export interface paths {
          *     a reload must not erase the user's execution history from the Analysis UI.
          *
          *     This is the always-on summary poll: task *counts* per phase, no task rows
-         *     — the per-run detail endpoint carries those for the opened inspector.
+         *     — the per-run detail endpoint carries those for the open run panel.
          */
         get: operations["get_project_workflow_state"];
         put?: never;
@@ -973,7 +973,7 @@ export interface paths {
          *     Read from the control plane, not from process memory, so a client that
          *     reconnects after a restart — or one that was never connected — sees the same
          *     answer as one that watched the whole thing. Polled only while the task
-         *     inspector is open, which is why the task rows ride here and not on the
+         *     run panel is open, which is why the task rows ride here and not on the
          *     project summary.
          */
         get: operations["get_workflow_run"];
@@ -6965,6 +6965,20 @@ export interface components {
             scope: string;
             /** Target Phase */
             target_phase: string;
+            /** Start Phase */
+            start_phase?: string | null;
+            /**
+             * Recompute Policy
+             * @default if_changed
+             * @enum {string}
+             */
+            recompute_policy: "if_changed" | "always";
+            /**
+             * Source Update Mode
+             * @default use_available
+             * @enum {string}
+             */
+            source_update_mode: "use_available" | "check_for_updates" | "force_redownload";
             /** Error */
             error?: string | null;
             /** Waiting Reason */

@@ -1,21 +1,17 @@
 <script lang="ts">
 	// Analysis: the map, full height, with the indicator list in a fixed side
 	// panel (Downloads and the user's areas drill in at its foot), the layers in
-	// the map's control group and a minimal legend. The run's state is the top
-	// bar's chip, fed by this page's controller while it is mounted; on a phone a
-	// pill over the map carries it. The run log covers the workspace at
-	// `?panel=workflow`.
+	// the map's control group and a minimal legend. The run is the project layout's
+	// (`currentRun`): its state is in the top bar, its details in the panel beside.
 	//
 	// Shows COMPUTED INDICATORS only (no raw-count fallback): the first renderable
 	// indicator is auto-selected and painted from its value raster (ADR 0027),
 	// classed by a scale computed client-side from its value summary.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
-	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ChevronDown, Clock, Layers, TriangleAlert } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { createAnalysisWorkflowController } from '#lib/analysis/workflowController.svelte.js';
 	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
 	// The side panel's views and the layer list load after the map: they carry the
@@ -25,12 +21,11 @@
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
-	import RunLog from '#lib/components/workflow/RunLog.svelte';
-	import RunStatusChip from '#lib/components/workflow/RunStatusChip.svelte';
 	import { indicatorMarks } from '#lib/analysis/indicatorMarks.js';
 	import { surfaceOpacity } from '#lib/analysis/surfaceOpacity.svelte.js';
-	import { workflowRunDetailQuery } from '#lib/api/workflow.js';
-	import { runStatusSource } from '#lib/workflow/runStatusSource.svelte.js';
+	import { analysisStateQuery } from '#lib/api/analysis.js';
+	import { getProjectReadiness } from '#lib/settings/readiness.js';
+	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import { createAccessController } from '#lib/analysis/accessController.svelte.js';
 	import { createAreasController } from '#lib/analysis/areasController.svelte.js';
 	import AnalysisSidePanel, {
@@ -39,7 +34,6 @@
 	import AccessDistanceControl from '#lib/components/analysis/AccessDistanceControl.svelte';
 	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 	import * as msg from '#lib/paraglide/messages.js';
-	import RunFailure from '#lib/components/analysis/RunFailure.svelte';
 	import GraduatedLegend from '#lib/components/layers/GraduatedLegend.svelte';
 	import ResultsMap from '#lib/components/results/ResultsMap.svelte';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
@@ -71,29 +65,12 @@
 		() => projectWorkspace.data?.prepared_layers,
 		() => projectStore.config?.region ?? null
 	);
-	const workflow = createAnalysisWorkflowController({
-		projectId,
-		config: () => projectStore.config,
-		resuming: () => projectStore.resuming,
-		saved: () => projectStore.saved(),
-		workspace: () => projectWorkspace.data,
-		workspaceUnavailable: () => workspaceFailure.current !== null,
-		navigation: {
-			url: () => page.url,
-			navigate: (url, options) => void goto(url, options)
-		}
-	});
-	const analysisState = workflow.analysisState;
+	const analysisState = analysisStateQuery(projectId);
+	/** Null until its host, which the project layout loads, is there. */
+	const run = $derived(currentRun.current);
+	const readiness = $derived(getProjectReadiness(projectStore.config));
 	const workspaceFailure = lastFailure(projectWorkspace);
 	const analysisFailure = lastFailure(analysisState);
-	// The top bar's chip reads this page's controller while it is mounted.
-	$effect(() => {
-		const source = workflow.source;
-		runStatusSource.current = source;
-		return () => {
-			if (runStatusSource.current === source) runStatusSource.current = null;
-		};
-	});
 	// Phone (< sm): the map takes the screen; the list and the run are behind a pill.
 	const wide = new MediaQuery(WIDE_SCREEN, true);
 	// The side panel shows the indicators, or one of its drill-ins.
@@ -136,9 +113,7 @@
 	// metrics whose grains are among this run's scheduled indicator steps. With
 	// nothing published and no run computing (never run, setup incomplete) it
 	// previews the whole catalog, greyed.
-	const indicatorPhase = $derived(
-		workflow.timeline.find((step) => step.key === 'indicator_computation')
-	);
+	const indicatorPhase = $derived(run?.phases.find((step) => step.key === 'indicator_computation'));
 	const indicatorsRunning = $derived(indicatorPhase?.status === 'running');
 	const upcomingCatalog = projectMetricsQuery(() => ({
 		projectId: projectId(),
@@ -255,7 +230,7 @@
 		get reports() {
 			const reports = projectWorkspace.data?.reports;
 			// The workflow state can lead the workspace by a poll.
-			const making = workflow.timeline.some(
+			const making = !!run?.phases.some(
 				(step) => step.key === 'report_generation' && step.status === 'running'
 			);
 			return {
@@ -263,12 +238,12 @@
 				items: reports?.items ?? []
 			};
 		},
-		updateReport: () => void workflow.rerunPhase('report_generation'),
+		updateReport: () => void run?.rerunPhase('report_generation'),
 		get runActive() {
-			return workflow.running;
+			return run?.running ?? false;
 		},
 		get pendingPhases() {
-			return workflow.pendingPhases;
+			return run?.pendingPhases ?? [];
 		}
 	};
 
@@ -276,7 +251,7 @@
 	// from the moment the run queues them, so a phase over between two polls
 	// (results reused from cache) still counts.
 	const indicatorsDue = $derived(
-		workflow.pendingPhases.includes('indicator_computation') ||
+		!!run?.pendingPhases.includes('indicator_computation') ||
 			(indicatorPhase?.status === 'running' &&
 				(workspace.indicatorProgress !== null || !indicatorPhase.stepsTotal))
 	);
@@ -290,12 +265,12 @@
 
 	// --- per-indicator state ------------------------------------------------
 	// Out of date and failed, from server data; failed wins. Looking at an
-	// earlier run in the log changes neither the list nor the legend. While a run
+	// earlier run in the panel changes neither the list nor the legend. While a run
 	// goes the list is plain: the run is about to change both.
 	const marks = $derived(
-		workflow.running
+		!run || run.running
 			? new Map<string, 'stale' | 'failed'>()
-			: indicatorMarks(results.metrics, workflow.staleIndicators, workflow.failedIndicators)
+			: indicatorMarks(results.metrics, run.staleIndicators, run.failedIndicators)
 	);
 	const selectedMark = $derived(
 		results.selectedFamilyKey ? marks.get(results.selectedFamilyKey) : undefined
@@ -313,19 +288,6 @@
 		const city = projectWorkspace.data?.city_indicators;
 		return city?.status === 'updating' ? null : resultVersion(city?.items);
 	});
-
-	// --- the run log ----------------------------------------------------------
-	let pastRunId = $state<string | null>(null);
-	const pastRun = workflowRunDetailQuery(
-		() => pastRunId,
-		() => !!pastRunId
-	);
-	$effect(() => {
-		if (!workflow.inspectorOpen) pastRunId = null;
-	});
-	const logPhases = $derived(
-		pastRunId && pastRun.data ? workflow.viewOfRun(pastRun.data) : workflow.timeline
-	);
 </script>
 
 <svelte:head><title>{msg.analysis_page_title()}</title></svelte:head>
@@ -338,7 +300,7 @@
 		<LoadingState message={msg.analysis_loading()} />
 	{:else if !projectWorkspace.data}
 		<!-- Only when there is nothing to show. A poll that fails with results
-			 already on screen keeps them: the chip says it is reconnecting. -->
+			 already on screen keeps them: the top bar says it is reconnecting. -->
 		<div class="text-destructive flex h-full items-center justify-center text-sm">
 			{msg.analysis_load_failed()}
 		</div>
@@ -346,31 +308,8 @@
 		<!-- The map is the SHELL, not a branch. Nothing — not a run, not a failure,
 			 not an empty project — replaces it, because unmounting MapLibre resets the
 			 camera, re-raises the reveal curtain and re-fits. Every run state, the
-			 failures included, is the chip's to say. -->
+			 failures included, is the top bar's to say. -->
 		{@render resultsView()}
-		{#if workflow.inspectorOpen}
-			<RunLog
-				phases={logPhases}
-				history={workflow.history}
-				currentRunId={workflow.lastRun?.id ?? null}
-				selectedRunId={pastRunId}
-				onSelectRun={(id) => (pastRunId = id)}
-				summary={workflow.summary}
-				onClose={workflow.closeInspector}
-			>
-				{#snippet failure()}
-					{#if workflow.failedRunId && !pastRunId}
-						<RunFailure
-							projectId={projectStore.id}
-							runId={workflow.failedRunId}
-							onRebuild={workflow.rebuild}
-							rebuilding={workflow.rebuilding}
-							onCheckForUpdates={workflow.checkForSourceUpdates}
-						/>
-					{/if}
-				{/snippet}
-			</RunLog>
-		{/if}
 	{/if}
 </div>
 
@@ -381,7 +320,7 @@
 		{workspace}
 		{areas}
 		{marks}
-		muted={!workflow.readiness.complete}
+		muted={!readiness.complete}
 	/>
 {/snippet}
 
@@ -436,26 +375,16 @@
 			{...{ [TOUR_RESULTS_ATTR]: results.metrics.length > 0 }}
 		>
 			{#if !wide.current}
-				<!-- Phone: the run's dot (its summary sheet) and the painted indicator
-					 (the list's sheet). The top bar hides its chip here, so this dot
-					 holds the run's one live region. With no side panel and the sheet
-					 closed, the indicator button stands in for the tour's panel steps. -->
+				<!-- Phone: the painted indicator, which opens the list's sheet. With no side
+					 panel and the sheet closed, it stands in for the tour's panel steps. -->
 				<div class="absolute top-3 right-14 left-3 z-20">
 					<div class="bg-card flex h-11 w-full items-center rounded-xl border shadow-md">
-						<div class="flex h-full shrink-0" data-tour={TOUR_ANCHORS.run}>
-							<RunStatusChip
-								source={workflow.source}
-								variant="sheet"
-								dotOnly
-								class="h-full px-3.5"
-							/>
-						</div>
 						<div class="flex h-full min-w-0 flex-1" data-tour={TOUR_ANCHORS.rail}>
 							<button
 								type="button"
 								onclick={() => (pickerOpen = true)}
 								data-tour={TOUR_ANCHORS.indicator}
-								class="flex h-full min-w-0 flex-1 items-center gap-2.5 pr-3.5 text-left text-sm font-medium"
+								class="flex h-full min-w-0 flex-1 items-center gap-2.5 px-3.5 text-left text-sm font-medium"
 							>
 								<span class="min-w-0 flex-1 truncate">
 									{areaFrame?.measure.label || paintedLabel || msg.analysis_choose_indicator()}
@@ -612,7 +541,7 @@
 				{/if}
 			{:else if selectedFailed}
 				<!-- The chosen indicator failed: said where its legend would be. The
-					 way to the reason is the log; Run again is the chip's. -->
+					 way to the reason is the run panel; Run again is the top bar's. -->
 				<div
 					data-testid="indicator-failed"
 					class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 flex w-60 items-start gap-2 rounded-lg border p-2.5 text-xs shadow-md"
@@ -623,7 +552,7 @@
 						<button
 							type="button"
 							class="text-muted-foreground hover:text-foreground underline underline-offset-2"
-							onclick={workflow.openInspector}
+							onclick={currentRun.open}
 						>
 							{msg.indicator_failed_log()}
 						</button>

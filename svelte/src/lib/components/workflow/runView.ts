@@ -1,25 +1,15 @@
-// The words every run surface shows — the chip and its summary — from one
-// RunProgress. Kept apart from lib/workflow/progress.ts so the model stays
+// The words every run surface shows from one RunProgress. Kept apart from lib/workflow/progress.ts so the model stays
 // numbers and this stays copy.
 import * as m from '#lib/paraglide/messages.js';
 import type { RunProgress } from '#lib/workflow/progress.js';
-import { phaseActivity, phaseName, runLabel, type Condition } from '#lib/workflow/vocabulary.js';
-import { formatElapsed, phaseState, runDuration, showsDuration } from './model';
+import { phaseActivity } from '#lib/workflow/vocabulary.js';
 
 /** What a surface knows about each phase beyond the model. */
 export type RunPhaseInfo = {
 	key: string;
 	startedAt?: string | null;
-	completedAt?: string | null;
 	stepsTotal?: number;
 	stepsDone?: number;
-};
-
-export type RunLabel = {
-	key: string;
-	name: string;
-	meta: string;
-	state: RunProgress['segments'][number]['state'];
 };
 
 export type RunView = {
@@ -29,7 +19,6 @@ export type RunView = {
 	stepShort: string | null;
 	/** Whole percent, or null while the run has no phases to count. */
 	percent: number | null;
-	labels: RunLabel[];
 };
 
 export function runView(
@@ -60,74 +49,6 @@ export function runView(
 	return {
 		headline,
 		stepShort,
-		percent: fraction === null ? null : Math.round(fraction * 100),
-		labels: progress.segments.map((segment) => {
-			const phase = info.get(segment.key);
-			let meta = '';
-			if (segment.state === 'done')
-				meta = formatElapsed(phase?.startedAt, Date.parse(phase?.completedAt ?? '')) ?? '';
-			else if (segment.state === 'stopped') meta = runLabel('failed');
-			else if (segment.state === 'running')
-				meta = phase?.stepsTotal ? `${phase.stepsDone ?? 0}/${phase.stepsTotal}` : '';
-			return { key: segment.key, name: phaseName(segment.key), meta, state: segment.state };
-		})
+		percent: fraction === null ? null : Math.round(fraction * 100)
 	};
-}
-
-/** A phase as the bar's track reads it. */
-export type TrackPhase = {
-	key: string;
-	label?: string;
-	status: string;
-	freshness?: string;
-	startedAt?: string | null;
-	completedAt?: string | null;
-};
-
-export type TrackCell = {
-	key: string;
-	name: string;
-	/** "Up to date", "Out of date"… for a phase at rest; null for one the run does. */
-	status: string | null;
-	condition: Condition;
-	/** Its time, or the running phase's count. */
-	meta: string;
-};
-
-const RUN_CONDITIONS: Record<RunLabel['state'], Condition> = {
-	done: 'ok',
-	running: 'busy',
-	queued: 'none',
-	stopped: 'error'
-};
-
-/** The summary's rows in every state, one per phase. A phase the run is doing
- *  reads from the run; the rest, and every phase at rest, from its own state. */
-export function barTrack(
-	phases: ReadonlyArray<TrackPhase>,
-	view: RunView | null,
-	now: number
-): TrackCell[] {
-	return phases.map((phase) => {
-		const index = view ? view.labels.findIndex((label) => label.key === phase.key) : -1;
-		if (view && index >= 0) {
-			const label = view.labels[index];
-			return {
-				key: phase.key,
-				name: label.name,
-				status: null,
-				condition: RUN_CONDITIONS[label.state],
-				meta: label.meta
-			};
-		}
-		const state = phaseState(phase);
-		const name = phase.label || phaseName(phase.key);
-		return {
-			key: phase.key,
-			name,
-			status: state.label,
-			condition: state.condition,
-			meta: (showsDuration(phase) && runDuration(phase, now)) || ''
-		};
-	});
 }

@@ -10,7 +10,7 @@ const { get, put, post, goto, pageState } = vi.hoisted(() => ({
 	put: vi.fn(),
 	post: vi.fn(),
 	goto: vi.fn(),
-	pageState: { url: { pathname: '/projects/p1/analysis' } }
+	pageState: { url: new URL('http://localhost/projects/p1/analysis') }
 }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get, PUT: put, POST: post } }));
 vi.mock('$app/navigation', () => ({ goto }));
@@ -19,6 +19,7 @@ vi.mock('$app/state', () => ({ page: pageState, navigating: { to: null } }));
 import { queryKeys } from '#lib/api/queryKeys.js';
 import AppTopBarHarness from './AppTopBarHarness.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
+import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 
 let workflowResponse: unknown = null;
@@ -62,6 +63,13 @@ const RUNNING_WORKFLOW = {
 	]
 };
 
+const WORKSPACE = {
+	actions: ['update_workflow', 'cancel_workflow'],
+	map_indicators: { items: [] },
+	city_indicators: { items: [] },
+	area_indicators: { items: [] }
+};
+
 const PROJECTS = [
 	{ project_id: 'p1', codename: 'alpha', name: 'Alpha City', created_at: '2026-01-01T00:00:00Z' },
 	{ project_id: 'p2', codename: 'beta', name: 'Beta City', created_at: '2026-01-02T00:00:00Z' }
@@ -81,6 +89,8 @@ beforeEach(() => {
 			return workflowResponse === Symbol.for('offline')
 				? Promise.reject(new TypeError('Failed to fetch'))
 				: Promise.resolve({ data: workflowResponse, error: undefined });
+		if (url === '/api/v1/projects/{project_id}/workspace')
+			return Promise.resolve({ data: WORKSPACE, error: undefined });
 		if (url === '/api/v1/projects') return Promise.resolve({ data: PROJECTS, error: undefined });
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
@@ -100,6 +110,7 @@ beforeEach(() => {
 		}
 	};
 	workflowActivity.state = null;
+	currentRun.panelOpen = false;
 	pageState.url.pathname = '/projects/p1/analysis';
 });
 
@@ -122,26 +133,32 @@ test('marks the global preferences destination current on every Preferences page
 		.toHaveAttribute('aria-current', 'page');
 });
 
-test('the project name is a link to that project’s Overview', async () => {
-	pageState.url.pathname = '/projects/p1/settings/network';
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	// The Overview needs a labelled address in the chrome. The brand cannot be it:
-	// it points at `/`, which resolves through the resume pointer — the last project
-	// opened in ANY tab, not the one this address names.
-	await expect
-		.element(screen.getByRole('link', { name: 'Alpha City' }))
-		.toHaveAttribute('href', '/projects/p1');
-	expect(screen.getByRole('link', { name: 'Alpha City' }).query()).not.toHaveAttribute(
-		'aria-current'
-	);
-});
-
-test('the project name is marked current on the Overview itself', async () => {
-	pageState.url.pathname = '/projects/p1';
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	await expect
-		.element(screen.getByRole('link', { name: 'Alpha City' }))
-		.toHaveAttribute('aria-current', 'page');
+test('the project’s pages are always in the bar, and the current one is marked', async () => {
+	for (const [width, path, current] of [
+		[1280, '/projects/p1', 'Overview'],
+		[1280, '/projects/p1/settings/network', null],
+		[390, '/projects/p1/data', 'Data']
+	] as const) {
+		await page.viewport(width, 844);
+		pageState.url.pathname = path;
+		const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+		const links = screen.getByRole('navigation', { name: 'Project pages' }).getByRole('link');
+		expect(
+			links.elements().map((link) => [link.textContent?.trim(), link.getAttribute('href')])
+		).toEqual([
+			['Overview', '/projects/p1'],
+			['Analysis', '/projects/p1/analysis'],
+			['Data', '/projects/p1/data']
+		]);
+		expect(
+			links
+				.elements()
+				.filter((link) => link.getAttribute('aria-current') === 'page')
+				.map((link) => link.textContent?.trim())
+		).toEqual(current ? [current] : []);
+		await screen.unmount();
+	}
+	await page.viewport(1280, 844);
 });
 
 test('the project switcher opens and lists the other projects', async () => {
@@ -207,15 +224,16 @@ test('no project open → the brand and Preferences, but no section nav', async 
 	projectStore.id = '';
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('link', { name: 'GHSCI' })).toBeInTheDocument();
-	expect(screen.getByRole('link', { name: 'Explore' }).query()).toBeNull();
+	expect(screen.getByRole('navigation').query()).toBeNull();
 	// Preferences are app/device settings (theme, map display), so the link must
 	// survive with no project open — the project-scoped Settings link must not.
 	await expect.element(screen.getByRole('link', { name: 'Preferences' })).toBeInTheDocument();
 	expect(screen.getByRole('link', { name: 'Settings' }).query()).toBeNull();
 });
 
+const reads = (path: string) => get.mock.calls.filter(([url]) => String(url).endsWith(path)).length;
 const chip = (screen: Awaited<ReturnType<typeof render>>) =>
-	screen.getByRole('button', { name: /Show run status$/ });
+	screen.getByRole('button', { name: /Details$/ });
 
 test('on Data a running workflow shows the chip with its headline and Cancel', async () => {
 	await page.viewport(1280, 800);
@@ -235,28 +253,31 @@ test('on Settings with no run the chip shows the rest state', async () => {
 	await expect.element(screen.getByRole('button', { name: 'Update analysis' })).toBeInTheDocument();
 });
 
-test('the Overview states the run itself: no chip there', async () => {
+test('on the Overview it says how the run stands, and gives no command', async () => {
 	await page.viewport(1280, 800);
 	pageState.url.pathname = '/projects/p1';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('link', { name: 'Alpha City' })).toBeInTheDocument();
-	expect(chip(screen).query()).toBeNull();
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	expect(screen.getByRole('button', { name: 'Cancel' }).query()).toBeNull();
 });
 
-test('away from Analysis the chip’s action and its Log lead to the Analysis page', async () => {
+test('its action starts the run from any page, with no move to another', async () => {
 	await page.viewport(1280, 800);
 	pageState.url.pathname = '/projects/p1/data';
 	analysisResponse = STALE_ANALYSIS;
+	post.mockResolvedValue({ data: { workflow_run_id: 'wf2' }, error: undefined });
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: 'Update analysis' }).click();
-	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?autorun=1');
+	await expect
+		.poll(() => post.mock.calls[0]?.[0])
+		.toBe('/api/v1/projects/{project_id}/workflow-runs');
+	expect(goto).not.toHaveBeenCalled();
 	await chip(screen).click();
-	await screen.getByRole('button', { name: 'Log' }).click();
-	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?panel=workflow');
+	expect(currentRun.panelOpen).toBe(true);
 });
 
-test('only the report out of date: the chip names it and leads to updating it alone', async () => {
+test('only the report out of date: it says so and updates it alone', async () => {
 	await page.viewport(1280, 800);
 	pageState.url.pathname = '/projects/p1/data';
 	analysisResponse = { ...CURRENT_ANALYSIS, reports: component('stale') };
@@ -269,10 +290,13 @@ test('only the report out of date: the chip names it and leads to updating it al
 			{ ...phase, phase_key: 'report_generation', status: 'succeeded', freshness: 'stale' }
 		]
 	};
+	post.mockResolvedValue({ data: { workflow_run_id: 'wf2' }, error: undefined });
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(chip(screen)).toMatchTextContent(/Report out of date/);
 	await screen.getByRole('button', { name: 'Update report' }).click();
-	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?autorun=report');
+	await expect
+		.poll(() => post.mock.calls[0]?.[1].body)
+		.toMatchObject({ scope: 'phase_only', start_phase: 'report_generation' });
 });
 
 test('Cancel on the chip cancels the run from any page', async () => {
@@ -307,24 +331,22 @@ test('a run that ends while on Data flips the chip to rest with no remount', asy
 		}))
 	};
 	await client.invalidateQueries();
-	await expect.element(chip(screen)).toMatchTextContent(/Results ready/);
+	await expect.element(chip(screen)).toMatchTextContent(/Up to date/);
 	expect(chip(screen).element()).toBe(node);
 	expect(screen.getByRole('button', { name: 'Cancel' }).query()).toBeNull();
 });
 
-test('a run that ends on another page marks the project’s workspace as out of date', async () => {
+test('a run that ends on another page has the project’s workspace read again', async () => {
 	await page.viewport(1280, 800);
 	pageState.url.pathname = '/projects/p1/data';
 	workflowResponse = RUNNING_WORKFLOW;
 	const client = new QueryClient();
-	const workspace = queryKeys.projectWorkspace('p1');
-	client.setQueryData(workspace, {});
 	const screen = await render(AppTopBarHarness, { client });
 	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
-	expect(client.getQueryState(workspace)?.isInvalidated).toBe(false);
+	const before = reads('/workspace');
 	workflowResponse = { ...RUNNING_WORKFLOW, status: 'succeeded' };
 	await client.invalidateQueries({ queryKey: queryKeys.projectWorkflowState('p1') });
-	await expect.poll(() => client.getQueryState(workspace)?.isInvalidated).toBe(true);
+	await expect.poll(() => reads('/workspace')).toBeGreaterThan(before);
 });
 
 test('a phase that ends has the workspace and the analysis state read again', async () => {
@@ -332,17 +354,13 @@ test('a phase that ends has the workspace and the analysis state read again', as
 	pageState.url.pathname = '/projects/p1/data';
 	workflowResponse = RUNNING_WORKFLOW;
 	const client = new QueryClient();
-	const workspace = queryKeys.projectWorkspace('p1');
-	client.setQueryData(workspace, {});
 	const areas = queryKeys.areaSummary('p1', 'rs-area');
 	const region = queryKeys.layerGeojson('p1', 'region', 'h1');
 	client.setQueryData(areas, {});
 	client.setQueryData(region, {});
 	const screen = await render(AppTopBarHarness, { client });
 	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
-	const stateReads = () =>
-		get.mock.calls.filter(([path]) => String(path).endsWith('/analysis/state')).length;
-	const before = stateReads();
+	const before = { state: reads('/analysis/state'), workspace: reads('/workspace') };
 	const [indicators] = RUNNING_WORKFLOW.phases;
 	workflowResponse = {
 		...RUNNING_WORKFLOW,
@@ -352,8 +370,10 @@ test('a phase that ends has the workspace and the analysis state read again', as
 		]
 	};
 	await client.invalidateQueries({ queryKey: queryKeys.projectWorkflowState('p1') });
-	await expect.poll(() => client.getQueryState(workspace)?.isInvalidated).toBe(true);
-	await expect.poll(stateReads, { timeout: 1000 }).toBeGreaterThan(before);
+	await expect.poll(() => reads('/workspace')).toBeGreaterThan(before.workspace);
+	await expect
+		.poll(() => reads('/analysis/state'), { timeout: 1000 })
+		.toBeGreaterThan(before.state);
 	expect(client.getQueryState(areas)?.isInvalidated).toBe(true);
 	expect(client.getQueryState(region)?.isInvalidated).toBe(true);
 });
@@ -363,7 +383,7 @@ test('a run that starts while on Data flips the chip to running with no remount'
 	pageState.url.pathname = '/projects/p1/data';
 	const client = new QueryClient();
 	const screen = await render(AppTopBarHarness, { client });
-	await expect.element(chip(screen)).toMatchTextContent(/Results ready/);
+	await expect.element(chip(screen)).toMatchTextContent(/Up to date/);
 	const node = chip(screen).element();
 	workflowResponse = RUNNING_WORKFLOW;
 	await client.invalidateQueries();
@@ -388,22 +408,8 @@ test('offline mid-run the chip says Reconnecting and offers nothing', async () =
 	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
 });
 
-test('on a phone the chip is a dot that opens the summary sheet; on Analysis the map carries it', async () => {
-	await page.viewport(414, 896);
-	pageState.url.pathname = '/projects/p1/data';
-	workflowResponse = RUNNING_WORKFLOW;
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	await chip(screen).click();
-	await expect.element(screen.getByRole('dialog')).toBeInTheDocument();
-	await expect
-		.element(screen.getByRole('dialog').getByRole('button', { name: 'Cancel' }))
-		.toBeInTheDocument();
-});
-
-// One live region for the run on every page: on Analysis the top bar's chip on
-// a wide screen, the map's pill on a phone.
-test('on Analysis the top bar carries the chip on a wide screen', async () => {
-	await page.viewport(1280, 800);
+test.each([1280, 414])('%i px: one live region for the run, on Analysis too', async (width) => {
+	await page.viewport(width, 800);
 	pageState.url.pathname = '/projects/p1/analysis';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
@@ -411,16 +417,4 @@ test('on Analysis the top bar carries the chip on a wide screen', async () => {
 	expect(
 		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')
 	).toHaveLength(1);
-});
-
-test('on Analysis on a phone the top bar shows no chip: the map pill has it', async () => {
-	await page.viewport(414, 896);
-	pageState.url.pathname = '/projects/p1/analysis';
-	workflowResponse = RUNNING_WORKFLOW;
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('link', { name: 'Alpha City' })).toBeInTheDocument();
-	expect(chip(screen).query()).toBeNull();
-	expect(
-		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')
-	).toHaveLength(0);
 });

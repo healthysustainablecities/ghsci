@@ -39,16 +39,15 @@ export function runDiagnosticsQuery(runId: () => string | null) {
 }
 
 /** What the UI should offer for a failure. Exactly one primary action.
- *  `update`: the run menu's "Check for source updates". */
+ *  `update`: look for newer source data. */
 type FailureAction = 'rebuild' | 'operator' | 'settings' | 'retry' | 'update';
 
-type FailurePresentation = {
+export type FailurePresentation = {
 	title: string;
 	/** One sentence a non-technical user can act on. */
 	message: string;
 	action: FailureAction;
 	showRetry: boolean;
-	showRebuild: boolean;
 	/** The settings section that fixes it; unset is General's "Edit configuration". */
 	settings?: { section: string; label: string };
 };
@@ -228,8 +227,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 					: 'Project storage stopped safely',
 			message,
 			action: 'rebuild',
-			showRetry: false,
-			showRebuild: true
+			showRetry: false
 		};
 	}
 
@@ -243,8 +241,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 						: 'Internal error',
 			message,
 			action: 'operator',
-			showRetry: false,
-			showRebuild: false
+			showRetry: true
 		};
 	}
 
@@ -255,8 +252,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title: m.source_pin_unavailable_title(),
 			message: m.source_pin_unavailable_message({ dataset: pinnedDataset(step) }),
 			action: 'update',
-			showRetry: false,
-			showRebuild: false
+			showRetry: false
 		};
 	}
 
@@ -267,7 +263,6 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			message: fix.message,
 			action: 'settings',
 			showRetry: false,
-			showRebuild: false,
 			settings: { section: fix.section, label: fix.label }
 		};
 	}
@@ -277,8 +272,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title: 'Configuration incomplete',
 			message,
 			action: 'settings',
-			showRetry: false,
-			showRebuild: false
+			showRetry: false
 		};
 	}
 
@@ -287,8 +281,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title: 'A data check did not pass',
 			message,
 			action: 'settings',
-			showRetry: true,
-			showRebuild: false
+			showRetry: true
 		};
 	}
 
@@ -297,8 +290,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title: 'Busy — try again',
 			message,
 			action: 'retry',
-			showRetry: true,
-			showRebuild: false
+			showRetry: true
 		};
 	}
 
@@ -309,8 +301,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title: 'The analysis stopped',
 			message,
 			action: 'operator',
-			showRetry: false,
-			showRebuild: false
+			showRetry: true
 		};
 	}
 
@@ -318,8 +309,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		title: 'The analysis stopped',
 		message,
 		action: 'retry',
-		showRetry: true,
-		showRebuild: false
+		showRetry: true
 	};
 }
 
@@ -344,6 +334,37 @@ export function runScopedStep(incident: Incident): FailedStep {
 				? incident.diagnostic_context.dataset
 				: null
 	};
+}
+
+/** The failed step that decides what can be done: the most restrictive one. One
+ *  invalidated database means the whole answer is a rebuild, whatever the rest say. */
+export function decidingStep(steps: readonly FailedStep[]): FailedStep | null {
+	return (
+		steps.find((step) => step.database_invalidated) ??
+		steps.find((step) => !failurePresentation(step).showRetry) ??
+		steps[0] ??
+		null
+	);
+}
+
+/** A phase's failed steps; a failure before any step ran counts as one. */
+export function failedStepsOf(diagnostics: RunDiagnostics | undefined): FailedStep[] {
+	const steps = diagnostics?.failed_steps ?? [];
+	const root = diagnostics?.root_incident;
+	return steps.length || !root ? steps : [runScopedStep(root)];
+}
+
+/** Failed steps by what stopped them: twenty indicators that could not read one missing
+ *  file are one problem. */
+export function byCause(steps: readonly FailedStep[]): FailedStep[][] {
+	const causes = new Map<string, FailedStep[]>();
+	for (const step of steps) {
+		const cause = step.from_run_root
+			? 'run'
+			: JSON.stringify([step.error_code, step.error_subtype, step.technical_summary]);
+		causes.set(cause, [...(causes.get(cause) ?? []), step]);
+	}
+	return [...causes.values()];
 }
 
 /** Technical-details lines for the collapsed disclosure panel + copy action.

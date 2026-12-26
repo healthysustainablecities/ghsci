@@ -49,7 +49,7 @@ export async function warmPage(
 	};
 
 	const page = section.split('/')[0];
-	// The top bar's run chip reads these two on every page.
+	// The run's owner reads these two on every page.
 	const reads: Promise<unknown>[] = [
 		read(projectWorkflowStateOptions(projectId)),
 		read(analysisStateOptions(projectId))

@@ -2,6 +2,7 @@
 // #lib/components/ui/status-pill; this module owns only the view types and the
 // one rule for WHICH axis a phase row is showing.
 import type { TopicCard } from '#lib/components/indicators/families.js';
+import * as m from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
 import {
 	type Condition,
@@ -13,7 +14,7 @@ import {
 type WorkflowPhaseAction = {
 	label: string;
 	disabled?: boolean;
-	/** What running only this phase does, printed under it in the run menu. */
+	/** What running only this phase leaves to do, or why it cannot run. */
 	hint?: string;
 };
 
@@ -25,13 +26,14 @@ export type WorkflowBarAction = {
 
 export type WorkflowPhaseView = {
 	key: string;
+	/** The phase run its diagnostics are asked for by; absent until it has run. */
+	runId?: string;
 	label: string;
 	status: string;
 	freshness?: string;
 	stepsTotal?: number;
 	stepsDone?: number;
 	warningCount?: number;
-	error?: string | null;
 	/** ISO instants the phase began and stopped executing; each absent until it
 	 *  happens. Same pair as a task carries — {@link runDuration} reads either. */
 	startedAt?: string | null;
@@ -50,7 +52,6 @@ export type WorkflowTaskView = {
 	attempt?: number;
 	startedAt?: string | null;
 	completedAt?: string | null;
-	error?: string | null;
 	download?: TaskDownloadView | null;
 	/** Bytes the step fetched, from its transfer counters once it ended. */
 	bytesDownloaded?: number | null;
@@ -62,7 +63,7 @@ export type WorkflowTaskView = {
 	/** Done without fetching or building anything: its result was already here.
 	 *  The same for every source, a download or a satellite layer. */
 	reused?: boolean;
-	/** "Check for source updates" moved the step's source to a newer snapshot
+	/** Looking for newer data moved the step's source to a newer snapshot
 	 *  (the runner's `source_pin_moved` counter). */
 	pinMoved?: boolean;
 };
@@ -122,11 +123,6 @@ export type TaskIcon =
 	| 'skipped'
 	| 'cancelled';
 
-/** A step that did not run: skipped because an earlier one stopped, or never
- *  started before its phase stopped. One word for both; the reader need not tell
- *  them apart. */
-const NOT_RUN = 'Not run';
-
 /** One row of the task list: an icon, the right-aligned status text, and the
  *  percent for a download bar when one is arriving. */
 export function taskStatus(
@@ -146,9 +142,9 @@ export function taskStatus(
 	// A stopped phase runs nothing: a step it left marked as running stopped with
 	// it (its clock would count on for ever), and one that never started will not.
 	// It did not fail: the red cross stays the mark of the step that did.
-	if (halted && task.status === 'running') return { icon: 'cancelled', text: 'Stopped' };
+	if (halted && task.status === 'running') return { icon: 'cancelled', text: m.status_stopped() };
 	if (halted && (task.status === 'pending' || task.status === 'ready'))
-		return { icon: 'skipped', text: NOT_RUN };
+		return { icon: 'skipped', text: m.status_not_run() };
 	const arriving = downloadInFlight(task);
 	if (arriving) {
 		const percent = downloadPercent(arriving);
@@ -160,31 +156,33 @@ export function taskStatus(
 		};
 	}
 	const duration = runDuration(task, now);
-	const retry = (task.attempt ?? 0) > 1 ? ` · attempt ${task.attempt}` : '';
+	const retry = (task.attempt ?? 0) > 1 ? ` · ${m.step_attempt({ count: task.attempt! })}` : '';
 	switch (task.status) {
 		case 'running':
-			return { icon: 'running', text: (duration ?? 'Running') + retry };
+			return { icon: 'running', text: (duration ?? m.status_running()) + retry };
 		case 'pending':
 		case 'ready':
 			return task.waitingOn
-				? { icon: 'waiting', text: `Waiting on ${task.waitingOn}` }
-				: { icon: 'queued', text: 'Queued' };
+				? { icon: 'waiting', text: m.step_waiting_on({ source: task.waitingOn }) }
+				: { icon: 'queued', text: m.status_queued() };
 		case 'succeeded': {
-			// Before Cached: a moved source may be found in the cache, but it is new here.
-			if (task.pinMoved) return { icon: 'done', text: 'Updated' };
+			// Before Unchanged: a moved source may be found in the cache, but it is new here.
+			if (task.pinMoved) return { icon: 'done', text: m.step_updated() };
 			const bytes = task.bytesDownloaded || task.download?.bytesTotal || task.download?.bytesDone;
-			if (!bytes && task.reused) return { icon: 'cached', text: 'Cached' };
+			if (!bytes && task.reused) return { icon: 'cached', text: m.step_unchanged() };
 			return {
 				icon: 'done',
-				text: [bytes ? megabytes(bytes) : null, duration].filter(Boolean).join(' · ') || 'Completed'
+				text:
+					[bytes ? megabytes(bytes) : null, duration].filter(Boolean).join(' · ') ||
+					m.status_completed()
 			};
 		}
 		case 'failed':
-			return { icon: 'failed', text: ['Stopped', duration].filter(Boolean).join(' · ') };
+			return { icon: 'failed', text: [m.status_stopped(), duration].filter(Boolean).join(' · ') };
 		case 'skipped':
-			return { icon: 'skipped', text: NOT_RUN };
+			return { icon: 'skipped', text: m.status_not_run() };
 		case 'cancelled':
-			return { icon: 'cancelled', text: 'Cancelled' };
+			return { icon: 'cancelled', text: m.status_cancelled() };
 		default:
 			return { icon: 'queued', text: task.status };
 	}
@@ -213,7 +211,8 @@ export function phaseState(phase: { status: string; freshness?: string }): {
 	const source = useRunStatus ? phase.status : phase.freshness;
 	return {
 		label: useRunStatus ? runLabel(source) : freshnessLabel(source),
-		condition: statusCondition(source)
+		// A phase that waits for the one before it is not a problem.
+		condition: useRunStatus && source === 'blocked' ? 'none' : statusCondition(source)
 	};
 }
 
@@ -283,7 +282,7 @@ function formatDuration(
 	return format.format(duration);
 }
 
-/** Anything the inspector times: a task, or the phase containing it. */
+/** Anything the run panel times: a task, or the phase containing it. */
 type Timed = { startedAt?: string | null; completedAt?: string | null };
 
 /** How long it has been running, or how long it took — the same reading either
@@ -306,12 +305,14 @@ export function runTimes(run: Timed): string | undefined {
 	const started = clock(run.startedAt);
 	if (!started) return undefined;
 	const finished = clock(run.completedAt);
-	return finished ? `Started ${started} · Finished ${finished}` : `Started ${started}`;
+	return finished
+		? m.step_times_ended({ start: started, end: finished })
+		: m.step_times({ start: started });
 }
 
-const GROUP_TITLES: Record<TaskGroup, string> = {
-	get: 'Get data',
-	build: 'Build'
+const GROUP_TITLES: Record<TaskGroup, () => string> = {
+	get: m.steps_get,
+	build: m.steps_build
 };
 
 export type TaskBlock = {
@@ -321,8 +322,6 @@ export type TaskBlock = {
 	 *  are short and always open. */
 	family: IndicatorFamily | null;
 	tasks: WorkflowTaskView[];
-	/** A data-preparation stage's place in the run, from 1; null otherwise. */
-	stage: number | null;
 };
 
 /** The task list in its blocks, in block order: data preparation's two stages,
@@ -330,7 +329,7 @@ export type TaskBlock = {
  *  come back as one untitled block. */
 export function taskGroups(tasks: ReadonlyArray<WorkflowTaskView>): TaskBlock[] {
 	if (!tasks.some((task) => task.group)) {
-		return [{ key: 'all', title: null, family: null, tasks: [...tasks], stage: null }];
+		return [{ key: 'all', title: null, family: null, tasks: [...tasks] }];
 	}
 	const families = new Map<string, TaskBlock>();
 	for (const task of tasks) {
@@ -339,20 +338,18 @@ export function taskGroups(tasks: ReadonlyArray<WorkflowTaskView>): TaskBlock[] 
 			key: task.group.family,
 			title: task.group.label,
 			family: task.group,
-			tasks: [],
-			stage: null
+			tasks: []
 		};
 		block.tasks.push(task);
 		families.set(task.group.family, block);
 	}
 	if (families.size) return [...families.values()].sort((a, b) => a.family!.rank - b.family!.rank);
 	return (Object.keys(GROUP_TITLES) as TaskGroup[])
-		.map((group, index) => ({
+		.map((group) => ({
 			key: group,
-			title: GROUP_TITLES[group],
+			title: GROUP_TITLES[group](),
 			family: null,
-			tasks: tasks.filter((task) => task.group === group),
-			stage: index + 1
+			tasks: tasks.filter((task) => task.group === group)
 		}))
 		.filter((block) => block.tasks.length);
 }
@@ -367,7 +364,8 @@ export function blockStatus(
 	halted = false
 ): { icon: TaskIcon; text: string } {
 	const done = tasks.filter((task) => task.status === 'succeeded').length;
-	if (tasks.some((task) => task.status === 'failed')) return { icon: 'failed', text: 'Stopped' };
+	if (tasks.some((task) => task.status === 'failed'))
+		return { icon: 'failed', text: m.status_stopped() };
 	if (done === tasks.length) {
 		const starts = tasks
 			.map((task) => task.startedAt)
@@ -381,15 +379,89 @@ export function blockStatus(
 			starts.length && ends.length
 				? runDuration({ startedAt: starts[0], completedAt: ends[ends.length - 1] }, now)
 				: null;
-		return { icon: 'done', text: took ?? 'Completed' };
+		return { icon: 'done', text: took ?? m.status_completed() };
 	}
 	if (tasks.some((task) => task.status === 'running') || done > 0) {
 		return halted
-			? { icon: 'cancelled', text: 'Stopped' }
-			: { icon: 'running', text: `${done} of ${tasks.length}` };
+			? { icon: 'cancelled', text: m.status_stopped() }
+			: { icon: 'running', text: m.step_count({ done, total: tasks.length }) };
 	}
 	if (halted || tasks.every((task) => ['skipped', 'cancelled'].includes(task.status))) {
-		return { icon: 'skipped', text: NOT_RUN };
+		return { icon: 'skipped', text: m.status_not_run() };
 	}
-	return { icon: 'queued', text: 'Queued' };
+	return { icon: 'queued', text: m.status_queued() };
+}
+
+/** What a run was started for, in a few words. */
+export function runPurpose(run: {
+	scope: string;
+	start_phase?: string | null;
+	recompute_policy?: string;
+	source_update_mode?: string;
+}): string {
+	if (run.source_update_mode && run.source_update_mode !== 'use_available') return m.run_newer();
+	const start = run.start_phase;
+	if (run.scope === 'phase_only' || start === 'report_generation')
+		return start === 'data_preparation'
+			? m.run_purpose_prepare()
+			: start === 'indicator_computation'
+				? m.run_purpose_compute()
+				: m.run_purpose_report();
+	if (start === 'indicator_computation') return m.run_purpose_onward();
+	return run.recompute_policy === 'always' ? m.run_purpose_full() : m.run_purpose_update();
+}
+
+/** A date and time as the run panel prints them. */
+export const stamp = (at: number | string): string =>
+	new Date(at).toLocaleString(getLocale(), {
+		day: 'numeric',
+		month: 'short',
+		hour: '2-digit',
+		minute: '2-digit'
+	});
+
+/** When the phases a run executed began, and how long they took together: null while one
+ *  is still going, or when none began. */
+export function runSpan(phases: ReadonlyArray<Timed>): {
+	start: number | null;
+	took: string | null;
+} {
+	const began = phases.filter((phase) => phase.startedAt);
+	if (!began.length) return { start: null, took: null };
+	const start = Math.min(...began.map((phase) => Date.parse(phase.startedAt!)));
+	if (began.some((phase) => !phase.completedAt)) return { start, took: null };
+	const end = Math.max(...began.map((phase) => Date.parse(phase.completedAt!)));
+	return { start, took: formatElapsed(new Date(start).toISOString(), end) };
+}
+
+/** What a phase did, or holds, in one line under its name. */
+export function phaseLine(phase: WorkflowPhaseView): string {
+	const tasks = phase.tasks ?? [];
+	const lost = tasks.filter((task) => task.status === 'failed' || task.status === 'skipped').length;
+	const total = phase.stepsTotal || tasks.length;
+	if (EXECUTING.has(phase.status))
+		return phase.stepsTotal
+			? m.run_step({ done: phase.stepsDone ?? 0, total: phase.stepsTotal })
+			: runLabel(phase.status);
+	if (phase.status === 'failed') {
+		const stop = tasks.find((task) => task.status === 'failed');
+		return stop ? m.phase_stopped_at({ step: stop.label }) : m.status_stopped();
+	}
+	if (phase.status !== 'succeeded') return phaseState(phase).label;
+	// Done, but what it made is no longer current: that outranks how it was made.
+	if (phase.freshness && phase.freshness !== 'current') return freshnessLabel(phase.freshness);
+	if (phase.key === 'data_preparation') {
+		if (lost && phase.warningCount) return m.phase_steps_missing({ lost, total });
+		const unchanged = tasks.filter((task) => task.reused && !task.pinMoved).length;
+		return unchanged
+			? m.phase_steps_unchanged({ run: tasks.length - unchanged, unchanged })
+			: total
+				? m.phase_steps({ count: total })
+				: '';
+	}
+	if (phase.key === 'indicator_computation' && total)
+		return lost && phase.warningCount
+			? m.phase_indicators_missing({ done: tasks.length - lost, lost })
+			: m.phase_indicators({ count: total });
+	return '';
 }

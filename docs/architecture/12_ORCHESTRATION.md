@@ -506,7 +506,7 @@ in flight is a conflict rather than a second run.
 
 Progress is **polled**: the client calls `GET /projects/{id}/workflow-state` on an
 interval and gets per-phase status with task counts. The per-run detail endpoint
-carries task rows for an opened inspector, and is not part of the always-on poll.
+carries task rows for the run panel, and is not part of the always-on poll.
 
 Polling won on durability grounds, which is the same argument that moved
 sequencing off the browser. A stream is only a progress *transport*; correctness
@@ -519,7 +519,7 @@ disagree with the state it describes. The in-memory event bus
 on a bounded queue, which is exactly why it was never the durable answer.
 
 The `sse-starlette` dependency went with the endpoint. If a stream is ever
-wanted back — for a live task-level inspector, say — it should be added as a
+wanted back — for a live task-level view, say — it should be added as a
 *view onto* the polled state rather than a second source of truth for it.
 
 ## OpenLineage at the run level

@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { WorkflowPhaseView } from '#lib/components/workflow/model.js';
-import { isRunActive, runAffected, runStatus, type RunStatusInput } from './runStatus';
-
-const NOW = Date.parse('2026-12-18T10:10:00Z');
+import { isRunActive, runAffected, runOutcome, runStatus, type RunStatusInput } from './runStatus';
 
 function phases(
 	compute: Partial<WorkflowPhaseView>,
@@ -47,28 +45,27 @@ function input(over: Partial<RunStatusInput>): RunStatusInput {
 		setup: null,
 		notice: null,
 		lastStatus: null,
-		now: NOW,
 		...over
 	};
 }
 
 describe('every state reads one headline, colour, icon and ask', () => {
-	test.each<[string, Partial<RunStatusInput>, string, string, string, string | null]>([
+	test.each<[string, Partial<RunStatusInput>, string, string, string | null, string | null]>([
 		[
 			'setup',
 			{ phases: NEVER, action: RUN, setup: { label: 'Region', href: '/settings#region' } },
 			'Setup incomplete',
 			'attention',
-			'dot',
+			null,
 			'Finish setup'
 		],
-		['never run', { phases: NEVER, action: RUN }, 'Not run yet', 'none', 'dot', 'Run analysis'],
+		['never run', { phases: NEVER, action: RUN }, 'Not run yet', 'none', null, 'Run analysis'],
 		[
 			'out of date',
 			{ phases: phases({ freshness: 'stale' }) },
 			'Needs an update',
 			'attention',
-			'dot',
+			null,
 			'Update analysis'
 		],
 		[
@@ -94,18 +91,22 @@ describe('every state reads one headline, colour, icon and ask', () => {
 		],
 		[
 			'failed',
-			{ phases: phases({ status: 'failed', freshness: 'failed' }), lastStatus: 'failed' },
+			{
+				phases: phases({ status: 'failed', freshness: 'failed' }),
+				lastStatus: 'failed',
+				retry: true
+			},
 			"Last run didn't finish",
 			'error',
-			'dot',
+			null,
 			'Run again'
 		],
 		[
 			'partly failed',
-			{ phases: phases({ warningCount: 3 }), lastStatus: 'succeeded' },
-			'Some indicators failed',
+			{ phases: phases({ warningCount: 3 }), lastStatus: 'succeeded', retry: true },
+			'Results incomplete',
 			'attention',
-			'dot',
+			null,
 			'Run again'
 		],
 		[
@@ -113,7 +114,7 @@ describe('every state reads one headline, colour, icon and ask', () => {
 			{ phases: phases({ status: 'cancelled', freshness: 'stale' }), lastStatus: 'cancelled' },
 			'Run cancelled',
 			'none',
-			'dot',
+			null,
 			'Update analysis'
 		],
 		[
@@ -126,15 +127,15 @@ describe('every state reads one headline, colour, icon and ask', () => {
 			},
 			'Reconnecting…',
 			'none',
-			'spinner',
+			'offline',
 			null
 		],
 		[
 			'up to date',
 			{ action: { label: 'Re-run workflow', kind: 'run' } },
-			'Results ready',
+			'Up to date',
 			'ok',
-			'dot',
+			null,
 			null
 		]
 	])('%s', (_, over, headline, condition, icon, ask) => {
@@ -203,7 +204,6 @@ test('running says its step count and percent', () => {
 	const status = runStatus(input({ phases: RUNNING, running: true, action: CANCEL }));
 	expect(status.detail).toContain('12 of 49');
 	expect(status.percent).not.toBeNull();
-	expect(status.track).toHaveLength(3);
 });
 
 test('queued has no step count', () => {
@@ -218,7 +218,7 @@ test('queued has no step count', () => {
 	expect(status.detail).toBeNull();
 });
 
-test('offline offers nothing and locks the summary actions', () => {
+test('offline offers nothing and locks the panel’s commands', () => {
 	const status = runStatus(
 		input({ phases: RUNNING, running: true, action: CANCEL, notice: { kind: 'offline', text: '' } })
 	);
@@ -227,13 +227,12 @@ test('offline offers nothing and locks the summary actions', () => {
 	expect(status.canCheckUpdates).toBe(false);
 });
 
-test('↻ and Check for updates: only at rest, online, set up, after a run', () => {
+test('a phase again and newer data: only at rest, online, set up, after a run', () => {
 	const done = phases({ completedAt: '2026-12-18T10:05:00Z' });
 	const rest = runStatus(input({ phases: done }));
 	expect(rest).toMatchObject({
 		canRerunPhase: true,
-		canCheckUpdates: true,
-		lastRunAt: Date.parse('2026-12-18T10:05:00Z')
+		canCheckUpdates: true
 	});
 	expect(runStatus(input({})).canCheckUpdates).toBe(false);
 	const setup = runStatus(
@@ -244,22 +243,83 @@ test('↻ and Check for updates: only at rest, online, set up, after a run', () 
 	expect(running).toMatchObject({ canRerunPhase: false, canCheckUpdates: false });
 });
 
-test('the red box: failed steps only when failed or partly failed', () => {
-	const task = { key: 't', label: 'Population density', status: 'failed', error: 'Raster missing' };
-	expect(runStatus(input({ phases: phases({ status: 'failed', tasks: [task] }) })).reasons).toEqual(
-		['Population density: Raster missing']
-	);
-	expect(runStatus(input({ phases: phases({ warningCount: 1, tasks: [task] }) })).reasons).toEqual([
-		'Population density: Raster missing'
-	]);
-	expect(
-		runStatus(input({ phases: phases({ status: 'failed', label: 'Compute', error: null }) }))
-			.reasons
-	).toEqual(['Compute stopped.']);
-	// Old task errors on a phase now merely out of date are not the state's reason.
-	expect(
-		runStatus(input({ phases: phases({ freshness: 'stale', tasks: [task] }) })).reasons
-	).toEqual([]);
+describe('running again', () => {
+	const failed = phases({ status: 'failed', freshness: 'failed' });
+	const ask = (retry?: boolean) =>
+		runStatus(input({ phases: failed, lastStatus: 'failed', retry })).ask;
+
+	test('is offered once it may help, not where it would stop in the same way', () => {
+		expect(ask(true)).toMatchObject({ kind: 'run', label: 'Run again' });
+		expect(ask(false)).toBeNull();
+		// The reasons are not read yet: nothing is offered that may be taken back.
+		expect(ask(undefined)).toBeNull();
+	});
+});
+
+describe('what the panel says first', () => {
+	const at = (key: string, over: Partial<WorkflowPhaseView>) =>
+		phases({}).map((phase) => (phase.key === key ? { ...phase, ...over } : phase));
+	const lost = (key: string, kind = 'loader_execute') => ({
+		key,
+		label: key,
+		status: 'failed',
+		kind
+	});
+	const answer = (all: WorkflowPhaseView[], over: Partial<RunStatusInput> = {}) =>
+		runStatus(input({ phases: all, ...over }));
+
+	test('where a run stopped', () => {
+		const stopped = { status: 'failed', freshness: 'failed' };
+		expect(answer(at('data_preparation', stopped), { lastStatus: 'failed' }).answer).toBe(
+			'Stopped while preparing data'
+		);
+		expect(answer(at('indicator_computation', stopped), { lastStatus: 'failed' }).answer).toBe(
+			'Stopped while computing indicators'
+		);
+	});
+
+	test('a report that failed leaves the results usable', () => {
+		const phases = at('report_generation', { status: 'failed', freshness: 'failed' });
+		const status = answer(phases, { lastStatus: 'failed', retry: true });
+		expect(answer(phases, { lastStatus: 'failed', retry: false }).ask).toBeNull();
+		expect(status).toMatchObject({
+			condition: 'attention',
+			headline: 'Report not made',
+			answer: 'Up to date, but the report could not be made',
+			ask: { kind: 'report', label: 'Make the report' }
+		});
+	});
+
+	test('a finished run names what it left out', () => {
+		const heat = at('data_preparation', {
+			warningCount: 1,
+			tasks: [lost('derived.landsat_hot_season.derive')]
+		});
+		expect(answer(heat).answer).toBe('Finished, but heat data is missing');
+		const three = at('indicator_computation', {
+			warningCount: 1,
+			tasks: ['a', 'b', 'c'].map((key) => lost(key, 'indicator_compute'))
+		});
+		expect(answer(three).answer).toMatch(/3 indicators/);
+	});
+
+	test('an update that is due comes first, and what is missing beside it', () => {
+		const status = answer(
+			at('data_preparation', {
+				freshness: 'stale',
+				warningCount: 1,
+				tasks: [lost('derived.landsat_hot_season.derive')]
+			})
+		);
+		expect(status.headline).toBe('Needs an update');
+		expect(status.also).toBe('Finished, but heat data is missing');
+	});
+
+	test('an earlier run says what it did, not how the project is today', () => {
+		const old = at('indicator_computation', { freshness: 'stale' });
+		expect(runOutcome('succeeded', old)).toEqual({ condition: 'ok', answer: 'Finished' });
+		expect(runOutcome('cancelled', old).answer).toBe('Run cancelled');
+	});
 });
 
 test('only a running run is announced', () => {
@@ -294,96 +354,5 @@ describe('run rules shared by the Analysis controller and the global source', ()
 		];
 		expect(runAffected(analysis('stale', nodes))).toMatch(/1 indicator/);
 		expect(runAffected(undefined)).toBe('');
-	});
-});
-
-// Ported from the deleted WorkflowStatusBar: what the summary's phase rows and
-// the chip say, now that both read this one function.
-describe('phase words, durations and the running run (from the old status bar)', () => {
-	const cell = (over: Partial<WorkflowPhaseView>) =>
-		runStatus(input({ phases: phases(over) })).track[1];
-
-	test('a settled phase reports its output, not its run', () => {
-		expect(cell({}).status).toBe('Up to date');
-		expect(cell({ freshness: 'stale' }).status).toBe('Out of date');
-	});
-
-	test('a stopped run outranks the freshness verdict', () => {
-		expect(cell({ status: 'failed', freshness: 'current' }).status).toBe('Stopped');
-	});
-
-	test('a settled phase reports how long it took', () => {
-		expect(
-			cell({ startedAt: '2026-08-04T10:00:00+00:00', completedAt: '2026-08-04T10:04:32+00:00' })
-				.meta
-		).toBe('4m 32s');
-	});
-
-	test('a phase with no server start instant shows no timer', () => {
-		expect(cell({}).meta).not.toMatch(/\d+s$/);
-	});
-
-	// London, 9 min 41 s into the run of 16 Oct 2026.
-	const START = NOW - 581_000;
-	const london: WorkflowPhaseView[] = [
-		{
-			key: 'data_preparation',
-			label: 'Prepare data',
-			status: 'succeeded',
-			freshness: 'current',
-			startedAt: new Date(START + 1_000).toISOString(),
-			completedAt: new Date(START + 444_000).toISOString(),
-			inRun: true
-		},
-		{
-			key: 'indicator_computation',
-			label: 'Compute indicators',
-			status: 'running',
-			freshness: 'stale',
-			stepsTotal: 58,
-			stepsDone: 11,
-			startedAt: new Date(START + 447_000).toISOString(),
-			inRun: true
-		},
-		{
-			key: 'report_generation',
-			label: 'Generate report',
-			status: 'blocked',
-			freshness: 'stale',
-			inRun: true
-		}
-	];
-
-	test('the line, the percent and the count are one number, and no time is predicted', () => {
-		const status = runStatus(input({ phases: london, running: true, action: CANCEL }));
-		// (1 + 11/58 + 0) ÷ 3: the phases are equal shares.
-		expect(status.percent).toBe(40);
-		expect(status.detail).toBe('11 of 58 done');
-		expect(JSON.stringify(status)).not.toMatch(/left|finishing|estimate/i);
-	});
-
-	test('once its steps are done a phase says it is publishing, short of full', () => {
-		const done = london
-			.slice(0, 2)
-			.map((phase) => (phase.status === 'running' ? { ...phase, stepsDone: 58 } : phase));
-		const status = runStatus(input({ phases: done, running: true, action: CANCEL }));
-		expect(status.detail).toBe('Publishing results');
-		expect(status.percent).toBe(99);
-	});
-
-	test('a run being cancelled says so', () => {
-		const cancelling = london.map((phase) =>
-			phase.status === 'running' ? { ...phase, status: 'cancelling' } : phase
-		);
-		const status = runStatus(
-			input({
-				phases: cancelling,
-				running: true,
-				action: { label: 'Cancelling…', kind: 'cancel', disabled: true }
-			})
-		);
-		expect(status.headline).toBe('Cancelling the run');
-		expect(status.announce).toBe('Cancelling the run');
-		expect(status.ask).toMatchObject({ disabled: true });
 	});
 });

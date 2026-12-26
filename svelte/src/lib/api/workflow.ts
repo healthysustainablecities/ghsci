@@ -85,7 +85,7 @@ export async function cancelRun(workflowRunId: string): Promise<void> {
  *
  * The single always-on source of truth: reattachment after reload, the live
  * status bar, and the durable timeline when nothing runs. Summary only — task
- * counts, no task rows; the inspector's detail query carries those.
+ * counts, no task rows; the run panel's detail query carries those.
  *
  * Polling stops at terminal (the row is immutable; a start/cancel invalidates
  * the key), and errors surface as `isError` instead of collapsing into the
@@ -122,9 +122,9 @@ export function projectWorkflowStateOptions(projectId: string) {
 	};
 }
 
-/** Full per-task detail for one workflow — the opened inspector's query.
+/** Full per-task detail for one workflow — the opened run panel's query.
  *
- * `enabled` gates on the inspector actually being open, so the task rows are
+ * `enabled` gates on the run panel being open, so the task rows are
  * fetched and polled only while someone is looking at them. */
 export function workflowRunDetailQuery(workflowRunId: () => string | null, open: () => boolean) {
 	return createQuery<WorkflowState | null>(() => {

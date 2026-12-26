@@ -100,7 +100,7 @@ test('the top bar offers a run after a saved edit made the results stale', async
 		if (request.method() === 'PUT' && request.url().endsWith('/draft')) stale = true;
 	});
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/general`);
-	await expect(page.getByText('Results ready').first()).toBeVisible();
+	await expect(page.getByText('Up to date').first()).toBeVisible();
 	await expect(runButton(page)).toHaveCount(0);
 	await page.locator('#project-description').fill('an edit that makes the results stale');
 	await expect.poll(() => stale, { timeout: 5000 }).toBe(true);

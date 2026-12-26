@@ -3,17 +3,18 @@
 	// icon, a desktop notification when asked for, and a word when you come back.
 	// Renders nothing; mounted once, beside the poll that feeds workflowActivity.
 	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
 	import { toast } from 'svelte-sonner';
 	import type { WorkflowState } from '#lib/api/workflow.js';
 	import { formatElapsed } from '#lib/components/workflow/model.js';
-	import { projectSectionHref, projectSectionStatesWorkflow } from '#lib/nav/sections.js';
+	import { projectSectionHref } from '#lib/nav/sections.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 	import { runNotify } from '#lib/workflow/notify.svelte.js';
 
-	type Ended = { ok: boolean; took: string };
+	/** `partial`: it finished and left something out. */
+	type Ended = { ok: boolean; partial: boolean; took: string };
 
 	// A run that ended while the tab was hidden, until the tab is seen again.
 	let unseen = $state<Ended | null>(null);
@@ -93,20 +94,27 @@
 	}
 
 	function tell(ended: Ended, away: boolean): void {
-		// The run log; it opens on the failed phase when there is one.
-		const log = `${projectSectionHref(projectStore.id, 'analysis')}?panel=workflow`;
-		if (ended.ok)
+		// Outside the project's pages the panel comes with one of them.
+		const onClick = () =>
+			currentRun.current
+				? currentRun.open()
+				: void goto(`${projectSectionHref(projectStore.id, 'analysis')}?panel=workflow`);
+		if (ended.partial)
+			toast.warning(m.run_bar_partial(), {
+				action: { label: m.run_details_title(), onClick }
+			});
+		else if (ended.ok)
 			toast.success(away ? m.run_away_ready({ time: ended.took }) : m.run_toast_complete(), {
-				action: { label: m.run_log_title(), onClick: () => void goto(log) }
+				action: { label: m.run_details_title(), onClick }
 			});
 		else
 			toast.error(away ? m.run_away_stopped() : m.run_stopped(), {
-				action: { label: m.run_see_why(), onClick: () => void goto(log) }
+				action: { label: m.run_see_why(), onClick }
 			});
 	}
 
-	// The end of a run this tab watched. Seen as it happened, the page that shows
-	// the run says so itself; elsewhere a toast does. Unseen, the tab title and
+	// The end of a run this tab watched. Seen as it happened, the open run
+	// panel says so itself; else a toast does. Unseen, the tab title and
 	// icon keep it, a notification raises it if asked for, and a toast tells it
 	// on return. A cancelled run was someone's choice: nothing to tell.
 	let watched: string | null = null;
@@ -120,9 +128,11 @@
 		if (watched !== state.workflow_run_id) return;
 		watched = null;
 		if (state.status === 'cancelled') return;
-		const ended = { ok: state.status === 'succeeded', took: took(state) };
+		const ok = state.status === 'succeeded';
+		const partial = ok && (state.phases ?? []).some((phase) => phase.in_run && phase.warning_count);
+		const ended = { ok, partial, took: took(state) };
 		if (!document.hidden) {
-			if (!projectSectionStatesWorkflow(page.url.pathname, projectStore.id)) tell(ended, false);
+			if (!currentRun.panelOpen) tell(ended, false);
 			return;
 		}
 		unseen = ended;
@@ -130,7 +140,7 @@
 		if (ended.ok)
 			runNotify.show(
 				m.run_notify_ready_title({ project }),
-				m.run_notify_ready_body({ time: ended.took })
+				ended.partial ? m.run_bar_partial() : m.run_notify_ready_body({ time: ended.took })
 			);
 		else runNotify.show(m.run_notify_stopped_title({ project }), m.run_notify_stopped_body());
 	});
