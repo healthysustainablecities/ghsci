@@ -724,6 +724,7 @@
 	"overview_see_failure": "draft",
 	"phase_compute": "draft",
 	"phase_compute_active": "draft",
+	"phase_from_earlier": "draft",
 	"phase_indicators": "draft",
 	"phase_indicators_missing": "draft",
 	"phase_prepare": "draft",

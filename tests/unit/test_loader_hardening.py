@@ -12,6 +12,7 @@ from ghsci.loaders.builtins import poi
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec, source_loader
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
+from tests._support.diagnostics import failure_code
 
 pytestmark = pytest.mark.unit
 
@@ -318,5 +319,8 @@ def test_ghsl_web_page_instead_of_a_zip_reads_as_unavailable(
         dest.write_text("<!DOCTYPE html><title>Temporary unavailability</title>")
 
     monkeypatch.setattr(pf, "download_to_file", _page)
-    with pytest.raises(ValueError, match="population data service is unavailable"):
+    with pytest.raises(
+        ValueError, match="population data service is unavailable"
+    ) as caught:
         pf._download_extract_ghsl_tile(2025, 4, 19, tmp_path, 10)
+    assert failure_code(caught.value) == "source_fetch_failed"

@@ -25,6 +25,7 @@ from ghsci.loaders.builtins._population_fetch import (
     nearest_ghsl_epoch,
     worldpop_url,
 )
+from tests._support.diagnostics import failure_code
 from tests._support.real_chain import write_population_raster
 
 _AOI = (-15.5, 28.0, -15.3, 28.2)
@@ -930,8 +931,9 @@ def test_a_download_that_is_not_a_raster_is_never_catalogued(
     spec = PopulationFetchSpec(provider="worldpop", year=2024)
 
     for _ in range(2):
-        with pytest.raises(ValueError, match="did not download as a GeoTIFF"):
+        with pytest.raises(ValueError, match="did not download as a GeoTIFF") as caught:
             _wp(spec, "ESP", _AOI, tmp_path)
+        assert failure_code(caught.value) == "source_fetch_failed"
     assert len(calls) == 2, "a bad file must not become a cache hit"
 
 

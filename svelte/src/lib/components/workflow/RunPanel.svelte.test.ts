@@ -121,6 +121,19 @@ test('opens on the answer, with the three phases folded', async () => {
 	await expect.element(page.getByText('Compute indicators: a step')).toBeVisible();
 });
 
+test('a phase the latest run did not include says which day it is from', async () => {
+	await open({
+		phases: views({
+			data_preparation: { inRun: false },
+			indicator_computation: { inRun: false },
+			report_generation: { inRun: true }
+		})
+	});
+	const [prepare, , report] = page.getByRole('listitem').elements();
+	expect(prepare.textContent).toContain('From an earlier run, Dec 18, 2026');
+	expect(report.textContent).not.toContain('earlier run');
+});
+
 test('one phase is run again from its row; newer data is looked for at the foot', async () => {
 	await open();
 	await page.getByRole('button', { name: 'Run Compute indicators' }).click();
