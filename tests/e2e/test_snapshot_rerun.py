@@ -474,3 +474,30 @@ def test_a_comparison_is_one_at_a_time_and_can_be_stopped(
     assert client.post(url).status_code == 202
     assert client.delete(f"{_url(pid)}/{older['id']}").status_code == 204
     _wait_until_deleted(client)
+
+
+@pytest.mark.parametrize("client", ["duckdb", "postgres"], indirect=True)
+def test_incomplete_provenance_refuses_snapshot_before_writing(
+    client: TestClient, pid: str
+) -> None:
+    plane = client.app.state.control_plane  # type: ignore[attr-defined]
+    for phase in ("data_preparation", "indicator_computation"):
+        output = _output(client, pid, phase)
+        manifest = output.artifact_manifest_json
+        assert manifest and "provenance" in manifest
+        for broken in ({}, {"provenance": None}, {"provenance": {}}):
+            plane.phase_output._con.execute(
+                "UPDATE phase_outputs SET artifact_manifest_json = ? WHERE id = ?",
+                (json.dumps(broken), output.id),
+            )
+            response = client.post(_url(pid), json={"label": "incomplete"})
+            assert (response.status_code, response.json()["code"]) == (
+                409,
+                "snapshot_not_ready",
+            )
+        plane.phase_output._con.execute(
+            "UPDATE phase_outputs SET artifact_manifest_json = ? WHERE id = ?",
+            (json.dumps(manifest), output.id),
+        )
+    assert client.get(_url(pid)).json() == []
+    assert _save(client, pid)["id"]

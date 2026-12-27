@@ -664,3 +664,56 @@ def test_pruning_is_disabled_by_keep_zero(tmp_path: Path) -> None:
 
     assert prune_old_generations(root, keep=0, protect=frozenset()) == []
     assert directory.is_dir()
+
+
+@pytest.mark.integration
+def test_grid_results_keep_flags_and_distinguish_absence_from_null(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    from tests._support.indicator_results import (
+        complete_on_grid,
+        open_set,
+        publish,
+        seed_definition,
+    )
+
+    seed_definition(project_backend)
+    a, b, _ = write_grid(
+        project_backend, {"a": (0, 0), "b": (0, 1), "c": (0, 2)}
+    ).values()
+    result = open_set(project_backend)
+    complete_on_grid(project_backend, result.id, {a: 1.0, b: None}, {a: "low_coverage"})
+    publish(project_backend, result)
+    _build(project_backend, tmp_path, "results")
+    rows = pq.read_table(
+        snapshots_root(tmp_path) / _GENERATION / RESULTS_NAME
+    ).to_pylist()
+    assert {r["feature_id"]: (r["value_numeric"], r["quality_flag"]) for r in rows} == {
+        str(a): (1.0, "low_coverage"),
+        str(b): (None, "null"),
+    }
+
+
+@pytest.mark.integration
+def test_result_export_without_flags_is_rebuilt_for_the_same_sets(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    from ghsci._hashing import tagged_digest
+    from tests._support.indicator_results import publish
+
+    result_id, _ = seed_grid_result_set(project_backend, [2.0, None])
+    publish(project_backend, project_backend.indicator_result.get_result_set(result_id))
+    _build(project_backend, tmp_path, "results")
+    directory = snapshots_root(tmp_path) / _GENERATION
+    path = directory / RESULTS_NAME
+    manifest = directory / MANIFEST_NAME
+    record = json.loads(manifest.read_text())
+    # Simulate the prior writer with exactly the same published set.
+    pq.write_table(pq.read_table(path).drop(["quality_flag"]), path)
+    record["files"][RESULTS_NAME]["identity"] = tagged_digest(
+        "snapshot_results", 2, [str(result_id)]
+    )
+    manifest.write_text(json.dumps(record))
+
+    _build(project_backend, tmp_path, "results")
+    assert sorted(pq.read_table(path)["quality_flag"].to_pylist()) == ["null", "ok"]

@@ -163,6 +163,7 @@ def test_the_results_file_holds_the_layers(grid: Grid, tmp_path: Path) -> None:
                 "network_mode": MODE,
                 "result_set_id": str(result.id),
                 "value_numeric": values[fid],
+                "quality_flag": "null" if values[fid] is None else "ok",
             }
             for fid in sorted(values)
         ]
@@ -174,10 +175,16 @@ def test_the_results_file_holds_the_layers(grid: Grid, tmp_path: Path) -> None:
         "network_mode",
         "result_set_id",
         "value_numeric",
+        "quality_flag",
     ]
-    assert [str(t) for t in whole.schema_arrow.types] == [*["string"] * 4, "double"]
+    assert [str(t) for t in whole.schema_arrow.types] == [
+        *["string"] * 4,
+        "double",
+        "string",
+    ]
     groups = [whole.read_row_group(i).to_pylist() for i in range(whole.num_row_groups)]
     assert [len(g) for g in groups] == [1, 2, 1]  # the rows, then a group per layer
+    assert groups[0][0]["quality_flag"] == "ok"
     assert groups[1:] == [
         rows(one, {grid.a: 0.1 + 0.2, grid.b: None}),
         rows(two, {grid.c: 4.0}),

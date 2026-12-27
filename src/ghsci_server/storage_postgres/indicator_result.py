@@ -1192,6 +1192,7 @@ class PostgresIndicatorResultRepository:
                 pa.field("network_mode", pa.string()),
                 pa.field("result_set_id", pa.string()),
                 pa.field("value_numeric", pa.float64()),
+                pa.field("quality_flag", pa.string()),
             ]
         )
         with self._connections.connection() as conn:
@@ -1199,7 +1200,7 @@ class PostgresIndicatorResultRepository:
                 conn,
                 sql=(
                     "SELECT v.feature_id::text, v.indicator_slug,"
-                    " v.network_mode, v.result_set_id::text, v.value_numeric"
+                    " v.network_mode, v.result_set_id::text, v.value_numeric, v.quality_flag"
                     " FROM indicator_result_current_v v"
                     " WHERE v.project_id = %s AND v.scenario_id IS NULL"
                     " ORDER BY v.indicator_slug, v.network_mode,"

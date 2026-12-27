@@ -30,8 +30,12 @@ providers may have moved or replaced their files.
 4. **A verdict per indicator.** *Identical*; *within tolerance*, when no value moved by
    more than one part in a million (or 1e-6 below 1), the legacy parity gate's limit;
    *different*; or *missing*, when it is no longer computed. A value where there was none
-   is different. The versions of the code and of the libraries that changed are listed
-   beside it: with the same files, they are the only possible cause.
+   is different. A missing row differs from an explicit null. When a saved result
+   includes a quality flag, that flag must agree exactly, even for equal numbers.
+   Count a row once if both its value and flag changed. The maximum difference
+   measures numbers only. Saved files without flags and wide sample-point columns
+   support numeric and presence checks only. The verdict lists changed code and
+   library versions alongside the figures.
 5. **Matched by place.** Feature ids are drawn anew in each project, so values are
    matched by the bounds of their cell, point or area.
 6. **The latest is kept** in `reruns/<snapshot id>.json`, its result files among the

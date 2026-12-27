@@ -26,6 +26,7 @@ def _results(
     cells: dict[str, list[float | None]],
     points: dict[str, list[float | None]] | None = None,
     *,
+    flags: list[str] | None = None,
     shift: float = 0.0,
     order: tuple[int, ...] = (0, 1, 2),
     mode: str | None = "walk",
@@ -47,14 +48,17 @@ def _results(
 
     cell_ids = layer("grid_cell", CELLS)
     files["indicator_results.parquet"] = folder / "indicator_results.parquet"
-    pd.DataFrame(
+    rows = pd.DataFrame(
         [
             (cell_ids[i], slug, mode, value)
             for slug, values in cells.items()
             for i, value in enumerate(values)
         ],
         columns=["feature_id", "indicator_slug", "network_mode", "value_numeric"],
-    ).to_parquet(files["indicator_results.parquet"])
+    )
+    if flags is not None:
+        rows["quality_flag"] = flags
+    rows.to_parquet(files["indicator_results.parquet"])
     if points is not None:
         point_ids = layer("sample_point", POINTS)
         path = files["sample_point_results.parquet"] = folder / "points.parquet"
@@ -125,3 +129,64 @@ def test_an_indicator_without_a_travel_mode(tmp_path: Path) -> None:
     after = _results(tmp_path, {"pop": [1.0, 2.0, 3.0]}, mode=None)
     (row,) = compare_results(before, after)
     assert (row.network_mode, row.verdict) == (None, "identical")
+
+
+@pytest.mark.parametrize("delta", [0.0, 1e-8])
+def test_coverage_change_is_not_rounding(tmp_path: Path, delta: float) -> None:
+    before = _results(tmp_path, {"pop": [1.0, 2.0, None]}, flags=["ok", "ok", "null"])
+    after = _results(
+        tmp_path,
+        {"pop": [1.0, 2.0 + delta, None]},
+        flags=["ok", "low_coverage", "null"],
+        order=(2, 0, 1),
+    )
+    (row,) = compare_results(before, after)
+    assert (row.verdict, row.changed) == ("different", 1)
+    assert row.max_difference == pytest.approx(delta)
+
+
+def test_absent_record_and_changed_flag_are_counted_separately(tmp_path: Path) -> None:
+    before = _results(tmp_path, {"pop": [1.0, None]}, flags=["ok", "null"])
+    after = _results(tmp_path, {"pop": [1.0]}, flags=["imputed"])
+    (row,) = compare_results(before, after)
+    assert (row.verdict, row.changed, row.max_difference) == ("different", 2, 0.0)
+
+
+def test_equal_nulls_with_a_changed_flag_are_different(tmp_path: Path) -> None:
+    before = _results(tmp_path, {"pop": [None]}, flags=["null"])
+    after = _results(tmp_path, {"pop": [None]}, flags=["low_coverage"])
+    (row,) = compare_results(before, after)
+    assert (row.verdict, row.changed, row.max_difference) == ("different", 1, None)
+
+
+def test_a_snapshot_without_flags_is_compared_on_the_values_it_saved(
+    tmp_path: Path,
+) -> None:
+    before = _results(tmp_path, {"pop": [1.0, 2.0, None]})
+    for value, verdict in [
+        (2.0, "identical"),
+        (2.0000001, "within_tolerance"),
+        (3.0, "different"),
+    ]:
+        after = _results(
+            tmp_path, {"pop": [1.0, value, None]}, flags=["ok", "ok", "null"]
+        )
+        assert _verdicts(before, after) == {"pop": verdict}
+
+
+def test_flags_are_matched_by_place_not_dictionary_order(tmp_path: Path) -> None:
+    cells = {"pop": [1.0, 2.0, 3.0]}
+    flags = ["suspect", "low_coverage", "ok"]
+    before = _results(tmp_path, cells, flags=flags)
+    after = _results(
+        tmp_path, {"pop": [1.0, 2.0000001, 3.0]}, flags=flags, order=(2, 0, 1)
+    )
+    path = after["indicator_results.parquet"]
+    pd.read_parquet(path).iloc[::-1].to_parquet(path, index=False)
+    assert _verdicts(before, after) == {"pop": "within_tolerance"}
+
+
+def test_an_unrecognized_flag_is_not_silently_counted_as_equal(tmp_path: Path) -> None:
+    saved = _results(tmp_path, {"pop": [1.0]}, flags=["unrecognized"])
+    with pytest.raises(ValueError, match="quality flag"):
+        compare_results(saved, saved)

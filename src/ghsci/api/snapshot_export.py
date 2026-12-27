@@ -79,7 +79,7 @@ _RESULTS = {
     "grid_cell.parquet": "The squares of the grid.",
     "custom_area.parquet": "The areas the project's owner gave.",
     "indicator_results.parquet": "Each indicator's value for each square, area and "
-    "the city.",
+    "the city, with its quality flag where recorded.",
     "observations.parquet": "What was measured of each shape before any indicator, "
     "such as its population.",
     "region.parquet": "The study area, and the area around it that was read.",
