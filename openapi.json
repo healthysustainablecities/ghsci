@@ -2549,6 +2549,54 @@
           }
         }
       },
+      "delete": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Remove Earlier Workflow Runs",
+        "description": "Remove every run from the history that is ``removable``.\n\nOnly the record of the runs goes: results, reports and saved snapshots stay.",
+        "operationId": "remove_earlier_workflow_runs",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
       "post": {
         "tags": [
           "workflow"
@@ -2710,6 +2758,57 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Remove Workflow Run",
+        "description": "Remove one run from its project's history, with its steps and errors.\n\n409 ``workflow_run_in_use`` for the latest run and for one the current results\ncome from.",
+        "operationId": "remove_workflow_run",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workflow_run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workflow Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -19362,11 +19461,104 @@
         ],
         "title": "WorkerResourceState"
       },
+      "WorkflowRunHistoryItem": {
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "title": "Workflow Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "target_phase": {
+            "type": "string",
+            "title": "Target Phase"
+          },
+          "start_phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Phase"
+          },
+          "recompute_policy": {
+            "type": "string",
+            "enum": [
+              "if_changed",
+              "always"
+            ],
+            "title": "Recompute Policy",
+            "default": "if_changed"
+          },
+          "source_update_mode": {
+            "type": "string",
+            "enum": [
+              "use_available",
+              "check_for_updates",
+              "force_redownload"
+            ],
+            "title": "Source Update Mode",
+            "default": "use_available"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "waiting_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Reason"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/PhaseSummary"
+            },
+            "type": "array",
+            "title": "Phases"
+          },
+          "removable": {
+            "type": "boolean",
+            "title": "Removable"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workflow_run_id",
+          "status",
+          "scope",
+          "target_phase",
+          "removable"
+        ],
+        "title": "WorkflowRunHistoryItem"
+      },
       "WorkflowRunListResponse": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/WorkflowStateResponse"
+              "$ref": "#/components/schemas/WorkflowRunHistoryItem"
             },
             "type": "array",
             "title": "Items"

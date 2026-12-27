@@ -19,6 +19,7 @@ import {
 	cancelRun,
 	isWorkflowTerminal,
 	projectWorkflowStateQuery,
+	removeRuns,
 	startWorkflow,
 	workflowRunDetailQuery,
 	type WorkflowStartRequest,
@@ -332,6 +333,14 @@ export function createProjectRun(projectId: string) {
 		}
 	}
 
+	/** Remove one earlier run, or all that can go: true once it is done. The list is read
+	 *  again also after a refusal, which means it was out of date. */
+	async function removeEarlier(runId?: string): Promise<boolean> {
+		const removed = await removeRuns(projectId, runId);
+		await queryClient.invalidateQueries({ queryKey: queryKeys.runHistory(projectId) });
+		return removed;
+	}
+
 	/** Delete what was built, then build it all again. */
 	async function rebuild(): Promise<void> {
 		if (rebuilding) return;
@@ -456,6 +465,7 @@ export function createProjectRun(projectId: string) {
 			kind === 'cancel' ? cancel() : kind === 'report' ? rerunPhase('report_generation') : update(),
 		getNewerData: () => onward('data_preparation', { source_update_mode: 'check_for_updates' }),
 		rerunPhase,
+		removeEarlier,
 		rebuild
 	};
 }

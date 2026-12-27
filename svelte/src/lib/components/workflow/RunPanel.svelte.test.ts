@@ -3,12 +3,15 @@ import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-const { get, pageState } = vi.hoisted(() => ({
+const { get, success, pageState } = vi.hoisted(() => ({
 	get: vi.fn(),
+	success: vi.fn(),
 	pageState: { url: new URL('http://localhost/projects/p1/data') }
 }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get } }));
 vi.mock('$app/state', () => ({ page: pageState }));
+
+vi.mock('svelte-sonner', () => ({ toast: { success } }));
 
 import EditorQueryHarness from '#lib/test/EditorQueryHarness.svelte';
 import { currentRun } from '#lib/workflow/currentRun.svelte.js';
@@ -37,6 +40,7 @@ const views = (over: Record<string, Partial<WorkflowPhaseView>> = {}): WorkflowP
 	}));
 const recorded = (id: string, status = 'succeeded', phaseStatus = status) => ({
 	workflow_run_id: id,
+	removable: id !== 'w2',
 	status,
 	scope: 'required',
 	target_phase: 'report_generation',
@@ -59,6 +63,7 @@ const recorded = (id: string, status = 'succeeded', phaseStatus = status) => ({
 const act = vi.fn();
 const rerunPhase = vi.fn();
 const getNewerData = vi.fn();
+const removeEarlier = vi.fn();
 function open(over: Partial<RunStatusInput> = {}, more: object = {}) {
 	const input: RunStatusInput = {
 		phases: views(),
@@ -86,6 +91,7 @@ function open(over: Partial<RunStatusInput> = {}, more: object = {}) {
 		act,
 		rerunPhase,
 		getNewerData,
+		removeEarlier,
 		...more
 	};
 	currentRun.panelOpen = true;
@@ -101,6 +107,7 @@ const heading = () => page.getByRole('heading', { level: 2 });
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	removeEarlier.mockResolvedValue(true);
 	pageState.url.pathname = '/projects/p1/data';
 	get.mockImplementation(async (path: string) =>
 		path.endsWith('/diagnostics')
@@ -197,6 +204,61 @@ test('an earlier run tells its own story, with nothing to press about it, and le
 	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();
 	await page.getByRole('button', { name: 'Latest run' }).click();
 	await expect.element(heading()).toHaveTextContent('Up to date');
+});
+
+test('an earlier run is removed from inside it, once confirmed, and leads back', async () => {
+	await open();
+	await page.getByTestId('earlier-runs').getByRole('button').click();
+	await page.getByRole('button', { name: 'Remove this run…' }).click();
+	const dialog = page.getByRole('alertdialog', { name: 'Remove this run?' });
+	await expect.element(dialog.getByText(/^Update · Dec 10.*cannot be undone\.$/)).toBeVisible();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	expect(removeEarlier).not.toHaveBeenCalled();
+	await page.getByRole('button', { name: 'Remove this run…' }).click();
+	await dialog.getByRole('button', { name: 'Remove' }).click();
+	expect(removeEarlier).toHaveBeenCalledExactlyOnceWith('w1');
+	await expect.element(heading()).toHaveTextContent('Up to date');
+	await expect.element(heading()).toHaveFocus();
+	expect(success).toHaveBeenCalledWith('Run removed');
+});
+
+test('a run that was not removed stays on screen', async () => {
+	removeEarlier.mockResolvedValue(false);
+	await open();
+	await page.getByTestId('earlier-runs').getByRole('button').click();
+	await page.getByRole('button', { name: 'Remove this run…' }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+	await expect.element(page.getByRole('button', { name: 'Remove this run…' })).toBeEnabled();
+	await expect.element(heading()).toHaveTextContent('Run cancelled');
+	expect(success).not.toHaveBeenCalled();
+});
+
+test('a run in use says so and stays when all are removed', async () => {
+	const used = { ...recorded('w0'), removable: false };
+	await open({}, { history: [recorded('w2'), recorded('w1', 'cancelled'), used] });
+	await page.getByRole('button', { name: 'Remove all…' }).click();
+	const dialog = page.getByRole('alertdialog', { name: 'Remove all earlier runs?' });
+	await expect.element(dialog.getByText(/Runs in use stay\.$/)).toBeVisible();
+	await dialog.getByRole('button', { name: 'Remove' }).click();
+	expect(removeEarlier).toHaveBeenCalledExactlyOnceWith(undefined);
+	await page.getByRole('button', { name: /in use/ }).click();
+	await expect.element(page.getByText(/so it cannot be removed/)).toBeVisible();
+	expect(page.getByRole('button', { name: 'Remove this run…' }).query()).toBeNull();
+});
+
+test('with nothing to remove, or on the Overview, it offers no removal', async () => {
+	const screen = await open(
+		{},
+		{ history: [recorded('w2'), { ...recorded('w1'), removable: false }] }
+	);
+	await expect.element(page.getByRole('button', { name: 'Remove all…' })).toBeDisabled();
+	await screen.unmount();
+	pageState.url.pathname = '/projects/p1';
+	await open();
+	expect(page.getByRole('button', { name: 'Remove all…' }).query()).toBeNull();
+	await page.getByTestId('earlier-runs').getByRole('button').click();
+	await expect.element(heading()).toHaveTextContent('Run cancelled');
+	expect(page.getByRole('button', { name: 'Remove this run…' }).query()).toBeNull();
 });
 
 test('on the Overview it explains the run and leads to Analysis, where the commands are', async () => {

@@ -123,6 +123,7 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 
 | Code | Status | Meaning and what to do |
 | --- | --- | --- |
+| <a id="workflow_run_in_use"></a>`workflow_run_in_use` | 409 | The run cannot be removed from the history: it is the latest one, or the current results come from it. `context.workflow_run_id`. |
 | <a id="active_workflow_exists"></a>`active_workflow_exists` | 409 | A workflow is already running for this project. Follow it rather than starting another. `context.project_id`. |
 | <a id="workflow_request_invalid"></a>`workflow_request_invalid` | 422 | The workflow request names an unknown or inconsistent phase selection. |
 | <a id="phase_prerequisite_stale"></a>`phase_prerequisite_stale` | 409 | An earlier phase is not current. Start from `context.recommended_start_phase`. |

@@ -335,6 +335,32 @@ def test_run_history_lists_every_run_newest_first(
     ]
 
 
+def test_an_earlier_run_can_be_removed_and_the_latest_cannot(
+    app: FastAPI, client: TestClient, project: str
+) -> None:
+    ids = []
+    for _ in range(4):
+        ids.append(_post(client, project).json()["workflow_run_id"])
+        app.state.control_plane.workflow.set_workflow_status(
+            ids[-1], status="failed", completed_at=datetime.now(UTC)
+        )
+
+    def history() -> dict[str, bool]:
+        items = client.get(f"/api/v1/projects/{project}/workflow-runs").json()["items"]
+        return {i["workflow_run_id"]: i["removable"] for i in items}
+
+    assert history() == {ids[3]: False, ids[2]: True, ids[1]: True, ids[0]: True}
+    assert client.delete(f"/api/v1/workflow-runs/{ids[1]}").status_code == 204
+    assert client.delete(f"/api/v1/workflow-runs/{ids[1]}").status_code == 404
+    refused = client.delete(f"/api/v1/workflow-runs/{ids[3]}")
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "workflow_run_in_use"
+    assert history() == {ids[3]: False, ids[2]: True, ids[0]: True}
+    removed = client.delete(f"/api/v1/projects/{project}/workflow-runs")
+    assert removed.status_code == 204
+    assert history() == {ids[3]: False}
+
+
 def test_a_run_says_what_it_was_asked_to_do(client: TestClient, project: str) -> None:
     created = _post(
         client,
