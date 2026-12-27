@@ -12,6 +12,11 @@ import {
 	type ValueSummary
 } from '#lib/api/valuesTransport.js';
 
+// A hung read must eventually enter normal failure and retry handling.
+function readSignal(caller: AbortSignal) {
+	return AbortSignal.any([caller, AbortSignal.timeout(10_000)]);
+}
+
 /** One result_set's distribution. Gated on a non-null `resultSetId` so an
  *  unselected/uncomputed metric never fetches. */
 export function resultSummaryQuery(
@@ -30,7 +35,7 @@ export function resultSummaryQuery(
 		// ~1 KiB each, so safe to retain for navigation.
 		gcTime: 60 * 60_000,
 		queryFn: ({ signal }): Promise<ValueSummary> =>
-			fetchValueSummary(projectId(), resultSetId() as string, minimum(), signal)
+			fetchValueSummary(projectId(), resultSetId() as string, minimum(), readSignal(signal))
 	}));
 }
 
@@ -49,6 +54,12 @@ export function resultClassesQuery(
 		staleTime: 30_000,
 		gcTime: 60 * 60_000,
 		queryFn: ({ signal }): Promise<ClassCounts> =>
-			fetchValueClasses(projectId(), resultSetId() as string, breaks(), minimum(), signal)
+			fetchValueClasses(
+				projectId(),
+				resultSetId() as string,
+				breaks(),
+				minimum(),
+				readSignal(signal)
+			)
 	}));
 }

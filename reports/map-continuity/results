@@ -1,0 +1,11 @@
+deny 48511 succeeded paused True early Average 1.16 locked None cold None after None fresh Average 1.16 pixel matches 39 matched fields []
+deny 48512 succeeded paused False early Average 1.16 locked None cold Average 1.16 after None fresh Average 1.16 pixel matches 39 matched fields []
+change 48511 succeeded paused True early Average 1.16 locked Average 1.16 cold None after Average 0.82 fresh Average 0.82 pixel matches 110 matched fields ['legend', 'tooltip', 'avg']
+change 48512 succeeded paused False early Average 1.16 locked Average 1.16 cold Average 1.16 after Average 0.82 fresh Average 0.82 pixel matches 110 matched fields ['legend', 'tooltip', 'avg']
+cancel 48511 cancelled paused True early Average 0.82 locked Average 0.82 cold None after Average 0.82 fresh Average 0.82 pixel matches 110 matched fields ['legend', 'tooltip', 'avg']
+cancel 48512 cancelled paused False early Average 0.82 locked Average 0.82 cold Average 0.82 after Average 0.82 fresh Average 0.82 pixel matches 110 matched fields ['legend', 'tooltip', 'avg']
+failure 48511 failed paused True early Average 0.82 locked Average 0.82 cold None after Average 0.82 fresh Average 0.82 pixel matches 110 matched fields ['legend', 'tooltip', 'avg']
+failure 48512 failed paused False early Average 0.82 locked Average 0.82 cold Average 0.82 after Average 0.82 fresh Average 0.82 pixel matches 110 matched fields ['legend', 'tooltip', 'avg']
+logout 48511 succeeded paused True early Average 0.82 locked Average 0.82 cold None after None fresh Average 0.82 pixel matches 110 matched fields ['legend', 'tooltip', 'avg']
+logout 48512 succeeded paused False early Average 0.82 locked Average 0.82 cold Average 0.82 after None fresh Average 0.82 pixel matches 110 matched fields ['legend', 'tooltip', 'avg']
+All checks passed

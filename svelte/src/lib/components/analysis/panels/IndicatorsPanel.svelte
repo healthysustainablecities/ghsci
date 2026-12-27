@@ -44,7 +44,7 @@
 {/snippet}
 
 <div class="min-w-0 space-y-3" data-testid="indicators-panel" data-tour={TOUR_ANCHORS.indicator}>
-	{#if workspace.indicatorProgress}
+	{#if workspace.indicatorProgress && !workspace.metrics.length}
 		<!-- No tally here: the run's status counts the steps. -->
 		<div class="space-y-1">
 			<div class="flex items-center gap-2 text-sm">

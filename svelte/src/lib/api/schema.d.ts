@@ -5712,6 +5712,11 @@ export interface components {
          */
         ProjectWorkspaceManifest: {
             /**
+             * Indicator Reads Paused
+             * @default false
+             */
+            indicator_reads_paused: boolean;
+            /**
              * Schema Version
              * @default 1
              */

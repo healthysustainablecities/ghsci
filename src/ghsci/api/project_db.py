@@ -95,14 +95,21 @@ def project_db_locked(request: Request, project_id: UUID) -> bool:
     connection, so reads are served → ``False``. **Project-DB readers guard on
     this**.
     """
+    return blocking_phase_key(request, project_id) is not None
+
+
+def blocking_phase_key(request: Request, project_id: UUID) -> str | None:
+    """Identify the worker blocking reads in the same check as the lock."""
     phase = executing_phase(request, project_id)
-    if phase is None:
-        return False
-    if not request.app.state.worker_supervisor.is_tracked(UUID(phase.id)):
-        return False
+    if phase is None or not request.app.state.worker_supervisor.is_tracked(
+        UUID(phase.id)
+    ):
+        return None
     deployment = getattr(request.app.state, "deployment", None)
     on_postgres = deployment is not None and deployment.storage.backend != "duckdb"
-    return not (on_postgres and phase.phase_key == "indicator_computation")
+    if on_postgres and phase.phase_key == "indicator_computation":
+        return None
+    return str(phase.phase_key)
 
 
 def ensure_project_readable(request: Request, project_id: UUID) -> None:

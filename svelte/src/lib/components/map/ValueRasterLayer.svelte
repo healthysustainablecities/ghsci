@@ -34,6 +34,7 @@
 		visible = true,
 		tooltip,
 		hover,
+		readPoints,
 		onReady
 	}: {
 		/** The raster's TileJSON. */
@@ -52,6 +53,8 @@
 		tooltip?: TooltipDescriptor;
 		/** The map's hover registrations, which this layer joins while it shows. */
 		hover?: SvelteMap<string, HoverLayer>;
+		/** Warm the cells under the pointer and pin before promoting a new grid. */
+		readPoints?: [number, number][];
 		/** Its tiles in view are in, or none will come: it can be shown. */
 		onReady?: (url: string) => void;
 	} = $props();
@@ -70,7 +73,25 @@
 		const shown = url;
 		if (!onReady) return;
 		if (!visible || tileJson.failed) onReady(shown);
-		else if (map && tj && scale) return whenSourceReady(map, id, () => onReady(shown));
+		else if (map && tj && scale) {
+			const facts = tj;
+			const points = readPoints;
+			let active = true;
+			const announce = () => {
+				if (!active) return;
+				for (const point of points ?? []) {
+					const hit = rasterHit(facts, point, announce);
+					if (hit === undefined) return;
+					if (hit && 'retryAt' in hit) return;
+				}
+				onReady?.(shown);
+			};
+			const cancel = whenSourceReady(map, id, announce);
+			return () => {
+				active = false;
+				cancel();
+			};
+		}
 	});
 
 	// The first raster on a map takes over from none: it fades in whole, once its tiles
@@ -78,6 +99,14 @@
 	const FADE_MS = 300;
 	const ARRIVE_LIMIT_MS = 1_500;
 	const first = untrack(() => opacity > 0);
+	// Promotion changes layer opacity and DOM in one Svelte flush. Draw once
+	// after the layer updates, before the browser composites the new legend.
+	let promoted = first;
+	$effect(() => {
+		if (promoted || !visible || opacity <= 0 || !mapContext.map) return;
+		promoted = true;
+		queueMicrotask(() => mapContext.map?.redraw());
+	});
 	let arrived = $state(!first);
 	let fading = $state(first);
 	$effect(() => {

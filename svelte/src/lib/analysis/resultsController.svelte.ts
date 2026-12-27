@@ -1,5 +1,7 @@
+import { projectAttributionQuery } from '#lib/api/attribution.js';
 import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
+import { statusOf } from '#lib/api/submit.js';
 import { isHeldByRun } from '#lib/api/queryClient.js';
 import { resultClassesQuery, resultSummaryQuery } from '#lib/api/results.js';
 import type { ClassCounts, ValueSummary } from '#lib/api/valuesTransport.js';
@@ -20,12 +22,22 @@ import {
 } from '#lib/components/analysis/indicatorModel.js';
 import { rangeOfMetric, scaleColours, scaleOfMetric } from '#lib/colours/index.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
+import { distributionQueries } from './distribution.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
 
-type PublishedIndicators = Pick<ProjectWorkspaceManifest, 'map_indicators' | 'city_indicators'>;
+type PublishedIndicators = Pick<
+	ProjectWorkspaceManifest,
+	| 'map_indicators'
+	| 'city_indicators'
+	| 'prepared_layers'
+	| 'project_id'
+	| 'active_workflow_id'
+	| 'indicator_reads_paused'
+>;
 
-type ResultFrame = {
+export type ResultFrame = {
 	item: WorkspaceIndicatorDescriptor;
+	city: WorkspaceIndicatorDescriptor | null;
 	summary: ValueSummary;
 };
 
@@ -57,6 +69,7 @@ interface AnalysisResultsController {
 	 *  loads its tiles unseen and reports back through `tilesReady`. */
 	readonly stagedFrame: PaintFrame | null;
 	readonly switching: boolean;
+	readonly refreshing: boolean;
 	/** The selected metric's distribution could not be read, so nothing will paint. */
 	readonly failed: boolean;
 	/** The metrics' names could not be read, so there is none to choose. */
@@ -82,10 +95,35 @@ export function createAnalysisResultsController(
 	/** The `?metric=` of the address: a metric key to open on, or null. */
 	requestedMetric: () => string | null = () => null
 ): AnalysisResultsController {
-	const published = $derived([
-		...(manifest()?.map_indicators.items ?? []),
-		...(manifest()?.city_indicators.items ?? [])
-	]);
+	// Observe the map's credits without issuing a second request.
+	const credits = projectAttributionQuery(
+		projectId,
+		() => manifest()?.prepared_layers.generation ?? null,
+		true
+	);
+	const heldFrame = new HeldFrame<ResultFrame>();
+	// Only the already painted result can bridge a worker lock. A cold tab,
+	// withdrawal or missing credits must never reconstruct a publication.
+	const paused = $derived.by(() => {
+		const w = manifest();
+		const generation = w?.prepared_layers.generation;
+		return (
+			w?.indicator_reads_paused &&
+			w.active_workflow_id &&
+			w.project_id === projectId() &&
+			generation &&
+			w.prepared_layers.status === 'available' &&
+			w.map_indicators.status === 'updating' &&
+			!w.map_indicators.items?.length &&
+			credits.isSuccess
+		);
+	});
+	const previous = $derived(paused ? heldFrame.current : null);
+	const published = $derived(
+		previous
+			? [previous.item, ...(previous.city ? [previous.city] : [])]
+			: [...(manifest()?.map_indicators.items ?? []), ...(manifest()?.city_indicators.items ?? [])]
+	);
 	const metricsQuery = projectMetricsQuery(() => ({
 		projectId: projectId(),
 		savedDisplay: savedDisplay(projectStore.lastSavedJson),
@@ -98,14 +136,11 @@ export function createAnalysisResultsController(
 	const metrics = $derived(buildPickableMetrics(metricsQuery.data?.items ?? [], published));
 	const metricByKey = $derived(new SvelteMap(metrics.map((metric) => [metric.key, metric])));
 
-	const heldFrame = new HeldFrame<ResultFrame>();
 	let selectedFamilyKey = $state<string | null>(null);
 	let indicatorVisible = $state(true);
 	/** The `?metric=` link already acted on; a new link is a new request, the same
 	 *  one is never re-applied after the reader picks another metric. */
 	let appliedRequest: string | null = null;
-	/** Result sets a run is replacing; see the recompute effect below. */
-	let replaced: string[] | null = null;
 
 	const selectedMetric = $derived(
 		metrics.find((metric) => metric.key === selectedFamilyKey) ?? null
@@ -187,10 +222,23 @@ export function createAnalysisResultsController(
 	// The selection's own frame, once its summary is in. While its raster is not the
 	// committed frame's, the commit waits for its tiles (or the timeout), so the switch
 	// never paints a blank map, and the legend changes with it.
+	// Both ids must come from the same publication, even while the next run is active.
+	const city = $derived.by(() => {
+		if (previous) return previous.city;
+		const distribution = selectedItem?.distribution;
+		const items = manifest()?.city_indicators.items;
+		if (!distribution || !items) return null;
+		return (
+			items.find((item) => item.slug === distribution.target?.share_slug) ??
+			items.find((item) => item.slug === distribution.city_slug) ??
+			null
+		);
+	});
 	const target = $derived.by(() => {
+		if (previous) return previous;
 		const summary = summaryQuery.data;
 		if (!selectedItem || summary?.resultSetId !== selectedResultSetId) return null;
-		return { item: selectedItem, summary };
+		return { item: selectedItem, summary, city };
 	});
 	const stagedFrame = $derived.by<PaintFrame | null>(() => {
 		const url = target?.item.raster_url;
@@ -198,63 +246,80 @@ export function createAnalysisResultsController(
 		return paintOf(target);
 	});
 	const stagedUrl = $derived(stagedFrame?.rasterUrl ?? null);
-	const staged = rasterReady(() => stagedUrl);
-
-	const indicatorStatus = $derived.by(() => {
-		const statuses = [manifest()?.map_indicators.status, manifest()?.city_indicators.status];
-		for (const status of ['updating', 'failed', 'stale', 'available'] as const) {
-			if (statuses.includes(status)) return status;
-		}
-		return 'absent' as const;
-	});
-	// A run answers reads 409 while it owns the project database. That is a wait.
-	const summaryFailure = lastFailure(summaryQuery);
-	const failed = $derived(
-		!target &&
-			!!summaryFailure.current &&
-			!isHeldByRun(summaryFailure.current) &&
-			indicatorStatus !== 'updating'
+	// Warm the same query keys that the legend and distribution will read.
+	// A slow auxiliary read must not hold back the map beyond the tile deadline.
+	const replacing = $derived(!!frame && frame.item.slug === selectedItem?.slug);
+	const pending = $derived(replacing && stagedUrl ? target : null);
+	const {
+		counts: histogram,
+		figure: region,
+		limits
+	} = distributionQueries(projectId, () => (pending?.city ? pending : null));
+	const legend = resultClassesQuery(
+		projectId,
+		() => pending?.summary.resultSetId ?? null,
+		() => stagedFrame?.scale.breaks ?? [],
+		() => stagedFrame?.transparentBelow ?? null
+	);
+	const staged = rasterReady(
+		() => stagedUrl,
+		() =>
+			!pending ||
+			(legend.data?.resultSetId === pending.summary.resultSetId &&
+				(!pending.city || region.data?.resultSetId === pending.city.result_set_id) &&
+				(!limits().length || histogram.data?.resultSetId === pending.summary.resultSetId))
 	);
 
-	// A run is recomputing the indicators, so the frame on screen is showing
-	// values that are being replaced. `HeldFrame` holds the last frame on
-	// purpose — that is what makes switching METRIC seamless — but a recompute
-	// is the other case its `reset` documents: a hard context change. Without
-	// this the map keeps painting the previous generation's choropleth for the
-	// whole run, which reads as a finished result rather than a stale one.
-	//
-	// Only the frame is dropped. `metrics` and the current selection survive, so
-	// the picker does not empty underneath the user and the same metric repaints
-	// by itself once the new generation publishes — recomputed or from cache.
-	// While the run is updating, no set published before it paints: `replaced`
-	// holds their ids. They are remembered from before the run, not read when it
-	// starts, because data preparation withdraws every set first and the indicator
-	// phase then lists the old ones again. A set from cache keeps its id, so it
-	// waits for the run to settle; a set the run publishes mid-phase has a new id
-	// and paints at once. A page opened mid-run takes the first sets it sees.
-	let lastIndicatorStatus: typeof indicatorStatus | null = null;
+	const summaryFailure = lastFailure(summaryQuery);
+	const failed = $derived.by(() => {
+		const error = summaryFailure.current;
+		// A transient refetch failure doesn't invalidate the same published grid.
+		return (
+			!!error && !isHeldByRun(error) && (!target || [401, 403, 404].includes(statusOf(error) ?? 0))
+		);
+	});
+
+	// Preparation withdraws the publication. An indicator-only run can still
+	// advertise a complete, readable grid. A locked store lists no such grid.
+	const context = $derived(JSON.stringify([projectId(), manifest()?.prepared_layers.generation]));
+	let previousContext: string | undefined;
+	// A full rebuild can list the old IDs again before its indicators settle.
+	let rebuilding = false;
 	$effect(() => {
-		const status = indicatorStatus;
-		const ids = published.map((item) => item.result_set_id);
-		if (ids.length && (status !== 'updating' || !replaced)) replaced = ids;
-		if (status !== lastIndicatorStatus) {
-			lastIndicatorStatus = status;
-			if (status === 'updating') heldFrame.reset();
+		const current = manifest();
+		const url = selectedItem?.raster_url;
+		if (
+			current?.prepared_layers.status === 'updating' ||
+			(previousContext && previousContext !== context)
+		)
+			rebuilding = true;
+		if (current?.map_indicators.status !== 'updating') rebuilding = false;
+		if (context !== previousContext) {
+			heldFrame.reset();
+			previousContext = context;
 		}
-		// Nothing is coming for this selection, so no frame is held waiting for it:
-		// the previous metric must not go on painting under the one that was chosen.
-		if (failed) heldFrame.reset();
-		// The raster's address joins the key: a set whose file is written after it
-		// first painted paints again with it.
-		const url = target?.item.raster_url ?? '';
-		const ready =
-			!!target &&
-			staged.ready &&
-			!(status === 'updating' && replaced?.includes(selectedResultSetId ?? ''));
-		heldFrame.sync(selectedResultSetId && `${selectedResultSetId}|${url}`, ready, () => ({
-			item: target!.item,
-			summary: target!.summary
-		}));
+		if (
+			!current ||
+			!selectedResultSetId ||
+			failed ||
+			current.prepared_layers.status === 'updating' ||
+			rebuilding
+		) {
+			heldFrame.reset();
+			return;
+		}
+		if (previous) return;
+		// The worker publishes the result IDs before writing their rasters.
+		// Keep the last grid only for this metric until the next workspace poll.
+		if (current.map_indicators.status === 'updating' && !url) {
+			if (!replacing) heldFrame.reset();
+			return;
+		}
+		heldFrame.sync(
+			JSON.stringify([selectedResultSetId, url, city?.result_set_id]),
+			!!target && staged.ready,
+			() => target!
+		);
 	});
 
 	return {
@@ -288,7 +353,10 @@ export function createAnalysisResultsController(
 			return stagedFrame;
 		},
 		get switching() {
-			return heldFrame.isStale;
+			return heldFrame.isStale && !replacing;
+		},
+		get refreshing() {
+			return replacing && (heldFrame.isStale || manifest()?.map_indicators.status === 'updating');
 		},
 		get failed() {
 			return failed;

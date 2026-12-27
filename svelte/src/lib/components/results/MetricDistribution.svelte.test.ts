@@ -3,9 +3,9 @@ import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 const { get, fetchClasses } = vi.hoisted(() => ({ get: vi.fn(), fetchClasses: vi.fn() }));
-vi.mock('#lib/api/client.js', () => ({ api: { GET: get } }));
+
 vi.mock('#lib/api/valuesTransport.js', () => ({
-	fetchValueSummary: vi.fn(),
+	fetchValueSummary: get,
 	fetchValueClasses: fetchClasses
 }));
 
@@ -42,10 +42,11 @@ const density = {
 	scale: { breaks: [6000], colors: ['#440154', '#fde725'], min: 17, max: 18_400 },
 	label: 'Density',
 	unit: 'people per km²',
-	cityVersion: 'v1' as string | null
+	city: { slug: 'share', result_set_id: 'share-id' }
 };
 const walkability = {
 	...density,
+	city: { slug: 'walk_mean', result_set_id: 'walk_mean-id' },
 	item: itemOf('walk', { city_slug: 'walk_mean', target: null }),
 	summary: summaryOf('walk', -7, 5),
 	label: 'Walkability',
@@ -53,8 +54,16 @@ const walkability = {
 };
 
 const figures = (values: Record<string, number>) =>
-	get.mockResolvedValue({
-		data: { figures: Object.entries(values).map(([slug, value]) => ({ slug, value })) }
+	get.mockImplementation(async (_project: string, id: string) => {
+		const slug = id.replace('-id', '');
+		const value = values[slug];
+		return {
+			resultSetId: id,
+			indicatorSlug: slug,
+			grain: 'region',
+			finiteCount: value === undefined ? 0 : 1,
+			values: new Float64Array(value === undefined ? [] : [value])
+		};
 	});
 const even = (_p: string, rsid: string, breaks: readonly number[]) =>
 	Promise.resolve({
@@ -93,7 +102,7 @@ test('with a target: the stored share, and a sentence, chart and note on demand'
 
 test('the share switched off: the average, and the target still marked', async () => {
 	figures({ mean: 11_121 });
-	const screen = await show(density);
+	const screen = await show({ ...density, city: { slug: 'mean', result_set_id: 'mean-id' } });
 	await expect.element(screen.getByRole('button', { name: 'Average 11.1k' })).toBeVisible();
 	expect(widget()!.querySelector('[data-target]')).not.toBeNull();
 });
@@ -107,7 +116,7 @@ test('no target: the average, and no mark', async () => {
 test.each([
 	['no people', () => fetchClasses.mockResolvedValue({ breaks: [], cells: [1], population: null })],
 	['the counts fail', () => fetchClasses.mockRejectedValue(new Error('no'))],
-	['the city figures fail', () => get.mockResolvedValue({ error: { status: 409 } })],
+	['the city figures fail', () => get.mockRejectedValue(new Error('down'))],
 	['no city figure', () => figures({})]
 ])('%s: nothing is shown', async (_name, arrange) => {
 	arrange();
@@ -143,7 +152,7 @@ test('a switch keeps the last metric whole until the next is in', async () => {
 });
 
 test('the city figures wait for a published version', async () => {
-	const screen = await show({ ...density, cityVersion: null });
+	const screen = await show({ ...density, city: null });
 	await expect.poll(() => fetchClasses.mock.calls.length).toBe(1);
 	expect(get).not.toHaveBeenCalled();
 	await screen.rerender({ widget: density as Widget });
@@ -159,3 +168,33 @@ test('a later read that fails leaves the chart it already has', async () => {
 	await new Promise((done) => setTimeout(done, 50));
 	expect(widget()).not.toBeNull();
 });
+
+test('a later grid cannot borrow an earlier average while its own city read is pending', async () => {
+	const screen = await show(walkability);
+	await expect.element(screen.getByRole('button', { name: 'Average 0.78' })).toBeVisible();
+	get.mockImplementation(() => new Promise(() => {}));
+	await screen.rerender({
+		widget: {
+			...walkability,
+			summary: summaryOf('next', -7, 5),
+			city: { slug: 'walk_mean', result_set_id: 'next-city' }
+		} as Widget
+	});
+	await expect.poll(widget).toBeNull();
+});
+
+test.each([0, 2])(
+	'a regional summary with %i finite values cannot supply an average',
+	async (finiteCount) => {
+		get.mockResolvedValue({
+			resultSetId: 'walk_mean-id',
+			indicatorSlug: 'walk_mean',
+			grain: 'region',
+			finiteCount,
+			values: [1, 2]
+		});
+		await show(walkability);
+		await expect.poll(() => get.mock.calls.length).toBe(1);
+		expect(widget()).toBeNull();
+	}
+);

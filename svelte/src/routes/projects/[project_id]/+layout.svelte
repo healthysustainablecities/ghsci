@@ -30,7 +30,9 @@
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { useQueryClient } from '@tanstack/svelte-query';
+	import { projectWorkspaceOptions } from '#lib/api/workspace.js';
+	import { statusOf } from '#lib/api/submit.js';
+	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 
 	let { children } = $props();
 
@@ -48,6 +50,24 @@
 
 	const queryClient = useQueryClient();
 	const routeProjectId = $derived(page.params.project_id ?? '');
+
+	// Observe the existing workspace read without starting another poll. Refetch
+	// errors can leave data cached, so unmount the entire project on access loss.
+	const access = createQuery(() => ({
+		...projectWorkspaceOptions(routeProjectId),
+		enabled: false
+	}));
+	$effect.pre(() => {
+		const id = routeProjectId;
+		if (!id || id !== projectStore.id || ![401, 403, 404].includes(statusOf(access.error) ?? 0))
+			return;
+		inFlight = null;
+		opened = id;
+		failed = 'This project is no longer available.';
+		projectStore.close();
+		queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey.includes(id) });
+		queryClient.removeQueries({ queryKey: projectsQueryOptions().queryKey });
+	});
 
 	/** The open project's page comes whole, in place of one loading state after another. */
 	async function settle(id: string) {
