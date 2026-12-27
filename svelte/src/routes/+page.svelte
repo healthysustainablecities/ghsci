@@ -6,8 +6,9 @@
 	// an address of its own (`/projects/{id}`), so this route has one job — and the
 	// localStorage pointer demotes from "the open project" to a resume hint used
 	// only here, which is what lets two tabs hold two different projects.
+	import { onMount } from 'svelte';
 	import { afterNavigate, goto, replaceState } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { awaitProjectDeletion, deleteProjectAndReconcile } from '#lib/api/projectActions.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
@@ -35,8 +36,17 @@
 			readPointer() !== null
 	);
 
+	// Loaded at this address, the page is drawn only once the sign-in is known: the first
+	// navigation has ended by then, and `afterNavigate` would never be called for it.
+	// Reached from another page, it is drawn before the navigation ends and waits for that.
+	onMount(() => {
+		if (!navigating.to) handleInitialIntent();
+	});
 	afterNavigate(({ shallow }) => {
-		if (shallow) return;
+		if (!shallow) handleInitialIntent();
+	});
+
+	function handleInitialIntent() {
 		if (initialIntentHandled) return;
 		initialIntentHandled = true;
 		const managing =
@@ -76,12 +86,9 @@
 		// resuming. `?new-project` also opens the New project dialog. The params are
 		// inbound links only (the top bar, old bookmarks), consumed so a reload does
 		// not act on them again.
-		// Navigation APIs are only valid after the client router has mounted; an
-		// eager effect here threw before the projects query could settle and left
-		// the page loading.
 		if (page.url.searchParams.has('new-project')) replaceState('/', { newProject: true });
 		else goto('/', { shallow: true, replace: true });
-	});
+	}
 
 	// Each handler navigates into the project ONLY on success; on failure it keeps
 	// the picker open with a reason instead of dropping the user on a blank project.
