@@ -99,3 +99,47 @@ def test_band_means_unchanged():
     assert out.shape == (2, 2)
     assert out[0] == pytest.approx([7.0, 70.0])
     assert np.isnan(out[1]).all()
+
+
+@pytest.mark.parametrize("op", ["mean", "mode"])
+def test_heat_cells_match_feature_order_across_batches(monkeypatch, op):
+    import exactextract
+
+    from ghsci.imagery import zonal as module
+    from ghsci.imagery.grid import Grid
+    from ghsci.spatial.geo import reproject
+
+    grid = Grid(CRS, 500000, 5000000, 100, 4, 4)
+    # Unequal overlaps, a tie, an outside cell, a sub-centimetre sliver and
+    # a repeated cell. Preserve the order even when a batch ends in no data.
+    cells = [
+        reproject(
+            box(500000 + x, 4999900, 500000 + right, 5000000),
+            src_crs=CRS,
+            dst_crs="EPSG:4326",
+        )
+        for x, right in [(90, 230), (500, 600), (100, 300), (0, 100.001), (90, 230)]
+    ]
+    bands = np.stack([DATA, DATA + 10]).astype(float)
+    bands[1, 0, 0] = np.nan
+    expected = band_means(
+        bands,
+        grid.profile(2, "float32", np.nan),
+        cells,
+        op=f"{op}(min_coverage_frac=0.0001)",
+    )
+    extract = exactextract.exact_extract
+    calls = []
+
+    def record(source, frame, *args, **kwargs):
+        calls.append((len(frame), kwargs.get("strategy")))
+        return extract(source, frame, *args, **kwargs)
+
+    monkeypatch.setattr(exactextract, "exact_extract", record)
+    monkeypatch.setattr(module, "_HEAT_BATCH_SIZE", 2)
+    result = module.squares_to_cells(bands, grid, cells, op=op)
+    np.testing.assert_array_equal(result, expected)
+    assert np.isnan(result[1]).all()
+    assert np.isnan(result[3, 1])
+    assert calls == [(n, "raster-sequential") for n in (2, 2, 1)]
+    assert module.squares_to_cells(bands, grid, [], op=op).shape == (0, 2)
