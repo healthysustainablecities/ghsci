@@ -19,6 +19,7 @@ import argparse
 import contextlib
 import dataclasses
 import getpass
+import hashlib
 import importlib.util
 import io
 import json
@@ -287,6 +288,7 @@ class FakeRunner(drill.Runner):
             target = self.http if key.startswith("/") else self.outputs
             target[key.replace("_", "-") if not key.startswith("/") else key] = value
         self.grid_files = [KEPT, GONE]
+        self.contents: dict[str, bytes] = {}
         self.postgresql_conf = ""
         self.api_env: dict[str, str] = {}
 
@@ -304,7 +306,7 @@ class FakeRunner(drill.Runner):
                 file = Path(argv[-1]) / line
                 if file.stem in self.grid_files:
                     file.parent.mkdir(parents=True, exist_ok=True)
-                    file.touch()
+                    file.write_bytes(self.contents.get(file.name, b""))
         rc, stdout = self.outputs.get(name, (0, ""))
         return drill.Result(rc, stdout, "" if rc == 0 else f"{name} broke", 1.0)
 
@@ -464,26 +466,52 @@ def test_a_grid_file_the_store_lost_fails_the_drill_by_name(host: Path) -> None:
     assert f"{PROJECT}/{GONE}" in check["detail"] and KEPT not in check["detail"]
 
 
-def test_a_saved_snapshot_the_store_lost_fails_the_drill_by_name(host: Path) -> None:
+@pytest.mark.parametrize("damage", ["none", "manifest", "content", "missing"])
+def test_saved_snapshot_integrity(host: Path, damage: str) -> None:
     """The database does not name them: the snapshots on this disk do."""
     folder = Path("city_snapshots", PROJECT)
     live = host / "data" / "artifacts" / folder
     live.mkdir(parents=True)
     old, new = live / "aa11.json", live / "bb22.json"
-    old.write_text(json.dumps({"files": [{"sha256": "c1"}, {"sha256": "c2"}]}))
+    first, second = (hashlib.sha256(data).hexdigest() for data in (b"one", b"two"))
+    old.write_text(json.dumps({"files": [{"sha256": first}, {"sha256": second}]}))
     new.write_text(json.dumps({"files": [{"sha256": "d1"}]}))
     os.utime(old, (NOW - 7200, NOW - 7200))
     os.utime(new, (NOW - 600, NOW - 600))  # may not be copied yet
     runner = FakeRunner()
 
-    runner.grid_files = [KEPT, GONE, "aa11", "c1", "c2"]
-    check = _drill(host, runner)["checks"]["grid_files_restored"]
-    assert check["ok"] is True, check
+    runner.grid_files = [KEPT, GONE, "aa11", first, second]
+    runner.contents = {old.name: old.read_bytes(), first: b"one", second: b"two"}
+    if damage == "missing":
+        runner.grid_files.remove(second)
+    elif damage == "manifest":
+        runner.contents[old.name] = b"{}"
+    elif damage == "content":
+        runner.contents[first] = b"bad"
 
-    runner.grid_files = [KEPT, GONE, "aa11", "c1"]
-    check = _drill(host, runner)["checks"]["grid_files_restored"]
-    assert check["ok"] is False
-    assert str(folder / "sha256" / "c2") in check["detail"]
+    evidence = _drill(host, runner)
+    check = evidence["checks"]["grid_files_restored"]
+    if damage == "none":
+        assert check["ok"] is True, check
+        return
+    assert evidence["status"] == "fail" and not check["ok"]
+    if damage == "missing":
+        assert str(folder / "sha256" / second) in check["detail"]
+    else:
+        name = old.name if damage == "manifest" else first
+        assert f"corrupt: {folder}" in check["detail"] and name in check["detail"]
+
+
+def test_invalid_snapshot_digest_stops_before_copy(host: Path) -> None:
+    folder = host / "data" / "artifacts" / "city_snapshots" / PROJECT
+    folder.mkdir(parents=True)
+    manifest = folder / "aa11.json"
+    manifest.write_text(json.dumps({"files": [{"sha256": "../other"}]}))
+    os.utime(manifest, (NOW - 7200, NOW - 7200))
+    runner = FakeRunner()
+    evidence = _drill(host, runner)
+    assert "invalid snapshot digest" in evidence["error"]
+    assert all(call["name"] != "restore-grid" for call in runner.calls)
 
 
 def test_a_grid_file_newer_than_the_objective_may_not_be_copied_yet(
