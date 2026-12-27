@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import pwd
@@ -252,6 +253,15 @@ def verify_sql(schema: str, anchor_lsn: str) -> str:
         f"(SELECT count(*) FROM {schema}.projects), "
         f"(SELECT nspowner::regrole FROM pg_namespace WHERE nspname = '{schema}')"
     )
+
+
+def _sha256(path: Path) -> str:
+    """Stream large restored files on the host's Python 3.10."""
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def grid_digests_sql(schema: str) -> str:
@@ -808,11 +818,17 @@ class Drill:
             for path in live.glob("city_snapshots/*/[0-9a-f]*.json")
             if path.stat().st_mtime < fresh
         ]
+        expected: dict[str, str] = {}
         for path in saved:
             folder = path.parent.relative_to(live)
-            held = json.loads(path.read_text(encoding="utf-8"))["files"]
-            for name in (path.name, *(f"sha256/{file['sha256']}" for file in held)):
-                files[f"{folder}/{name}"] = f"{folder}/{name}"
+            manifest = path.read_bytes()
+            expected[f"{folder}/{path.name}"] = hashlib.sha256(manifest).hexdigest()
+            for item in json.loads(manifest)["files"]:
+                digest = item["sha256"]
+                if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    raise DrillError(f"invalid snapshot digest in {path.name}")
+                expected[f"{folder}/sha256/{digest}"] = digest
+        files.update((name, name) for name in expected)
         self.cfg.grid_files.write_text(
             "".join(f"{file}\n" for file in files), encoding="utf-8"
         )
@@ -821,12 +837,20 @@ class Drill:
             "restore-grid", cmds["restore-grid"], user=None, timeout=self.cfg.rto_s
         )
         lost = []
+        corrupt = []
         for file, name in files.items():
-            if (self.cfg.artifacts / file).is_file():
+            restored = self.cfg.artifacts / file
+            if restored.is_file():
+                if file in expected and _sha256(restored) != expected[file]:
+                    corrupt.append(name)
                 continue
-            if not (live / file).is_file() or (live / file).stat().st_mtime < fresh:
+            if (
+                file in expected
+                or not (live / file).is_file()
+                or (live / file).stat().st_mtime < fresh
+            ):
                 lost.append(name)
-        return {"named": len(files), "lost": sorted(lost)}
+        return {"named": len(files), "lost": sorted(lost), "corrupt": sorted(corrupt)}
 
     def _restore_identity(self) -> dict[str, Any]:
         cfg = self.cfg
@@ -1095,9 +1119,10 @@ def assemble(
             f"plane holds {api.get('projects_counted')}",
         ),
         "grid_files_restored": check(
-            grid_files.get("lost") == [],
+            grid_files.get("lost") == [] and not grid_files.get("corrupt"),
             f"{grid_files.get('named')} grid files named by the database or a saved snapshot, "
-            f"not in the store: {', '.join(grid_files.get('lost') or []) or 'none'}",
+            f"not in the store: {', '.join(grid_files.get('lost') or []) or 'none'}, "
+            f"corrupt: {', '.join(grid_files.get('corrupt') or []) or 'none'}",
         ),
         "identity_restored": check(
             bool(present) and all(v.get("restored") for v in present.values()),
