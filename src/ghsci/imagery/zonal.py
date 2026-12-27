@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,10 @@ from ghsci.imagery.grid import Grid
 #: on a 1 km square reads as none; compare areas in metres if cells ever get that small.
 _ROUNDING_M = 0.01
 
+# Raster-sequential extraction retains statistics per geometry and band.
+# Bound that working set independently of the size of the city's grid.
+_HEAT_BATCH_SIZE = 8192
+
 
 def zonal(
     source: Any,
@@ -30,6 +35,7 @@ def zonal(
     *,
     weights: Any = None,
     geometry_crs: str = "EPSG:4326",
+    raster_sequential: bool = False,
 ) -> pd.DataFrame:
     """Exact-coverage statistics (exactextract ``ops``, named as it names them) of
     the raster ``source`` (a path or an open dataset) over ``geometries``, one row
@@ -43,7 +49,12 @@ def zonal(
     if isinstance(source, (str, Path)):
         with rasterio.open(source) as opened:
             return zonal(
-                opened, geometries, ops, weights=weights, geometry_crs=geometry_crs
+                opened,
+                geometries,
+                ops,
+                weights=weights,
+                geometry_crs=geometry_crs,
+                raster_sequential=raster_sequential,
             )
     frame: pd.DataFrame = exact_extract(
         source,
@@ -52,12 +63,26 @@ def zonal(
         ).to_crs(source.crs),
         list(ops),
         weights=weights,
+        strategy="raster-sequential" if raster_sequential else "feature-sequential",
         include_cols=["i"],
         output="pandas",
     )
     if list(frame["i"]) != list(range(n)):
         raise AssertionError("exactextract returned geometries out of input order")
     return frame.drop(columns="i")
+
+
+@contextmanager
+def _band_stack(
+    bands: npt.NDArray[np.floating], profile: dict[str, Any]
+) -> Iterator[Any]:
+    # no compression: read once and dropped, and over a city deflate is most of the cost
+    stack_options = {"count": bands.shape[0], "nodata": np.nan, "compress": "none"}
+    with MemoryFile() as memory:
+        with memory.open(**profile | stack_options) as stack:
+            stack.write(bands)
+        with memory.open() as stack:
+            yield stack
 
 
 def band_means(
@@ -74,18 +99,13 @@ def band_means(
     n, count = len(geometries), bands.shape[0]
     if n == 0:
         return np.zeros((0, count))
-    # no compression: read once and dropped, and over a city deflate is most of the cost
-    stack_options = {"count": count, "nodata": np.nan, "compress": "none"}
-    with MemoryFile() as memory:
-        with memory.open(**profile | stack_options) as stack:
-            stack.write(bands)
-        with memory.open() as stack:
-            frame = zonal(
-                stack,
-                geometries,
-                [op] if isinstance(op, str) else list(op),
-                geometry_crs=geometry_crs,
-            )
+    with _band_stack(bands, profile) as stack:
+        frame = zonal(
+            stack,
+            geometries,
+            [op] if isinstance(op, str) else list(op),
+            geometry_crs=geometry_crs,
+        )
     return np.asarray(frame.to_numpy(float), np.float64)
 
 
@@ -101,4 +121,14 @@ def squares_to_cells(
     can share a cell's edges: ``_ROUNDING_M``."""
     profile = lattice.profile(bands.shape[0], "float32", np.nan)
     width = f"min_coverage_frac={_ROUNDING_M / lattice.res}"
-    return band_means(bands, profile, geometries, op=f"{op}({width})")
+    values = np.empty((len(geometries), bands.shape[0]), dtype=np.float64)
+    if not geometries:
+        return values
+    with _band_stack(bands, profile) as stack:
+        for start in range(0, len(geometries), _HEAT_BATCH_SIZE):
+            batch = slice(start, start + _HEAT_BATCH_SIZE)
+            frame = zonal(
+                stack, geometries[batch], [f"{op}({width})"], raster_sequential=True
+            )
+            values[batch] = frame.to_numpy(dtype=float)
+    return values
