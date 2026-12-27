@@ -1000,6 +1000,7 @@
 	"password_show_label": "Show password",
 	"phase_compute": "Compute indicators",
 	"phase_compute_active": "Computing indicators",
+	"phase_from_earlier": "From an earlier run, {date}",
 	"phase_indicators": "Indicators: {count}",
 	"phase_indicators_missing": "Indicators: {done} computed, {lost} missing",
 	"phase_prepare": "Prepare data",
