@@ -381,7 +381,8 @@ class IndicatorResultRepository(Protocol):
 
     def export_current_results_parquet(self, *, output_path: Path) -> None:
         """Stream every current baseline result stored as rows to a long-format
-        parquet file. Results on the grid are layers, which the snapshot appends.
+        parquet file including each numeric value and its quality flag. The
+        snapshot appends results stored as grid layers with the same columns.
 
         Covers every indicator slug and EVERY network mode in one pass — the
         snapshot's results file is rebuilt wholesale, so exporting only the

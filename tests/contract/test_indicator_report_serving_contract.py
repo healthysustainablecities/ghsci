@@ -913,6 +913,7 @@ def test_serving_results_dedup_to_latest_succeeded_set(
                 feature_id=feat_id,
                 value_type="numeric",
                 value_numeric=2.0,
+                quality_flag="low_coverage",
                 computed_at=t2,
             )
         ],
@@ -934,6 +935,7 @@ def test_serving_results_dedup_to_latest_succeeded_set(
             "network_mode": "walking",
             "result_set_id": str(rs2.id),
             "value_numeric": 2.0,
+            "quality_flag": "low_coverage",
         }
     ]
 

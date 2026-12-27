@@ -32,7 +32,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 from uuid import UUID
@@ -230,8 +230,8 @@ def plan_snapshot(
 ) -> SnapshotPlan:
     """What a snapshot of the results on show holds.
 
-    Raises :class:`SnapshotNotReadyError` when there are none, or when they are not
-    of the project's current data: that run is over, and its files may be going."""
+    Raises :class:`SnapshotNotReadyError` for missing results, stale inputs or
+    missing provenance from either phase."""
     pid = str(project_id)
     results, data = (
         current_publication(plane.phase_output, plane.workflow, pid, key)
@@ -241,10 +241,16 @@ def plan_snapshot(
         raise SnapshotNotReadyError()
     if data.output.id not in results.output.upstream_output_ids_json:
         raise SnapshotNotReadyError()
-    computed, prepared = (
-        cast("dict[str, Any]", p.output.artifact_manifest_json)["provenance"]
-        for p in (results, data)
-    )
+    # A run can publish without provenance, but a saved city needs both records.
+    computed = (results.output.artifact_manifest_json or {}).get("provenance")
+    prepared = (data.output.artifact_manifest_json or {}).get("provenance")
+    if (
+        not isinstance(computed, dict)
+        or not isinstance(computed.get("results"), dict)
+        or not isinstance(prepared, dict)
+        or not isinstance(prepared.get("inputs"), list)
+    ):
+        raise SnapshotNotReadyError()
 
     results_dir = snapshots_root(artifacts) / data.output.phase_run_id
     try:

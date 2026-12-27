@@ -1034,7 +1034,7 @@ class DuckdbIndicatorResultRepository:
         self._con.execute(
             "COPY (SELECT v.feature_id::VARCHAR AS feature_id, v.indicator_slug,"
             " v.network_mode, v.result_set_id::VARCHAR AS result_set_id,"
-            " v.value_numeric FROM serving.indicator_result_current_v v"
+            " v.value_numeric, v.quality_flag FROM serving.indicator_result_current_v v"
             " WHERE v.scenario_id IS NULL"
             " ORDER BY v.indicator_slug, v.network_mode, feature_id"
             f") TO {quote_literal(str(output_path))} WITH ({PARQUET_COPY_OPTIONS})"

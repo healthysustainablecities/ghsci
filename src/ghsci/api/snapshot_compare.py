@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import numpy as np
 import pandas as pd
@@ -20,6 +20,7 @@ from ghsci.spatial.snapshots import (
     RESULTS_NAME,
     SAMPLE_POINT_RESULTS_NAME,
 )
+from ghsci.storage.interfaces.observation import QualityFlag
 
 TOLERANCE = 1e-6
 """The largest difference that is arithmetic and not a result: of the value, or
@@ -73,6 +74,7 @@ def _verdict(
     # both sorted by place, then value: rank n of a place meets rank n
     if np.array_equal(old["place"], new["place"]):
         a, b = old["value"].to_numpy(), new["value"].to_numpy()
+        saved, current = old["flag"].to_numpy(), new["flag"].to_numpy()
         there = np.ones(len(a), dtype=bool)
     else:
         pairs = _ranked(old).merge(
@@ -83,17 +85,21 @@ def _verdict(
             indicator="side",
         )
         a, b = pairs["value_old"].to_numpy(), pairs["value_new"].to_numpy()
+        saved, current = pairs["flag_old"].to_numpy(), pairs["flag_new"].to_numpy()
         there = (pairs["side"] == "both").to_numpy()
+    # Only compare the evidence the snapshot captured. A missing row still
+    # differs from an explicit null, even when neither has a recorded flag.
+    comparable = there & ((saved == -1) | (saved == current))
     empty = np.isnan(a) & np.isnan(b)
     # NaN where one side has no value, which is within no limit
     difference = np.where(empty, 0.0, np.abs(a - b))
     limit = TOLERANCE * np.fmax(1.0, np.fmax(np.abs(a), np.abs(b)))
-    same = there & (empty | (a == b))
+    same = comparable & (empty | (a == b))
     if verdict is None:
         verdict = "different"
         if same.all():
             verdict = "identical"
-        elif (there & (difference <= limit)).all():
+        elif (comparable & (difference <= limit)).all():
             verdict = "within_tolerance"
     compared = difference[~np.isnan(a) & ~np.isnan(b)]
     return IndicatorVerdict(
@@ -149,18 +155,27 @@ def _match(old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
 
 
 class _Values:
-    """The values of one run, read one indicator at a time: a large city has tens of
-    millions."""
+    """Index the long results once and read wide sample-point columns on demand."""
 
     def __init__(self, files: Mapping[str, Path], places: pd.DataFrame) -> None:
         import pyarrow.parquet as pq
 
         self._places = places.set_index("id")["place"]
-        rows = pq.read_table(
-            files[RESULTS_NAME],
-            columns=["feature_id", "indicator_slug", "network_mode", "value_numeric"],
-            read_dictionary=["feature_id", "indicator_slug", "network_mode"],
-        ).to_pandas()
+        keys = ["feature_id", "indicator_slug", "network_mode"]
+        with pq.ParquetFile(files[RESULTS_NAME], read_dictionary=keys) as source:
+            rows = source.read(
+                columns=[*keys, "value_numeric", "quality_flag"]
+            ).to_pandas(categories=["quality_flag"])
+        # Fixed category order makes the compact codes comparable across files.
+        if "quality_flag" in rows:
+            flags = pd.Categorical(rows.pop("quality_flag")).set_categories(
+                get_args(QualityFlag)
+            )
+            if flags.isna().any():
+                raise ValueError("Invalid quality flag in snapshot results")
+            rows["flag"] = flags.codes
+        else:
+            rows["flag"] = np.int8(-1)
         rows["place"] = self._place_of(rows.pop("feature_id"))
         rows["network_mode"] = rows["network_mode"].astype(object).fillna("")
         self._rows = rows.rename(columns={"value_numeric": "value"})
@@ -189,13 +204,18 @@ class _Values:
             return None
         if (slug, mode) in self._groups:
             rows = self._rows.iloc[self._groups[slug, mode]]
+            flag = rows["flag"].to_numpy()
             place, value = rows["place"].to_numpy(), rows["value"].to_numpy(np.float64)
         else:
             column = self._points.read(columns=[slug]).column(0)
             place = self._point_places
             value = column.to_pandas().to_numpy(dtype=np.float64, na_value=np.nan)
-        order = np.lexsort((value, place))
-        return pd.DataFrame({"place": place[order], "value": value[order]})
+            # Wide sample-point columns only store nullable values.
+            flag = np.full(len(value), -1, dtype=np.int8)
+        order = np.lexsort((flag, value, place))
+        return pd.DataFrame(
+            {"place": place[order], "value": value[order], "flag": flag[order]}
+        )
 
 
 __all__ = ["TOLERANCE", "IndicatorVerdict", "compare_results"]

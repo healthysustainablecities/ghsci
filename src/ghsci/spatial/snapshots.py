@@ -406,7 +406,10 @@ def _results_identity(result_sets: Iterable[IndicatorResultSetRow]) -> str:
     never change once it succeeded, and the file carries its id, so the ids
     are the file."""
     ids = sorted(str(result_set.id) for result_set in result_sets)
-    return tagged_digest("snapshot_results", SNAPSHOT_SCHEMA_VERSION, ids)
+    # Only the result export changed. Never reuse a pre-flag file for these ids.
+    return tagged_digest(
+        "snapshot_results", SNAPSHOT_SCHEMA_VERSION, "quality_flag", ids
+    )
 
 
 def _scope_identity(project_backend: ProjectBackend) -> str:

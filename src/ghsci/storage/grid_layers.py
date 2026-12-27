@@ -191,9 +191,11 @@ class _Squares(NamedTuple):
         }
 
     def table(self, **constants: str | None) -> pa.Table:
-        """``feature_id``, a text column per constant, then ``value_numeric``."""
+        """Feature id, constants, value and the quality recorded in the state band."""
         import pyarrow as pa
 
+        # Decode the small state dictionary in Arrow, without a Python list per cell.
+        flags = pa.array([None, *sorted(STATE_OF, key=STATE_OF.__getitem__)])
         return pa.table(
             {
                 "feature_id": self.grid.text_ids.take(pa.array(self.at)),
@@ -202,6 +204,7 @@ class _Squares(NamedTuple):
                     for name, text in constants.items()
                 },
                 "value_numeric": pa.array(self.value, from_pandas=True),
+                "quality_flag": flags.take(pa.array(self.state)),
             }
         )
 
@@ -466,24 +469,16 @@ class GridLayers:
     def table(self, key: str) -> pa.Table:
         """The layer as rows of ``observations.parquet``, by feature id. Raises as
         ``values`` does."""
-        import pyarrow as pa
-
         squares = self._input_squares(key)
         row = self.input(key)
         assert row is not None  # its squares were just read
-        flag_of = {state: flag for flag, state in STATE_OF.items()}
-        flags = pa.array([flag_of[s] for s in squares.state.tolist()], pa.string())
-        return (
-            squares.table(
-                attribute_key=key,
-                value_type="numeric",
-                value_text=None,
-                value_json=None,
-                unit=row.unit,
-            )
-            .append_column("quality_flag", flags)
-            .select(_OBSERVATION_COLUMNS)
-        )
+        return squares.table(
+            attribute_key=key,
+            value_type="numeric",
+            value_text=None,
+            value_json=None,
+            unit=row.unit,
+        ).select(_OBSERVATION_COLUMNS)
 
     def result_table(self, result_set: IndicatorResultSetRow) -> pa.Table:
         """A result on the grid as rows of ``indicator_results.parquet``, by feature id.
