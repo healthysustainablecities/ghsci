@@ -38,6 +38,7 @@ from ghsci.api.errors import (
     IdempotencyKeyConflictError,
     PhasePrerequisiteStaleError,
     WorkflowRequestInvalidError,
+    WorkflowRunInUseError,
 )
 from ghsci.api.idempotency import IdempotencyKeyHeader, validate_uuid_idempotency_key
 from ghsci.api.openapi import problem_responses
@@ -391,12 +392,17 @@ async def get_project_workflow_state(
     return await gate.run(read, label="workflow:project-state")
 
 
+class WorkflowRunHistoryItem(WorkflowStateResponse):
+    # False for the latest run and for one the current results come from.
+    removable: bool
+
+
 class WorkflowRunListResponse(BaseModel):
     """A project's run history, newest first."""
 
     model_config = ConfigDict(extra="forbid")
 
-    items: list[WorkflowStateResponse]
+    items: list[WorkflowRunHistoryItem]
 
 
 @router.get("/{project_id}/workflow-runs", response_model=WorkflowRunListResponse)
@@ -428,16 +434,22 @@ async def list_project_workflow_runs(
             scenario_key="",
             lifecycle=lifecycle,
         )
+        removable = plane.workflow.list_removable(project_id, "")
         return WorkflowRunListResponse(
             items=[
-                _workflow_state_response(
-                    workflow=workflow,
-                    plane=plane,
-                    registry=registry,
-                    engine=engine,
-                    include_tasks=False,
-                    lifecycle=lifecycle,
-                    freshness=freshness,
+                WorkflowRunHistoryItem(
+                    **dict(
+                        _workflow_state_response(
+                            workflow=workflow,
+                            plane=plane,
+                            registry=registry,
+                            engine=engine,
+                            include_tasks=False,
+                            lifecycle=lifecycle,
+                            freshness=freshness,
+                        )
+                    ),
+                    removable=workflow.id in removable,
                 )
                 for workflow in plane.workflow.list_workflows(
                     project_id, "", limit=limit
@@ -446,6 +458,21 @@ async def list_project_workflow_runs(
         )
 
     return await gate.run(read, label="workflow:run-history")
+
+
+@router.delete("/{project_id}/workflow-runs", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_earlier_workflow_runs(
+    project_id: UUID, request: Request, gate: DbGateDep
+) -> None:
+    """Remove every run from the history that is ``removable``.
+
+    Only the record of the runs goes: results, reports and saved snapshots stay.
+    """
+    plane = get_control_plane(request)
+    await gate.run(
+        lambda: plane.workflow.delete_workflows(str(project_id), ""),
+        label="workflow:remove-runs",
+    )
 
 
 @router.post(
@@ -606,6 +633,33 @@ async def get_workflow_run(
         )
 
     return await gate.run(read, label="workflow:run-state")
+
+
+@runs_router.delete(
+    "/{workflow_run_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=problem_responses(409),
+)
+async def remove_workflow_run(
+    workflow_run_id: UUID, request: Request, gate: DbGateDep
+) -> None:
+    """Remove one run from its project's history, with its steps and errors.
+
+    409 ``workflow_run_in_use`` for the latest run and for one the current results
+    come from.
+    """
+
+    def remove() -> None:
+        plane = get_control_plane(request)
+        workflow = plane.workflow.get_workflow(str(workflow_run_id))
+        if workflow is None:
+            raise NotFoundError(f"workflow run {workflow_run_id} not found")
+        if not plane.workflow.delete_workflows(
+            str(workflow.project_id), workflow.scenario_key, only=workflow.id
+        ):
+            raise WorkflowRunInUseError(workflow.id)
+
+    await gate.run(remove, label="workflow:remove-run")
 
 
 @runs_router.post(

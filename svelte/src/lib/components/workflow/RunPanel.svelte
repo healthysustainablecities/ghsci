@@ -3,12 +3,12 @@
 	// used, what each phase did, what went wrong and what to do about it, the earlier runs.
 	// Beside the page where there is room, over it where there is not and on the Overview,
 	// whose layout follows the window; on a phone, a sheet from the bottom.
-	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Trash2, X } from '@lucide/svelte';
 	import { page } from '$app/state';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
-	import type { HistoryRun } from '#lib/api/runHistory.svelte.js';
-	import { workflowRunDetailQuery } from '#lib/api/workflow.js';
+	import { workflowRunDetailQuery, type WorkflowState } from '#lib/api/workflow.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { fromSummary, runProgress } from '#lib/workflow/progress.js';
@@ -20,6 +20,7 @@
 	import type { ProjectRun } from '#lib/workflow/projectRun.svelte.js';
 	import { leftOut, runOutcome } from '#lib/workflow/runStatus.js';
 	import { untrack } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { MediaQuery } from 'svelte/reactivity';
 	import ConditionIcon from './ConditionIcon.svelte';
 	import { runPurpose, runSpan, stamp } from './model';
@@ -36,7 +37,7 @@
 	const roomy = new MediaQuery(BESIDE, true);
 	const overview = $derived(activeProjectSection(page.url.pathname, run.projectId) === 'overview');
 
-	// An earlier run being looked at: its own result, and nothing to do about it.
+	// An earlier run being looked at: its own result, and nothing to do but remove it.
 	let earlierId = $state<string | null>(null);
 	const earlier = workflowRunDetailQuery(
 		() => earlierId,
@@ -52,7 +53,7 @@
 		!earlierId ? run.phases : earlier.data ? run.viewOfRun(earlier.data) : []
 	);
 	/** A run by its entry in the history, which has no steps. */
-	const outcomeOf = (one: HistoryRun) =>
+	const outcomeOf = (one: WorkflowState) =>
 		runOutcome(
 			one.status,
 			(one.phases ?? [])
@@ -117,8 +118,9 @@
 	const others = $derived(
 		run.history.filter((one) => one.workflow_run_id !== run.latest?.workflow_run_id)
 	);
+	const canAct = $derived(!overview && run.notice?.kind !== 'offline');
 	/** Null where nothing can be done from here. */
-	const actor = $derived(earlierId || overview || run.notice?.kind === 'offline' ? null : run);
+	const actor = $derived(earlierId || !canAct ? null : run);
 	/** On a phone the status in the top bar has no room for it. */
 	const ask = $derived(actor && !wide.current && status.ask?.kind !== 'cancel' ? status.ask : null);
 
@@ -132,6 +134,22 @@
 		void currentRun.asked;
 		untrack(() => show(null));
 	});
+
+	// Removing the earlier run on screen, or with none on screen all that can go.
+	const removable = $derived(others.filter((one) => one.removable));
+	let confirming = $state(false);
+	let removing = $state(false);
+	async function remove(): Promise<void> {
+		const id = earlierId;
+		removing = true;
+		const removed = await run.removeEarlier(id ?? undefined);
+		removing = false;
+		if (!removed) return;
+		toast.success(id ? m.run_removed() : m.run_removed_all());
+		// Unless the reader has gone elsewhere since. The button they pressed is gone too.
+		if (earlierId === id) show(null);
+	}
+
 	const back = (event: Event) => {
 		event.preventDefault();
 		document.getElementById(RUN_DETAILS)?.focus();
@@ -170,6 +188,18 @@
 		</Sheet.Content>
 	</Sheet.Root>
 {/if}
+
+<ConfirmDialog
+	bind:open={confirming}
+	title={earlierId ? m.run_remove_title() : m.run_remove_all_title()}
+	description={earlierId
+		? `${about}. ${m.run_remove_text()}`
+		: [m.run_remove_all_text(), removable.length < others.length && m.run_remove_all_kept()]
+				.filter(Boolean)
+				.join(' ')}
+	confirmLabel={m.run_remove_confirm()}
+	onconfirm={() => void remove()}
+/>
 
 {#snippet body()}
 	<div class="flex shrink-0 items-center justify-between pt-1.5 pr-2 pl-4">
@@ -248,9 +278,20 @@
 		{/if}
 
 		{#if !earlierId && others.length}
-			<h3 class="text-muted-foreground mt-3 border-t pt-3 pb-1 text-xs font-medium">
-				{m.run_earlier()}
-			</h3>
+			<div class="mt-3 flex items-center justify-between border-t pt-2">
+				<h3 class="text-muted-foreground text-xs font-medium">{m.run_earlier()}</h3>
+				{#if canAct}
+					<Button
+						variant="ghost"
+						size="sm"
+						class="text-muted-foreground -mr-2.5"
+						disabled={removing || !removable.length}
+						onclick={() => (confirming = true)}
+					>
+						{m.run_remove_all()}
+					</Button>
+				{/if}
+			</div>
 			<ul data-testid="earlier-runs">
 				{#each others as one (one.workflow_run_id)}
 					{@const own = (one.phases ?? []).filter((phase) => phase.in_run)}
@@ -268,7 +309,12 @@
 							<span class="min-w-0 flex-1">
 								<span class="block truncate text-sm">{runPurpose(one)}</span>
 								<span class="text-muted-foreground block text-xs tabular-nums">
-									{span.start === null ? '' : stamp(span.start)}
+									{[
+										span.start === null ? null : stamp(span.start),
+										!one.removable && m.run_in_use()
+									]
+										.filter(Boolean)
+										.join(' · ')}
 									<span class="sr-only">{outcome.answer}</span>
 								</span>
 							</span>
@@ -281,7 +327,20 @@
 		{/if}
 	</div>
 
-	{#if overview && !earlierId}
+	{#if earlierId}
+		{#if canAct && shown}
+			<div class="shrink-0 border-t px-4 py-3">
+				{#if others.find((one) => one.workflow_run_id === earlierId)?.removable}
+					<Button variant="outline" disabled={removing} onclick={() => (confirming = true)}>
+						<Trash2 aria-hidden="true" />
+						{m.run_remove()}
+					</Button>
+				{:else}
+					<p class="text-muted-foreground text-xs">{m.run_remove_refused()}</p>
+				{/if}
+			</div>
+		{/if}
+	{:else if overview}
 		<div class="shrink-0 border-t px-4 py-3">
 			<Button
 				variant="outline"

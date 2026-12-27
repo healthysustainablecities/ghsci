@@ -81,6 +81,21 @@ export async function cancelRun(workflowRunId: string): Promise<void> {
 	if (error) toast.error(problemMessage(error, m.run_cancel_failed()));
 }
 
+/** Remove one earlier run from the history, or every one that can go. */
+export async function removeRuns(projectId: string, workflowRunId?: string): Promise<boolean> {
+	const { error } = await settled(
+		workflowRunId
+			? api.DELETE('/api/v1/workflow-runs/{workflow_run_id}', {
+					params: { path: { workflow_run_id: workflowRunId } }
+				})
+			: api.DELETE('/api/v1/projects/{project_id}/workflow-runs', {
+					params: { path: { project_id: projectId } }
+				})
+	);
+	if (error) toast.error(problemMessage(error, m.run_remove_failed()));
+	return !error;
+}
+
 /** Active workflow, or the latest completed workflow, for a project.
  *
  * The single always-on source of truth: reattachment after reload, the live

@@ -295,6 +295,71 @@ class SqliteWorkflowRepository:
         )
         return [_to_workflow(row) for row in rows]
 
+    def list_removable(self, project_id: str, scenario_key: str) -> set[str]:
+        pid = to_uuid_text(project_id)
+        latest = self.get_latest_workflow(project_id, scenario_key)
+        rows = fetch_all(
+            self._con,
+            "WITH serving(output_id) AS ("
+            "  SELECT current_output_id FROM project_phase_state WHERE project_id = :pid"
+            "), held(output_id) AS ("
+            "  SELECT output_id FROM serving"
+            "  UNION SELECT invalidated_by_output_id FROM project_phase_state"
+            "    WHERE project_id = :pid AND invalidated_by_output_id IS NOT NULL"
+            "  UNION SELECT upstream.value FROM phase_outputs o"
+            "    JOIN serving ON serving.output_id = o.id"
+            "    JOIN json_each(o.upstream_output_ids_json) upstream"
+            "  UNION SELECT p.reused_output_id FROM phase_runs p"
+            "    WHERE p.reused_output_id IS NOT NULL"
+            ") "
+            "SELECT w.id FROM workflow_runs w "
+            "WHERE w.project_id = :pid AND w.scenario_key = :scenario "
+            "AND w.status NOT IN ('pending', 'running', 'cancelling') "
+            "AND w.id <> :latest "
+            "AND NOT EXISTS (SELECT 1 FROM phase_runs p "
+            "  JOIN phase_outputs o ON o.phase_run_id = p.id "
+            "  JOIN held ON held.output_id = o.id WHERE p.workflow_run_id = w.id) "
+            # Its pending invalidations would go with it, and leave the phases they
+            # hold back out of date for good.
+            "AND NOT EXISTS (SELECT 1 FROM workflow_phase_invalidations i "
+            "  WHERE i.workflow_run_id = w.id)",
+            {
+                "pid": pid,
+                "scenario": scenario_key,
+                "latest": latest.id if latest else "",
+            },
+        )
+        return {row["id"] for row in rows}
+
+    def delete_workflows(
+        self, project_id: str, scenario_key: str, *, only: str | None = None
+    ) -> int:
+        with atomic(self._con):
+            ids = self.list_removable(project_id, scenario_key)
+            if only is not None:
+                ids &= {str(to_uuid_text(only))}
+            doomed = (to_json_text(sorted(ids)),)
+            phases = (
+                "SELECT id FROM phase_runs WHERE workflow_run_id IN "
+                "(SELECT value FROM json_each(?))"
+            )
+            # Neither incidents nor outputs go with the workflow: the first name it
+            # without a foreign key, the second restrict it.
+            execute(
+                self._con, f"DELETE FROM incidents WHERE run_id IN ({phases})", doomed
+            )
+            execute(
+                self._con,
+                f"DELETE FROM phase_outputs WHERE phase_run_id IN ({phases})",
+                doomed,
+            )
+            return execute(
+                self._con,
+                "DELETE FROM workflow_runs WHERE id IN "
+                "(SELECT value FROM json_each(?))",
+                doomed,
+            )
+
     def set_workflow_status(
         self,
         workflow_run_id: str,

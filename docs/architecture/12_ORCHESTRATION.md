@@ -487,8 +487,10 @@ the SvelteKit client is generated from it (`make generate-api`).
 |---|---|---|
 | `POST` | `/projects/{id}/workflow-runs` | **The one command.** The body states *intent* — scope and target — not a phase sequence; the server derives which phases that implies from what is currently fresh, persists the plan, and drives it. Takes an idempotency key. Conflicts with an already-active workflow for the project. |
 | `GET` | `/projects/{id}/workflow-state` | The always-on summary poll: per-phase status and task *counts*, no task rows. Returns terminal state too, so a reload does not erase the user's execution history. |
-| `GET` | `/projects/{id}/workflow-runs` | Workflow history for the project. |
+| `GET` | `/projects/{id}/workflow-runs` | Workflow history for the project. `removable` says which runs can be removed. |
+| `DELETE` | `/projects/{id}/workflow-runs` | Remove every removable run from the history. Results, reports and snapshots stay. |
 | `GET` | `/workflow-runs/{id}` | One workflow run in detail, including phase rows. Not project-scoped in the URL — the id identifies it. |
+| `DELETE` | `/workflow-runs/{id}` | Remove one run, with its steps and incidents. Refused (`workflow_run_in_use`) for the latest run and for one a current output, or what it was made from, comes from. |
 | `POST` | `/workflow-runs/{id}/cancel` | Cooperative cancellation. |
 | `GET` | `/runs/{id}/diagnostics` | Failure detail for a finished phase run. Not polled — a run with diagnostics is already terminal. |
 | `GET` | `/runs/{id}/incidents` | Incidents recorded against a phase run. |

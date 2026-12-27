@@ -953,7 +953,13 @@ export interface paths {
          *     asked for exists, and what exists is the intention to produce it.
          */
         post: operations["create_workflow_run"];
-        delete?: never;
+        /**
+         * Remove Earlier Workflow Runs
+         * @description Remove every run from the history that is ``removable``.
+         *
+         *     Only the record of the runs goes: results, reports and saved snapshots stay.
+         */
+        delete: operations["remove_earlier_workflow_runs"];
         options?: never;
         head?: never;
         patch?: never;
@@ -979,7 +985,14 @@ export interface paths {
         get: operations["get_workflow_run"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Remove Workflow Run
+         * @description Remove one run from its project's history, with its steps and errors.
+         *
+         *     409 ``workflow_run_in_use`` for the latest run and for one the current results
+         *     come from.
+         */
+        delete: operations["remove_workflow_run"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6938,13 +6951,46 @@ export interface components {
             /** Termination Reason */
             termination_reason: string | null;
         };
+        /** WorkflowRunHistoryItem */
+        WorkflowRunHistoryItem: {
+            /** Workflow Run Id */
+            workflow_run_id: string;
+            /** Status */
+            status: string;
+            /** Scope */
+            scope: string;
+            /** Target Phase */
+            target_phase: string;
+            /** Start Phase */
+            start_phase?: string | null;
+            /**
+             * Recompute Policy
+             * @default if_changed
+             * @enum {string}
+             */
+            recompute_policy: "if_changed" | "always";
+            /**
+             * Source Update Mode
+             * @default use_available
+             * @enum {string}
+             */
+            source_update_mode: "use_available" | "check_for_updates" | "force_redownload";
+            /** Error */
+            error?: string | null;
+            /** Waiting Reason */
+            waiting_reason?: string | null;
+            /** Phases */
+            phases?: components["schemas"]["PhaseSummary"][];
+            /** Removable */
+            removable: boolean;
+        };
         /**
          * WorkflowRunListResponse
          * @description A project's run history, newest first.
          */
         WorkflowRunListResponse: {
             /** Items */
-            items: components["schemas"]["WorkflowStateResponse"][];
+            items: components["schemas"]["WorkflowRunHistoryItem"][];
         };
         /**
          * WorkflowStateResponse
@@ -8754,6 +8800,32 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    remove_earlier_workflow_runs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
     get_workflow_run: {
         parameters: {
             query?: never;
@@ -8779,6 +8851,33 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    remove_workflow_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };

@@ -435,6 +435,11 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ),
     ("POST", "/api/v1/projects/{project_id}/workflow-runs", RoutePolicy.PROJECT_WRITE),
     ("GET", "/api/v1/projects/{project_id}/workflow-runs", RoutePolicy.PROJECT_READ),
+    (
+        "DELETE",
+        "/api/v1/projects/{project_id}/workflow-runs",
+        RoutePolicy.PROJECT_WRITE,
+    ),
     ("GET", "/api/v1/projects/{project_id}/workflow-state", RoutePolicy.PROJECT_READ),
     ("POST", "/api/v1/regions/place/resolve", RoutePolicy.AUTHENTICATED),
     ("POST", "/api/v1/regions/place/search", RoutePolicy.AUTHENTICATED),
@@ -464,6 +469,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("POST", "/api/v1/uploads", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/uploads/profiles", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/workflow-runs/{workflow_run_id}", RoutePolicy.INDIRECT_OWNER),
+    ("DELETE", "/api/v1/workflow-runs/{workflow_run_id}", RoutePolicy.INDIRECT_OWNER),
     (
         "POST",
         "/api/v1/workflow-runs/{workflow_run_id}/cancel",

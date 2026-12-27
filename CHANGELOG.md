@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Run details: earlier runs can be removed, one at a time from inside a run or all together. Only the record of their steps and errors goes; the results, the report and the saved snapshots stay. The latest run and a run the results on show came from cannot be removed.
 - The home page opens your last project again. Typed in or reloaded, its address stayed on "Opening project…" for ever. The address that opens the New project dialog (`/?new-project`) works again too.
 - Run details: after a run that made only the report, the phases it did not repeat say "From an earlier run" with the day. When a population server is down and sends a web page instead of the file, the run says the data source could not be downloaded, not "An unexpected error stopped the build."
 - **Overview**, **Analysis** and **Data** are tabs in the top bar, on every page of a project. The Data page, with the source files and the saved snapshots, had no link of its own.

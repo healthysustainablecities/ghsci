@@ -154,6 +154,24 @@ class ActiveWorkflowConflictError(ProblemError):
         return {"project_id": self.project_id}
 
 
+class WorkflowRunInUseError(ProblemError):
+    """The run cannot be removed: it is the latest one, or current results come from it."""
+
+    http_status = 409
+    problem_code = "workflow_run_in_use"
+    problem_title = "The run is still in use"
+
+    def __init__(self, workflow_run_id: str) -> None:
+        self.workflow_run_id = workflow_run_id
+        super().__init__(
+            f"run {workflow_run_id} is the latest one, or the current results come "
+            "from it"
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"workflow_run_id": self.workflow_run_id}
+
+
 class WorkflowRequestInvalidError(ProblemError):
     """A workflow command names an unknown or inconsistent phase selection."""
 

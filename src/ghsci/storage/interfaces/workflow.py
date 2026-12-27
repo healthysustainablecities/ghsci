@@ -318,6 +318,24 @@ class WorkflowRepository(Protocol):
         """A project's workflows, newest first: the run history."""
         ...
 
+    def list_removable(self, project_id: str, scenario_key: str) -> set[str]:
+        """The ended workflows nothing current depends on, by id.
+
+        Never the latest one, which the project's state is told from, and never one
+        that made a current output or what a current output was made from: serving
+        reads those through the phase run that published them.
+        """
+        ...
+
+    def delete_workflows(
+        self, project_id: str, scenario_key: str, *, only: str | None = None
+    ) -> int:
+        """Forget the removable workflows, or just ``only`` if it is one of them: their
+        phases, steps, incidents and superseded output records. Returns how many went.
+        Project data are not touched.
+        """
+        ...
+
     def list_actor_activity(self) -> list[ActorActivity]:
         """Runs started and last start time, per actor, for the whole plane.
 

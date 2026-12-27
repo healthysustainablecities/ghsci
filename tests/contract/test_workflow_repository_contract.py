@@ -24,6 +24,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.performance import TaskPerformanceMetrics
+from ghsci.storage.interfaces.incident import IncidentWrite
 from ghsci.storage.interfaces.workflow import (
     PhaseOutputRow,
     PhaseRunRow,
@@ -972,3 +973,110 @@ def test_an_error_is_kept_without_its_secrets(
     assert [row and row.error for row in kept] == [
         "refused: {'api_key': [redacted]} after 3 tries"
     ] * 6
+
+
+# --- Removing earlier runs -------------------------------------------
+
+
+def _ended(
+    plane: SqliteControlPlane, project: str, hours: int, **outputs: list[str]
+) -> tuple[str, dict[str, str]]:
+    """An ended run that published an output per phase named, made from those given."""
+    workflow = _workflow(
+        plane, project, status="succeeded", created_at=NOW + timedelta(hours=hours)
+    )
+    made = {}
+    for position, (key, upstream) in enumerate(outputs.items()):
+        phase = _phase(plane, workflow.id, key=key, position=position)
+        _tasks(plane, phase.id, ["a", "b"], edges=[(1, 0)])
+        output = _output(plane, project, phase.id, phase_key=key, generation=hours)
+        made[key] = plane.phase_output.publish(
+            output.model_copy(update={"upstream_output_ids_json": upstream}),
+            invalidates=[],
+            now=NOW,
+        ).id
+    return workflow.id, made
+
+
+def test_only_runs_nothing_current_comes_from_can_be_removed(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    old, _ = _ended(plane, project, 1, data_preparation=[], indicator_computation=[])
+    # The current indicators were made from these data, prepared again since.
+    source, data = _ended(plane, project, 2, data_preparation=[])
+    results, _ = _ended(
+        plane, project, 3, indicator_computation=[data["data_preparation"]]
+    )
+    prepared, _ = _ended(plane, project, 4, data_preparation=[])
+    failed = _workflow(
+        plane, project, status="failed", created_at=NOW + timedelta(hours=5)
+    ).id
+    latest, _ = _ended(plane, project, 6, report_generation=[])
+
+    assert plane.workflow.list_removable(project, "") == {old, failed}
+    for kept in (source, results, prepared, latest):
+        assert plane.workflow.delete_workflows(project, "", only=kept) == 0
+    assert plane.workflow.delete_workflows(project, "", only=failed) == 1
+    before = plane.phase_output.list_current(project, "")
+    assert plane.workflow.delete_workflows(project, "") == 1
+    assert plane.phase_output.list_current(project, "") == before
+    assert [w.id for w in plane.workflow.list_workflows(project, "", limit=9)] == [
+        latest,
+        prepared,
+        results,
+        source,
+    ]
+    # The numbering of generations goes on from where it was.
+    assert plane.phase_output.next_generation(project, "", "data_preparation") == 5
+
+
+def test_a_removed_run_takes_its_incidents_and_no_others(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    failed = _workflow(plane, project, status="failed")
+    latest = _workflow(
+        plane, project, status="failed", created_at=NOW + timedelta(hours=1)
+    )
+    runs = [_phase(plane, w.id, status="failed").id for w in (failed, latest)]
+    for run in runs:
+        plane.incident.record(
+            IncidentWrite(
+                id=str(uuid4()),
+                project_id=project,
+                run_id=run,
+                occurred_at=NOW,
+                severity="error",
+                error_code="loader_failed",
+                component="loader.population",
+                operation="execute",
+                user_message="m",
+                technical_summary="s",
+                retryable=True,
+                database_invalidated=False,
+                code_version="v1",
+            )
+        )
+
+    assert plane.workflow.delete_workflows(project, "") == 1
+    assert plane.workflow.get_phase(runs[0]) is None
+    assert plane.incident.list_for_run(runs[0]) == []
+    assert len(plane.incident.list_for_run(runs[1])) == 1
+
+
+def test_a_run_going_and_another_project_are_left_alone(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    other = str(uuid4())
+    plane.project_config.save_draft(
+        other, name="B", codename="b", config={}, create_if_absent=True
+    )
+    theirs = _workflow(plane, other, status="failed")
+    _workflow(plane, other, status="failed", created_at=NOW + timedelta(hours=1))
+    done = _workflow(plane, project, status="failed")
+    going = _workflow(plane, project, created_at=NOW + timedelta(hours=1))
+
+    assert plane.workflow.delete_workflows(project, "", only=theirs.id) == 0
+    assert plane.workflow.delete_workflows(project, "") == 1
+    assert plane.workflow.get_workflow(done.id) is None
+    assert plane.workflow.get_workflow(going.id) is not None
+    assert plane.workflow.get_workflow(theirs.id) is not None

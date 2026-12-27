@@ -5,7 +5,7 @@ import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 
-export type HistoryRun = components['schemas']['WorkflowStateResponse'];
+export type HistoryRun = components['schemas']['WorkflowRunHistoryItem'];
 
 /** A new run id in `latestRunId` refetches, so the run joins the list. */
 export function runHistoryQuery(
