@@ -19,6 +19,11 @@
 	data-value-raster={raster.url}
 	data-no-result-raster={raster.none}
 	data-state={raster.state}
+	data-counted={JSON.stringify({
+		walk: raster.walk,
+		tally: raster.tally,
+		resultSetId: raster.resultSetId
+	})}
 	data-pin={pin ? `${pin.lon},${pin.lat}` : undefined}
 	data-credits={credits.length}
 ></div>

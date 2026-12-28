@@ -9,12 +9,10 @@ import { useRasterTileJson } from '#lib/api/layers.js';
 import { isHeldByRun } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import {
-	exactDistance,
-	kilometres,
-	kilometresText,
 	PERCENT_BREAKS,
 	percentText,
 	walkingBars,
+	walkingLegend,
 	walkingScale,
 	walkReading,
 	type ChoroplethScale,
@@ -77,20 +75,10 @@ export interface AccessController {
 
 /** Null for a gradual score: it is no share of anything within the distance. */
 function legendOf({ mode, threshold, view }: AccessAnswer): AccessLegend | null {
-	const notes = [msg.about_blank_squares()];
+	const blank = msg.about_blank_squares();
 	if (mode === 'distance') {
-		const limit = walkingScale(view.horizon_m).breaks.at(-1)!;
-		const horizon = exactDistance(view.horizon_m);
-		if (limit < view.horizon_m)
-			notes.push(msg.access_note_beyond({ limit: kilometres(limit), horizon }));
-		return {
-			title: msg.access_legend_distance(),
-			fullName: msg.access_chart_title({ destination: view.destination }),
-			about: { summary: msg.access_about_distance({ horizon }) },
-			notes,
-			format: kilometres,
-			formatUnit: kilometresText
-		};
+		const words = walkingLegend(view);
+		return { ...words, notes: [blank, ...words.notes] };
 	}
 	if (view.published.scoring !== 'binary') return null;
 	const distance = `${formatNumber(threshold)} m`;
@@ -99,7 +87,7 @@ function legendOf({ mode, threshold, view }: AccessAnswer): AccessLegend | null 
 		title: msg.access_legend_within({ distance }),
 		fullName: msg.access_legend_within_full({ distance, destination }),
 		about: { summary: msg.access_about_within({ distance, destination }) },
-		notes,
+		notes: [blank],
 		formatUnit: percentText
 	};
 }

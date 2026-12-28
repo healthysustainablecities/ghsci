@@ -33,8 +33,7 @@ each. In print most maps were also 70 % opaque over a grey satellite picture.
    and a number of classes to pick. Any choice made its map differ from the Overview and
    the report, and put a one-way palette on a scale with a middle. They are gone.
 
-Two maps still differ. The Overview's access maps show the walk in metres, not the
-share of a square's points within reach. Walkability runs from -6 to 6 everywhere, in
+One map still differs. Walkability runs from -6 to 6 everywhere, in
 five classes on the web and as a continuous scale in print.
 
 ## Considered
@@ -51,3 +50,18 @@ five classes on the web and as a continuous scale in print.
 - A colour is a rank within the city: a small difference can look large, and the same
   shade in two cities is not the same value. The legend gives the numbers.
 - Every report shows as out of date once, until its project is updated.
+
+## Changed 2026-12-28
+
+- **Access has two readings.** Analysis shows either the residents within a distance,
+  classed as a share, or the walking distance itself. The Overview shows the walking
+  distance, in the same classes, colours and legend as Analysis.
+- **The walking distance has fixed limits**: 0.25, 0.5, 1, 1.5 and 2 km, those up to the
+  search distance. They are no longer multiples of the distance a share is counted at.
+  The last class holds every longer walk, and the squares whose walk is past the search.
+  A square's walk is the median over all its street points; one that reaches nothing
+  counts as the farthest.
+- **The number of classes and the walking limits are in `src/ghsci/colours.json`**, read by
+  the web app and the report. The number holds for shares and for maps classed by the
+  city's own values. Heat vulnerability, walkability and the vegetation index stay at
+  five, where a limit or the middle class has a meaning of its own.

@@ -6,6 +6,7 @@ import { Map as MlMap } from 'maplibre-gl';
 import type { ComponentProps } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
 
 vi.mock('#lib/components/map/basemap.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#lib/components/map/basemap.js')>();
@@ -34,6 +35,7 @@ vi.mock('#lib/components/map/ValueRasterLayer.svelte', async () => ({
 
 import { themeStore } from '#lib/stores/theme.svelte.js';
 import ProfileMapHarness from './ProfileMapHarness.svelte';
+import { walkingScale } from '#lib/choropleth/index.js';
 import { scaleColours } from '#lib/colours/index.js';
 import { MAP_INK } from './profile.js';
 import type { MapRaster } from './profileMap.js';
@@ -53,22 +55,38 @@ const region = {
 	]
 };
 const url = (key: string) => `/api/v1/projects/p1/rasters/${key}.json`;
-const [WALK, TEMPERATURE] = topicViews({
+const [WALK, DENSITY, TEMPERATURE] = topicViews({
 	metrics: [],
 	figures: [
 		{ slug: 'pop_pct_access_500m_fresh_food_market_score', value: 56 },
+		{ slug: 'pop_pct_nh_population_density_meets_threshold', value: 88 },
 		{ slug: 'pop_urban_heat_land_surface_temp_c', value: 31 }
 	],
 	heatWindow: null,
 	config: defaultProjectDraft(),
 	outdated: false
 }).map(({ measures }) => measures[0].map!);
-const ready = (value: string | null, none: string | null = null): MapRaster => ({
+/** Squares and residents of a walk's six classes, up to 2 km. */
+const TALLY = {
+	breaks: walkingScale(2000).breaks,
+	cells: [10, 20, 30, 20, 10, 10],
+	population: [50, 20, 10, 10, 5, 5]
+};
+const known = (value: string | null, over: Partial<MapRaster> = {}): MapRaster => ({
 	url: value,
-	none,
-	horizon: none ? 2000 : null,
-	state: 'ready'
+	none: null,
+	walk: null,
+	tally: null,
+	resultSetId: null,
+	state: 'ready',
+	...over
 });
+const ready = (value: string | null, none: string | null = null): MapRaster =>
+	known(value, {
+		none,
+		walk: { destination: 'food market', horizon_m: 2000 },
+		tally: TALLY
+	});
 const props: ComponentProps<typeof ProfileMapHarness> = {
 	projectId: 'p1',
 	name: 'Parma',
@@ -94,26 +112,82 @@ const rasters = () =>
 		JSON.parse(el.getAttribute('data-props')!)
 	);
 
+/** The legend's table, a row per class: its range and its shares. */
+const table = () =>
+	[...document.querySelectorAll('[data-testid="profile-legend"] tbody tr')].map((row) =>
+		[...row.querySelectorAll('th > span > span[aria-hidden="true"]:nth-child(2), td')].map((cell) =>
+			cell.textContent!.trim()
+		)
+	);
+const columns = () =>
+	[...document.querySelectorAll('[data-testid="profile-legend"] thead th')].map((cell) =>
+		cell.textContent!.trim()
+	);
+
 /** The rasters in sight: the next measure's load at no opacity. */
 const seen = () => rasters().filter(({ opacity }) => opacity > 0);
 
-test('draws the walk in fixed classes, and one past the search as the farthest', async () => {
+test('draws the walk in the classes of Analysis, and one past the search in the last', async () => {
 	const screen = await mount();
 	await expect.poll(() => rasters().length, { timeout: 10_000 }).toBe(2);
 	const [none, walk] = rasters();
 	expect(walk.url).toBe(url('distance'));
-	expect(walk.scale.breaks).toEqual([500, 1000, 1500]);
-	expect(walk.scale.colors).toEqual(scaleColours('access', 5, true).slice(0, 4));
+	expect(walk.scale).toEqual(walkingScale(2000));
 	expect(none.url).toBe(url('none'));
 	expect(none.scale).toMatchObject({
 		breaks: [],
-		colors: scaleColours('access', 5, true).slice(4)
+		colors: scaleColours('access', 6, true).slice(5)
 	});
 	// Under the study-area line, which stays readable over every square.
 	expect(walk.beforeId).toBe('profile-region:casing');
+
+	// No class of its own for the squares past the search: they are counted in the last.
 	const legend = screen.getByTestId('profile-legend');
-	for (const text of ['Walk to a food market', '<500 m', '≥1.5 km', '> 2 km'])
-		await expect.element(legend.getByText(text)).toBeVisible();
+	await expect.element(legend.getByText('Walking distance (km)')).toBeVisible();
+	await expect.poll(table).toEqual([
+		['0–0.25 km', '10%', '50%'],
+		['0.25–0.5 km', '20%', '20%'],
+		['0.5–1 km', '30%', '10%'],
+		['1–1.5 km', '20%', '10%'],
+		['1.5–2 km', '10%', '5%'],
+		['>2 km', '10%', '5%']
+	]);
+	await legend.getByRole('button', { name: 'Show classes' }).click();
+	await expect.element(legend.getByText('Walk to the nearest food market')).toBeVisible();
+	await expect
+		.element(legend.getByText('Uncoloured squares have no street points to measure from.'))
+		.toBeVisible();
+	expect(legend.getByText(/the search limit/).query()).toBeNull();
+	await legend.getByRole('button', { name: /^About/ }).click();
+	await expect.element(screen.getByText(/The middle walking distance/)).toBeVisible();
+});
+
+test('a search past the last limit is said with the classes', async () => {
+	const raster = known(url('distance'), { walk: { destination: 'food market', horizon_m: 3000 } });
+	const screen = await mount({ raster });
+	await screen.getByRole('button', { name: 'Show classes' }).click();
+	await expect
+		.element(screen.getByText('>2 km includes squares farther than 3 km, the search limit.'))
+		.toBeVisible();
+});
+
+test('open on a short map, the classes scroll under the address search', async () => {
+	const { innerWidth: width, innerHeight: height } = window;
+	await page.viewport(375, 288);
+	document.body.style.cssText = 'margin:0;position:relative;height:288px';
+	try {
+		const screen = await mount({ wide: false });
+		await screen.getByRole('button', { name: 'Show classes' }).click();
+		const legend = screen.getByTestId('profile-legend').element();
+		// The search is 40 px high, 12 px from the top.
+		expect(legend.getBoundingClientRect().top).toBeGreaterThanOrEqual(52);
+		expect(legend.scrollHeight).toBeGreaterThan(legend.clientHeight);
+		await screen.getByRole('button', { name: 'Hide classes' }).click();
+		expect(legend.scrollHeight).toBe(legend.clientHeight);
+	} finally {
+		document.body.style.cssText = '';
+		await page.viewport(width, height);
+	}
 });
 
 test('a city where every square has a result draws no second raster', async () => {
@@ -129,11 +203,53 @@ test('a city where no point reached the destination draws its no-result squares'
 });
 
 test('temperature is classed by the values of its own raster', async () => {
-	const screen = await mount({ measure: TEMPERATURE, raster: ready(url('lst')) });
+	const screen = await mount({ measure: TEMPERATURE, raster: known(url('lst')) });
 	await expect.poll(() => rasters().length, { timeout: 10_000 }).toBe(1);
 	expect(rasters()[0].scale.breaks).toEqual([32, 34, 36, 38]);
-	await expect.element(screen.getByText('≥38')).toBeVisible();
+	// An input layer: nothing is counted, and no column stands empty.
+	await expect.poll(columns).toEqual(['Value']);
+	expect(table()[0]).toEqual(['30.0–32.0']);
+	await screen.getByRole('button', { name: 'Show classes' }).click();
 	expect(screen.getByText(/no street/).query()).toBeNull();
+});
+
+test('a grid result has its squares and residents counted at the limits of its map', async () => {
+	const asked: URL[] = [];
+	vi.mocked(fetch).mockImplementation(async (input) => {
+		const at = new URL(input instanceof Request ? input.url : String(input), location.href);
+		if (!at.pathname.endsWith('/values')) return Response.json({ percentiles });
+		asked.push(at);
+		return Response.json({
+			result_set_id: 'rs-1',
+			breaks: [32, 34, 36, 38],
+			cells: [4, 3, 2, 1, 0],
+			population: [10, 20, 30, 40, 0]
+		});
+	});
+	const screen = await mount({
+		measure: DENSITY,
+		raster: known(url('density'), { resultSetId: 'rs-1' })
+	});
+	await expect.poll(table, { timeout: 10_000 }).toEqual([
+		['30–32', '40%', '10%'],
+		['32–34', '30%', '20%'],
+		['34–36', '20%', '30%'],
+		['36–38', '10%', '40%'],
+		['38–40', '0%', '0%']
+	]);
+	expect(asked).toHaveLength(1);
+	expect(asked[0].pathname).toBe('/api/v1/projects/p1/indicator-results/rs-1/values');
+	expect(asked[0].searchParams.getAll('breaks')).toEqual(['32', '34', '36', '38']);
+	await expect.element(screen.getByText('Benchmark 5,700: no square reaches it')).toBeVisible();
+	await screen.getByRole('button', { name: 'Show classes' }).click();
+	await expect.element(screen.getByText(/no street points/)).toBeVisible();
+});
+
+test('counts that cannot be read leave the limits alone', async () => {
+	const raster = known(url('density'), { resultSetId: 'rs-1' });
+	await mount({ measure: DENSITY, raster });
+	await expect.poll(table, { timeout: 10_000 }).toHaveLength(5);
+	await expect.poll(columns).toEqual(['Value']);
 });
 
 test('a raster kept from an earlier visit waits for the server to say it stands', async () => {
@@ -156,7 +272,7 @@ test('another measure loads unseen, the one before it on the map until then', as
 	await screen.rerender({
 		measure: TEMPERATURE,
 		measureName: 'Land surface temperature',
-		raster: ready(url('stop'))
+		raster: known(url('stop'))
 	});
 	await expect.poll(() => rasters().length).toBe(2);
 	expect(seen().map((one) => one.url)).toEqual([url('distance')]);
@@ -165,7 +281,7 @@ test('another measure loads unseen, the one before it on the map until then', as
 	await expect.element(waiting).toBeInTheDocument();
 	// The legend stays with the map it is of.
 	const legend = screen.getByTestId('profile-legend');
-	await expect.element(legend).toMatchTextContent(/Walk to a food market/);
+	await expect.element(legend).toMatchTextContent(/Walking distance \(km\)/);
 	document.querySelectorAll<HTMLElement>('[data-testid="value-raster"]')[1].click();
 	await expect.element(legend).toMatchTextContent(/Land surface temperature/);
 	await expect.poll(() => rasters().map((one) => one.url)).toEqual([url('stop')]);
@@ -189,7 +305,7 @@ test('has the controls of every map in the app, its label, and the credits', asy
 		.toBeVisible();
 	await expect
 		.poll(() => document.querySelector('canvas')!.getAttribute('aria-label'))
-		.toBe('Map of Parma. Walk to a food market, in 5 classes.');
+		.toBe('Map of Parma. Walk to the nearest food market, in 6 classes.');
 	await expect.poll(() => document.body.textContent).toContain('© Data makers');
 	await expect.poll(() => document.body.textContent).toContain('Basemap credit');
 	expect(document.querySelector('.maplibregl-ctrl-zoom-in')).not.toBeNull();

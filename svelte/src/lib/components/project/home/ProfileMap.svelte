@@ -4,14 +4,17 @@
 	// on the page. A raster that is not to be had is a line of text in the legend's place.
 	import type { Geometry } from 'geojson';
 	import type { PaddingOptions } from 'maplibre-gl';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { useRasterTileJson } from '#lib/api/layers.js';
+	import { resultClassesQuery } from '#lib/api/results.js';
+	import { walkingLegend } from '#lib/choropleth/index.js';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
+	import GraduatedLegend from '#lib/components/layers/GraduatedLegend.svelte';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import ClassLegend from './ClassLegend.svelte';
 	import type { MapFrame, MapRaster } from './profileMap.js';
-	import { classesOf, type MeasureMap } from './topics.js';
+	import { formatOf, scaleFor, type MeasureMap } from './topics.js';
 
 	let {
 		projectId,
@@ -50,8 +53,8 @@
 		measure && raster.state !== 'pending' ? (raster.url ?? raster.none) : null
 	);
 	const tileJson = useRasterTileJson(() => drawn);
-	const classes = $derived(
-		measure && classesOf(measure, tileJson.data?.percentiles, raster.horizon)
+	const scale = $derived(
+		measure && scaleFor(measure, tileJson.data?.percentiles, raster.walk?.horizon_m ?? null)
 	);
 	const missing = $derived(
 		raster.state === 'busy'
@@ -61,27 +64,53 @@
 				: ''
 	);
 	const waiting = $derived(
-		!!measure && !missing && (raster.state === 'pending' || !classes || !tileJson.data)
+		!!measure && !missing && (raster.state === 'pending' || !scale || !tileJson.data)
 	);
-	const frame = $derived.by((): MapFrame | null =>
-		measure && drawn && classes && !missing
-			? {
-					...classes,
-					value: raster.url,
-					none: raster.none,
-					title: measure.title,
-					label: m.measure_map_alt({
-						name,
-						title: measure.title,
-						count: classes.ramp.length + (raster.horizon === null ? 0 : 1)
-					}),
-					horizon: raster.horizon,
-					streets: !!measure.streets
-				}
-			: null
-	);
+	const frame = $derived.by((): MapFrame | null => {
+		if (!measure || !drawn || !scale || missing) return null;
+		const { title, benchmark, formatUnit } = measure;
+		const walk = raster.walk && walkingLegend(raster.walk);
+		const legend = {
+			title,
+			fullName: title,
+			benchmark,
+			format: formatOf(measure, scale),
+			formatUnit,
+			...walk,
+			notes: [...(measure.streets ? [m.about_blank_squares()] : []), ...(walk?.notes ?? [])]
+		};
+		return {
+			value: raster.url,
+			none: raster.none,
+			scale,
+			tally: raster.tally,
+			resultSetId: raster.resultSetId,
+			legend,
+			label: m.measure_map_alt({ name, title: legend.fullName, count: scale.colors.length })
+		};
+	});
 	/** The one the map has in view, which the legend is of. */
 	let shown = $state.raw<MapFrame | null>(null);
+
+	// A grid result is counted at the limits of the map in view, known with its raster.
+	const counts = resultClassesQuery(
+		() => projectId,
+		() => shown?.resultSetId ?? null,
+		() => shown?.scale.breaks ?? [],
+		() => null
+	);
+	const countsFailure = lastFailure(counts);
+	const counted = $derived.by(() => {
+		// All of them first: a query tells only of the fields that were read.
+		const { data, isPending } = counts;
+		const failed = countsFailure.current !== null;
+		if (!shown?.resultSetId) return { classes: shown?.tally ?? null, counting: false };
+		return {
+			// Right after a switch the counts can still be the last measure's.
+			classes: data?.resultSetId === shown.resultSetId ? data : null,
+			counting: isPending && !failed
+		};
+	});
 </script>
 
 <div class="absolute inset-0">
@@ -109,14 +138,15 @@
 		{/snippet}
 	</DeferredComponent>
 	{#if measure}
+		<!-- Under the address search, however short the map is. -->
 		<div
 			data-testid="profile-legend"
-			class="bg-card text-card-foreground absolute right-14 bottom-2 left-2 z-10 rounded-xl border px-3 py-1.5 shadow-sm md:right-auto md:bottom-3.5 md:left-14 md:w-76 md:py-2.5"
+			class="bg-card text-card-foreground absolute bottom-2 left-2 z-10 max-h-[calc(100%-4.25rem)] w-60 overflow-y-auto rounded-lg border p-2.5 shadow-sm md:bottom-3.5 md:left-14"
 		>
 			{#if missing}
 				<p class="text-muted-foreground text-xs">{missing}</p>
 			{:else if shown}
-				<ClassLegend {...shown} />
+				<GraduatedLegend {...shown.legend} scale={shown.scale} {...counted} />
 			{:else}
 				<p class="text-xs font-semibold">{measure.title}</p>
 				<Skeleton class="mt-1.5 h-6" />

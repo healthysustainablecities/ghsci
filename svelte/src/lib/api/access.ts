@@ -6,6 +6,8 @@ import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { statusOf, unwrap } from '#lib/api/submit.js';
+import { foldClasses, walkingScale } from '#lib/choropleth/index.js';
+import { WALKING_LIMITS_M } from '#lib/colours/index.js';
 import type { components, operations } from '#lib/api/schema.js';
 
 export type AccessView = components['schemas']['AccessViewResponse'];
@@ -108,7 +110,8 @@ export function accessAnswerQuery(
 	});
 }
 
-/** The published view of `key` for the results `version` names (as `citySummaryQuery`);
+/** The walk to `key`, its squares counted at every limit a walk can have, for the
+ *  results `version` names (as `citySummaryQuery`);
  *  no key or no version, nothing to ask. `data` is null when these results have no such view.
  *  A run holding the database is an error instead (409), never that answer: the
  *  caller invalidates the query when the run lets go. */
@@ -126,13 +129,21 @@ export function accessViewQuery(
 			// The server keeps the newest rasters only: each time a map is first shown it is
 			// asked again, which writes a dropped one.
 			staleTime: 0,
-			queryFn: ({ signal }) => fetchAccessView(id, destination!, {}, signal)
+			queryFn: ({ signal }) =>
+				fetchAccessView(
+					id,
+					destination!,
+					// How far the walk was searched, which leaves some out, comes with the answer.
+					{ statistic: 'median_distance', breaks: [...WALKING_LIMITS_M] },
+					signal
+				)
 		};
 	});
 }
 
-/** The walking map of `view`: its rasters' addresses, null for none, how far its search
- *  went, and where it stands: still to be read, kept from readers by a run
+/** The walking map of `view`: its rasters' addresses, null for none, what is walked to and
+ *  how far it was searched, the squares and residents per class, and where it stands:
+ *  still to be read, kept from readers by a run
  *  (`unsettled`: there may be one), or known. */
 export function walkingMap(
 	projectId: string,
@@ -147,7 +158,9 @@ export function walkingMap(
 	return {
 		url: url(data?.distance_raster_key),
 		none: url(data?.no_result_raster_key),
-		horizon: data?.horizon_m ?? null,
+		walk: data ?? null,
+		tally: data?.classes ? foldClasses(data.classes, walkingScale(data.horizon_m).breaks) : null,
+		resultSetId: null,
 		state:
 			data === undefined && failure !== null
 				? unsettled && statusOf(failure) === 409

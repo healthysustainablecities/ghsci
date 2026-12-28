@@ -9,11 +9,12 @@ export { emptyBelowFor, fixedScaleFor, isCount, PERCENT_BREAKS, percentText } fr
 export { legendClasses, legendLimits, type ClassTally, type LegendClass } from './legend';
 export { distributionBars, distributionLimits, type DistributionBar } from './distribution';
 export {
-	exactDistance,
 	foldClasses,
 	kilometres,
 	kilometresText,
+	mapRasters,
 	walkingBars,
+	walkingLegend,
 	walkingScale,
 	walkReading
 } from './walking';

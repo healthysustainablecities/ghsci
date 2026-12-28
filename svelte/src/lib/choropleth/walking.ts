@@ -2,7 +2,7 @@
 // its small chart is counted in, and how the bars add up to the classes. Metres in,
 // kilometres only where a limit is written.
 import { scaleColours, WALKING_LIMITS_M } from '#lib/colours/index.js';
-import { access_more_than } from '#lib/paraglide/messages.js';
+import * as m from '#lib/paraglide/messages.js';
 import { formatNumber } from '#lib/utils.js';
 import type { ClassTally } from './legend';
 import type { ChoroplethScale } from './scale';
@@ -27,6 +27,23 @@ export function walkingScale(horizon: number): ChoroplethScale {
 		open: 'above'
 	};
 }
+
+/** The rasters a map draws: its values, and under them the squares without a result, whose
+ *  walk is past the search, in the last class's colour. A card pinned on one of those is
+ *  looked up again among them, by `slot`. */
+export const mapRasters = (
+	value: string | null,
+	none: string | null | undefined,
+	scale: ChoroplethScale
+) =>
+	[
+		{
+			url: none,
+			slot: 'no-result',
+			scale: { ...scale, breaks: [], colors: scale.colors.slice(-1) }
+		},
+		{ url: value, slot: 'result', scale }
+	].flatMap(({ url, ...raster }) => (url ? [{ url, ...raster }] : []));
 
 /** The limits between the chart's bars. Every limit of `walkingScale` is one of them. */
 export function walkingBars(horizon: number): number[] {
@@ -78,4 +95,27 @@ export const exactDistance = (metres: number): string => distanceText(metres, 3)
 export const walkReading =
 	(horizon: number) =>
 	(metres: number): string =>
-		metres > horizon ? access_more_than({ distance: exactDistance(horizon) }) : walkingText(metres);
+		metres > horizon
+			? m.access_more_than({ distance: exactDistance(horizon) })
+			: walkingText(metres);
+
+/** What the legend says of a map of the walk to `destination`, searched up to `horizon_m`. */
+export function walkingLegend({
+	destination,
+	horizon_m
+}: {
+	destination: string;
+	horizon_m: number;
+}) {
+	const limit = walkingScale(horizon_m).breaks.at(-1)!;
+	const horizon = exactDistance(horizon_m);
+	return {
+		title: m.access_legend_distance(),
+		fullName: m.access_chart_title({ destination }),
+		about: { summary: m.access_about_distance({ horizon }) },
+		/** What its last class leaves unsaid. */
+		notes: limit < horizon_m ? [m.access_note_beyond({ limit: kilometres(limit), horizon })] : [],
+		format: kilometres,
+		formatUnit: kilometresText
+	};
+}

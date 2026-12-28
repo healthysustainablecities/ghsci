@@ -10,6 +10,7 @@
 	import StagedMap from '#lib/components/map/StagedMap.svelte';
 	import type { MapBbox } from '#lib/components/map/mapCamera.js';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
+	import { mapRasters } from '#lib/choropleth/index.js';
 	import { hoverValue } from '#lib/components/layers/paint.js';
 	import { manifestHoverLayers, resolveLayerStyle } from '#lib/components/layers/layerCatalog.js';
 	import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
@@ -129,33 +130,17 @@
 	// its colour control).
 	const grainStyle = $derived(resolveLayerStyle(grain, undefined, prefsStore.prefs));
 
-	// A frame's two rasters have their own `slot`: a card pinned on a square without a
-	// result is looked up again among those.
-	const rastersOf = (of: PaintFrame | null) => [
-		...(of?.noneUrl
-			? [
-					{
-						url: of.noneUrl,
-						slot: 'no-result',
-						scale: { ...of.scale, breaks: [], colors: of.scale.colors.slice(-1) },
-						transparentBelow: null,
-						// Its value is a mark: these squares are past every result.
-						tooltip: cardOf(of.format && (() => of.format!(Infinity)))
-					}
-				]
-			: []),
-		...(of?.rasterUrl
-			? [
-					{
-						url: of.rasterUrl,
-						slot: 'result',
-						scale: of.scale,
-						transparentBelow: of.transparentBelow,
-						tooltip: cardOf(of.format)
-					}
-				]
-			: [])
-	];
+	const rastersOf = (of: PaintFrame | null) =>
+		of
+			? mapRasters(of.rasterUrl, of.noneUrl, of.scale).map((raster) => ({
+					...raster,
+					transparentBelow: of.transparentBelow,
+					tooltip: cardOf(
+						// A square without a result holds a mark: it is past every result.
+						of.format && raster.slot === 'no-result' ? () => of.format!(Infinity) : of.format
+					)
+				}))
+			: [];
 	const shownRasters = $derived(rastersOf(frame));
 	const nextRasters = $derived(rastersOf(staged));
 	// By URL: a staged raster that is committed is the same layer, shown. The shown ones

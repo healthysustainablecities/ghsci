@@ -353,18 +353,19 @@
 		() => (showProfile ? (below?.version ?? null) : null)
 	);
 	const accessFailure = lastFailure(accessView);
-	// The grid results' rasters, with the generation of city results they were published
+	// The grid results and their rasters, with the generation of city results they were published
 	// beside. Kept like the figures: a run can empty the workspace while it lasts.
-	let gridRasters = $state.raw<{ version: string; urls: Map<string, string | null> } | null>(null);
+	type GridRaster = { url: string | null; resultSetId: string };
+	let gridRasters = $state.raw<{ version: string; items: Map<string, GridRaster> } | null>(null);
 	$effect(() => {
 		const version = resultVersion(workspace.data?.city_indicators.items ?? []);
 		if (version)
 			gridRasters = {
 				version,
-				urls: new Map(
+				items: new Map(
 					(workspace.data?.map_indicators.items ?? []).map((item) => [
 						item.slug,
-						item.raster_url ?? null
+						{ url: item.raster_url ?? null, resultSetId: item.result_set_id }
 					])
 				)
 			};
@@ -379,10 +380,12 @@
 	});
 	/** The raster of the measure on the map, only ever of the figures' own generation. */
 	const raster = $derived.by((): MapRaster => {
-		const known = (url: string | null, state: MapRaster['state'] = 'ready') => ({
+		const known = (url: string | null, state: MapRaster['state'] = 'ready'): MapRaster => ({
 			url,
 			none: null,
-			horizon: null,
+			walk: null,
+			tally: null,
+			resultSetId: null,
 			state
 		});
 		if (!source) return known(null);
@@ -393,7 +396,7 @@
 			return known(layerRasters.get(source.layer) ?? null);
 		}
 		if (gridRasters && gridRasters.version === below?.version)
-			return known(gridRasters.urls.get(source.grid) ?? null);
+			return { ...known(null), ...gridRasters.items.get(source.grid) };
 		const awaited = relisting || (!running && workspace.isFetching);
 		return known(null, awaited ? 'pending' : running ? 'busy' : 'ready');
 	});
@@ -665,8 +668,8 @@
 						{credits}
 						wide={wide.current}
 						padding={wide.current
-							? { top: 64, left: 64, right: large.current ? 440 : 376, bottom: 100 }
-							: { top: 64, left: 16, right: 56, bottom: 72 }}
+							? { top: 64, left: 64, right: large.current ? 440 : 376, bottom: 120 }
+							: { top: 64, left: 16, right: 56, bottom: 112 }}
 					/>
 					<AddressLookup projectId={projectStore.id} city={cfg.name} bind:pin bind:walks />
 				{:else}
