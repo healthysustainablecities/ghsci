@@ -8,7 +8,7 @@
 	import { onMount } from 'svelte';
 	import { QueryClientProvider } from '@tanstack/svelte-query';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import AppTopBar from '#lib/components/nav/AppTopBar.svelte';
@@ -188,7 +188,7 @@
 			 logged-out visitor used to sit in front of. Render nothing then. -->
 		{#if authStore.phase === 'unknown'}
 			<main class="bg-background fixed inset-0 flex items-center justify-center">
-				<Spinner aria-label={m.app_loading()} />
+				<LoadingState message={m.loading()} />
 			</main>
 		{:else if authStore.phase === 'unavailable'}
 			<main class="bg-background fixed inset-0 flex items-center justify-center p-6">

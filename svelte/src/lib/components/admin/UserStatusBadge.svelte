@@ -5,7 +5,7 @@
 	// The icon is redundant with the label ON PURPOSE: colour alone fails WCAG
 	// 1.4.1, and these four states are the only thing in the row that decides
 	// whether an administrator acts.
-	import { CircleCheck, CircleSlash, LoaderCircle, TriangleAlert } from '@lucide/svelte';
+	import { CircleCheck, CircleSlash, TriangleAlert } from '@lucide/svelte';
 	import {
 		STATUS_LABELS,
 		STATUS_VARIANTS,
@@ -13,6 +13,7 @@
 		type UserRow
 	} from '#lib/admin/usersTable.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 
 	let { user }: { user: UserRow } = $props();
 
@@ -25,7 +26,7 @@
 	{:else if state === 'disabled'}
 		<CircleSlash aria-hidden="true" />
 	{:else if state === 'deleting'}
-		<LoaderCircle class="animate-spin" aria-hidden="true" />
+		<Spinner aria-hidden="true" />
 	{:else}
 		<TriangleAlert aria-hidden="true" />
 	{/if}

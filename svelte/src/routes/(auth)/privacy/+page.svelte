@@ -8,7 +8,7 @@
 	import { api } from '#lib/api/client.js';
 	import PrivacyNotice from '#lib/components/privacy/PrivacyNotice.svelte';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import type { components } from '#lib/api/schema.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -36,6 +36,6 @@
 	{:else if failed}
 		<InlineMessage variant="error" title={m.privacy_load_failed()} />
 	{:else}
-		<div class="flex justify-center py-12"><Spinner aria-label={m.app_loading()} /></div>
+		<LoadingState class="h-auto py-12" message={m.loading()} />
 	{/if}
 </div>

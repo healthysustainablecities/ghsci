@@ -10,7 +10,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { fromSummary, runProgress } from '#lib/workflow/progress.js';
 	import { activeProjectSection, projectSectionHref } from '#lib/nav/sections.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -256,7 +256,7 @@
 			{#if earlierFailure.current}
 				<p class="text-muted-foreground py-2 text-sm">{m.run_earlier_failed()}</p>
 			{:else}
-				<Spinner class="my-2" aria-label={m.spinner_loading()} />
+				<LoadingState size="inline" class="my-2" message={m.run_earlier_loading()} />
 			{/if}
 		{:else}
 			<ol class={['divide-y', run.notice?.kind === 'offline' && !earlierId && 'opacity-60']}>

@@ -1,30 +1,29 @@
 <script lang="ts">
+	// The app's one turning ring, in the current text colour. Bare, it is for a button or
+	// a field that already says what is happening; everywhere else use `LoadingState`.
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
-	import Loader2Icon from '@lucide/svelte/icons/loader-2';
 	import type { SVGAttributes } from 'svelte/elements';
 
 	let {
 		class: className,
 		role = 'status',
-		// name, color and stroke are accepted for compatibility with other icon
-		// libraries' props, and forwarded only when set: the icon spreads its props
-		// last, so `stroke={undefined}` replaced its `currentColor` and every
-		// spinner drew nothing.
-		name,
-		color,
-		stroke,
 		'aria-label': ariaLabel = m.spinner_loading(),
 		...restProps
 	}: SVGAttributes<SVGSVGElement> = $props();
 </script>
 
-<Loader2Icon
+<svg
+	viewBox="0 0 24 24"
+	fill="none"
+	stroke="currentColor"
+	stroke-width="3.2"
+	stroke-linecap="round"
 	{role}
-	{...name != null ? { name } : {}}
-	{...color != null ? { color } : {}}
-	{...stroke != null ? { stroke } : {}}
 	aria-label={ariaLabel}
 	class={cn('size-4 animate-spin', className)}
 	{...restProps}
-/>
+>
+	<circle cx="12" cy="12" r="9.5" opacity="0.22" />
+	<path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" />
+</svg>

@@ -275,6 +275,10 @@ copying:
   pages' initial bundles. A deferred component passes props down, not bindings up, so the
   draw tool, which needs the live map, is a `draw` prop inside `MapPreview` rather than a
   sibling bound to it.
+- **One loading sign.** `LoadingState` says what is loading: `page` for a page on its way, `inline`
+  for a row, `over` for content that stays in view (`BaseMap`'s `waiting` for a map). It appears after
+  0.5 s; over content it then stays at least 0.4 s, so nothing blinks. A pressed button takes `loading`
+  and shows the ring at once. `Skeleton` holds the shape of what comes, `Progress` a known share of it.
 - **No mirrored state.** A component that copies store values into local `$state` has to be
   re-seeded whenever the store changes underneath it, and that re-seeding is what the old
   editor's `untrack` guard existed to paper over. Controlled values plus a commit callback

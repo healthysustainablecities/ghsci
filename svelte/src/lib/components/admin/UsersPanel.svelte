@@ -5,7 +5,6 @@
 		ChevronRight,
 		Ellipsis,
 		HardDrive,
-		LoaderCircle,
 		MailWarning,
 		Power,
 		ShieldAlert,
@@ -60,6 +59,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { formatBytes, formatDate, formatDateTime, formatTime } from '#lib/utils.js';
 	import SortableHeader from '#lib/components/admin/SortableHeader.svelte';
 	import UserDeletionProgress from '#lib/components/admin/UserDeletionProgress.svelte';
@@ -414,7 +414,7 @@
 	<div class="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
 		<span class="inline-flex items-center gap-1.5">
 			{#if sweep?.running}
-				<LoaderCircle class="text-busy-foreground size-3.5 animate-spin" aria-hidden="true" />
+				<Spinner class="text-busy size-3.5" aria-hidden="true" />
 				Measuring storage… {sweep.accounts_done} of {sweep.accounts_total} accounts
 			{:else if measuredAt}
 				<HardDrive class="size-3.5" aria-hidden="true" />

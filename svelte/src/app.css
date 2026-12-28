@@ -257,7 +257,8 @@
 }
 
 /* What stands in for something on its way shows only if the wait lasts: most are over
-   sooner, and a message that comes and goes at once reads as a flicker. */
+   sooner, and a message that comes and goes at once reads as a flicker. `LoadingState`
+   counts on the same delay. */
 @keyframes appear {
 	from {
 		opacity: 0;
@@ -265,13 +266,19 @@
 }
 
 .appear-late {
-	animation: appear 0.2s 0.3s both;
+	animation: appear 0.2s 0.5s both;
+}
+
+/* What stays in view while the next is read is dimmed no sooner than that. */
+.dim-late {
+	opacity: 0.5;
+	transition: opacity 0.2s 0.5s;
 }
 
 .appear-late.animate-pulse {
 	animation:
-		appear 0.2s 0.3s backwards,
-		pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 0.5s infinite;
+		appear 0.2s 0.5s backwards,
+		pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 0.7s infinite;
 }
 
 /* 18_FRONTEND_ARCHITECTURE.md requires reduced motion to be honoured, and exactly

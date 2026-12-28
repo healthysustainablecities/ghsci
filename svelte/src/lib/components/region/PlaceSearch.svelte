@@ -2,6 +2,7 @@
 	import { MapPin, Search } from '@lucide/svelte';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { placeSearchQuery } from '#lib/api/queries.js';
 	import { problemOf } from '#lib/api/submit.js';
 	import { formatNumber } from '#lib/utils.js';
@@ -149,7 +150,7 @@
 			class="h-full w-full bg-transparent text-sm outline-hidden"
 		/>
 		{#if searching}
-			<span class="text-muted-foreground shrink-0 text-xs">{m.region_search_loading()}</span>
+			<LoadingState size="inline" class="shrink-0 text-xs" message={m.region_search_loading()} />
 		{/if}
 	</div>
 

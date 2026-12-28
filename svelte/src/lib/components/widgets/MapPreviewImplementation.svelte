@@ -14,6 +14,7 @@
 	import BaseMap from '#lib/components/map/BaseMap.svelte';
 	import { CircleLayer, GeoJSONSource } from 'svelte-maplibre-gl';
 	import RegionDrawControl from '#lib/components/region/RegionDrawControl.svelte';
+	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 
 	let {
@@ -76,7 +77,7 @@
 		{fitKey}
 		reveal
 		{loading}
-		veilWhileLoading
+		waiting={loading ? m.map_loading() : null}
 		{interactive}
 		{attributionPosition}
 		showFitControl={!!draw}

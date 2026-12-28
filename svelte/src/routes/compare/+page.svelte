@@ -122,7 +122,7 @@
 			Add a city to start comparing.
 		</p>
 	{:else if compare.isPending || catalog.isPending}
-		<LoadingState message="Loading cities…" />
+		<LoadingState message={m.compare_loading()} />
 	{:else}
 		<div class="bg-card overflow-x-auto rounded-xl border shadow-sm">
 			<table

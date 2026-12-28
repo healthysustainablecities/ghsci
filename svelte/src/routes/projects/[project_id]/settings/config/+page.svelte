@@ -196,10 +196,10 @@
 
 <ConfigSection title={m.settings_section_config()} description={m.config_description()}>
 	<div class="flex flex-wrap items-center gap-3">
-		<Button variant="outline" onclick={download} disabled={downloading}>
+		<Button variant="outline" onclick={download} disabled={downloading} loading={downloading}>
 			{downloading ? m.config_preparing() : m.config_download()}
 		</Button>
-		<Button variant="outline" onclick={validateOnServer} disabled={validating}>
+		<Button variant="outline" onclick={validateOnServer} disabled={validating} loading={validating}>
 			{validating ? m.config_validating() : m.config_validate()}
 		</Button>
 		<StatusPill variant={status.variant} label={status.label} />

@@ -86,7 +86,12 @@
 				</button>
 				<div class="flex gap-2">
 					<Button type="button" variant="outline" size="sm" onclick={cancel}>Cancel</Button>
-					<Button type="submit" size="sm" disabled={recentMfa.busy || !code.trim()}>
+					<Button
+						type="submit"
+						size="sm"
+						disabled={recentMfa.busy || !code.trim()}
+						loading={recentMfa.busy}
+					>
 						{recentMfa.busy ? 'Checking…' : 'Confirm'}
 					</Button>
 				</div>

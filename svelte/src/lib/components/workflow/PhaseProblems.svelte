@@ -86,9 +86,10 @@
 				size="sm"
 				variant="destructive"
 				disabled={run.rebuilding}
+				loading={run.rebuilding}
 				onclick={() => (confirming = true)}
 			>
-				<RotateCw class="size-3.5" aria-hidden="true" />
+				{#if !run.rebuilding}<RotateCw class="size-3.5" aria-hidden="true" />{/if}
 				{run.rebuilding ? m.problem_rebuilding() : m.problem_rebuild()}
 			</Button>
 		{:else if run && shown.action === 'update'}

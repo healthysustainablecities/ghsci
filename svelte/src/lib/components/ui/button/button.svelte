@@ -45,10 +45,14 @@
 		WithElementRef<HTMLAnchorAttributes> & {
 			variant?: ButtonVariant;
 			size?: ButtonSize;
+			/** What it was pressed for is under way: the ring turns at once, beside its text. */
+			loading?: boolean;
 		};
 </script>
 
 <script lang="ts">
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+
 	let {
 		class: className,
 		variant = 'default',
@@ -57,6 +61,7 @@
 		href = undefined,
 		type = 'button',
 		disabled,
+		loading = false,
 		children,
 		...restProps
 	}: ButtonProps = $props();
@@ -82,8 +87,10 @@
 		class={cn(buttonVariants({ variant, size }), className)}
 		{type}
 		{disabled}
+		aria-busy={loading || undefined}
 		{...restProps}
 	>
+		{#if loading}<Spinner aria-hidden="true" />{/if}
 		{@render children?.()}
 	</button>
 {/if}

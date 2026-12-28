@@ -413,7 +413,7 @@
 					grain="grid_cell"
 					metricLabel={paintedLabel}
 					metricUnit={paintedUnit}
-					pending={switching}
+					waiting={switching ? msg.loading_named({ name: results.selectedLabel }) : null}
 					regionBounds={layerState.regionBounds}
 					regionLoading={layerState.regionBoundsLoading}
 					regionFetchable={layerState.ready}
@@ -431,13 +431,6 @@
 				{/snippet}
 			</svelte:boundary>
 
-			<!-- Switching metric: plain <LoadingState>, the one waiting idiom
-				 everywhere. Non-interactive: the previous frame stays painted. -->
-			{#if switching}
-				<div class="pointer-events-none absolute inset-0 z-10">
-					<LoadingState message={msg.spinner_loading()} />
-				</div>
-			{/if}
 			<!-- The walking distance an access metric is read at, while one is painted. -->
 			{#if showAccessControl && access.answer && access.value !== null}
 				<AccessDistanceControl
@@ -568,7 +561,7 @@
 					data-testid="results-legend"
 					class={[
 						'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity',
-						switching && 'opacity-50'
+						switching && 'dim-late'
 					]}
 				>
 					<GraduatedLegend

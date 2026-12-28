@@ -153,9 +153,16 @@ test('another measure loads unseen, the one before it on the map until then', as
 	// Its view is being read.
 	await screen.rerender({ raster: { ...ready(null), state: 'pending' } });
 	expect(seen().map((one) => one.url)).toEqual([url('distance')]);
-	await screen.rerender({ measure: TEMPERATURE, raster: ready(url('stop')) });
+	await screen.rerender({
+		measure: TEMPERATURE,
+		measureName: 'Land surface temperature',
+		raster: ready(url('stop'))
+	});
 	await expect.poll(() => rasters().length).toBe(2);
 	expect(seen().map((one) => one.url)).toEqual([url('distance')]);
+	// Said over the map, by the name of what is chosen.
+	const waiting = screen.getByText('Loading Land surface temperature…');
+	await expect.element(waiting).toBeInTheDocument();
 	// The legend stays with the map it is of.
 	const legend = screen.getByTestId('profile-legend');
 	await expect.element(legend).toMatchTextContent(/Walk to a food market/);
@@ -163,6 +170,7 @@ test('another measure loads unseen, the one before it on the map until then', as
 	await expect.element(legend).toMatchTextContent(/Land surface temperature/);
 	await expect.poll(() => rasters().map((one) => one.url)).toEqual([url('stop')]);
 	expect(seen()).toHaveLength(1);
+	await expect.element(waiting).not.toBeInTheDocument();
 });
 
 test('a measure without a map takes the one before it away', async () => {

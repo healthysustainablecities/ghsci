@@ -1205,10 +1205,10 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 
-	// The auto-selected metric loads and paints (map not dimmed).
+	// The auto-selected metric loads and paints (nothing said over it).
 	const map = screen.getByTestId('results-map');
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
-	await expect.element(map).toHaveAttribute('data-pending', 'false');
+	await expect.element(map).toHaveAttribute('data-waiting', '');
 
 	// Switch to the other metric in the Indicators list.
 	await screen
@@ -1216,22 +1216,22 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 		.getByRole('option', { name: 'Population density' })
 		.click();
 
-	// Consistency: the map keeps painting the PREVIOUS metric, dimmed (not blank).
+	// Consistency: the map keeps painting the PREVIOUS metric (not blank), and says what it waits for.
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
-	await expect.element(map).toHaveAttribute('data-pending', 'true');
+	await expect.element(map).toHaveAttribute('data-waiting', 'Loading Population density…');
 	await expect.element(map).toHaveAttribute('data-raster-url', painted('intersection_density'));
 
 	// The values are in, but not the tiles: they load behind the visible frame.
 	resolvePop({ c0: 1, c1: 2 });
 	await expect.element(map).toHaveAttribute('data-staged-url', painted('population_per_sqkm'));
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
-	await expect.element(map).toHaveAttribute('data-pending', 'true');
+	await expect.element(map).toHaveAttribute('data-waiting', 'Loading Population density…');
 
-	// Atomic swap once they are in: map flips to the new metric, undimmed.
+	// Atomic swap once they are in: map flips to the new metric, and the message goes.
 	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
 	await expect.element(map).toHaveAttribute('data-staged-url', '');
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Population density');
-	await expect.element(map).toHaveAttribute('data-pending', 'false');
+	await expect.element(map).toHaveAttribute('data-waiting', '');
 });
 
 test('the next metric waits on its own scale while the first keeps its colours', async () => {
@@ -1297,7 +1297,7 @@ test('an indicator whose distribution cannot be read says so, and the map stops 
 	// Nothing more is coming, so nothing says it is, and the map does not go on
 	// showing the previous metric under the one the reader chose.
 	await expect.element(screen.getByTestId('map-failed')).toBeVisible();
-	await expect.element(map).toHaveAttribute('data-pending', 'false');
+	await expect.element(map).toHaveAttribute('data-waiting', '');
 	await expect.element(map).toHaveAttribute('data-raster-url', '');
 	await expect.element(screen.getByText('Loading…')).not.toBeInTheDocument();
 	await expect.element(screen.getByTestId('results-legend')).not.toBeInTheDocument();

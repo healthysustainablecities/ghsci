@@ -185,7 +185,13 @@
 					<Button type="button" variant="outline" size="sm" onclick={() => (open = false)}>
 						{m.confirm_cancel()}
 					</Button>
-					<Button type="submit" variant="destructive" size="sm" disabled={busy || !ready}>
+					<Button
+						type="submit"
+						variant="destructive"
+						size="sm"
+						disabled={busy || !ready}
+						loading={busy}
+					>
 						{busy ? m.account_delete_deleting() : m.account_delete_confirm()}
 					</Button>
 				</div>

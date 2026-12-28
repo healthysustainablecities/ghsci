@@ -16,7 +16,7 @@
 	import { applyAuthStatus } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		BASEMAP_CONFIG,
@@ -49,7 +49,7 @@
 		fitKey = null,
 		reveal = false,
 		loading = false,
-		veilWhileLoading = false,
+		waiting = null,
 		interactive = true,
 		attributionPosition = 'bottom-right',
 		compactAttribution = true,
@@ -81,9 +81,9 @@
 		reveal?: boolean;
 		/** The framing target is still being fetched (gates the reveal fallback). */
 		loading?: boolean;
-		/** Once revealed, blur the map while `loading` again: a re-fetch keeps the
-		 *  map in view instead of hiding it behind the opaque curtain. */
-		veilWhileLoading?: boolean;
+		/** What the map is waiting for (e.g. "Loading Walkability…"), said over the map,
+		 *  which stays in view, faded. Null: nothing. */
+		waiting?: string | null;
 		/** Allow pan and zoom. A preview that only depicts turns it off. */
 		interactive?: boolean;
 		/** Where the compact credit sits, clear of anything overlaid on the map. */
@@ -129,7 +129,6 @@
 	const showMapDisplay = $derived(
 		(showStyleControl || interactive) && (viewControl || showStyleControl)
 	);
-	const veiled = $derived(veilWhileLoading && loading);
 
 	// One-shot keyed framing + reveal-on-settle, shared with every map shell.
 	const camera = new MapCamera();
@@ -342,27 +341,21 @@
 		     so the world→region jump and tile pop-in are never seen. The state
 		     machine is shared (MapCamera); only this markup is shell-specific. -->
 		<div
-			class={cn(
-				'absolute inset-0 z-20 flex items-center justify-center',
+			class={[
+				'bg-card absolute inset-0 z-20',
 				// Down at once, and lifted slowly.
-				camera.revealed ? 'transition-all duration-500' : 'bg-card opacity-100',
-				camera.revealed && veiled && 'bg-background/50 pointer-events-none backdrop-blur-sm',
-				camera.revealed && !veiled && 'pointer-events-none opacity-0'
-			)}
-			role="status"
-			aria-live="polite"
-			aria-hidden={camera.revealed && !veiled}
+				camera.revealed && 'pointer-events-none opacity-0 transition-opacity duration-500'
+			]}
 			data-testid="map-curtain"
-			data-revealed={camera.revealed && !veiled}
-		>
-			{#if !camera.revealed || veiled}
-				<span class="appear-late text-muted-foreground flex items-center gap-2 text-sm font-medium">
-					<Spinner class="size-4" aria-hidden="true" />
-					Loading map…
-				</span>
-			{/if}
-		</div>
+			data-revealed={camera.revealed}
+		></div>
 	{/if}
+	<LoadingState
+		size="over"
+		message={waiting ?? m.map_loading()}
+		covered={typeof fitOptions?.padding === 'object' ? fitOptions.padding : undefined}
+		loading={waiting !== null || (reveal && !camera.revealed)}
+	/>
 
 	{#if showFitControl || showMapDisplay || controls}
 		<div

@@ -91,7 +91,7 @@
 				placeholder={m.snapshots_label_placeholder()}
 			/>
 		</div>
-		<Button type="submit" disabled={saving || !label.trim()}>
+		<Button type="submit" disabled={saving || !label.trim()} loading={saving}>
 			{saving ? m.snapshots_saving() : m.snapshots_save()}
 		</Button>
 	</form>

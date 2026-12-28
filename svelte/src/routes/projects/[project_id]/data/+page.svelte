@@ -202,7 +202,7 @@
 	</header>
 
 	{#if assets.isPending && !assetsFailure.current}
-		<LoadingState size="inline" message="Loading the data inventory…" />
+		<LoadingState size="inline" message={m.data_loading()} />
 	{:else if assetsFailure.current}
 		<InlineMessage
 			variant="error"

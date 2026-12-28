@@ -8,12 +8,13 @@
 	import type { Component, Snippet } from 'svelte';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		load,
 		props,
 		failureTitle,
-		loadingMessage = 'Loading…',
+		loadingMessage = m.loading(),
 		pending,
 		failureClass
 	}: {

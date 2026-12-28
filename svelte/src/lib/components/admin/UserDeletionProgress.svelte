@@ -131,7 +131,7 @@
 			<p class="text-destructive text-xs">{deletion.detail ?? m.user_deletion_stopped()}</p>
 			<!-- Only where someone can act on it: resuming is an administrator's. -->
 			{#if follow}
-				<Button variant="outline" size="sm" disabled={retrying} onclick={retry}>
+				<Button variant="outline" size="sm" disabled={retrying} loading={retrying} onclick={retry}>
 					{retrying ? m.user_deletion_resuming() : m.user_deletion_retry()}
 				</Button>
 			{/if}

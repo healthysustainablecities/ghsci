@@ -12,6 +12,7 @@
 	import { fitMapToBbox } from '#lib/components/map/mapCamera.js';
 	import StagedMap from '#lib/components/map/StagedMap.svelte';
 	import ValueRasterLayer from '#lib/components/map/ValueRasterLayer.svelte';
+	import * as m from '#lib/paraglide/messages.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import { MAP_INK } from './profile.js';
 	import type { MapFrame } from './profileMap.js';
@@ -21,6 +22,7 @@
 		region,
 		frame,
 		waiting,
+		next,
 		pin,
 		credits,
 		padding,
@@ -34,6 +36,8 @@
 		frame: MapFrame | null;
 		/** The measure chosen has a raster to come: the one shown stays until then. */
 		waiting: boolean;
+		/** That measure's name. */
+		next: string;
 		pin: { lon: number; lat: number } | null;
 		credits: string[];
 		padding: PaddingOptions;
@@ -247,6 +251,7 @@
 	fitOptions={{ padding }}
 	fitKey="profile"
 	{credits}
+	waiting={waiting || !same(frame, shown) ? m.loading_named({ name: next }) : null}
 	showFitControl
 	onFit={() => {
 		near = false;
