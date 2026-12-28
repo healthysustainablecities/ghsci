@@ -7,7 +7,8 @@ requested **profile** (see ``ghsci.api.upload_profiles``):
 
 - the file type (extension) must be in the profile's allowlist, and its first
   bytes must match the profile's signatures where it has any;
-- a ``.zip`` gets the GTFS archive checks before it is kept;
+- a ``.zip`` gets the GTFS archive checks before it is kept, and a vector or
+  raster file the content check every run makes (``uploads.content_problem``);
 - the server chooses the on-disk name (a uuid), so the client filename can't
   cause path traversal.
 
@@ -71,7 +72,7 @@ from ghsci.api.upload_profiles import (
 from ghsci.auth.errors import RateLimitedError
 from ghsci.auth.ratelimit import RequestRateLimiter
 from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedRefused, check_feed_zip
-from ghsci.uploads import user_uploads_root
+from ghsci.uploads import content_problem, user_uploads_root
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["uploads"])
 
@@ -348,6 +349,8 @@ async def _store_upload(
         assert dest.path is not None
         if dest.ext == ".zip":
             await run_in_threadpool(_check_archive, dest.path)
+        elif await run_in_threadpool(content_problem, dest.path):
+            raise UploadContentRejectedError(profile.kind, dest.ext)
     except BaseException as exc:
         # Never leave a partial, oversized or refused file behind.
         with anyio.CancelScope(shield=True):

@@ -7,13 +7,15 @@ validation, and the TOCTOU-safe staging of an uploaded file into the API
 process's trust boundary.
 
 This is the domain layer — distinct from ``api/uploads.py`` (the HTTP route).
-It imports only ``ghsci.storage.errors`` + stdlib, so any layer can depend on
-it without an import cycle.
+It imports only ``ghsci.storage.errors`` + stdlib (and rasterio or pyogrio,
+when a file is checked), so any layer can depend on it without an import cycle.
 """
 
 from __future__ import annotations
 
 import errno
+import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,8 @@ from ghsci.storage.errors import UnresolvableConfigError
 # Shapefile/sidecar sets). The allowlist the upload gate and apply staging
 # both read, so accepted formats can never disagree.
 SINGLE_FILE_VECTOR_EXTENSIONS = frozenset({".fgb", ".geojson", ".gpkg", ".json"})
+# A population raster is a GeoTIFF; only a file named as one is checked as one.
+RASTER_EXTENSIONS = frozenset({".tif", ".tiff"})
 
 # The settings section that supplies each source's file, by its field label. A
 # refusal carries it as its error code, and the failure screen links there.
@@ -55,6 +59,151 @@ def ensure_single_file_vector_upload(path: Any, *, field_label: str) -> None:
             "Shapefile/sidecar datasets to GeoPackage before upload.",
             context=source_error_context(field_label),
         )
+
+
+def ensure_raster_upload(path: Any, *, field_label: str) -> None:
+    """A population source must be named as a GeoTIFF: the name is what gets its
+    content checked as one (:func:`content_problem`)."""
+    suffix = Path(path).suffix.lower()
+    if suffix not in RASTER_EXTENSIONS:
+        raise UnresolvableConfigError(
+            f"{field_label} uses {suffix or 'no'} extension; a population raster "
+            f"must be a GeoTIFF ({', '.join(sorted(RASTER_EXTENSIONS))}).",
+            context=source_error_context(field_label),
+        )
+
+
+# The first bytes of a TIFF: classic and BigTIFF, in both byte orders.
+_TIFF_SIGNATURES = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
+
+# The GDAL drivers each vector extension may turn out to be.
+_JSON_DRIVERS = frozenset({"GeoJSON", "TopoJSON", "ESRIJSON", "JSONFG"})
+_VECTOR_DRIVERS = {
+    ".fgb": frozenset({"FlatGeobuf"}),
+    ".gpkg": frozenset({"GPKG"}),
+    ".geojson": _JSON_DRIVERS,
+    ".json": _JSON_DRIVERS,
+}
+
+# A JSON made of empty lists takes about 30 times its size to parse, so one at a
+# time. ponytail: a lock per process; a streaming parser if uploads ever queue.
+_ONE_JSON = threading.Lock()
+
+# The ``crs`` types a GeoJSON may state. A list of what is allowed, not of what
+# GDAL fetches: it fetches any type that starts with ``link`` or ``url``.
+_NAMED_CRS_TYPES = ("name", "epsg", "ogc")
+
+_UNNAMED_TYPE = object()
+
+
+def _as_gdal_compares(text: str) -> str:
+    """Cut at the first NUL, without case."""
+    return text.split("\0", 1)[0].lower()
+
+
+def _check_object(pairs: list[tuple[str, Any]]) -> Any:
+    """``json`` hook: refuse a ``crs`` object with a ``type`` that is not a named
+    coordinate system. It sees every pair, so a repeated name hides nothing, and
+    it keeps no object, so a large file is not held in memory as Python values."""
+    unnamed = False
+    for key, value in pairs:
+        name = _as_gdal_compares(key)
+        if name == "crs" and value is _UNNAMED_TYPE:
+            raise ValueError("the crs is not a named coordinate system")
+        if name == "type":
+            named = isinstance(value, str) and (
+                _as_gdal_compares(value) in _NAMED_CRS_TYPES
+            )
+            unnamed = unnamed or not named
+    return _UNNAMED_TYPE if unnamed else None
+
+
+def _no_number(_text: str) -> None:
+    return None
+
+
+def _bytes_are_safe(path: Path, suffix: str) -> bool:
+    if suffix in RASTER_EXTENSIONS:
+        with path.open("rb") as fp:
+            if fp.read(4) not in _TIFF_SIGNATURES:
+                return False
+        import rasterio
+
+        # GDAL opens the file this tag names, with any driver, once it wants an
+        # overview; reading the tag opens nothing.
+        with rasterio.open(path, driver="GTiff") as src:
+            return not src.get_tag_item("OVERVIEW_FILE", "OVERVIEWS")
+    if suffix == ".gpkg":
+        with path.open("rb") as fp:
+            return fp.read(16) == b"SQLite format 3\x00"
+    if suffix == ".fgb":
+        with path.open("rb") as fp:
+            head = fp.read(8)  # "fgb", major version, "fgb", patch version
+        return head[:3] == b"fgb" and head[4:7] == b"fgb"
+    with _ONE_JSON:
+        return _json_is_safe(path.read_bytes())
+
+
+def _json_is_safe(data: bytes) -> bool:
+    if not data.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{"):
+        return False
+    json.loads(
+        data,
+        object_pairs_hook=_check_object,
+        parse_float=_no_number,
+        parse_int=_no_number,
+        strict=False,  # GDAL accepts a tab or a line break inside a text
+    )
+    return True
+
+
+def _opens_as_expected(path: Path, suffix: str) -> bool:
+    """Whether GDAL reads the file as the format its extension names. The first
+    bytes do not settle that: a JSON text can hold another format's opening, and
+    GDAL asks each driver in turn. ``ghsci/__init__`` keeps the drivers that
+    follow pointers from being asked."""
+    import pyogrio
+
+    if suffix == ".gpkg":
+        # A view is a query the file brings along, and reading it can take for
+        # ever. SQLite's own list: the type in ``sqlite_master`` can be a lie.
+        views = "SELECT count(*) AS n FROM pragma_table_list WHERE type = 'view'"
+        if pyogrio.read_dataframe(path, sql=views, read_geometry=False)["n"][0]:
+            return False
+    layers = pyogrio.list_layers(path)
+    if not len(layers):
+        return False
+    driver = pyogrio.read_info(path, layer=str(layers[0][0]))["driver"]
+    return driver in _VECTOR_DRIVERS[suffix]
+
+
+def content_problem(path: Any) -> str | None:
+    """Why GDAL must not open the vector or raster file at ``path``, or ``None``.
+
+    GDAL picks its driver from the content, not from the name, and some formats
+    name another file or an address, which GDAL then opens. So the content has to
+    be what the extension says, and must not lead elsewhere. A file with any other
+    extension is not checked: whoever hands a path to GDAL requires one of these
+    first (:func:`ensure_single_file_vector_upload`, :func:`ensure_raster_upload`).
+    """
+    file = Path(path)
+    suffix = file.suffix.lower()
+    if suffix not in SINGLE_FILE_VECTOR_EXTENSIONS | RASTER_EXTENSIONS:
+        return None
+    try:
+        safe = _bytes_are_safe(file, suffix) and (
+            suffix in RASTER_EXTENSIONS or _opens_as_expected(file, suffix)
+        )
+    except (OSError, ValueError, RuntimeError):
+        # Not JSON, not UTF-8, nested too deep, or not readable by GDAL: the errors
+        # of rasterio and pyogrio are of these types.
+        safe = False
+    if safe:
+        return None
+    return (
+        f"the file is not a valid {suffix} file, or it refers to another file or "
+        "a web address"
+    )
 
 
 def user_uploads_root(uploads_dir: Any, owner_id: str | None) -> Path:
@@ -200,7 +349,9 @@ def _stage_source_file(
        fallback: resolve the original path AFTER opening but
        trust the open's NOFOLLOW + fstat checks).
     4. Stream-copy the open fd into a fresh file under
-       ``staging_dir``. Return that path.
+       ``staging_dir``.
+    5. Check the copy's content (:func:`content_problem`): it is what
+       GDAL will open. Return its path.
 
     Subsequent reads use the staged copy — an attacker mutating
     ``uploads_dir`` after this returns can't redirect them. The
@@ -447,12 +598,19 @@ def _stage_source_file(
 
     assert staged_path is not None  # noqa: S101  control flow above always sets
 
+    if problem := content_problem(staged_path):
+        staged_path.unlink(missing_ok=True)
+        raise UnresolvableConfigError(f"{field_label}: {problem}.")
+
     return str(staged_path), digest.hexdigest()
 
 
 __all__ = [
     "CONFIG_PATH_FIELDS",
+    "RASTER_EXTENSIONS",
     "SINGLE_FILE_VECTOR_EXTENSIONS",
+    "content_problem",
+    "ensure_raster_upload",
     "ensure_single_file_vector_upload",
     "iter_config_paths",
     "rewrite_legacy_upload_paths",

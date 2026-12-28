@@ -633,6 +633,18 @@ A path copied from another user then fails `relative_to` and raises the existing
 
 Returning an absolute server path remains ugly — it leaks the data-dir layout. Replacing it with an opaque handle means changing `region.path` semantics through every resolver. **Out of scope; note it as the future shape.**
 
+**A file's content is a path too.** GDAL picks its driver from the content, not from the name, and some formats name another file or an address, which GDAL then opens. So `stage_source_file` checks every copy it makes (`uploads.content_problem`) before any reader opens it, and the upload route makes the same check:
+
+| Extension | Accepted |
+|---|---|
+| `.gpkg`, `.fgb` | the format's own first bytes, and GDAL opens it as that format; a GeoPackage has no views, because a view is a query that reading the file would run |
+| `.geojson`, `.json` | a JSON object in which any `crs` with a `type` is a named one (`name`, `EPSG`, `OGC`), and GDAL opens it as one of the JSON formats |
+| `.tif`, `.tiff` | a TIFF that GDAL's GeoTIFF driver opens and whose overviews are not in another file |
+
+The first bytes are not enough, because a valid JSON or FlatGeobuf opening can be followed by another format. So `ghsci/__init__.py` also turns off, for every process, the GDAL drivers that only point elsewhere (`GDAL_SKIP`) and the SpatiaLite functions that let a GeoPackage table read a file (`SPATIALITE_LOAD=NO`). GDAL reads both when it first loads, so nothing may load it before `ghsci`.
+
+No other extension is checked, so a reader that hands a path to GDAL first requires one of these names: `ensure_single_file_vector_upload` (region, custom areas, report boundaries) and `ensure_raster_upload` (population). Files are checked when staged, so one uploaded before the check existed is covered. Without `uploads_dir` (local development) nothing is staged and nothing is checked.
+
 ### 6.1a Existing uploads need a cutover migration — and "read-only legacy" is not it
 
 Re-rooting the resolver breaks every adopted project whose draft or snapshot references a file in today's flat directory. And simply allowing reads from the old flat root — even read-only — is **not** isolation: read-only is an integrity control, not an authorization control; any user could still reference another user's historical file. The cutover therefore runs a real migration, `python -m ghsci.auth.migrate_uploads` (maintenance window, idempotent, dry-run mode with a report):

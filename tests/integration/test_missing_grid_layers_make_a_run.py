@@ -31,6 +31,7 @@ from ghsci.storage import grid_layers
 from ghsci.storage.ids import IndicatorResultGenerationId, ProjectId
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.backends import POSTGRES_DSN_ENV, _unique_schema
+from tests._support.geotiff import tiny_geotiff
 from tests._support.grid import grid_batch, grid_source, layer_write
 from tests._support.progress import plane_progress
 from tests._support.stub_chain import (
@@ -218,7 +219,7 @@ def chain(monkeypatch: pytest.MonkeyPatch) -> Iterator[Chain]:
 def _new_project(client: TestClient, home: Path) -> str:
     raster = home / "uploads" / "pop.tif"
     raster.parent.mkdir(parents=True, exist_ok=True)
-    raster.write_bytes(b"never read")
+    raster.write_bytes(tiny_geotiff())
     config = make_project_config(
         name="Gap",
         codename="gap",

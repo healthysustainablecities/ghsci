@@ -23,8 +23,8 @@ from ghsci.storage.errors import UnresolvableConfigError
 def _make_uploads(tmp_path: Path) -> tuple[Path, Path, Path]:
     uploads_dir = tmp_path / "uploads"
     uploads_dir.mkdir()
-    src = uploads_dir / "region.gpkg"
-    src.write_bytes(b"dummy region bytes")
+    src = uploads_dir / "region.geojson"
+    src.write_bytes(b'{"type":"FeatureCollection","features":[]}')
     staging_dir = tmp_path / "staging"
     return uploads_dir, src, staging_dir
 

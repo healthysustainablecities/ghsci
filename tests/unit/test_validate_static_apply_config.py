@@ -311,7 +311,7 @@ def test_uploads_dir_stages_the_custom_areas_file(tmp_path: Path) -> None:
     pop = uploads / "pop.tif"
     areas = uploads / "areas.geojson"
     _make_pop_raster(pop)
-    areas.write_text("{}")
+    areas.write_text('{"type":"FeatureCollection","features":[]}')
 
     def resolve() -> StaticApplyConfigResult:
         return validate_static_apply_config(
@@ -675,7 +675,7 @@ def test_uploads_dir_rejects_poi_rule_paths_outside_sandbox(
     staging = tmp_path / "staging"
     staging.mkdir()
     pop = uploads / "pop.tif"
-    pop.write_bytes(b"x")
+    _make_pop_raster(pop)
     outside = tmp_path / "outside.yaml"
     outside.write_text("secret: value")
     inside = uploads / "rules.yaml"
