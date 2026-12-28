@@ -97,15 +97,14 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `country` | `CountryReference \| None` | `None` | ISO 3166-1 alpha-2 (§2.4). Reports use this to pull country-level baselines for relative scoring. |
 | `sources` | `ProjectSources` | required | Data source bindings — see §3.1. |
 | `aggregation` | `AggregationConfig` (discriminated union on `method`) | `CanonicalGridAggregation(method="canonical")` | The project's aggregation support — the analysis lattice every grid-grain result reports on. Default: the canonical grid (Settings › Aggregation › Custom; ADR 0021); projects created in the app start on legacy GHSCI's 100 m population grid (Standard). Drafts saved before a default moved keep what they ran on: the canonical grid (`global/0003`, Postgres `0018`) or legacy GHSCI's grid (`global/0004`, Postgres `0025`). Variants: `legacy_grid` (`cell_size_m`, default 100: the population raster resampled with GDAL's `sum` onto squares of that size in `metric_crs`, stored as whole people — threaded as `raster_pixels` with `resample_m` and `round_value: true`), `canonical` (Settings › Aggregation › Custom: `active_grid_name` — the `g1` Mollweide resolution ladder, `g1_mollweide_100m` (default) to `g1_mollweide_1000m` in 100 m steps per ADR 0009, listed by `GET /api/v1/catalog/grids`; the system of record), `metric_regular` (fishnet: `grid_size_m`, default 100 m; optional `grid_crs`; shown in the UI only to a project already on it), `raster_pixels` (the population product's own pixel lattice, shown in the UI only to a project already on it; optional `resample_m` is `legacy_grid`'s loader-level form). Threaded to `RasterGridLoaderParams` by the resolver (`method` → `grid_method`). |
-| `population` | `PopulationConfig` | `PopulationConfig()` | Population value knobs: `round_value` (plain `raster_pixels` only; `legacy_grid` always stores whole people) + `threshold` (map display filter, never threaded to the loader). The dataset itself is `sources.population`; the lattice is `aggregation`. |
 | `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, origin model, topology, construction backend) — see §2.6. Replaces the former `sources.network_overrides`. |
 | `sample_points` | `SamplePointsConfig` | `SamplePointsConfig()` | Origin sampling along the network (§2.7). Replaces `sources.sample_points_overrides`. |
-| `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
+| `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer, sample-point snap, access-score thresholds) + `display` (`shown` or `hidden`, per published metric; a hidden one is still computed) — see §6. |
 | `poi` | `PoiConfig` | `PoiConfig()` | Per-project POI (destination) taxonomy overlays (§2.7). Replaces `sources.poi_overrides`. |
 | `green_space` | `GreenSpaceConfig` | `GreenSpaceConfig()` | Green space from Sentinel-2 imagery (ADR 0019; Settings › Green space), measured for every project: `method`, who builds the year's NDVI layer (`ndvi_year`): `legacy_ee`, the default, "Legacy (Earth Engine)", legacy's expression with its `QA60` cloud mask, which reads the unbuffered region on a 50 m grid in `metric_crs`; `legacy_ee_scl`, "Legacy, better cloud mask (Earth Engine)", the same with the scene classification as the mask; or `reviewed`, "Open data (no Google)" (ADR 0023; the two Earth Engine choices need the server's credential, `deployment.earth_engine`, §4.10b), `year` (empty: the target year, or the year before while it has not ended), `ndvi_threshold` (0.2) and `max_scene_cloud_pct` (90). |
-| `custom_areas` | `CustomAreasConfig \| None` | `None` | One uploaded file of polygons reported area by area (ADR 0020; Settings › Aggregation, Results by): `path`, `original_filename` (display only), `name_column` (empty: areas are numbered), `report_by_areas` (false: the file's `custom_area` indicators are computed but the results and the report stay by grid; true: the Analysis page opens on the areas and the report's maps colour each area), `layer` (empty: the file's only layer; a file with several needs one named), `where` (a filter on the file's rows, e.g. `kind == 'district'`; empty: every row) and `source_crs` (the coordinate system of a file that states none; empty: `default_source_crs`, then EPSG:4326). Set, `CustomAreasLoader` runs and the `custom_area` indicators are scheduled. The file needs polygons that cover the study region; the Aggregation page previews them with the options the run reads them with. |
+| `custom_areas` | `CustomAreasConfig \| None` | `None` | One uploaded file of polygons reported area by area (ADR 0020; Settings › Aggregation, Results by): `path` (empty: chosen but not added yet, which a run refuses and nothing else reads), `original_filename` and `size_bytes` (display only), `name_column` (empty: areas are numbered), `report_by_areas` (false: the file's `custom_area` indicators are computed but the results and the report stay by grid; true: the Analysis page opens on the areas and the report's maps colour each area), `layer` (empty: the file's only layer; a file with several needs one named), `where` (a filter on the file's rows, e.g. `kind == 'district'`; empty: every row) and `source_crs` (the coordinate system of a file that states none; empty: `default_source_crs`, then EPSG:4326). Set, `CustomAreasLoader` runs and the `custom_area` indicators are scheduled. The file needs polygons that cover the study region; the Aggregation page previews them with the options the run reads them with. |
 | `urban_heat` | `UrbanHeatConfig` | `UrbanHeatConfig()` | The urban heat vulnerability index (ADR 0019; Settings › Urban heat), measured for every project with legacy's method (ADR 0025): `method` (`legacy_ee`, the default, "Legacy method on Earth Engine", which needs the server's credential, `deployment.earth_engine`; or `legacy_open`, "Legacy method on open data") and `year` (empty: the latest hot season that has ended, up to the target year; `heat_season` finds it and keeps it until the sources are checked for updates). `HeatSeasonLoader` decides the season, its year and the metric CRS (the project's, else the region's UTM zone); the two composites and `UrbanHeatLoader` read all three from it. They run for every project and the heat indicators are scheduled; without a deployment's GRDI copy, those that need SHDI and IMR are not. |
-| `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
+| `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | The authors — see §2.5. |
 | `reporting` | `ReportingConfig` | `ReportingConfig()` | Which reports to render, in which languages, and the project's own report text — see §2.8. Never part of the analysis fingerprints. |
 
 **Validators:**
@@ -138,6 +137,7 @@ Define the analysis area by a polygon read from disk.
 |---|---|---|---|
 | `kind` | `Literal["file"]` | `"file"` | Discriminator. |
 | `path` | `Path` | required | File path to a vector dataset readable by `geopandas.read_file`. In production uploads mode (`DeploymentConfig.storage.uploads_dir` set), region files must be single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`); convert Shapefile sidecar datasets to GeoPackage before upload. |
+| `original_filename`, `size_bytes` | `str \| None`, `int \| None` | `None` | The name and size of the uploaded file, for the web app to show. No result depends on them, so they change no fingerprint. |
 | `layer` | `str \| None` | `None` | Layer name (required for multi-layer formats: GeoPackage, FileGDB). |
 | `where` | `str \| None` | `None` | Pandas-style query filter (e.g. `"name == 'Las Palmas de Gran Canaria'"`). Applied after read. |
 | `source_crs` | `str \| None` | `None` | CRS used only when the file has no embedded CRS metadata. Explicit file metadata wins; if omitted, `ProjectConfig.default_source_crs` may fill it before the EPSG:4326 fallback. |
@@ -181,15 +181,11 @@ the production boundary is reproducible.
 
 `src/ghsci/settings/project_config.py:54-61`
 
-Author/contact metadata for reports.
+Author metadata for reports.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `authors` | `list[str]` | `[]` | The project's authors; the report cites them. |
-| `contact_name` | `str \| None` | `None` | Primary contact full name. |
-| `contact_email` | `EmailStr \| None` | `None` | Primary contact email (Pydantic `EmailStr` validation). |
-| `contact_position` | `str \| None` | `None` | Job title or institutional position. |
-| `project_url` | `AnyUrl \| None` | `None` | Project / organisation website URL. |
 
 ### 2.6 `StreetNetworkConfig`
 
@@ -236,13 +232,11 @@ density buffer `density_buffer_m`,
 are **not** here — they are per-indicator and live under
 `project_config.indicators.overrides[<slug>]` (§6), validated against each
 indicator's parameter schema. The one project-level exception is
-`access_scores: AccessScoresConfig`, whose fields are seeded by name into every
-indicator that declares them (a per-slug override still wins):
+`access_scores: AccessScoresConfig`, seeded into every indicator that declares it
+(a per-slug override still wins):
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `scoring` | `"binary" \| "soft_threshold" \| None` | `None` | Access-score method for every access score; `None` seeds nothing. |
-| `slope` | `PositiveFloat \| None` | `None` | Sigmoid steepness for `soft_threshold`; `None` seeds nothing. |
 | `search_limit_m` | `int` (500–3000) | `2000` | The project search limit: seeded as `accessibility_distance_m`, so every access distance is stored out to it and any threshold up to it can be scored. Under `legacy_v4_16` it is also the network leg cap. |
 
 **`sample_points: SamplePointsConfig`** — origin sampling (only when
@@ -288,9 +282,9 @@ and never makes the analysis stale.
 | `publication_ready` | `bool` | `False` | Until true, every page is marked "DRAFT ONLY". |
 | `example` | `bool` | `False` | Cites the report as an example. |
 | `doi` | `str \| None` | `None` | The report's DOI; default: the report series' DOI. |
-| `cover_image`, `introduction_image` | `ReportImage \| None` | `None` | Photographs (`path` from a `report_image` upload, `credit`, `description` = alternative text). |
+| `cover_image`, `introduction_image` | `ReportImage \| None` | `None` | Photographs (`path` from a `report_image` upload, `original_filename` and `size_bytes` (display only), `credit`, `description` = alternative text). |
 | `boundary_citation` | `str` | `""` | Citation of the study-region boundary when no boundary layers are given. |
-| `boundary_layers` | `dict["administrative" \| "urban", BoundaryLayer]` | `{}` | Boundaries drawn on the study-region map for context (`path`, `where`, `source` for the legend, `citation`). `where` is the region file's filter (e.g. `"name == 'Las Palmas'"`), evaluated as a region file's is, after read; it is never handed to GDAL as SQL, nor to pandas' `query`. It is refused as a region file's is, and the report then fails with the reason: outside the grammar (before the file is read), a part that is not a true/false condition (a bare number or text column, or one as an operand of `and`/`or`/`not`), `x in [col]` with one column (write `x == col`), a column the file does not have, or a filter that matches no feature. A missing value matches no comparison but `!=`. A filter in GDAL's comparison grammar (`=`, `<>`, `AND`, `OR`, `NOT`, `IN`, `'…'` strings), as legacy configs wrote them for `ogr2ogr -where`, is respelled into it; anything else in GDAL's grammar is refused. |
+| `boundary_layers` | `dict["administrative" \| "urban", BoundaryLayer]` | `{}` | Boundaries drawn on the study-region map for context (`path`, `original_filename` and `size_bytes` (display only), `where`, `source` for the legend, `citation`). `where` is the region file's filter (e.g. `"name == 'Las Palmas'"`), evaluated as a region file's is, after read; it is never handed to GDAL as SQL, nor to pandas' `query`. It is refused as a region file's is, and the report then fails with the reason: outside the grammar (before the file is read), a part that is not a true/false condition (a bare number or text column, or one as an operand of `and`/`or`/`not`), `x in [col]` with one column (write `x == col`), a column the file does not have, or a filter that matches no feature. A missing value matches no comparison but `!=`. A filter in GDAL's comparison grammar (`=`, `<>`, `AND`, `OR`, `NOT`, `IN`, `'…'` strings), as legacy configs wrote them for `ogr2ogr -where`, is respelled into it; anything else in GDAL's grammar is refused. |
 
 `ReportLanguage` fields, all optional (a missing one falls back to the catalogue's
 wording for that language): `name`, `country`, `summary_spatial`, `city_context`,
@@ -313,7 +307,6 @@ selections** — loader processing knobs live in typed top-level sections (§2.6
 | `population` | `SourceSelection` | required | Population raster source. Drives `RasterGridLoader`. Typically GHS-POP, WorldPop, or a national gridded census product. |
 | `osm` | `SourceSelection` | required | OpenStreetMap source. **Mandatory** (no default) — nearly every indicator needs a pedestrian network, POIs, or something derived from them, so there is no population-only product mode; a config omitting `osm` is rejected at `ProjectConfig` construction. |
 | `gtfs` | `list[SourceSelection]` | `[]` | Zero or more GTFS feeds. When non-empty, `GtfsLoader` runs and PT-related indicators activate. |
-| `custom_data` | `list[SourceSelection]` | `[]` | Reserved for custom user-provided datasets (M11+). Accepted in drafts/saved configs, but **apply rejects a non-empty list** (`UnresolvableConfigError`) until a loader is wired — never silently ignored. |
 
 > **Breaking change (fast-follow):** the former `sample_points_overrides` /
 > `accessibility_overrides` / `poi_overrides` / `open_space_overrides` dicts on
@@ -339,6 +332,7 @@ Uniform shape for every populated source slot.
 | `loader` | `str` | required | Loader name (e.g. `"RasterGridLoader"`, `"GtfsLoader"`). Must match a registered `@source_loader`. |
 | `preset` | `str \| None` | `None` | Catalog dataset preset ID (e.g. `"ghs_pop_2023a"`, `"worldpop_r2025a"`, `"ghsl_ghs_pop_r2023a"`). When set, `params` and `metadata` are pre-filled from the preset and may be overridden field-by-field. When `None`, this is a **custom** selection. |
 | `params` | `dict[str, Any]` | `{}` | Loader-specific parameters. Validated by the loader's `*LoaderParams` model at apply time. |
+| `original_filename`, `size_bytes` | `str \| None`, `int \| None` | `None` | The name and size of the uploaded file, for the web app to show. No result depends on them, so they change no fingerprint. |
 | `metadata` | `DatasetMetadata \| None` | `None` | Citation, attribution, licence — see §3.3. **Required** for custom sources (no preset). |
 
 **Validator (`_custom_requires_metadata`):** when `preset is None`, `metadata` must
@@ -734,7 +728,7 @@ source modes".
 | `min_intersection_pct` | `float \| None` | `None` | Drop pixels whose **acquisition**-region coverage < this fraction (0–1). An acquisition-side filter — *not* a boundary-weighting rule. Analytical boundary treatment is fractional and automatic: every cell carries `attributes_json.analysis_region_overlap_fraction` and contributes its population in proportion to it. The old all-or-nothing 10 % membership test is gone. |
 | `nodata_policy` | `Literal["zero","error","missing"]` | `error` | What the source product's NoData *means*: `zero` (unpopulated — ocean/outside the modelled extent; only where the product documents it, as the shipped population presets do), `error` (safe default — refuse to guess), `missing` (unknown; the cell is emitted with a null observation and the regional aggregate refuses). |
 | `threshold` | `Threshold` | `{enabled:false}` | Drop cells whose value (after optional rounding) is below `value`, in the ingestion Filter phase. Off by default (grid built complete). Set `{enabled:true, value:1.0}` to drop sub-1-person cells. |
-| `round_value` | `bool` | `False` | Store whole people. Threaded from `population.round_value`; `true` for `legacy_grid`. Allocated grids reject it because rounding breaks count conservation. |
+| `round_value` | `bool` | `False` | Store whole people. `true` for `legacy_grid`, which alone sets it. Allocated grids reject it because rounding breaks count conservation. |
 | `resample_m` | `float \| None` | `None` | `raster_pixels` only, counts only: before its pixels become cells, the raster is clipped to the buffered region's bounds (whole source pixels, as `gdal.Translate(projWin=…)`) and resampled with GDAL's `sum` onto a lattice of this cell size in `resample_crs`, as legacy GHSCI does. Threaded from `aggregation.resample_m`, or from `legacy_grid`'s `cell_size_m`. The run's `details_json.resample` records the window, lattice and totals. |
 | `resample_crs` | `str \| None` | `None` | Resolver-injected from the project's `metric_crs`; unset, the region's local UTM CRS (the CRS the buffer is built in). |
 | `analysis_planar_fraction` | `bool` | `False` | Resolver-owned from the methodology (`grid_cell_min_inside`): stamp each cell with `analysis_region_planar_fraction`, the share of its planar area, in the CRS the grid is built in, inside the analysis region. Left out of the dump while `False`. |
@@ -916,9 +910,7 @@ validation error rather than a silently ignored one.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `scoring` | `Literal["binary","soft_threshold"]` | `"binary"` | `binary` is in-or-out at `threshold_m`. `soft_threshold` applies a logistic decay, so a destination just past the line is not scored identically to one kilometres away. |
 | `threshold_m` | `int` | `500` | The access threshold. |
-| `slope` | `float` | `5.0` | Steepness of the logistic decay; `soft_threshold` only. |
 
 ### `IntersectionCountParams` — 2 slugs (`intersection_count`, `grid_intersection_count`)
 
@@ -1152,7 +1144,6 @@ country:
 
 documentation:
   authors: ["Rossano Schifanella"]
-  contact_email: "rossano.schifanella@isi.it"
 
 aggregation:
   method: "metric_regular"

@@ -231,12 +231,11 @@ ProjectConfig
   country                   CountryReference  # references catalog (e.g. {code: "ES"})
 
   # ---- Sources (selections only) ----
-  sources                   ProjectSources    # population (req) + osm (req) + gtfs + custom_data
+  sources                   ProjectSources    # population (req) + osm (req) + gtfs
 
   # ---- Processing config (typed top-level sections; IMPLEMENTED) ----
   custom_areas              CustomAreasConfig | None = None   # your own polygons, reported area by area
   aggregation               AggregationConfig   = CanonicalGridAggregation(method="canonical")  # the analysis lattice (discriminated union: canonical g1 ladder 100/200/500/1000 m (ADR 0009), the default again since 2026-11-08 (ADR 0021) | legacy_grid, legacy GHSCI's 100 m grid (the default 2026-10-08 to 2026-11-08; opt-in for parity) | metric_regular custom fishnet | raster_pixels legacy-parity; a zones variant is the planned custom-aggregation surface)
-  population                PopulationConfig    = PopulationConfig()     # population value knobs (round_value + map display threshold)
   street_network            StreetNetworkConfig = StreetNetworkConfig()  # travel-mode profile, origin model, topology, construction backend
   sample_points             SamplePointsConfig  = SamplePointsConfig()   # origin sampling (interval_m, clip_to_grid_cells)
   indicators                IndicatorSettings   = IndicatorSettings()    # per-indicator overrides + disabled (routing radius, density buffer now live here as per-slug overrides)
@@ -309,10 +308,9 @@ ProjectSources
   population            SourceSelection                            # required
   osm                   SourceSelection                            # required (mandatory; no population-only mode)
   gtfs                  list[SourceSelection]               = []
-  custom_data           list[SourceSelection]               = []
 ```
 
-Every slot uses one uniform `SourceSelection` shape. Multi-instance roles (multiple GTFS feeds, multiple custom uploads) use a `list`. Note `ProjectSources` carries **only source selections** — the derive-only loaders' processing knobs live in typed top-level sections (`street_network`, `sample_points`, `accessibility`, `poi`, `open_space`), not in `*_overrides` dicts. See `CONFIGURATION_REFERENCE.md` §2.6–§2.7 for those sections' fields.
+Every slot uses one uniform `SourceSelection` shape. The multi-instance role (several GTFS feeds) uses a `list`. Note `ProjectSources` carries **only source selections** — the derive-only loaders' processing knobs live in typed top-level sections (`street_network`, `sample_points`, `accessibility`, `poi`, `open_space`), not in `*_overrides` dicts. See `CONFIGURATION_REFERENCE.md` §2.6–§2.7 for those sections' fields.
 
 ```text
 SourceSelection  (Pydantic; extra="forbid")
@@ -469,25 +467,9 @@ sources:
         coverage_spatial:  "AU-NSW"
         source_url: https://opendata.transport.nsw.gov.au/...
         update_frequency: weekly
-
-  custom_data:
-    - loader: raster_grid_loader            # the general-purpose raster loader
-      preset: null
-      params:
-        source_path: ./data/heat_island_2023.tif
-        band: 1
-      metadata:                          # required for custom uploads
-        title: "City heat-island index (2023)"
-        citations: ["City Environmental Agency. Heat Island Mapping Report, 2023."]
-        attribution: "City Environmental Agency"
-        license: "CC-BY-4.0"
-        coverage_temporal: { from: "2023-06-01", to: "2023-08-31" }
-        coverage_spatial:  "City of Melbourne"
 ```
 
 Bundled selections are short. Custom uploads carry their citation + license — the system rejects custom selections that do not, because reports cannot cite anonymous data.
-
-> **v1 apply gate:** `custom_data` selections validate and snapshot, but no loader is wired for them yet. `validate_static_apply_config` rejects a non-empty `custom_data` with a clear "not yet supported at apply" error rather than silently ignoring the data mid-apply.
 
 ##### Sub-models — Indicators / reports
 
@@ -587,10 +569,6 @@ CustomDestinations                    # user-supplied POI dataset
 ```text
 ProjectDocumentation
     authors                           list[str]                    = []
-    contact_name                      str | None                   = None
-    contact_email                     EmailStr | None              = None
-    contact_position                  str | None                   = None
-    project_url                       AnyUrl | None                = None
 
 # A single `ProjectOverrides` model is NOT implemented. The processing knobs it
 # was sketched to hold are the typed top-level sections instead (each optional,
@@ -604,7 +582,6 @@ ProjectDocumentation
 #        the routing graph is never consolidated)
 #   pedestrian_network_filter      -> a versioned profile in
 #                                     network_profiles.NETWORK_PROFILES
-# (soft_threshold_slope is an indicator-kernel parameter, not project config.)
 ```
 
 ##### Sub-models — Catalog references
@@ -655,7 +632,7 @@ These rules apply across **every** Pydantic schema in the architecture (`Project
 - **`_at`** for timestamps (typed as `datetime`, always RFC 3339 UTC): `created_at`, `started_at`, `completed_at`, `emitted_at`. Validity intervals use `_from` / `_to` (`valid_from`, `valid_to`) per SQL temporal convention.
 - **Booleans as states**, readable as adjectives: `publication_ready`, `is_critical`, `is_immutable`, `interpolate_missing_stop_times`, `validate_as_cog`. Use `is_*` only when ambiguity helps.
 - **No abbreviations**: `documentation` not `docs`, `aggregation` not `agg`, `description` not `desc`, `parameters` not `params` (in field names — `params` is fine as a local variable inside a kernel).
-- **Don't repeat the parent name** in nested fields: `region.codename` not `region.region_codename`; `documentation.contact_email` not `documentation.documentation_contact_email`.
+- **Don't repeat the parent name** in nested fields: `region.codename` not `region.region_codename`; `documentation.authors` not `documentation.documentation_authors`.
 - **Nested rather than flat** when there is a natural grouping: `server.port` not `server_port`; `cors.allow_origins` not `cors_allow_origins`.
 
 ### Type rules
@@ -689,7 +666,7 @@ The `_kind` suffix on DB columns is the convention because there are multiple "k
 
 When the planner computes an apply (per `12_ORCHESTRATION.md`):
 
-1. Schedule every catalog indicator the snapshot's sources can feed, minus every slug of the metrics `ProjectConfig.indicators.display` switches `off` → the list of indicator slugs to run.
+1. Schedule every catalog indicator the snapshot's sources can feed → the list of indicator slugs to run.
 2. For each slug, look up its declaration in the app catalog (`indicator_definition` row).
 3. Resolve parameters: start from the catalog default; merge the snapshot's per-project overrides (if any).
 4. Resolve loader-config assets: start from the app's default asset (e.g. shipped `osm_destination_definitions.csv`); use a project-supplied override if present.
@@ -801,7 +778,7 @@ So **completeness is enforced only at apply**, never during authoring — mirror
 
 ### Schema evolution & bundled examples
 
-`ProjectConfig` is `extra="forbid"`: **unknown fields are an error, not silently ignored**. The one healing layer is `settings/draft.py::normalize_draft`, applied at the draft/snapshot **read boundary**: a tiny, explicit list of known-shape migrations (obsolete-key drops, and the population→`aggregation` grid-knob move) so existing projects self-heal across those specific changes — everything else still fails loudly, and stored bytes are never rewritten. There is no general compat shim: an unknown or malformed field remains an error by design.
+`ProjectConfig` is `extra="forbid"`: settings from outside (a file, a request) that hold an **unknown field are refused**. Settings this server has **stored** (drafts, snapshots, queued jobs) are read by `settings/draft.py::stored_project_config`, which skips a key it does not know: removing a setting needs no migration, and a project that used it is recomputed without it. A value that is no longer valid is still an error, and stored bytes are never rewritten.
 
 To keep that posture from breaking the **bundled examples**, an example's definition is **not** a persisted artifact that can go stale. It is a **single backend-owned typed factory** — `ghsci.settings.examples.las_palmas_template()` — and every form of the example is built from it ([`21_MULTI_USER.md`](21_MULTI_USER.md) §6.4): the template catalog serves it, the startup reconcile heals the server-seeded fixture back to it on every boot, and each new account's copy starts from it (after which the copy is the user's own project and is not healed). The second built-in example, `las_palmas_2025_reference_template()` (legacy GHSCI 4.16's own Las Palmas inputs, each pinned by SHA-256 in a `package://ghsci.loaders.data/<name>@sha256:<digest>` locator that refuses other bytes), is seeded, healed and copied the same way; it is not in the template catalog. Because the factory returns a real `ProjectConfig`, an example is **current-schema by construction**: a removed field would fail to construct in CI, not silently ship a broken example. This replaced a duplicated frontend TypeScript copy that drifted from the Pydantic schema (it left a removed `open_space` section in persisted example drafts).
 

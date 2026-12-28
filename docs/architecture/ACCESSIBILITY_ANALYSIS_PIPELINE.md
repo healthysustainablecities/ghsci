@@ -142,7 +142,7 @@ assumes the missing half will misread the result.
 
 - **Pedestrian accessibility** on a symmetric network: distance to the nearest
   destination of a category, bounded by an explicit search radius, scored
-  binary at a threshold (or by a soft threshold when configured).
+  1 within a threshold and 0 beyond it.
 - **Two methodology versions**, selected per project by `methodology`.
   `legacy_v0` reproduces the published pipeline exactly and is frozen by
   parity fixtures (the sweep baseline in `tests/sweep` is superseded, not a
@@ -211,10 +211,9 @@ publishing for those modes at all.
   window", not "can this trip be made". There is no transfer modelling, no
   in-vehicle time and no realtime data. Feed-declared service spans are
   reported, not enforced.
-- **The published access threshold is 500 m and binary by default.** The slug
-  names encode it; a project may override `threshold_m` or select
-  `soft_threshold` scoring, and the catalog records what was used. No distance
-  decay function is fitted to local behaviour.
+- **The published access threshold is 500 m, in or out.** The slug names encode
+  it; a project may override `threshold_m`, and the catalog records what was
+  used. No distance decay function is fitted to local behaviour.
 - **Resolution sensitivity is a property of the grid, not of the method.** Cell
   size changes which origins share a cell and therefore the aggregate; the
   methodology report quantifies this for the reference corpus rather than

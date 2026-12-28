@@ -173,7 +173,7 @@ the grain, which is the consequence stated above.
 ## 3. Binary 500 m threshold
 
 **What we do.** A destination is accessible or not, at 500 m network distance.
-`soft_threshold` (a Higgs et al. 2019 sigmoid) exists and is opt-in.
+A gradual score (a Higgs et al. 2019 sigmoid) was opt-in until 2026-12-29 and is gone.
 
 **Why.** The published method is binary at 500 m, and the slugs
 (`pct_access_500m_*`) are a parity contract pinned across map tiles,
@@ -767,8 +767,7 @@ indicator starts from) are made as legacy GHSCI makes them (`_07_locate_origins_
 by three methodology fields the resolver hands to the sample point loader:
 - `dedup_junctions` is on. Where several streets meet, each starts a point at the junction;
   legacy keeps one (`DELETE ... WHERE st_equals(a.geom, b.geom)`).
-  `legacy_v0` does not, and the project setting `sample_points.dedup_coincident` is overruled
-  by the methodology in all three, as it was.
+  `legacy_v0` does not. No project setting changes it.
 - `origin_excluded_highways` is `("trunk", "trunk_link")`. Legacy places no point on a street
   whose OSM `highway` is exactly one of those values (`WHERE highway NOT IN ('trunk',
   'trunk_link')`). The test is on the whole text: a street OSMnx tagged with several kinds
@@ -1288,7 +1287,7 @@ when the distance column is null for EVERY origin, the whole score column is NaN
 every origin of the score (lineage reason `category_unreachable_everywhere`), and the two composites that read it follow
 legacy's pandas: `sp_daily_living_score` adds the scores that exist (`sum(axis=1)` skips NaN), `sp_access_pt_any_score`
 takes the larger of the two that exist (`max(axis=1)` skips NaN; NaN only where both are, which here means no value for
-anyone). The model applies to both scoring methods. One origin that reaches the category is enough for the rest to
+anyone). One origin that reaches the category is enough for the rest to
 score 0, not NaN.
 
 This decision is the sample-point layer. The grid cells (`pct_access_500m_*_score`) follow it in "The access figure of
@@ -1354,8 +1353,8 @@ parity check against `indicators_sample_points` needs them; the grid step cannot
 **The alternative.** Keep them retired and compute the three in the grid kernel from the stored sample points. That
 avoids the rows for projects that never read them, at the price of a second implementation of the sample-point
 distance and score; the grid mean of per-point scores (including the transit score, a per-point maximum) is then only
-exact if both stay in step. The eight rows of one table are simpler. Projects that do not want them can switch the metric
-off (`indicators.display`).
+exact if both stay in step. The eight rows of one table are simpler. Projects that do not want them can hide the metric
+(`indicators.display`).
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
 (`harness/s2_6_gate.sh`, report `log/S2.6/pr14`), against `indicators_sample_points`:
@@ -1696,7 +1695,7 @@ metric with a map grid and a whole-city figure and needs no new editorial copy.
   equal-area cells, as `population_per_sqkm`'s is.
 
 No plan decision is involved. The cost is four results per cell (about 16,000 rows in Las Palmas) and one pass over the
-cells and the intersection points; a project that does not want them switches the metric off (`indicators.display`).
+cells and the intersection points; a project that does not want them hides the metric (`indicators.display`).
 
 **Why.** Legacy's summary table has these four columns, so the parity check of the grid compares them, and the step that
 gives each of legacy's per-cell figures an indicator is the last before the regional figures built on them (S4).

@@ -664,7 +664,7 @@ Network-derived metrics are **not** produced by a loader — there is no `Access
 - **Grid accessibility producers** (8 `pct_access_500m_<destination>_score` slugs, `computation_kind="direct"`): read the network, grid, analysis region, and destinations; derive all AOI origins in memory and fuse routing with scoring.
 - **Pedestrian distance producers** (8 `sp_distance_<destination>_m` slugs, `computation_kind="direct"`): read the network, specialised `sample_point` support, and destinations, and emit one result per pedestrian sample for downstream walkability composites.
 - **Density producers** (2: `sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`, `direct`): additionally read `FeatureInput("grid_cell")` + `ObservationInput("population_total")` for the neighbourhood population/intersection densities.
-- **Access scores** (the Family-1 `sp_access_<x>_score` slugs, `computation_kind="composite"`): read the matching distance producer via `IndicatorResultInput` and apply soft-threshold scoring (see `08_INDICATOR_AUTHORING.md`).
+- **Access scores** (the Family-1 `sp_access_<x>_score` slugs, `computation_kind="composite"`): read the matching distance producer via `IndicatorResultInput` and score 1 within the threshold, else 0 (see `08_INDICATOR_AUTHORING.md`).
 
 Because the Dijkstra is an indicator, its reuse is governed by the indicator result-set fingerprint (a re-ingest → new `ingestion_run_id` → recompute), not by a loader's `source_fingerprint`. The ~10 sibling producers in one compute run share a memoized graph load so the osmnx graph is rebuilt once.
 

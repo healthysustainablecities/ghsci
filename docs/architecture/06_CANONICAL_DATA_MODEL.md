@@ -159,7 +159,7 @@ Registers source identity **and structured dataset metadata**. Three orthogonal 
 ### Identity (NOT NULL)
 
 - `id` — UUIDv7 primary key.
-- `slot_name` — the user-facing identifier within the project's `ProjectConfig.sources` (e.g. `population`, `osm`, `gtfs.0`, `gtfs.1`, `custom_data.0`). Becomes the multi-instance discriminator: two GTFS feeds (metro + bus) get distinct `slot_name` values. Stable across the project lifetime.
+- `slot_name` — the user-facing identifier within the project's `ProjectConfig.sources` (e.g. `population`, `osm`, `gtfs.0`, `gtfs.1`). Becomes the multi-instance discriminator: two GTFS feeds (metro + bus) get distinct `slot_name` values. Stable across the project lifetime.
 - `provider` — the organization or service publishing the data (e.g. `GHS-POP`, `OpenStreetMap`, `user`).
 - `storage_type` — `raster`, `vector`, `tabular`, `network`, `gtfs`.
 - `integration_role` — `population`, `osm`, `gtfs`, `region`, `reference_benchmark`, `custom`.
