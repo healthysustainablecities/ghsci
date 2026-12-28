@@ -7,6 +7,8 @@
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// What one account owns, and the one thing that can be done about it without
 	// destroying anything: hand a project to somebody else.
@@ -129,7 +131,7 @@
 	{/if}
 
 	{#if loading}
-		<p class="text-muted-foreground text-sm">Loading projects…</p>
+		<LoadingState size="inline" message={m.user_projects_loading()} />
 	{:else if projects.length > 0}
 		<!-- A `p-2` frame with rounded items nested inside, the item radius being the card's minus the frame
 			 padding so the corners stay concentric. Rows here are NOT hover targets —

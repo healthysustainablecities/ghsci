@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Loader2, X } from '@lucide/svelte';
+	import { X } from '@lucide/svelte';
 	import type { components } from '#lib/api/schema.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
@@ -56,12 +56,9 @@
 		<Button
 			variant={primary ? 'default' : 'outline'}
 			disabled={creating || deleting}
-			aria-busy={creating || deleting}
+			loading={creating || deleting}
 			onclick={oncreate}
 		>
-			{#if creating || deleting}
-				<Loader2 class="size-4 animate-spin" aria-hidden="true" />
-			{/if}
 			{deleting ? m.example_deleting() : creating ? m.example_creating() : m.example_use()}
 		</Button>
 	{/if}

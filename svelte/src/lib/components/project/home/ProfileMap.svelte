@@ -6,6 +6,7 @@
 	import type { PaddingOptions } from 'maplibre-gl';
 	import { useRasterTileJson } from '#lib/api/layers.js';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import ClassLegend from './ClassLegend.svelte';
@@ -17,6 +18,7 @@
 		name,
 		region,
 		measure,
+		measureName = '',
 		raster,
 		pin = null,
 		credits = [],
@@ -30,6 +32,8 @@
 		region: Geometry;
 		/** Null: nothing is measured, and the map shows the study area alone. */
 		measure: MeasureMap | null;
+		/** What its card calls it, said while its raster loads. */
+		measureName?: string;
 		raster: MapRaster;
 		pin?: { lon: number; lat: number } | null;
 		/** The credits of the project's data, as HTML. */
@@ -88,6 +92,7 @@
 			region,
 			frame,
 			waiting,
+			next: measureName,
 			pin,
 			credits,
 			padding,
@@ -98,7 +103,9 @@
 		failureTitle={m.boundary_map_failed()}
 	>
 		{#snippet pending()}
-			<div class="bg-card absolute inset-0"></div>
+			<div class="bg-card absolute inset-0">
+				<LoadingState size="over" message={m.map_loading()} />
+			</div>
 		{/snippet}
 	</DeferredComponent>
 	{#if measure}

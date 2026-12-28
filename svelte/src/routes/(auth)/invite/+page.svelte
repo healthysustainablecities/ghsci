@@ -13,6 +13,7 @@
 	import { PasswordInput } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
 	import { inviteFailureMessage } from '#lib/auth/inviteErrors.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -136,7 +137,7 @@
 	{/if}
 
 	{#if loading}
-		<p class="text-muted-foreground text-sm">Checking your invitation…</p>
+		<LoadingState size="inline" message={m.invite_checking()} />
 	{:else if token}
 		<form class="space-y-4" onsubmit={accept}>
 			<div class="space-y-2">

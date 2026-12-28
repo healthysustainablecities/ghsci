@@ -265,7 +265,7 @@
 					<InlineMessage variant="error" title={createError} />
 				{/if}
 				<div>
-					<Button type="submit" disabled={!canCreate}>
+					<Button type="submit" disabled={!canCreate} loading={creating}>
 						{creating ? m.tokens_creating() : m.tokens_create()}
 					</Button>
 				</div>

@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- One loading sign everywhere: a turning blue ring with a few words. Over a map it has a ground of its own, so it reads on any colour, and names what is loading; the Overview's map, which gave no sign, has it too. A load of under half a second shows nothing, and the map no longer fades and comes back.
 - Run details: earlier runs can be removed, one at a time from inside a run or all together. Only the record of their steps and errors goes; the results, the report and the saved snapshots stay. The latest run and a run the results on show came from cannot be removed.
 - The home page opens your last project again. Typed in or reloaded, its address stayed on "Opening project…" for ever. The address that opens the New project dialog (`/?new-project`) works again too.
 - Run details: after a run that made only the report, the phases it did not repeat say "From an earlier run" with the day. When a population server is down and sends a web page instead of the file, the run says the data source could not be downloaded, not "An unexpected error stopped the build."

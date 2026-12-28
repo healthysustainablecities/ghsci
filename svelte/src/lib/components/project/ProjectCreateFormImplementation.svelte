@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { browser } from '$app/env';
-	import { Loader2 } from '@lucide/svelte';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { CountryCodeCombobox, type CountryOption } from '#lib/components/country/index.js';
 	import PlaceSearch, { type PlaceCandidate } from '#lib/components/region/PlaceSearch.svelte';
@@ -218,10 +217,7 @@
 	</div>
 
 	<div class={cn('flex justify-end', chrome === 'card' ? 'border-t px-5 py-3' : 'pt-5')}>
-		<Button type="submit" disabled={working} aria-busy={working}>
-			{#if working}
-				<Loader2 class="size-4 animate-spin" aria-hidden="true" />
-			{/if}
+		<Button type="submit" disabled={working} loading={working}>
 			{drawBoundary ? m.create_submit_draw() : m.create_submit()}
 		</Button>
 	</div>

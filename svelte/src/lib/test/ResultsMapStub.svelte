@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Test stub for ResultsMap — no MapLibre/WebGL. Exposes what the page tests assert
-	// (the PAINTED frame, whether it's dimmed, the frame staged behind it) as data
+	// (the PAINTED frame, what it waits for, the frame staged behind it) as data
 	// attributes, and a button that reports the staged tiles in, as the real map does.
 	// It renders the map's extra controls (the layers control), as the real
 	// control group does. Any other props are accepted + ignored.
@@ -8,7 +8,7 @@
 	import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
 
 	let {
-		pending = false,
+		waiting = null,
 		metricLabel = '',
 		grain = '',
 		frame = null,
@@ -19,7 +19,7 @@
 		layerOpacity = 1,
 		controls
 	}: {
-		pending?: boolean;
+		waiting?: string | null;
 		metricLabel?: string;
 		grain?: string;
 		frame?: PaintFrame | null;
@@ -34,7 +34,7 @@
 
 <div
 	data-testid="results-map"
-	data-pending={pending ? 'true' : 'false'}
+	data-waiting={waiting ?? ''}
 	data-metric-label={metricLabel}
 	data-grain={grain}
 	data-raster-url={frame?.rasterUrl ?? ''}

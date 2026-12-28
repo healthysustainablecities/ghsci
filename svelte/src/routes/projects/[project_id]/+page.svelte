@@ -659,6 +659,7 @@
 						name={cfg.name}
 						region={mapArea}
 						measure={measure?.map ?? null}
+						measureName={measure?.name}
 						{raster}
 						{pin}
 						{credits}

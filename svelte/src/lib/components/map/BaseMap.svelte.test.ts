@@ -113,7 +113,8 @@ test('a layer a run holds back is waited for in silence', async () => {
 	addSource(map, 'open_space');
 	refuse(map, 'open_space', 'pipeline_running');
 	await new Promise((resolve) => setTimeout(resolve, 200));
-	await expect.element(page.getByRole('status')).not.toBeInTheDocument();
+	// The one status there is, of the map itself, says nothing.
+	expect(page.getByRole('status').element().textContent.trim()).toBe('');
 });
 
 test('a layer that failed says so until it draws, or leaves the map', async () => {

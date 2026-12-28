@@ -74,6 +74,8 @@ interface AnalysisResultsController {
 	readonly failed: boolean;
 	/** The metrics' names could not be read, so there is none to choose. */
 	readonly listFailed: boolean;
+	/** The metric chosen, which the map may still be waiting for. */
+	readonly selectedLabel: string;
 	/** The metric the committed frame paints — what the legend describes. */
 	readonly paintedMetric: PickableMetric | null;
 	readonly paintedLabel: string;
@@ -363,6 +365,9 @@ export function createAnalysisResultsController(
 		},
 		get listFailed() {
 			return listFailed;
+		},
+		get selectedLabel() {
+			return selectedMetric?.label ?? '';
 		},
 		get paintedMetric() {
 			return paintedMetric;

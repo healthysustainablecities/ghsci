@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { ComponentProps } from 'svelte';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 	import type MapPreviewImplementation from './MapPreviewImplementation.svelte';
@@ -18,17 +18,8 @@
 	failureTitle={m.boundary_map_preview_failed()}
 >
 	{#snippet pending()}
-		<div
-			class={cn(
-				'bg-card relative flex h-full min-h-[420px] w-full items-center justify-center rounded-lg border',
-				props.class
-			)}
-			role="status"
-		>
-			<span class="appear-late text-muted-foreground flex items-center gap-2 text-sm font-medium">
-				<Spinner class="size-4" aria-hidden="true" />
-				{m.map_loading()}
-			</span>
+		<div class={cn('bg-card relative h-full min-h-[420px] w-full rounded-lg border', props.class)}>
+			<LoadingState size="over" message={m.map_loading()} />
 		</div>
 	{/snippet}
 </DeferredComponent>

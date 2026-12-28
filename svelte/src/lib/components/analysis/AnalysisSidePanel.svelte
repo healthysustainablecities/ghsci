@@ -109,14 +109,12 @@
 					load={() => import('#lib/components/analysis/panels/AreasPanel.svelte')}
 					props={{ areas }}
 					failureTitle={msg.areas_load_failed()}
-					loadingMessage={msg.spinner_loading()}
 				/>
 			{:else}
 				<DeferredComponent
 					load={() => import('#lib/components/analysis/panels/GroupedDownloads.svelte')}
 					props={{ workspace }}
 					failureTitle={msg.downloads_load_failed()}
-					loadingMessage={msg.spinner_loading()}
 				/>
 			{/if}
 		</div>

@@ -52,7 +52,7 @@
 			data-sizer={widestReadout}
 			class="invisible font-medium [grid-area:1/1] before:content-[attr(data-sizer)]"
 		></span>
-		<span class={['[grid-area:1/1] transition-opacity', reading && 'opacity-50']}>
+		<span class={['[grid-area:1/1] transition-opacity', reading && 'dim-late']}>
 			{#if readout === null}
 				<Spinner class="text-muted-foreground" />
 			{:else if details}

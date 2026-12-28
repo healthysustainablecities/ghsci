@@ -33,7 +33,7 @@
 		staged = null,
 		onTilesReady,
 		grain,
-		pending = false,
+		waiting = null,
 		metricLabel = m.map_tooltip_value(),
 		metricUnit = '',
 		regionBounds = null,
@@ -79,7 +79,7 @@
 		staged?: PaintFrame | null;
 		onTilesReady?: (url: string) => void;
 		grain: 'grid_cell';
-		pending?: boolean;
+		waiting?: string | null;
 		metricLabel?: string;
 		metricUnit?: string;
 		regionBounds?: MapBbox | null;
@@ -128,10 +128,6 @@
 	// metric, and a flat colour would erase the thing being shown (the palette is
 	// its colour control).
 	const grainStyle = $derived(resolveLayerStyle(grain, undefined, prefsStore.prefs));
-
-	// Dim the whole choropleth while a newer metric loads (we're showing the previous
-	// frame).
-	const dim = $derived(pending ? 0.45 : 1);
 
 	// By URL: a staged raster that is committed is the same layer, shown.
 	const rasters = $derived(
@@ -205,6 +201,7 @@
 	reveal
 	fitKey={projectId}
 	loading={regionLoading}
+	{waiting}
 	showFitControl
 	showStyleControl
 	showNavigationControl
@@ -238,7 +235,7 @@
 			url={raster.url}
 			scale={raster.scale}
 			transparentBelow={raster.transparentBelow}
-			opacity={shown ? grainStyle.opacity * dim * layerOpacity : 0}
+			opacity={shown ? grainStyle.opacity * layerOpacity : 0}
 			hoverSlot="result"
 			beforeId={RESULT_SURFACE}
 			{visible}

@@ -102,8 +102,8 @@
 			description={m.account_data_description()}
 		>
 			<div>
-				<Button variant="outline" onclick={download} disabled={downloading}>
-					<Download class="size-4" aria-hidden="true" />
+				<Button variant="outline" onclick={download} disabled={downloading} loading={downloading}>
+					{#if !downloading}<Download class="size-4" aria-hidden="true" />{/if}
 					{downloading ? m.account_data_downloading() : m.account_data_download()}
 				</Button>
 			</div>
