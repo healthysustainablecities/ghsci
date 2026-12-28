@@ -194,54 +194,56 @@
 		</div>
 	{/if}
 	{#if !shareBar}
-		<table
-			class={[
-				'w-full text-2xs tabular-nums transition-opacity',
-				!visible && 'opacity-40',
-				!expanded && 'sr-only'
-			]}
-			aria-label={m.legend_table_label({ label })}
-			aria-busy={counting}
-		>
-			<thead class="text-muted-foreground text-2xs">
-				<tr>
-					<th scope="col" class="pb-0.5 text-left font-medium">{m.legend_column_value()}</th>
-					<th scope="col" class="pb-0.5 text-right font-medium">
-						{countLabel ?? m.legend_column_cells()}
-					</th>
-					<th scope="col" class="pb-0.5 pl-2 text-right font-medium">{m.legend_column_people()}</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each rows as row, index (index)}
-					{@const low = formatHeadline(row.low)}
-					{@const high = formatHeadline(row.high)}
+		<!-- Hidden by its wrapper: a table takes no height under its rows', so `sr-only` on it
+			 left it hanging below the map, and the page scrolled by as much. -->
+		<div class={[!expanded && 'sr-only']}>
+			<table
+				class={['w-full text-2xs tabular-nums transition-opacity', !visible && 'opacity-40']}
+				aria-label={m.legend_table_label({ label })}
+				aria-busy={counting}
+			>
+				<thead class="text-muted-foreground text-2xs">
 					<tr>
-						<th scope="row" class="py-px text-left font-normal">
-							<span class="flex items-center gap-1.5">
-								<span
-									class="border-border size-2.5 shrink-0 rounded-[2px] border"
-									style:background-color={row.color}
-									aria-hidden="true"
-								></span>
-								{#if row.open}
-									{openText(row)}
-								{:else if low === high}
-									{low}
-								{:else}
-									<span aria-hidden="true">{low}–{high}</span>
-									<span class="sr-only">{m.legend_range({ low, high })}</span>
-								{/if}
-							</span>
+						<th scope="col" class="pb-0.5 text-left font-medium">{m.legend_column_value()}</th>
+						<th scope="col" class="pb-0.5 text-right font-medium">
+							{countLabel ?? m.legend_column_cells()}
 						</th>
-						<td class="py-px text-right">
-							{row.cells !== null ? compact(row.cells) : ''}
-						</td>
-						<td class="py-px pl-2 text-right">{shareText(row.share)}</td>
+						<th scope="col" class="pb-0.5 pl-2 text-right font-medium">
+							{m.legend_column_people()}
+						</th>
 					</tr>
-				{/each}
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{#each rows as row, index (index)}
+						{@const low = formatHeadline(row.low)}
+						{@const high = formatHeadline(row.high)}
+						<tr>
+							<th scope="row" class="py-px text-left font-normal">
+								<span class="flex items-center gap-1.5">
+									<span
+										class="border-border size-2.5 shrink-0 rounded-[2px] border"
+										style:background-color={row.color}
+										aria-hidden="true"
+									></span>
+									{#if row.open}
+										{openText(row)}
+									{:else if low === high}
+										{low}
+									{:else}
+										<span aria-hidden="true">{low}–{high}</span>
+										<span class="sr-only">{m.legend_range({ low, high })}</span>
+									{/if}
+								</span>
+							</th>
+							<td class="py-px text-right">
+								{row.cells !== null ? compact(row.cells) : ''}
+							</td>
+							<td class="py-px pl-2 text-right">{shareText(row.share)}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	{/if}
 	{#if mark}
 		<p class="text-muted-foreground text-2xs tabular-nums">{mark.label}</p>

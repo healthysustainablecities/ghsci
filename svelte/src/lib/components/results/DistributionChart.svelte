@@ -157,21 +157,24 @@
 				{m.distribution_target({ value: format(target) })}
 			{/if}
 		</p>
-		<table class="sr-only" aria-label={label}>
-			<thead>
-				<tr>
-					<th scope="col">{m.legend_column_value()}</th>
-					<th scope="col">{m.legend_column_people()}</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each bars as bar, index (index)}
+		<!-- On a wrapper: a table does not shrink to the size `sr-only` gives it. -->
+		<div class="sr-only">
+			<table aria-label={label}>
+				<thead>
 					<tr>
-						<th scope="row">{range(bar)}</th>
-						<td>{shareText(bar.share)}</td>
+						<th scope="col">{m.legend_column_value()}</th>
+						<th scope="col">{m.legend_column_people()}</th>
 					</tr>
-				{/each}
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{#each bars as bar, index (index)}
+						<tr>
+							<th scope="row">{range(bar)}</th>
+							<td>{shareText(bar.share)}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	</div>
 {/if}

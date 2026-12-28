@@ -54,3 +54,12 @@ test('the map stays, uncovered, from page to page', async ({ page }) => {
 	expect(await maps()).toBe(1);
 	expect(await page.evaluate(() => (window as unknown as { covered: number }).covered)).toBe(0);
 });
+
+test('the map fills the page, with nothing to scroll to under it', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	await page.goto(`${OVERVIEW}/analysis`);
+	// Closed, its class table is there for screen readers only.
+	await expect(page.getByTestId('results-legend').locator('table')).toHaveCount(1);
+	const main = page.locator('#main-content');
+	expect(await main.evaluate((one) => one.scrollHeight - one.clientHeight)).toBe(0);
+});
