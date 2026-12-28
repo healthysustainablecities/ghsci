@@ -3,6 +3,7 @@
 	// picked on the server from the timetables themselves (a full weekday week
 	// they all run, near legacy's late-spring window) and the hours are the
 	// methodology's; both can be set here instead.
+	import { Card } from '#lib/components/ui/card/index.js';
 	import ChoiceGroup from '#lib/components/settings/ChoiceGroup.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { DatePicker } from '#lib/components/ui/date-picker/index.js';
@@ -133,10 +134,7 @@
 	}
 </script>
 
-<section
-	aria-labelledby="gtfs-when"
-	class="bg-card text-card-foreground space-y-5 rounded-xl border p-6 shadow-sm"
->
+<Card aria-labelledby="gtfs-when" class="space-y-5">
 	<h2 id="gtfs-when" class="text-base font-semibold">{m.gtfs_day_and_hours()}</h2>
 
 	{#if feeds.length === 0}
@@ -226,4 +224,4 @@
 			/>
 		</div>
 	{/if}
-</section>
+</Card>

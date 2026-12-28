@@ -1,6 +1,5 @@
 // What the Data page reads: the sources behind the project's results, and the
 // snapshots saved of its city.
-import { browser } from '$app/env';
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -26,7 +25,7 @@ export function projectSourcesOptions(projectId: string) {
 export function projectSourcesQuery(projectId: () => string) {
 	return createQuery(() => ({
 		...projectSourcesOptions(projectId()),
-		enabled: browser && !!projectId()
+		enabled: !!projectId()
 	}));
 }
 

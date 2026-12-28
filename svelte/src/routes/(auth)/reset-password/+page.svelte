@@ -3,11 +3,11 @@
 	// link. With one, from the mail: choose the new password. As on
 	// /signup/confirm the token rides in the URL FRAGMENT, is stripped at once,
 	// and nothing is requested on load, so mail scanners cannot use the link up.
-	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { api } from '#lib/api/client.js';
 	import { problemMessage, settled } from '#lib/api/submit.js';
+	import { isEmail, isPasswordTooShort, takeFragmentToken } from '#lib/auth/credentials.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
@@ -25,25 +25,20 @@
 	// Also on `hashchange`: opening the mailed link in the tab that asked for
 	// it changes only the fragment, so the page does not load again.
 	function readToken() {
-		const match = /token=([^&]+)/.exec(window.location.hash);
-		if (!match) return;
-		history.replaceState(null, '', window.location.pathname + window.location.search);
-		token = match[1];
+		const mailed = takeFragmentToken();
+		if (!mailed) return;
+		token = mailed;
 		sentTo = null;
 		error = null;
 	}
 
-	onMount(() => {
-		readToken();
-		window.addEventListener('hashchange', readToken);
-		return () => window.removeEventListener('hashchange', readToken);
-	});
+	readToken();
 
 	async function request(event: SubmitEvent) {
 		event.preventDefault();
 		error = null;
 		const address = email.trim();
-		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+		if (!isEmail(address)) {
 			error = m.reset_invalid_email();
 			return;
 		}
@@ -64,7 +59,7 @@
 	async function choose(event: SubmitEvent) {
 		event.preventDefault();
 		error = null;
-		if (password.length < 15) {
+		if (isPasswordTooShort(password)) {
 			error = m.reset_password_too_short();
 			return;
 		}
@@ -99,6 +94,7 @@
 	}
 </script>
 
+<svelte:window onhashchange={readToken} />
 <svelte:head><title>{m.reset_page_title()}</title></svelte:head>
 
 <div class="mx-auto w-full max-w-sm space-y-6">

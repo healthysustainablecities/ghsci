@@ -2,6 +2,7 @@
 	// Settings › Public transport: the project's timetables, finding more, and the
 	// days and hours they are measured in. Everything is written to the draft; the
 	// server reads the saved draft for the study area, the checks and the days.
+	import { Card } from '#lib/components/ui/card/index.js';
 	import Plus from '@lucide/svelte/icons/plus';
 	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -199,10 +200,7 @@
 
 <div class="space-y-6">
 	{#if feeds.length}
-		<section
-			aria-labelledby="gtfs-yours"
-			class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm"
-		>
+		<Card aria-labelledby="gtfs-yours" class="space-y-3">
 			<h2 id="gtfs-yours" class="text-base font-semibold">{m.gtfs_yours()}</h2>
 			{#each feeds as feed, i (keys[i])}
 				<TimetableCard
@@ -226,7 +224,7 @@
 					<Plus aria-hidden="true" />{m.gtfs_add_another()}
 				</Button>
 			{/if}
-		</section>
+		</Card>
 	{/if}
 
 	{#if showFinder}

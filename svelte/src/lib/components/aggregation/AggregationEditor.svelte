@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { debounced } from '#lib/async/debounced.svelte.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -98,18 +99,17 @@
 
 	// Debounce the fishnet grain so keystrokes don't fire a request per digit;
 	// the server caches per (region, size) anyway.
-	let debouncedSize = $state<number | null>(null);
-	$effect(() => {
-		const size = agg?.method === 'metric_regular' ? (agg.grid_size_m ?? null) : null;
-		const t = setTimeout(() => (debouncedSize = size), 300);
-		return () => clearTimeout(t);
-	});
+	const settledSize = debounced<number | null>(
+		() => (agg?.method === 'metric_regular' ? (agg.grid_size_m ?? null) : null),
+		300,
+		null
+	);
 
 	// The region×grain ceiling check, shared with the Region tab so both quote the
 	// same number. This tab passes the DEBOUNCED grain because its grain is a live
 	// text field.
 	const estimateInput = $derived(
-		gridEstimateInput(region, agg ?? null, debouncedSize, selectedGrid)
+		gridEstimateInput(region, agg ?? null, settledSize.current, selectedGrid)
 	);
 	const estimate = regionGridEstimateQuery(() => estimateInput);
 

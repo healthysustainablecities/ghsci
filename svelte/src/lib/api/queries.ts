@@ -6,7 +6,6 @@
 //
 // Adding a cached read = one factory here. Queries are gated to `browser` so
 // nothing fetches during SSR.
-import { browser } from '$app/env';
 import { createQuery, keepPreviousData, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { pollInterval } from '#lib/api/queryClient.js';
@@ -83,7 +82,7 @@ export function regionGridEstimateQuery(
 ) {
 	return createQuery(() => ({
 		queryKey: queryKeys.regionGridEstimate(input()?.region ?? null, input()?.gridSizeM ?? null),
-		enabled: browser && input() != null,
+		enabled: input() != null,
 		staleTime: Infinity,
 		queryFn: () => {
 			const { region, gridSizeM } = input() as { region: RegionInput; gridSizeM: number };
@@ -128,7 +127,7 @@ export function placeSearchQuery(
 		queryKey: queryKeys.placeSearch(input()?.query ?? '', input()?.countryCode ?? null),
 		// A service outside the app: asked again by the person, not by the page.
 		refetchInterval: false as const,
-		enabled: browser && input() != null,
+		enabled: input() != null,
 		staleTime: Infinity,
 		placeholderData: keepPreviousData,
 		queryFn: ({ signal }) => {
@@ -186,7 +185,7 @@ export function regionPreviewQuery(region: () => RegionInput | null) {
 		...regionPreviewOptions(region()),
 		// A service outside the app: asked again by the person, not by the page.
 		refetchInterval: false as const,
-		enabled: browser && region() != null
+		enabled: region() != null
 	}));
 }
 
@@ -223,7 +222,7 @@ export function customAreasPreviewQuery(input: () => CustomAreasPreviewInput | n
 		queryKey: queryKeys.customAreasPreview(input()),
 		// A service outside the app: asked again by the person, not by the page.
 		refetchInterval: false as const,
-		enabled: browser && input() != null,
+		enabled: input() != null,
 		staleTime: Infinity,
 		queryFn: () => fetchCustomAreasPreview(input() as CustomAreasPreviewInput)
 	}));
@@ -250,8 +249,7 @@ export function projectsQueryOptions() {
 
 export function projectsQuery() {
 	return createQuery(() => ({
-		...projectsQueryOptions(),
-		enabled: browser
+		...projectsQueryOptions()
 	}));
 }
 
@@ -262,7 +260,6 @@ export function projectsQuery() {
 export function projectCardsQuery() {
 	return createQuery(() => ({
 		queryKey: queryKeys.projectCards(),
-		enabled: browser,
 		retry: false,
 		staleTime: 0,
 		refetchInterval: pollInterval<{ status: string }[]>((cards) =>
@@ -289,8 +286,7 @@ function templatesQueryOptions() {
 
 export function templatesQuery() {
 	return createQuery(() => ({
-		...templatesQueryOptions(),
-		enabled: browser
+		...templatesQueryOptions()
 	}));
 }
 
@@ -327,7 +323,6 @@ export async function instantiateTemplate(input: {
 export function catalogEnumsQuery() {
 	return createQuery(() => ({
 		queryKey: queryKeys.catalogEnums(),
-		enabled: browser,
 		staleTime: 60 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/enums'))
 	}));
@@ -338,7 +333,6 @@ export function catalogEnumsQuery() {
 export function catalogLanguagesQuery() {
 	return createQuery(() => ({
 		queryKey: queryKeys.catalogLanguages(),
-		enabled: browser,
 		staleTime: 60 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/languages'))
 	}));
@@ -351,7 +345,6 @@ export function catalogLanguagesQuery() {
 export function catalogGridsQuery() {
 	return createQuery(() => ({
 		queryKey: queryKeys.catalogGrids(),
-		enabled: browser,
 		staleTime: 60 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/grids'))
 	}));
@@ -362,7 +355,6 @@ export function catalogGridsQuery() {
 export function uploadProfilesQuery() {
 	return createQuery(() => ({
 		queryKey: queryKeys.uploadProfiles(),
-		enabled: browser,
 		staleTime: 60 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/uploads/profiles'))
 	}));
@@ -379,7 +371,7 @@ export function configSchemaOptions() {
 }
 
 export function configSchemaQuery() {
-	return createQuery(() => ({ ...configSchemaOptions(), enabled: browser }));
+	return createQuery(() => configSchemaOptions());
 }
 
 /** The catalogue's timetables for the project's study area, ranked; no feed is
@@ -391,7 +383,7 @@ export function gtfsCandidatesQuery(
 		queryKey: queryKeys.gtfsCandidates(input().projectId, input().region, input().q),
 		// A service outside the app: asked again by the person, not by the page.
 		refetchInterval: false as const,
-		enabled: browser && !!input().projectId && input().enabled,
+		enabled: !!input().projectId && input().enabled,
 		staleTime: 5 * 60_000,
 		placeholderData: keepPreviousData,
 		retry: false,
@@ -410,7 +402,7 @@ export function gtfsCheckOptions(
 ) {
 	return queryOptions({
 		queryKey: queryKeys.gtfsCheck(projectId, region, feedId),
-		enabled: browser && enabled,
+		enabled: enabled,
 		staleTime: 6 * 60 * 60_000,
 		retry: (failures: number, error: unknown) => failures < 3 && statusOf(error) === 503,
 		retryDelay: 2000,
@@ -428,7 +420,7 @@ export function gtfsDaysQuery(
 		queryKey: queryKeys.gtfsDays(input().projectId, input().draft),
 		// A service outside the app: asked again by the person, not by the page.
 		refetchInterval: false as const,
-		enabled: browser && input().enabled,
+		enabled: input().enabled,
 		staleTime: 5 * 60_000,
 		placeholderData: keepPreviousData,
 		retry: (failures: number, error: unknown) => failures < 3 && statusOf(error) === 503,
@@ -440,7 +432,7 @@ export function gtfsDaysQuery(
 export function gtfsDownloadQuery(input: () => { projectId: string; downloadId: string | null }) {
 	return createQuery(() => ({
 		queryKey: queryKeys.gtfsDownload(input().projectId, input().downloadId),
-		enabled: browser && input().downloadId != null,
+		enabled: input().downloadId != null,
 		retry: false,
 		// Polls until the download is done, or the server does not know it (a 404:
 		// the card asks for it again, and refetches).

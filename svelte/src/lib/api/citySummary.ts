@@ -1,6 +1,5 @@
 // The city's whole-city figures (`GET …/city-summary`): every published
 // region-grain result with the 25-city reference the spatial report uses.
-import { browser } from '$app/env';
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -29,7 +28,7 @@ export function citySummaryOptions(projectId: string, version: string | null) {
 export function citySummaryQuery(projectId: () => string, version: () => string | null) {
 	return createQuery(() => ({
 		...citySummaryOptions(projectId(), version()),
-		enabled: browser && !!projectId() && !!version()
+		enabled: !!projectId() && !!version()
 	}));
 }
 
@@ -39,7 +38,7 @@ export function citySummaryQuery(projectId: () => string, version: () => string 
 export function cityCompareQuery(projectIds: () => string[]) {
 	return createQuery(() => ({
 		queryKey: queryKeys.cityCompare(projectIds()),
-		enabled: browser && projectIds().length > 0,
+		enabled: projectIds().length > 0,
 		queryFn: () =>
 			Promise.all(
 				projectIds().map(

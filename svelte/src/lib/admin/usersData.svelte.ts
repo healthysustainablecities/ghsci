@@ -6,7 +6,6 @@
 // actions run through one helper that maps RFC 9457 problems and invalidates
 // the users key, so every mutation refreshes the table the same way.
 import { useQueryClient, createQuery } from '@tanstack/svelte-query';
-import { browser } from '$app/env';
 import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
 import type { UserRow, UserSummary } from '#lib/admin/usersTable.js';
 import { api } from '#lib/api/client.js';
@@ -33,7 +32,6 @@ interface SweepStatus {
 export function adminUsersQuery() {
 	return createQuery(() => ({
 		queryKey: queryKeys.adminUsers(),
-		enabled: browser,
 		queryFn: async (): Promise<UsersSnapshot> => {
 			const { data, error, response } = await api.GET('/api/v1/admin/users', {});
 			if (error || !data) {
@@ -58,7 +56,7 @@ export function adminUsersQuery() {
 export function sweepStatusQuery(enabled: () => boolean) {
 	return createQuery(() => ({
 		queryKey: queryKeys.adminSweep(),
-		enabled: browser && enabled(),
+		enabled: enabled(),
 		queryFn: async (): Promise<SweepStatus | null> => {
 			const { data, error, response } = await api.GET('/api/v1/admin/users/usage/refresh', {});
 			if (error) throwApiProblem(error, response, 'Could not read storage measurement progress.');

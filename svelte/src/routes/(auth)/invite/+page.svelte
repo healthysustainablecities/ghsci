@@ -4,7 +4,6 @@
 	// sent to the server in a request line and never lands in an access log or
 	// browser history. We read it, strip it immediately with replaceState, probe
 	// it by POST, then accept by POST.
-	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api/client.js';
 	import { problemMessage, settled } from '#lib/api/submit.js';
@@ -15,6 +14,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
+	import { isPasswordTooShort, takeFragmentToken } from '#lib/auth/credentials.js';
 	import { inviteFailureMessage } from '#lib/auth/inviteErrors.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -40,18 +40,12 @@
 	async function readInviteFromFragment() {
 		loading = true;
 		error = null;
-		const match = /token=([^&]+)/.exec(window.location.hash);
-		// Strip the fragment from the visible URL + history immediately, so the
-		// token cannot be shoulder-surfed out of the address bar or recovered
-		// from history. Done before any await.
-		history.replaceState(null, '', window.location.pathname + window.location.search);
-		if (!match) {
+		token = takeFragmentToken();
+		if (!token) {
 			error = 'This invite link is missing its token. Ask an administrator for a new one.';
-			token = null;
 			loading = false;
 			return;
 		}
-		token = decodeURIComponent(match[1]);
 		const {
 			data,
 			error: err,
@@ -71,17 +65,12 @@
 		existingAccount = data.existing_account;
 	}
 
-	onMount(() => {
-		void readInviteFromFragment();
-		const onHashChange = () => void readInviteFromFragment();
-		window.addEventListener('hashchange', onHashChange);
-		return () => window.removeEventListener('hashchange', onHashChange);
-	});
+	void readInviteFromFragment();
 
 	async function accept(event: SubmitEvent) {
 		event.preventDefault();
 		error = null;
-		if (password.length < 15) {
+		if (isPasswordTooShort(password)) {
 			error = 'Password must be at least 15 characters.';
 			return;
 		}
@@ -121,6 +110,8 @@
 		await goto(data.mfa_required ? '/login' : '/');
 	}
 </script>
+
+<svelte:window onhashchange={() => void readInviteFromFragment()} />
 
 <div class="mx-auto w-full max-w-sm space-y-6">
 	<div class="space-y-1">

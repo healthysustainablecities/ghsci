@@ -2,7 +2,6 @@
 // per-layer GeoJSON (lazy — only fetched while a layer is shown, since the
 // rendering component mounts/unmounts per layer).
 import type * as GeoJSON from 'geojson';
-import { browser } from '$app/env';
 import { createQuery, queryOptions, useQueryClient } from '@tanstack/svelte-query';
 import { api, apiFetch } from '#lib/api/client.js';
 import { lastFailure } from '#lib/api/lastFailure.svelte.js';
@@ -39,7 +38,7 @@ export function layersManifestOptions(projectId: string) {
 export function layersManifestQuery(projectId: () => string) {
 	return createQuery(() => ({
 		...layersManifestOptions(projectId()),
-		enabled: browser && !!projectId(),
+		enabled: !!projectId(),
 		// While any run holds the project DB the backend flags it — pipeline_running
 		// for an apply (rebuilding the map) or compute_running for an indicator/report
 		// run. Poll so the map / overlay refreshes automatically the moment it
@@ -64,7 +63,7 @@ export function layerGeojsonQuery(
 ) {
 	return createQuery(() => ({
 		...layerGeojsonOptions(projectId(), typeSlug(), generation()),
-		enabled: browser && !!projectId() && enabled()
+		enabled: !!projectId() && enabled()
 	}));
 }
 
@@ -105,7 +104,7 @@ export function useRasterTileJson(url: () => string | null): {
 	const queryClient = useQueryClient();
 	const query = createQuery(() => ({
 		queryKey: queryKeys.rasterTileJson(url()),
-		enabled: browser && !!url(),
+		enabled: !!url(),
 		staleTime: Infinity,
 		queryFn: async (): Promise<RasterTileJson> => {
 			const response = await apiFetch(url()!);

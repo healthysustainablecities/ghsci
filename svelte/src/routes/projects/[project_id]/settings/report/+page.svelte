@@ -4,6 +4,7 @@
 	// (backend ReportingConfig + documentation.authors). An absent `reporting`
 	// block is the backend's default (the spatial report, in English); it is
 	// written on the first edit, never on a visit.
+	import { Card } from '#lib/components/ui/card/index.js';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -244,9 +245,7 @@
 
 <ConfigSection title={m.report_settings_title()} description={m.report_settings_description()}>
 	<div class="max-w-2xl space-y-6">
-		<div
-			class="bg-card text-card-foreground flex items-start gap-3 rounded-xl border p-6 shadow-sm"
-		>
+		<Card as="div" class="flex items-start gap-3 space-y-0">
 			<Switch
 				id="report-enabled"
 				aria-labelledby="report-enabled-label"
@@ -260,10 +259,10 @@
 				</Label>
 				{@render hint('report-enabled-hint', m.report_settings_make_hint())}
 			</div>
-		</div>
+		</Card>
 
 		<fieldset disabled={!enabled} class="space-y-6 disabled:opacity-60">
-			<div class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm">
+			<Card as="div" class="space-y-3">
 				<h2 class="text-sm font-semibold tracking-wide">{m.report_settings_languages()}</h2>
 				{@render hint('report-languages-hint', m.report_settings_languages_hint())}
 				<ul class="grid gap-1 sm:grid-cols-2">
@@ -283,9 +282,9 @@
 						</li>
 					{/each}
 				</ul>
-			</div>
+			</Card>
 
-			<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
+			<Card as="div">
 				<h2 class="text-sm font-semibold tracking-wide">{m.report_settings_text()}</h2>
 				{@render hint('report-text-hint', m.report_settings_text_hint())}
 				{#if selected.length > 1}
@@ -333,16 +332,16 @@
 						{@render hint(`${id}-hint`, help())}
 					</div>
 				{/each}
-			</div>
+			</Card>
 
-			<div class="bg-card text-card-foreground space-y-5 rounded-xl border p-6 shadow-sm">
+			<Card as="div" class="space-y-5">
 				<h2 class="text-sm font-semibold tracking-wide">{m.report_settings_photos()}</h2>
 				{@render hint('report-photos-hint', m.report_settings_photos_hint())}
 				{@render photo('cover_image', m.report_settings_cover())}
 				{@render photo('introduction_image', m.report_settings_introduction())}
-			</div>
+			</Card>
 
-			<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
+			<Card as="div">
 				<h2 class="text-sm font-semibold tracking-wide">{m.report_settings_publication()}</h2>
 				<div class="flex items-start gap-3">
 					<Checkbox
@@ -377,9 +376,9 @@
 					/>
 					{@render hint('report-authors-hint', m.report_settings_authors_hint())}
 				</div>
-			</div>
+			</Card>
 
-			<div class="bg-card text-card-foreground space-y-5 rounded-xl border p-6 shadow-sm">
+			<Card as="div" class="space-y-5">
 				<h2 class="text-sm font-semibold tracking-wide">{m.report_settings_map()}</h2>
 				{@render hint('report-map-hint', m.report_settings_map_hint())}
 				<div class="space-y-1.5">
@@ -398,7 +397,7 @@
 				</div>
 				{@render layer('administrative', m.report_settings_layer_administrative())}
 				{@render layer('urban', m.report_settings_layer_urban())}
-			</div>
+			</Card>
 		</fieldset>
 	</div>
 </ConfigSection>

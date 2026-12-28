@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Card } from '#lib/components/ui/card/index.js';
+	import { debounced } from '#lib/async/debounced.svelte.js';
 	// Finding timetables: the catalogue's feeds whose box crosses the study area,
 	// ranked by how much of it they cover, each checked (four at a time). A feed
 	// is listed once its check finds stops in the area; until then its place holds
@@ -57,12 +59,8 @@
 	let linkProblem = $state<'refused' | 'key' | null>(null);
 
 	let search = $state('');
-	let q = $state('');
-	$effect(() => {
-		const value = search.trim();
-		const timer = setTimeout(() => (q = value), 300);
-		return () => clearTimeout(timer);
-	});
+	const settledSearch = debounced(() => search.trim(), 300, '');
+	const q = $derived(settledSearch.current);
 
 	// The server reads the SAVED draft's study area: ask once it is saved, so an
 	// answer for the old area is never kept under the new one.
@@ -192,10 +190,7 @@
 	/>
 {/snippet}
 
-<section
-	aria-labelledby="gtfs-find"
-	class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm"
->
+<Card aria-labelledby="gtfs-find">
 	<div class="flex flex-wrap items-end justify-between gap-3">
 		<div>
 			<h2 id="gtfs-find" class="text-base font-semibold">{m.gtfs_find_title()}</h2>
@@ -377,4 +372,4 @@
 			</div>
 		</section>
 	{/if}
-</section>
+</Card>

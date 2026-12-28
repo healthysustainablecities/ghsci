@@ -1,7 +1,6 @@
 // An access view (`GET …/access/{key}/view`): the walking distance to a destination
 // read at a threshold, scoring and statistic, per region or per custom area of one
 // file. The server decides whether the request is the published method.
-import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -87,7 +86,7 @@ export function accessAnswerQuery(
 		);
 		return {
 			queryKey,
-			enabled: browser && !!projectId && !!key && !!version,
+			enabled: !!projectId && !!key && !!version,
 			// Each reading is another object: the controller tells a new one by it.
 			structuralSharing: false,
 			queryFn: async ({ signal }): Promise<AccessAnswer | null> => {
@@ -137,7 +136,7 @@ export function accessViewQuery(
 		const [id, destination, results] = [projectId(), key(), version()];
 		return {
 			queryKey: queryKeys.accessView(id, destination ?? '', results ?? ''),
-			enabled: browser && !!id && !!destination && !!results,
+			enabled: !!id && !!destination && !!results,
 			// The server keeps the newest rasters only: each time a map is first shown it is
 			// asked again, which writes a dropped one.
 			staleTime: 0,

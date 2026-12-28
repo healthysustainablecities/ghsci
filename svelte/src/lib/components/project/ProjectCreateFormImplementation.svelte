@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { browser } from '$app/env';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { CountryCodeCombobox, type CountryOption } from '#lib/components/country/index.js';
 	import PlaceSearch, { type PlaceCandidate } from '#lib/components/region/PlaceSearch.svelte';
@@ -64,7 +63,6 @@
 
 	/** The country the browser's language names, when it is one the list offers. */
 	function browserCountry(): string {
-		if (!browser) return '';
 		try {
 			return new Intl.Locale(navigator.language).maximize().region ?? '';
 		} catch {

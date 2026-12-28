@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api } from '#lib/api/client.js';
 	import { problemMessage, settled } from '#lib/api/submit.js';
+	import { isEmail, isPasswordTooShort } from '#lib/auth/credentials.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -21,11 +22,11 @@
 		event.preventDefault();
 		error = null;
 		const address = email.trim();
-		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+		if (!isEmail(address)) {
 			error = 'Enter a valid email address.';
 			return;
 		}
-		if (password.length < 15) {
+		if (isPasswordTooShort(password)) {
 			error = 'Password must be at least 15 characters.';
 			return;
 		}

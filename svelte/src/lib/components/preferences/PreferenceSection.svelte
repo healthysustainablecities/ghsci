@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { cn } from '#lib/utils.js';
+	import { Card } from '#lib/components/ui/card/index.js';
 
 	let {
 		title,
@@ -16,9 +16,7 @@
 	} = $props();
 </script>
 
-<section
-	class={cn('bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm', className)}
->
+<Card class={className}>
 	{#if title}
 		<div>
 			<h2 class="text-sm font-semibold">{title}</h2>
@@ -30,4 +28,4 @@
 	<div class="space-y-3">
 		{@render children()}
 	</div>
-</section>
+</Card>

@@ -1,5 +1,4 @@
 // TanStack Query factory for a project's indicator catalog and computed status.
-import { browser } from '$app/env';
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -28,7 +27,7 @@ type IndicatorList = components['schemas']['IndicatorListResponse'];
 export function projectIndicatorsQuery(projectId: () => string) {
 	return createQuery(() => ({
 		...projectIndicatorsOptions(projectId()),
-		enabled: browser && !!projectId()
+		enabled: !!projectId()
 	}));
 }
 

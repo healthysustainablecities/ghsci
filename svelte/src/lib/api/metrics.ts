@@ -11,7 +11,6 @@
 // The types are GENERATED from openapi.json (the route declares its response model),
 // so a payload change the frontend has not absorbed is a type error rather than a
 // runtime surprise. Do not hand-write this shape again.
-import { browser } from '$app/env';
 import { createQuery, keepPreviousData, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import type { components } from '#lib/api/schema.js';
@@ -30,7 +29,7 @@ export type ProjectMetric = components['schemas']['ProjectMetric'];
 export function catalogMetricsQuery(enabled: () => boolean = () => true) {
 	return createQuery(() => ({
 		queryKey: queryKeys.catalogMetrics(),
-		enabled: browser && enabled(),
+		enabled: enabled(),
 		staleTime: 5 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/metrics'))
 	}));
@@ -65,7 +64,7 @@ export function projectMetricsQuery(
 ) {
 	return createQuery(() => ({
 		...projectMetricsOptions(input().projectId, input().savedDisplay),
-		enabled: browser && !!input().projectId && (input().enabled ?? true),
+		enabled: !!input().projectId && (input().enabled ?? true),
 		placeholderData: keepPreviousData
 	}));
 }

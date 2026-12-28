@@ -10,7 +10,11 @@
 	import { problemMessage } from '#lib/api/submit.js';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import ConfirmDialog from '#lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
+	import { Card } from '#lib/components/ui/card/index.js';
+	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
+	import { ConfirmedAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import ActionRow from '#lib/components/settings/ActionRow.svelte';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
@@ -28,9 +32,7 @@
 
 	type IntegrityAudit = components['schemas']['CuratedIntegrityAudit'];
 
-	let pageError = $state<string | null>(null);
-	let notice = $state<string | null>(null);
-	let busy = $state(false);
+	const action = new ConfirmedAction();
 	// Curated-integrity audit for the current project (loaded on demand).
 	let integrity = $state<IntegrityAudit | null>(null);
 	let integrityLoading = $state(false);
@@ -55,42 +57,23 @@
 		(integrity?.choropleth_coverage ?? []).filter((c) => c.features_missing_current_value > 0)
 	);
 
-	// One ConfirmDialog instance, driven by a pending-action descriptor.
-	type PendingAction = {
-		title: string;
-		description: string;
-		confirmLabel: string;
-		requireText?: string;
-		run: () => Promise<void>;
-	};
-	let confirmOpen = $state(false);
-	let pending = $state<PendingAction | null>(null);
-
-	function ask(action: PendingAction) {
-		pageError = null;
-		notice = null;
-		pending = action;
-		confirmOpen = true;
-	}
-
-	async function run(action: PendingAction) {
-		busy = true;
-		pageError = null;
-		try {
-			await action.run();
-		} catch (e) {
-			pageError = e instanceof Error ? e.message : String(e);
-		} finally {
-			busy = false;
-			pending = null;
-		}
-	}
+	const name = $derived(projectStore.config?.name || m.maintenance_this_project());
+	const resultsHint = $derived.by(() => {
+		if (!projectStore.id) return m.maintenance_open_project_first();
+		return hasProjectResults ? m.maintenance_results_hint({ name }) : m.maintenance_no_results();
+	});
+	const resetHint = $derived.by(() => {
+		if (!projectStore.id) return m.maintenance_open_project_reset();
+		return hasProjectData ? m.maintenance_reset_hint({ name }) : m.maintenance_nothing_built();
+	});
+	const deleteHint = $derived(
+		projectStore.id ? m.maintenance_delete_hint({ name }) : m.maintenance_open_project_delete()
+	);
 
 	function deleteProjectResults() {
 		const id = projectStore.id;
-		const name = projectStore.config?.name || m.maintenance_this_project();
 		if (!id) return;
-		ask({
+		action.ask({
 			title: m.maintenance_results_confirm_title({ name }),
 			description: m.maintenance_results_confirm_description(),
 			confirmLabel: m.maintenance_results_confirm(),
@@ -101,16 +84,15 @@
 				if (error) throw new Error(problemMessage(error, m.maintenance_results_failed()));
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
-				notice = m.maintenance_results_deleted({ name });
+				action.notice = m.maintenance_results_deleted({ name });
 			}
 		});
 	}
 
 	function resetProject() {
 		const id = projectStore.id;
-		const name = projectStore.config?.name || m.maintenance_this_project();
 		if (!id) return;
-		ask({
+		action.ask({
 			title: m.maintenance_reset_confirm_title({ name }),
 			description: m.maintenance_reset_confirm_description(),
 			confirmLabel: m.maintenance_reset_confirm(),
@@ -122,16 +104,15 @@
 				if (error) throw new Error(problemMessage(error, m.maintenance_reset_failed()));
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 				await invalidateAfterPhase(queryClient, id);
-				notice = m.maintenance_reset_done({ name });
+				action.notice = m.maintenance_reset_done({ name });
 			}
 		});
 	}
 
 	function deleteProject() {
 		const id = projectStore.id;
-		const name = projectStore.config?.name || m.maintenance_this_project();
 		if (!id) return;
-		ask({
+		action.ask({
 			title: m.maintenance_delete_confirm_title({ name }),
 			description: m.maintenance_delete_confirm_description(),
 			confirmLabel: m.maintenance_delete_confirm(),
@@ -152,17 +133,17 @@
 	async function checkIntegrity() {
 		const id = projectStore.id;
 		if (!id) return;
-		pageError = null;
+		action.error = null;
 		integrityLoading = true;
 		try {
 			const { data, error } = await api.GET('/api/v1/projects/{project_id}/curated-integrity', {
 				params: { path: { project_id: id } }
 			});
-			if (error) pageError = problemMessage(error, m.maintenance_integrity_failed());
+			if (error) action.error = problemMessage(error, m.maintenance_integrity_failed());
 			else integrity = data ?? null;
 		} catch {
 			// The server was not reached: the button must come back.
-			pageError = m.maintenance_integrity_failed();
+			action.error = m.maintenance_integrity_failed();
 		} finally {
 			integrityLoading = false;
 		}
@@ -171,7 +152,7 @@
 	function repairIntegrity() {
 		const id = projectStore.id;
 		if (!id) return;
-		ask({
+		action.ask({
 			title: m.maintenance_repair_confirm_title(),
 			description: m.maintenance_repair_confirm_description(),
 			confirmLabel: m.maintenance_repair_confirm(),
@@ -184,7 +165,7 @@
 				integrity = data ?? null;
 				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
-				notice = m.maintenance_repaired();
+				action.notice = m.maintenance_repaired();
 			}
 		});
 	}
@@ -197,19 +178,15 @@
 <ConfigSection
 	title={m.settings_section_maintenance()}
 	description={m.maintenance_description()}
-	error={pageError}
+	error={action.error}
 >
 	<div class="space-y-6 max-w-2xl">
-		{#if notice}
-			<div
-				class="border-primary/30 bg-primary/10 text-foreground rounded-lg border px-4 py-3 text-sm"
-			>
-				{notice}
-			</div>
+		{#if action.notice}
+			<InlineMessage variant="success" title={action.notice} />
 		{/if}
 
 		<!-- Curated integrity -->
-		<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
+		<Card as="div">
 			<div class="flex items-center justify-between">
 				<h2 class="text-md font-bold tracking-tight">{m.maintenance_integrity()}</h2>
 				<Button
@@ -269,7 +246,7 @@
 					</div>
 				{/if}
 				{#if repairableCount > 0}
-					<Button variant="destructive" size="sm" onclick={repairIntegrity} disabled={busy}>
+					<Button variant="destructive" size="sm" onclick={repairIntegrity} disabled={action.busy}>
 						<Trash2 class="size-4" />
 						{m.maintenance_repair_rows({ count: repairableCount })}
 					</Button>
@@ -281,7 +258,7 @@
 					{m.maintenance_run_check()}
 				</p>
 			{/if}
-		</div>
+		</Card>
 
 		<!-- Destructive zone -->
 		<div class="border-destructive/40 space-y-4 rounded-xl border p-6">
@@ -291,91 +268,41 @@
 				{m.maintenance_danger_zone()}
 			</h2>
 
-			<!-- Current project -->
-			<div class="flex items-start justify-between gap-4">
-				<div class="space-y-1">
-					<p class="text-sm font-medium">{m.maintenance_results_title()}</p>
-					<p class="text-muted-foreground text-xs">
-						{#if !projectStore.id}
-							{m.maintenance_open_project_first()}
-						{:else if !hasProjectResults}
-							{m.maintenance_no_results()}
-						{:else}
-							{m.maintenance_results_hint({
-								name: projectStore.config?.name || m.maintenance_this_project()
-							})}
-						{/if}
-					</p>
-				</div>
+			<ActionRow title={m.maintenance_results_title()} description={resultsHint}>
 				<Button
 					variant="destructive"
 					size="sm"
 					onclick={deleteProjectResults}
-					disabled={busy || !projectStore.id || !hasProjectResults}
+					disabled={action.busy || !projectStore.id || !hasProjectResults}
 					aria-label={m.maintenance_results_title()}
 				>
 					<Trash2 class="size-4" />
 				</Button>
-			</div>
-			<div class="flex items-start justify-between gap-4">
-				<div class="space-y-1">
-					<p class="text-sm font-medium">{m.maintenance_reset_title()}</p>
-					<p class="text-muted-foreground text-xs">
-						{#if !projectStore.id}
-							{m.maintenance_open_project_reset()}
-						{:else if !hasProjectData}
-							{m.maintenance_nothing_built()}
-						{:else}
-							{m.maintenance_reset_hint({
-								name: projectStore.config?.name || m.maintenance_this_project()
-							})}
-						{/if}
-					</p>
-				</div>
+			</ActionRow>
+			<ActionRow title={m.maintenance_reset_title()} description={resetHint}>
 				<Button
 					variant="destructive"
 					size="sm"
 					onclick={resetProject}
-					disabled={busy || !projectStore.id || !hasProjectData}
+					disabled={action.busy || !projectStore.id || !hasProjectData}
 					aria-label={m.maintenance_reset_title()}
 				>
 					<RotateCcw class="size-4" />
 				</Button>
-			</div>
-			<div class="flex items-start justify-between gap-4">
-				<div class="space-y-1">
-					<p class="text-sm font-medium">{m.maintenance_delete_title()}</p>
-					<p class="text-muted-foreground text-xs">
-						{#if !projectStore.id}
-							{m.maintenance_open_project_delete()}
-						{:else}
-							{m.maintenance_delete_hint({
-								name: projectStore.config?.name || m.maintenance_this_project()
-							})}
-						{/if}
-					</p>
-				</div>
+			</ActionRow>
+			<ActionRow title={m.maintenance_delete_title()} description={deleteHint}>
 				<Button
 					variant="destructive"
 					size="sm"
 					onclick={deleteProject}
-					disabled={busy || !projectStore.id}
+					disabled={action.busy || !projectStore.id}
 					aria-label={m.maintenance_delete_title()}
 				>
 					<Trash2 class="size-4" />
 				</Button>
-			</div>
+			</ActionRow>
 		</div>
 	</div>
 </ConfigSection>
 
-{#if pending}
-	<ConfirmDialog
-		bind:open={confirmOpen}
-		title={pending.title}
-		description={pending.description}
-		confirmLabel={pending.confirmLabel}
-		requireText={pending.requireText}
-		onconfirm={() => pending && run(pending)}
-	/>
-{/if}
+<ConfirmedActionDialog {action} />

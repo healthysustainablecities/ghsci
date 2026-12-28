@@ -1,6 +1,5 @@
 // Every custom area with its published figures (`GET …/area-summary`): one GeoJSON
 // FeatureCollection, the figures in each feature's properties under their slugs.
-import { browser } from '$app/env';
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -27,6 +26,6 @@ export function areaSummaryOptions(projectId: string, version: string | null) {
 export function areaSummaryQuery(projectId: () => string, version: () => string | null) {
 	return createQuery(() => ({
 		...areaSummaryOptions(projectId(), version()),
-		enabled: browser && !!projectId() && !!version()
+		enabled: !!projectId() && !!version()
 	}));
 }

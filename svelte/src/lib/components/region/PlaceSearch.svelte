@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { debounced } from '#lib/async/debounced.svelte.js';
 	import { MapPin, Search } from '@lucide/svelte';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
@@ -51,7 +52,7 @@
 	const MIN_CHARS = 3;
 	const DEBOUNCE_MS = 350;
 
-	let debounced = $state('');
+	const typed = debounced(() => value.trim(), DEBOUNCE_MS, '');
 	// The name already settled on: seeded from the saved region, set locally the
 	// moment a candidate is picked, and re-adopted whenever the page applies or
 	// restores a different region. All three put text in the field that was chosen
@@ -67,17 +68,10 @@
 		lastApplied = applied;
 		settled = applied.trim();
 	});
-	// The same debounce idiom as the aggregation editor's grain field. A dedicated
-	// helper would be one indirection over four lines that read fine here.
-	$effect(() => {
-		const next = value.trim();
-		const timer = setTimeout(() => (debounced = next), DEBOUNCE_MS);
-		return () => clearTimeout(timer);
-	});
 
 	const query = placeSearchQuery(() =>
-		debounced.length >= MIN_CHARS && debounced !== settled
-			? { query: debounced, countryCode: null }
+		typed.current.length >= MIN_CHARS && typed.current !== settled
+			? { query: typed.current, countryCode: null }
 			: null
 	);
 
@@ -91,7 +85,7 @@
 	const tooShort = $derived(value.trim().length > 0 && value.trim().length < MIN_CHARS);
 	// A search has actually been asked for: long enough, and not just the name that
 	// is already settled on.
-	const searched = $derived(debounced.length >= MIN_CHARS && debounced !== settled);
+	const searched = $derived(typed.current.length >= MIN_CHARS && typed.current !== settled);
 	// Whether a VERDICT can be stated. `Command.Empty` shows whenever no options
 	// are mounted, which includes the whole time the first request is in flight and
 	// the whole time the geocoder is down — so ungated it says "No places match
@@ -105,16 +99,16 @@
 	// two searches that both return three rows would otherwise be silent.
 	const announcement = $derived.by(() => {
 		if (!answered) return '';
-		if (candidates.length === 1) return m.region_search_count_one({ query: debounced });
+		if (candidates.length === 1) return m.region_search_count_one({ query: typed.current });
 		if (candidates.length > 0) {
-			return m.region_search_count_many({ count: String(candidates.length), query: debounced });
+			return m.region_search_count_many({ count: String(candidates.length), query: typed.current });
 		}
 		return filteredOut > 0 ? m.region_search_no_boundary() : m.region_search_no_match();
 	});
 
 	function choose(candidate: PlaceCandidate): void {
 		value = candidate.display_name;
-		debounced = candidate.display_name;
+		typed.current = candidate.display_name;
 		settled = candidate.display_name;
 		onselect(candidate);
 	}

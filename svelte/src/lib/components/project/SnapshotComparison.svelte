@@ -2,7 +2,6 @@
 	// How the city changed between two of its snapshots. The older is computed again
 	// on the terms of the newer, so what the data or the method did is told apart from
 	// the rest.
-	import { browser } from '$app/env';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { api } from '#lib/api/client.js';
 	import { catalogMetricsQuery } from '#lib/api/metrics.js';
@@ -45,7 +44,7 @@
 
 	const comparison = createQuery(() => ({
 		queryKey: queryKeys.cityComparison(projectId, pair.older_id, pair.newer_id),
-		enabled: browser && distinct,
+		enabled: distinct,
 		queryFn: async () => {
 			// No answer is an answer: never compared.
 			const { data, error, response } = await api.GET(PATH, { params: { path: pair } });

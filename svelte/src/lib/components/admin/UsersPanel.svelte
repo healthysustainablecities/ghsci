@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { debounced } from '#lib/async/debounced.svelte.js';
 	import { toast } from 'svelte-sonner';
 	import {
 		Ban,
@@ -222,14 +223,14 @@
 	// One live region, announcing the SETTLED result. Debounced because
 	// `aria-live` queues: typing "ada" would otherwise enqueue three counts and
 	// a screen reader would read all three.
-	let announcement = $state('');
-	$effect(() => {
-		const text = loaded
-			? `${filtered.length} of ${rows.length} users, showing ${first} to ${last}, sorted by ${SORT_LABELS[params.sort] ?? ''}, ${params.order === 'asc' ? 'ascending' : 'descending'}`
-			: '';
-		const timer = setTimeout(() => (announcement = text), 500);
-		return () => clearTimeout(timer);
-	});
+	const announcement = debounced(
+		() =>
+			loaded
+				? `${filtered.length} of ${rows.length} users, showing ${first} to ${last}, sorted by ${SORT_LABELS[params.sort] ?? ''}, ${params.order === 'asc' ? 'ascending' : 'descending'}`
+				: '',
+		500,
+		''
+	);
 
 	// --- loading -----------------------------------------------------
 
@@ -463,7 +464,7 @@
 		/>
 	{/if}
 
-	<p class="sr-only" role="status" aria-live="polite">{announcement}</p>
+	<p class="sr-only" role="status" aria-live="polite">{announcement.current}</p>
 
 	<!-- `tabindex="0"` so the right-hand columns are reachable when this scrolls.
 	     A scroll container with no focusable child is a keyboard trap — axe's

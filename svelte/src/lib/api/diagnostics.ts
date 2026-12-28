@@ -6,7 +6,6 @@
 // invalidated by a storage fatal was shown a DuckDB stack message and invited to
 // press a button that could not possibly work, and might repeat the write that
 // broke it.
-import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -26,7 +25,7 @@ type RunDiagnostics = components['schemas']['RunDiagnosticsResponse'];
 export function runDiagnosticsQuery(runId: () => string | null) {
 	return createQuery(() => ({
 		queryKey: queryKeys.runDiagnostics(runId()),
-		enabled: browser && !!runId(),
+		enabled: !!runId(),
 		staleTime: 60_000,
 		queryFn: async (): Promise<RunDiagnostics> => {
 			return unwrap(

@@ -1,7 +1,6 @@
 <script lang="ts">
 	// The snapshots saved of this city. Each keeps a run's results and the files
 	// they were made from, so what the project does next cannot change them.
-	import { browser } from '$app/env';
 	import { Download, Trash2 } from '@lucide/svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
@@ -27,7 +26,7 @@
 	const client = useQueryClient();
 	const snapshots = createQuery(() => ({
 		...citySnapshotsOptions(projectId),
-		enabled: browser && !!projectId
+		enabled: !!projectId
 	}));
 
 	let label = $state('');

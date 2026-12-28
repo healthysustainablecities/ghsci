@@ -21,7 +21,7 @@
   },
   "src/lib/components/admin/SystemMaintenancePanel.svelte": {
     "ghsci/no-raw-text": {
-      "count": 22
+      "count": 16
     }
   },
   "src/lib/components/admin/UserDetail.svelte": {

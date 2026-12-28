@@ -6,7 +6,11 @@
 	import type { components } from '#lib/api/schema.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import ConfirmDialog from '#lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
+	import { Card } from '#lib/components/ui/card/index.js';
+	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
+	import { ConfirmedAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import ActionRow from '#lib/components/settings/ActionRow.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { resetAllClientState } from '#lib/stores/resetAll.js';
 	import { formatBytes } from '#lib/utils.js';
@@ -16,24 +20,12 @@
 	import { toast } from 'svelte-sonner';
 
 	type StorageUsage = components['schemas']['StorageUsage'];
-	type PendingAction = {
-		title: string;
-		description: string;
-		confirmLabel: string;
-		requireText?: string;
-		refreshUsage?: boolean;
-		run: () => Promise<void>;
-	};
 
 	const queryClient = useQueryClient();
 	let usage = $state<StorageUsage | null>(null);
 	let usageLoading = $state(false);
-	let pageError = $state<string | null>(null);
-	let notice = $state<string | null>(null);
-	let busy = $state(false);
+	const action = new ConfirmedAction();
 	let listing = $state(false);
-	let confirmOpen = $state(false);
-	let pending = $state<PendingAction | null>(null);
 
 	const bytesOf = (key: string) => usage?.categories.find((item) => item.key === key)?.bytes ?? 0;
 	const downloadsBytes = $derived(bytesOf('downloads'));
@@ -44,34 +36,13 @@
 		const { data, error } = await api.GET('/api/v1/system/storage');
 		usageLoading = false;
 		if (error) {
-			pageError = problemMessage(error, 'Could not load storage usage.');
+			action.error = problemMessage(error, 'Could not load storage usage.');
 			return;
 		}
 		usage = data ?? null;
 	}
 
 	onMount(loadUsage);
-
-	function ask(action: PendingAction) {
-		pageError = null;
-		notice = null;
-		pending = action;
-		confirmOpen = true;
-	}
-
-	async function run(action: PendingAction) {
-		busy = true;
-		pageError = null;
-		try {
-			await action.run();
-			if (action.refreshUsage !== false) await loadUsage();
-		} catch (error) {
-			pageError = error instanceof Error ? error.message : String(error);
-		} finally {
-			busy = false;
-			pending = null;
-		}
-	}
 
 	/** How many projects the Clear downloads warning names before "and N more". */
 	const LISTED_PROJECTS = 5;
@@ -101,20 +72,21 @@
 		} finally {
 			listing = false;
 		}
-		ask({
+		action.ask({
 			title: 'Clear downloaded sources?',
 			description: `Removes cached OSM extracts, population rasters, GTFS and geocoding downloads shared by all projects. The next analysis that needs them downloads them again. This cannot be undone.${stuck}`,
 			confirmLabel: 'Clear downloads',
 			run: async () => {
 				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/cache'));
 				if (error) throw new Error(problemMessage(error, 'Could not clear downloads.'));
-				notice = 'Downloaded sources cleared.';
+				action.notice = 'Downloaded sources cleared.';
+				await loadUsage();
 			}
 		});
 	}
 
 	function clearScratch() {
-		ask({
+		action.ask({
 			title: 'Clear temporary files?',
 			description:
 				'Removes orphaned run-staging directories and worker logs. Project data is not affected.',
@@ -122,13 +94,14 @@
 			run: async () => {
 				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/scratch'));
 				if (error) throw new Error(problemMessage(error, 'Could not clear temporary files.'));
-				notice = 'Temporary files cleared.';
+				action.notice = 'Temporary files cleared.';
+				await loadUsage();
 			}
 		});
 	}
 
 	function deleteAllResults() {
-		ask({
+		action.ask({
 			title: 'Delete all indicator results?',
 			description:
 				'Removes computed indicator results from every project while keeping project configuration and prepared data. This cannot be undone.',
@@ -139,19 +112,19 @@
 				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicatorsAll() });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.layersAll() });
-				notice = 'Indicator results deleted from every project.';
+				action.notice = 'Indicator results deleted from every project.';
+				await loadUsage();
 			}
 		});
 	}
 
 	function factoryReset() {
-		ask({
+		action.ask({
 			title: 'Factory reset — delete everything?',
 			description:
 				'Permanently deletes every project and all caches, downloads, uploads, staging, and lineage data. Accounts and packaged templates are retained. This cannot be undone.',
 			confirmLabel: 'Delete everything',
 			requireText: 'DELETE EVERYTHING',
-			refreshUsage: false,
 			run: async () => {
 				const { error } = await withRecentMfa(() =>
 					api.POST('/api/v1/system/reset', { body: { confirm: 'DELETE EVERYTHING' } })
@@ -175,27 +148,24 @@
 		</p>
 	</header>
 
-	{#if pageError}
-		<div
-			class="border-destructive/30 bg-destructive/10 text-destructive rounded-lg border px-4 py-3 text-sm"
-		>
-			{pageError}
-		</div>
+	{#if action.error}
+		<InlineMessage variant="error" title={action.error} />
 	{/if}
-	{#if notice}
-		<div
-			class="border-primary/30 bg-primary/10 text-foreground rounded-lg border px-4 py-3 text-sm"
-		>
-			{notice}
-		</div>
+	{#if action.notice}
+		<InlineMessage variant="success" title={action.notice} />
 	{/if}
 
-	<section class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
+	<Card>
 		<div class="flex items-center justify-between gap-4">
 			<h3 class="flex items-center gap-2 text-base font-semibold tracking-tight">
 				<Database class="size-4" aria-hidden="true" /> Storage usage
 			</h3>
-			<Button variant="outline" size="sm" onclick={loadUsage} disabled={usageLoading || busy}>
+			<Button
+				variant="outline"
+				size="sm"
+				onclick={loadUsage}
+				disabled={usageLoading || action.busy}
+			>
 				{#if usageLoading}
 					<Spinner class="size-4" aria-hidden="true" />
 				{:else}
@@ -225,50 +195,40 @@
 		{:else if !usageLoading}
 			<p class="text-muted-foreground text-sm">Storage usage is unavailable.</p>
 		{/if}
-	</section>
+	</Card>
 
-	<section class="bg-card text-card-foreground space-y-5 rounded-xl border p-6 shadow-sm">
+	<Card class="space-y-5">
 		<h3 class="border-b pb-2 text-base font-semibold tracking-tight">Reclaim space</h3>
-		<div class="flex items-start justify-between gap-4">
-			<div class="space-y-1">
-				<p class="text-sm font-medium">Downloaded sources</p>
-				<p class="text-muted-foreground text-xs">
-					Clear shared OSM, population, GTFS, and geocoding downloads.
-				</p>
-				{#if downloadsBytes === 0}<p class="text-muted-foreground/70 text-xs italic">
-						Nothing to clear.
-					</p>{/if}
-			</div>
+		<ActionRow
+			title="Downloaded sources"
+			description="Clear shared OSM, population, GTFS, and geocoding downloads."
+			note={downloadsBytes === 0 ? 'Nothing to clear.' : undefined}
+		>
 			<Button
 				variant="outline"
 				size="sm"
 				onclick={() => void clearDownloads()}
-				disabled={busy || downloadsBytes === 0}
+				disabled={action.busy || downloadsBytes === 0}
 				aria-disabled={listing}
 			>
 				<Trash2 class="size-4" aria-hidden="true" /> Clear
 			</Button>
-		</div>
-		<div class="flex items-start justify-between gap-4">
-			<div class="space-y-1">
-				<p class="text-sm font-medium">Temporary files</p>
-				<p class="text-muted-foreground text-xs">
-					Clear orphaned staging directories and worker logs.
-				</p>
-				{#if scratchBytes === 0}<p class="text-muted-foreground/70 text-xs italic">
-						Nothing to clear.
-					</p>{/if}
-			</div>
+		</ActionRow>
+		<ActionRow
+			title="Temporary files"
+			description="Clear orphaned staging directories and worker logs."
+			note={scratchBytes === 0 ? 'Nothing to clear.' : undefined}
+		>
 			<Button
 				variant="outline"
 				size="sm"
 				onclick={clearScratch}
-				disabled={busy || scratchBytes === 0}
+				disabled={action.busy || scratchBytes === 0}
 			>
 				<Trash2 class="size-4" aria-hidden="true" /> Clear
 			</Button>
-		</div>
-	</section>
+		</ActionRow>
+	</Card>
 
 	<section class="border-destructive/40 space-y-5 rounded-xl border p-6">
 		<h3
@@ -276,38 +236,24 @@
 		>
 			Danger zone
 		</h3>
-		<div class="flex items-start justify-between gap-4">
-			<div class="space-y-1">
-				<p class="text-sm font-medium">Delete all indicator results</p>
-				<p class="text-muted-foreground text-xs">
-					Remove results from every project while retaining prepared data and configuration.
-				</p>
-			</div>
-			<Button variant="destructive" size="sm" onclick={deleteAllResults} disabled={busy}>
+		<ActionRow
+			title="Delete all indicator results"
+			description="Remove results from every project while retaining prepared data and configuration."
+		>
+			<Button variant="destructive" size="sm" onclick={deleteAllResults} disabled={action.busy}>
 				<Trash2 class="size-4" aria-hidden="true" /> Delete results
 			</Button>
-		</div>
-		<div class="border-destructive/20 flex items-start justify-between gap-4 border-t pt-5">
-			<div class="space-y-1">
-				<p class="text-sm font-medium">Factory reset</p>
-				<p class="text-muted-foreground text-xs">
-					Delete every project and all deployment data. Accounts and packaged templates remain.
-				</p>
-			</div>
-			<Button variant="destructive" size="sm" onclick={factoryReset} disabled={busy}>
+		</ActionRow>
+		<ActionRow
+			title="Factory reset"
+			description="Delete every project and all deployment data. Accounts and packaged templates remain."
+			class="border-destructive/20 border-t pt-5"
+		>
+			<Button variant="destructive" size="sm" onclick={factoryReset} disabled={action.busy}>
 				<Trash2 class="size-4" aria-hidden="true" /> Delete everything
 			</Button>
-		</div>
+		</ActionRow>
 	</section>
 </div>
 
-{#if pending}
-	<ConfirmDialog
-		bind:open={confirmOpen}
-		title={pending.title}
-		description={pending.description}
-		confirmLabel={pending.confirmLabel}
-		requireText={pending.requireText}
-		onconfirm={() => pending && run(pending)}
-	/>
-{/if}
+<ConfirmedActionDialog {action} />

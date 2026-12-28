@@ -9,6 +9,7 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '#lib/api/client.js';
 	import { settled } from '#lib/api/submit.js';
+	import { takeFragmentToken } from '#lib/auth/credentials.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { PasswordInput } from '#lib/components/ui/input/index.js';
@@ -22,9 +23,7 @@
 	const REFUSED =
 		"The password doesn't match the one you chose, or this link has expired or was already used. If you already confirmed, sign in with your email and password. Otherwise, create your account again.";
 
-	const match = /token=([^&]+)/.exec(window.location.hash);
-	const token = match ? decodeURIComponent(match[1]) : null;
-	history.replaceState(null, '', window.location.pathname + window.location.search);
+	const token = takeFragmentToken();
 
 	let password = $state('');
 	let error = $state<string | null>(null);

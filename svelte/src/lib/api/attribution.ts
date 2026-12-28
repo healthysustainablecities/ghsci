@@ -1,7 +1,6 @@
 // The credits of a project's published figures (`GET …/attribution`): the
 // server's one attribution registry, which the report and the downloads print
 // too. The results map's attribution control shows them (`creditHtml`).
-import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -20,7 +19,7 @@ export function projectAttributionQuery(
 ) {
 	return createQuery(() => ({
 		queryKey: queryKeys.projectAttribution(projectId(), generation() ?? ''),
-		enabled: !observeOnly && browser && !!projectId() && !!generation(),
+		enabled: !observeOnly && !!projectId() && !!generation(),
 		staleTime: Infinity,
 		retry: false,
 		queryFn: async () =>

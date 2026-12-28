@@ -1,4 +1,3 @@
-import { browser } from '$app/env';
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { pollInterval } from '#lib/api/queryClient.js';
@@ -46,7 +45,7 @@ export function projectWorkspaceQuery(projectId: () => string) {
 		const running = workflowActivity.running;
 		return {
 			...projectWorkspaceOptions(projectId()),
-			enabled: browser && !!projectId(),
+			enabled: !!projectId(),
 			refetchInterval: heavyReadInterval(running)
 		};
 	});

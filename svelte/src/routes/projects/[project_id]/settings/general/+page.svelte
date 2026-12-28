@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Card } from '#lib/components/ui/card/index.js';
 	import { toast } from 'svelte-sonner';
 	import { catalogEnumsQuery } from '#lib/api/queries.js';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
@@ -64,7 +65,7 @@
 
 <ConfigSection title={m.settings_section_general()} description={m.general_description()}>
 	<div class="max-w-2xl space-y-6">
-		<div class="bg-card text-card-foreground space-y-6 rounded-xl border p-6 shadow-sm">
+		<Card as="div" class="space-y-6">
 			<div class="space-y-2">
 				<Label for="project-name" class="text-sm font-semibold tracking-wide">
 					{m.general_name_label()}
@@ -141,9 +142,9 @@
 					class="resize-none transition-all duration-200"
 				/>
 			</div>
-		</div>
+		</Card>
 
-		<div class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm">
+		<Card as="div" class="space-y-3">
 			<p class="text-sm font-semibold tracking-wide">{m.general_defaults_title()}</p>
 			<p class="text-muted-foreground text-sm">
 				{m.general_defaults_description({ grid })}
@@ -151,7 +152,7 @@
 			<Button variant="outline" size="sm" onclick={() => (restoreOpen = true)}>
 				{m.general_defaults_button()}
 			</Button>
-		</div>
+		</Card>
 	</div>
 </ConfigSection>
 

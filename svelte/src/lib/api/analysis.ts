@@ -1,4 +1,3 @@
-import { browser } from '$app/env';
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -27,7 +26,7 @@ export function analysisStateOptions(projectId: string) {
 export function analysisStateQuery(projectId: () => string) {
 	return createQuery(() => ({
 		...analysisStateOptions(projectId()),
-		enabled: browser && !!projectId(),
+		enabled: !!projectId(),
 		refetchInterval: heavyReadInterval(workflowActivity.running)
 	}));
 }
