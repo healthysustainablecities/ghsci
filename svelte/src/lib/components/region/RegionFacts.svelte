@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
+	import { Disclosure } from '#lib/components/ui/disclosure/index.js';
 	import { formatNumber } from '#lib/utils.js';
 	import { regionKindLabel } from '#lib/region/previewable.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -94,7 +94,7 @@
 		/>
 	{/if}
 
-	<AdvancedSection title={m.region_facts_details()}>
+	<Disclosure title={m.region_facts_details()}>
 		<dl class="grid grid-cols-2 gap-x-4 gap-y-2 pt-2 text-sm">
 			{#if displayName}
 				<dt class="text-muted-foreground col-span-2">{m.region_facts_resolved()}</dt>
@@ -117,5 +117,5 @@
 				)}
 			</dd>
 		</dl>
-	</AdvancedSection>
+	</Disclosure>
 </div>

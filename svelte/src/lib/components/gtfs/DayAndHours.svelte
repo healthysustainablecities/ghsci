@@ -4,7 +4,7 @@
 	// they all run, near legacy's late-spring window) and the hours are the
 	// methodology's; both can be set here instead.
 	import { Card } from '#lib/components/ui/card/index.js';
-	import ChoiceGroup from '#lib/components/settings/ChoiceGroup.svelte';
+	import { ChoiceList } from '#lib/components/ui/choice-list/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { DatePicker } from '#lib/components/ui/date-picker/index.js';
 	import { FieldError } from '#lib/components/ui/field-error/index.js';
@@ -182,7 +182,7 @@
 
 		{#if changing}
 			<div class="space-y-3 rounded-lg border p-4">
-				<ChoiceGroup
+				<ChoiceList
 					value={kind}
 					onValueChange={(v) => (kind = v)}
 					labelledby="gtfs-when"

@@ -13,7 +13,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
-	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
+	import { Disclosure } from '#lib/components/ui/disclosure/index.js';
 	import { numberOrNull } from '#lib/utils.js';
 	import type { StreetNetwork } from '#lib/stores/project.svelte.js';
 	import { around } from '#lib/i18n/around.js';
@@ -97,7 +97,7 @@
 
 	<!-- Specialised pedestrian sampling support. -->
 	{#if sp}
-		<AdvancedSection>
+		<Disclosure>
 			<div class="space-y-4">
 				<div>
 					<h2 class="text-sm font-semibold tracking-wide">{m.network_sample_points()}</h2>
@@ -168,7 +168,7 @@
 					/>
 				{/if}
 			</div>
-		</AdvancedSection>
+		</Disclosure>
 	{/if}
 
 	<!-- Topology tuning -->
@@ -220,7 +220,7 @@
 	</div>
 
 	<!-- Advanced intersection-counting analysis knobs. -->
-	<AdvancedSection>
+	<Disclosure>
 		<div class="space-y-6">
 			<div class="space-y-4">
 				<div>
@@ -270,7 +270,7 @@
 				{/if}
 			</div>
 		</div>
-	</AdvancedSection>
+	</Disclosure>
 
 	<p class="text-xs text-muted-foreground">
 		{projectBefore}<a

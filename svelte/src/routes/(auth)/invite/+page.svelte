@@ -12,7 +12,7 @@
 	import { PasswordInput } from '#lib/components/ui/input/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
-	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import { Field } from '#lib/components/ui/field/index.js';
 	import AuthFrame from '#lib/components/auth/AuthFrame.svelte';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
 	import {
@@ -125,7 +125,7 @@
 		<LoadingState size="inline" message={m.invite_checking()} />
 	{:else if token}
 		<form class="space-y-4" onsubmit={accept}>
-			<AuthField
+			<Field
 				id="password"
 				label={m.login_password()}
 				hint={m.signup_password_hint()}
@@ -134,12 +134,12 @@
 				{#snippet children(field)}
 					<PasswordInput {...field} bind:value={password} autocomplete="new-password" required />
 				{/snippet}
-			</AuthField>
-			<AuthField id="confirm" label={m.invite_confirm_password()} error={confirmError}>
+			</Field>
+			<Field id="confirm" label={m.invite_confirm_password()} error={confirmError}>
 				{#snippet children(field)}
 					<PasswordInput {...field} bind:value={confirm} autocomplete="new-password" required />
 				{/snippet}
-			</AuthField>
+			</Field>
 			<Button type="submit" class="w-full" disabled={busy}>
 				{existingAccount ? m.invite_reset_submit() : m.signup_submit()}
 			</Button>

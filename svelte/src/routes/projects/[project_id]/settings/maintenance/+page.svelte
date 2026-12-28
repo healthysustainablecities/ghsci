@@ -14,7 +14,7 @@
 	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
 	import { ConfirmedAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import ActionRow from '#lib/components/settings/ActionRow.svelte';
+	import { ActionRow } from '#lib/components/ui/action-row/index.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';

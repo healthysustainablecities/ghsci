@@ -12,7 +12,7 @@
 	import { api } from '#lib/api/client.js';
 	import type { components } from '#lib/api/schema.js';
 	import RecentMfaDialog from '#lib/components/admin/RecentMfaDialog.svelte';
-	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import { Field } from '#lib/components/ui/field/index.js';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
@@ -255,7 +255,7 @@
 				</PreferenceRow>
 
 				{#if list.reauthentication === 'password'}
-					<AuthField
+					<Field
 						id="token-password"
 						label={m.tokens_password_label()}
 						hint={m.tokens_password_description()}
@@ -264,7 +264,7 @@
 						{#snippet children(field)}
 							<PasswordInput {...field} bind:value={password} autocomplete="current-password" />
 						{/snippet}
-					</AuthField>
+					</Field>
 				{:else if list.reauthentication === 'authenticator'}
 					<p class="text-muted-foreground text-xs">{m.tokens_authenticator_note()}</p>
 				{:else}

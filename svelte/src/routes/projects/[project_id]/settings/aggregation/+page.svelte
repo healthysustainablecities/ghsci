@@ -4,7 +4,7 @@
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import AggregationEditor from '#lib/components/aggregation/AggregationEditor.svelte';
 	import CustomAreasEditor from '#lib/components/aggregation/CustomAreasEditor.svelte';
-	import ChoiceGroup, { type Choice } from '#lib/components/settings/ChoiceGroup.svelte';
+	import { ChoiceList, type Choice } from '#lib/components/ui/choice-list/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { untrack } from 'svelte';
@@ -63,7 +63,7 @@
 					{m.aggregation_results_by_hint()}
 				</p>
 			</div>
-			<ChoiceGroup
+			<ChoiceList
 				value={resultsBy}
 				onValueChange={choose}
 				choices={CHOICES}

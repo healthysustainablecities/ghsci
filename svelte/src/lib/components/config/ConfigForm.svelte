@@ -5,7 +5,7 @@
 	import { configSchemaQuery } from '#lib/api/queries.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
+	import { Disclosure } from '#lib/components/ui/disclosure/index.js';
 	import { sliceSection, toFormSchema, type JsonSchema } from './schemaConverter';
 	import { buildSectionUiSchema } from './uiSchema';
 	import { splitAdvanced, inlineSection } from './sectionSplit';
@@ -49,14 +49,14 @@
 						keys={split.basic.keys}
 						{uiSchema}
 					/>
-					<AdvancedSection>
+					<Disclosure>
 						<ConfigFormBody
 							{section}
 							schema={split.advanced.schema}
 							keys={split.advanced.keys}
 							{uiSchema}
 						/>
-					</AdvancedSection>
+					</Disclosure>
 				</div>
 			{:else if singleSchema}
 				<ConfigFormBody {section} schema={singleSchema} {uiSchema} />

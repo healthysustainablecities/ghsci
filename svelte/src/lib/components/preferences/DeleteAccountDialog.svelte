@@ -6,7 +6,7 @@
 	import type { components } from '#lib/api/schema.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import { Field } from '#lib/components/ui/field/index.js';
 	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
 	import { loginUrl } from '#lib/nav/authPaths.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -160,7 +160,7 @@
 			</div>
 		{:else}
 			<form class="space-y-4" onsubmit={submit}>
-				<AuthField
+				<Field
 					id="delete-account-email"
 					label={m.account_delete_type_email({ email })}
 					error={errorOf('confirmation_mismatch')}
@@ -168,9 +168,9 @@
 					{#snippet children(field)}
 						<Input {...field} type="email" bind:value={typed} autocomplete="off" required />
 					{/snippet}
-				</AuthField>
+				</Field>
 				{#if preview.reauthentication === 'password'}
-					<AuthField
+					<Field
 						id="delete-account-password"
 						label={m.account_delete_password()}
 						error={errorOf('invalid_credentials')}
@@ -183,7 +183,7 @@
 								required
 							/>
 						{/snippet}
-					</AuthField>
+					</Field>
 				{/if}
 				{#if error && !errorOf('confirmation_mismatch') && !errorOf('invalid_credentials')}
 					<InlineMessage variant="error" title={error.message} />

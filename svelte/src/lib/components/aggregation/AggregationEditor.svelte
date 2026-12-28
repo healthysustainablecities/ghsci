@@ -5,7 +5,7 @@
 	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import ChoiceGroup, { type Choice } from '#lib/components/settings/ChoiceGroup.svelte';
+	import { ChoiceList, type Choice } from '#lib/components/ui/choice-list/index.js';
 	import { formatNumber, numberOrNull } from '#lib/utils.js';
 	import { settingsHref } from '#lib/nav/paths.js';
 	import {
@@ -216,7 +216,7 @@
 					{m.aggregation_grid_hint()}
 				</p>
 			</div>
-			<ChoiceGroup
+			<ChoiceList
 				value={agg.method ?? 'canonical'}
 				onValueChange={chooseGrid}
 				choices={METHODS}

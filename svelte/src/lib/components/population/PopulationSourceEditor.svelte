@@ -3,7 +3,7 @@
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
-	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
+	import { Disclosure } from '#lib/components/ui/disclosure/index.js';
 	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
 	import { projectStore, disabledThreshold, canonicalGrid } from '#lib/stores/project.svelte.js';
 	import { sourceMode } from '#lib/components/config/sourceMode.svelte.js';
@@ -121,7 +121,7 @@
 	     (and rounding off outside raster_pixels), so there is nothing advanced to
 	     show — no disclosure at all. -->
 	{#if pop?.threshold && aggMethod !== 'canonical'}
-		<AdvancedSection>
+		<Disclosure>
 			<div class="space-y-4">
 				<div>
 					<h2 class="text-sm font-semibold tracking-wide">{m.population_display()}</h2>
@@ -147,6 +147,6 @@
 					</div>
 				{/if}
 			</div>
-		</AdvancedSection>
+		</Disclosure>
 	{/if}
 </div>

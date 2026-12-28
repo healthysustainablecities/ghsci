@@ -10,7 +10,7 @@
 	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
 	import { ConfirmedAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import ActionRow from '#lib/components/settings/ActionRow.svelte';
+	import { ActionRow } from '#lib/components/ui/action-row/index.js';
 	import { QueryState } from '#lib/components/ui/query-state/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as m from '#lib/paraglide/messages.js';

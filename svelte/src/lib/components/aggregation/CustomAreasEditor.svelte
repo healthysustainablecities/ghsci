@@ -5,7 +5,7 @@
 	// the Results-by choice; `reportByAreas` says which is chosen, so a file uploaded
 	// while areas are chosen is saved reporting by them.
 	import type * as GeoJSON from 'geojson';
-	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
+	import { Disclosure } from '#lib/components/ui/disclosure/index.js';
 	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
@@ -197,11 +197,11 @@
 			onvalue={(column: string) => (saved.name_column = column || null)}
 			options={columnOptions}
 		/>
-		<AdvancedSection>
+		<Disclosure>
 			{@render option('layer', m.custom_areas_layer(), m.custom_areas_layer_hint())}
 			{@render option('where', m.custom_areas_where(), m.custom_areas_where_hint())}
 			{@render option('source_crs', m.custom_areas_source_crs(), m.custom_areas_source_crs_hint())}
-		</AdvancedSection>
+		</Disclosure>
 		<Button variant="ghost" size="sm" onclick={remove}>{m.custom_areas_remove()}</Button>
 	{/if}
 </div>
