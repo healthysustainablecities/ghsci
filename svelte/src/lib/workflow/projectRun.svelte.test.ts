@@ -16,11 +16,14 @@ const { api, server, toast } = vi.hoisted(() => {
 		} as Record<string, unknown>,
 		workflow: null as unknown,
 		diagnostics: { failed_steps: [], root_incident: null } as unknown,
+		/** Reads that get no answer, by the end of their address. */
+		down: [] as string[],
 		reset: () => {}
 	};
 	const answer = (data: unknown) => ({ data, error: undefined, response: new Response() });
 	const api = {
 		GET: vi.fn(async (path: string) => {
+			if (server.down.some((end) => path.endsWith(end))) throw new TypeError('Failed to fetch');
 			if (path.endsWith('/analysis/state')) return answer(server.analysis);
 			if (path.endsWith('/workflow-state')) return answer(server.workflow);
 			if (path.endsWith('/workspace'))
@@ -59,10 +62,12 @@ import { setUrl } from '../../routes/projects/[project_id]/pageMock.svelte.js';
 import { tick } from 'svelte';
 import { createProjectRun, type ProjectRun } from './projectRun.svelte.js';
 
-function own(): ProjectRun {
+function own(
+	client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+): ProjectRun {
 	let run!: ProjectRun;
 	render(InClient, {
-		client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+		client,
 		setup: () => void (run = createProjectRun('p1'))
 	});
 	return run;
@@ -73,6 +78,7 @@ beforeEach(() => {
 	api.POST.mockClear();
 	toast.error.mockClear();
 	server.workflow = null;
+	server.down = [];
 	server.diagnostics = { failed_steps: [], root_incident: null };
 	setUrl('/projects/p1');
 	projectStore.id = 'p1';
@@ -118,6 +124,45 @@ test('a run being stopped cannot be cancelled again', async () => {
 	const run = own();
 	await expect.poll(() => run.status.headline).toBe('Cancelling the run');
 	await expect.poll(() => run.status.ask).toMatchObject({ kind: 'cancel', disabled: true });
+});
+
+const GOING = {
+	workflow_run_id: 'w1',
+	status: 'running',
+	phases: [{ phase_key: 'data_preparation', status: 'running', in_run: true, tasks: [] }]
+};
+
+test.each([['/workspace'], ['/analysis/state'], ['/workspace', '/analysis/state']])(
+	'a run that answers is not offline, and can be cancelled, without %s %s',
+	async (...down) => {
+		server.workflow = GOING;
+		server.down = down.filter(Boolean);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const run = own(client);
+		await expect.poll(() => run.status.condition).toBe('busy');
+		await expect.poll(() => run.status.ask).toMatchObject({ kind: 'cancel', disabled: false });
+		// Every read has answered or failed by now, and it still holds.
+		await expect.poll(() => client.isFetching()).toBe(0);
+		expect(run.notice).toBeNull();
+		expect(run.status.ask).toMatchObject({ kind: 'cancel', disabled: false });
+	}
+);
+
+test('a run whose own state cannot be read is offline', async () => {
+	server.workflow = GOING;
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const run = own(client);
+	await expect.poll(() => run.status.condition).toBe('busy');
+	server.down = ['/workflow-state'];
+	await client.invalidateQueries();
+	await expect.poll(() => run.notice?.kind).toBe('offline');
+	expect(run.status.ask).toBeNull();
+});
+
+test('with no run going, a state that cannot be read is offline', async () => {
+	server.down = ['/analysis/state'];
+	const run = own();
+	await expect.poll(() => run.notice?.kind).toBe('offline');
 });
 
 test('what a run has not reached is waiting, and in an earlier run never started', async () => {

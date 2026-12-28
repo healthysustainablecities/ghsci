@@ -230,12 +230,15 @@ export function statusCondition(status: string | null | undefined): Condition {
 /** A project's state as one condition and label, from its `overall_status`: the
  *  Overview's status line and the home page's cards say the same. A draft that is
  *  not yet a complete configuration (`incomplete`) is "Not set up", not "Out of
- *  date": it has never had results to be out of date. */
-export function projectStatus(overallStatus: string | null | undefined): {
-	condition: Condition;
-	label: string;
-} {
+ *  date": it has never had results to be out of date. `missing`: its runs left something
+ *  out, which is news only where nothing else is wrong. */
+export function projectStatus(
+	overallStatus: string | null | undefined,
+	missing = false
+): { condition: Condition; label: string } {
 	if (overallStatus === 'incomplete') return { condition: 'none', label: m.status_not_set_up() };
+	if (overallStatus === 'current' && missing)
+		return { condition: 'attention', label: m.run_bar_partial() };
 	return {
 		condition: statusCondition(overallStatus),
 		label: freshnessLabel(overallStatus) || m.status_not_run()

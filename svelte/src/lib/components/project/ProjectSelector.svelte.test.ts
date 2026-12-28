@@ -11,6 +11,7 @@ type Card = {
 	country_code: string | null;
 	target_year: number | null;
 	status: string;
+	missing_data: boolean;
 	last_run_at: string | null;
 	area_km2: number | null;
 	outline_path: string | null;
@@ -25,6 +26,7 @@ const card = (id: string, name: string, more: Partial<Card>): Card => ({
 	country_code: 'IT',
 	target_year: 2026,
 	status: 'current',
+	missing_data: false,
 	last_run_at: '2026-10-13T09:00:00Z',
 	area_km2: 260.8,
 	outline_path: 'M0 0L10 0L10 10Z',
@@ -198,6 +200,15 @@ test('the status filter counts each bucket and keeps only its projects', async (
 
 	expect(cardNames()).toEqual(['Florence', 'Rome']);
 	await expect.element(screen.getByText('2 of 6')).toBeVisible();
+});
+
+test('a project up to date with data missing says so, and needs attention', async () => {
+	mocks.cards = [card('p-par', 'Parma', { missing_data: true })];
+	const { screen } = await mount();
+
+	await expect.element(screen.getByText('Results incomplete')).toBeVisible();
+	await expect.element(screen.getByRole('radio', { name: /Up to date\s*0/ })).toBeVisible();
+	await expect.element(screen.getByRole('radio', { name: /Needs attention\s*1/ })).toBeVisible();
 });
 
 test('search matches the name and the country, accents aside; nothing found says so', async () => {
