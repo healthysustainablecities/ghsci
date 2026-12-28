@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -18,6 +19,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+import ghsci
 import ghsci.loaders.builtins.urban_heat  # noqa: F401 - before the registry is set aside
 from ghsci.api import create_app_from_deployment
 from ghsci.indicators import IndicatorWorker
@@ -40,6 +42,7 @@ from tests._support.stub_chain import (
     stub_loader_chain,
 )
 from tests._support.workflow_http import (
+    phase_of,
     seed_draft,
     start_workflow,
     wait_for_workflow,
@@ -452,6 +455,58 @@ def test_a_run_that_fails_in_part_serves_what_it_computed(
         partly = run(everything, broken="region_population")
         assert partly.keys() == {"grid_population", "grid_area_sqkm"}
         assert run(["region_population"], broken="region_population") == partly
+
+
+@pytest.mark.parametrize("in_a_worker", [False, True])
+def test_a_partly_failed_run_resumes_after_it_published(
+    server: Server, chain: Chain, monkeypatch: pytest.MonkeyPatch, in_a_worker: bool
+) -> None:
+    """The app stops between the results going live and the map's files. What was
+    published cannot change, so the indicator that failed stays failed when the run
+    is taken up again, also when it would now succeed."""
+
+    class Stopped(BaseException):
+        pass
+
+    stopped = threading.Event()
+
+    def stop(_: Any) -> None:
+        stopped.set()
+        raise Stopped
+
+    failed = "region_population"
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _data_preparation(client, pid)
+        with monkeypatch.context() as patched:
+            _break(patched, failed)
+            patched.setattr(Orchestrator, "_publish_rasters", stop)
+            status, created = start_workflow(client, pid, **TARGET)
+            assert status == 202, created
+            run = created["workflow_run_id"]
+            assert stopped.wait(30)
+
+    monkeypatch.setattr(
+        "ghsci.workflow.launchers.should_use_worker",
+        lambda _deployment, **_: in_a_worker,
+    )
+    # The worker runs this checkout, also where another one is installed.
+    monkeypatch.setenv("PYTHONPATH", str(Path(ghsci.__file__).parents[1]))
+    with server.open() as client:
+        state = wait_for_workflow(client, run)
+        phase = phase_of(state, INDICATORS)
+        assert (state["status"], phase["status"]) == ("succeeded", "succeeded"), phase
+        assert phase["error"] == f"{failed}: a bug"
+        assert "grid_population" in _mapped(client, pid)
+        assert not _listed(client, pid, failed)["computed"]
+        _ordinary_run(
+            client,
+            pid,
+            scope="phase_only",
+            start_phase=INDICATORS,
+            target_phase=INDICATORS,
+        )
+        assert _listed(client, pid, failed)["computed"]
 
 
 @pytest.mark.parametrize("failing", ["another indicator", "the layer's write"])
