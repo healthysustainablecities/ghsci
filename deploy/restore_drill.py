@@ -20,8 +20,8 @@ touching production:
  4. The identity databases from Litestream (or, if it is off, the newest local
     archive — which is on the same box and so is reported as a failure of the
     off-host check), verified with ``PRAGMA integrity_check``.
- 5. The grid files the restored database names, from their copy in the store. One
-    that is not there fails the drill, by name.
+ 5. Grids named by the restored database and the retained snapshot, raster
+    and PDF files named by the off-host inventory. Check the latter by hash.
  6. A scratch API from the serving release against all of it, in ``disabled``
     auth mode with a scratch sentinel; ``/api/v1/ready`` must answer 200 and
     ``/api/v1/projects`` must list what the restored control plane holds.
@@ -41,7 +41,6 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import hashlib
 import json
 import os
 import pwd
@@ -62,6 +61,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import artifact_inventory as inventory  # noqa: E402
 import backup_config as bc  # noqa: E402 - beside this file, on any host
 
 UTC_TZ = timezone.utc  # noqa: UP017 - the host python3 is 3.10 (no datetime.UTC)
@@ -255,15 +255,6 @@ def verify_sql(schema: str, anchor_lsn: str) -> str:
     )
 
 
-def _sha256(path: Path) -> str:
-    """Stream large restored files on the host's Python 3.10."""
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        while chunk := source.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def grid_digests_sql(schema: str) -> str:
     """``project|digest`` of every grid file a row names."""
     if not _SCHEMA.match(schema):
@@ -319,6 +310,14 @@ def commands(cfg: DrillConfig, *, anchor_lsn: str = "0/0") -> dict[str, list[str
             "-c cluster_name=ghsci-restore-drill",
         ]
     )
+    rclone = [
+        str(bc.WRAPPER),
+        "--credentials-dir",
+        str(cfg.credentials_dir),
+        "--",
+        "/usr/bin/rclone",
+        f"--config={bc.RCLONE_CONF}",
+    ]
     return {
         "repository-info": pgbackrest("--output=json", "info"),
         "anchor": [*psql_live, "-c", ANCHOR_SQL],
@@ -348,13 +347,9 @@ def commands(cfg: DrillConfig, *, anchor_lsn: str = "0/0") -> dict[str, list[str
         "promoted": [*psql_scratch, "-c", "SELECT pg_is_in_recovery()"],
         "verify-database": [*psql_scratch, "-c", verify_sql(cfg.schema, anchor_lsn)],
         "grid-digests": [*psql_scratch, "-c", grid_digests_sql(cfg.schema)],
+        "inventory": [*rclone, "cat", "grid:inventory/latest.json"],
         "restore-grid": [
-            str(bc.WRAPPER),
-            "--credentials-dir",
-            str(cfg.credentials_dir),
-            "--",
-            "/usr/bin/rclone",
-            f"--config={bc.RCLONE_CONF}",
+            *rclone,
             "copy",
             f"--files-from={cfg.grid_files}",
             "grid:",
@@ -811,24 +806,11 @@ class Drill:
         live = Path(self.cfg.backup.data_dir) / "artifacts"
         # A file younger than the recovery point objective may not be copied yet.
         fresh = self.evidence.started_at - self.cfg.rpo_s
-        # The database does not name what a saved snapshot holds: its own file does. A
-        # kept file can be older than its snapshot, whose age is the one that counts.
-        saved = [
-            path
-            for path in live.glob("city_snapshots/*/[0-9a-f]*.json")
-            if path.stat().st_mtime < fresh
-        ]
-        expected: dict[str, str] = {}
-        for path in saved:
-            folder = path.parent.relative_to(live)
-            manifest = path.read_bytes()
-            expected[f"{folder}/{path.name}"] = hashlib.sha256(manifest).hexdigest()
-            for item in json.loads(manifest)["files"]:
-                digest = item["sha256"]
-                if not re.fullmatch(r"[0-9a-f]{64}", digest):
-                    raise DrillError(f"invalid snapshot digest in {path.name}")
-                expected[f"{folder}/sha256/{digest}"] = digest
-        files.update((name, name) for name in expected)
+        raw = self._step("inventory", cmds["inventory"], user=None, timeout=120).stdout
+        expected = inventory.read(raw, since=fresh, until=self.runner.now())
+        # PostgreSQL selects grids at its own recovery point. Only the inventory
+        # knows which saved snapshots, raster metadata, masks and PDFs to keep.
+        files.update((name, name) for name, digest in expected.items() if digest)
         self.cfg.grid_files.write_text(
             "".join(f"{file}\n" for file in files), encoding="utf-8"
         )
@@ -841,7 +823,7 @@ class Drill:
         for file, name in files.items():
             restored = self.cfg.artifacts / file
             if restored.is_file():
-                if file in expected and _sha256(restored) != expected[file]:
+                if expected.get(file) and inventory.sha256(restored) != expected[file]:
                     corrupt.append(name)
                 continue
             if (
@@ -1120,7 +1102,7 @@ def assemble(
         ),
         "grid_files_restored": check(
             grid_files.get("lost") == [] and not grid_files.get("corrupt"),
-            f"{grid_files.get('named')} grid files named by the database or a saved snapshot, "
+            f"{grid_files.get('named')} artifacts named by the database or inventory, "
             f"not in the store: {', '.join(grid_files.get('lost') or []) or 'none'}, "
             f"corrupt: {', '.join(grid_files.get('corrupt') or []) or 'none'}",
         ),
@@ -1283,6 +1265,7 @@ def plan(cfg: DrillConfig) -> dict[str, Any]:
         "promoted": cfg.pg_user,
         "verify-database": cfg.pg_user,
         "grid-digests": cfg.pg_user,
+        "inventory": "root",
         "restore-grid": "root",
         "stop-postgres": cfg.pg_user,
     }

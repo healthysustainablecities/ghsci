@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
-from urllib.request import url2pathname
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
@@ -17,9 +15,10 @@ from ghsci.api.openapi import content, problem_responses
 from ghsci.api.project_db import (
     ensure_project_readable,
 )
+from ghsci.api.report_files import report_file
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import FileAssetId, ProjectId
+from ghsci.storage.ids import ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["reports"])
 
@@ -64,20 +63,16 @@ async def download_report(
         project = get_control_plane(request).project_config.get_project(pid)  # 404
         project_backend = backend.open_project_backend(pid)
         run = project_backend.report_run.get_run(str(report_run_id))
-        if run is None or run.status != "succeeded" or run.output_asset_id is None:
+        path = report_file(
+            project_backend, run, resolve_paths(request, pid).artifact_root
+        )
+        if path is None or run is None:
             raise missing
-        asset = project_backend.file_asset.get(FileAssetId(UUID(run.output_asset_id)))
-        path = Path(url2pathname(urlsplit(asset.storage_uri).path))
         return path, run.language, project.name
 
     path, language, name = await get_db_gate(request).run(
         _locate, label="reports:download"
     )
-    # Only the project's own rendered reports leave through this route.
-    reports = resolve_paths(request, ProjectId(project_id)).artifact_root / "reports"
-    path = path.resolve()
-    if not path.is_relative_to(reports.resolve()) or not path.is_file():
-        raise missing
     return immutable_file(
         request,
         path,

@@ -33,14 +33,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
-from urllib.request import url2pathname
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import sha256_file
 from ghsci.api.errors import SnapshotInputsMissingError, SnapshotNotReadyError
+from ghsci.api.report_files import report_file
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.vintages import SHAPE_ROLES, InputVintage, input_vintages
 from ghsci.spatial._publish import durable_link, staged_file
@@ -53,7 +52,7 @@ from ghsci.spatial.snapshots import (
     snapshots_root,
 )
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import ConfigSnapshotId, FileAssetId, ProjectId, new_row_id
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId, new_row_id
 from ghsci.uploads import iter_config_paths
 from ghsci.workflow.publication import current_publication
 
@@ -304,7 +303,7 @@ def plan_snapshot(
             _Wanted(f"results/{name}", name, entry["sha256"], [results_dir / name])
             for name, entry in files.items()
         ),
-        *_reports(project, results.output.id),
+        *_reports(project, results.output.id, artifacts),
         *_input_files(
             prepared,
             layer=layer,
@@ -333,16 +332,16 @@ def plan_snapshot(
     )
 
 
-def _reports(project: Any, output_id: str) -> Iterator[_Wanted]:
+def _reports(project: Any, output_id: str, artifacts: Path) -> Iterator[_Wanted]:
     """The PDFs made from the results ``output_id``, where they still exist."""
     for run in project.report_run.list_runs(status="succeeded"):
         made_from = run.sources_json.get("results") or {}
         if made_from.get("phase_output_id") == output_id and run.output_asset_id:
-            asset = project.file_asset.get(FileAssetId(UUID(run.output_asset_id)))
+            path = report_file(project, run, artifacts)
             yield _Wanted(
                 f"reports/{run.language}.pdf",
                 f"report ({run.language})",
-                found=[Path(url2pathname(urlsplit(asset.storage_uri).path))],
+                found=[path] if path else [],
                 required=False,
             )
 

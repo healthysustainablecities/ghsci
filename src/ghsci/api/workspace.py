@@ -33,6 +33,7 @@ from ghsci.api.layers_service import (
 )
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.api.metric_distribution import MetricDistribution, metric_distributions
+from ghsci.api.report_files import report_file
 from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
 from ghsci.indicators.builtins.composites import published_thresholds
 from ghsci.orchestration.rasters import grid_raster_keys
@@ -432,16 +433,22 @@ def build_workspace_manifest(
             control_plane=control_plane,
             project_id=project_id,
             component=state.reports,
+            project_backend_factory=project_backend_factory,
+            artifact_root=artifact_root,
         ),
     )
 
 
 def _reports(
-    *, control_plane: Any, project_id: ProjectId, component: AnalysisComponentState
+    *,
+    control_plane: Any,
+    project_id: ProjectId,
+    component: AnalysisComponentState,
+    project_backend_factory: Callable[[], ProjectBackend] | None,
+    artifact_root: Path,
 ) -> WorkspaceReportArtifacts:
     """The reports the current report publication rendered, one per language,
-    read from its tasks (each names its ``report_run``), so the list needs no
-    project database and survives a run holding it.
+    checked against disk when the project database is readable.
 
     They stay listed while out of date or while a run replaces them, as the
     layers do; ``status`` says which."""
@@ -476,6 +483,16 @@ def _reports(
         and task.canonical_output_reference is not None
         and task.completed_at is not None
     ]
+    if items and project_backend_factory is not None:
+        project = project_backend_factory()
+        items = [
+            item
+            for item in items
+            if report_file(
+                project, project.report_run.get_run(item.report_id), artifact_root
+            )
+            is not None
+        ]
     if status == "available" and not items:
         status = "absent"
     return WorkspaceReportArtifacts(status=status, items=items)
