@@ -545,9 +545,9 @@ def test_a_deploy_keeps_the_heartbeat_alive_and_stops_it_when_done(
     from tests.unit.test_switch_rolls_back import _STUBS, _release
 
     app = tmp_path / "app"
-    _release(app, "old", "server_tokens off; # old\n")
-    _release(app, "new", "server_tokens off; # new\n")
-    (app / "current").symlink_to(app / "releases" / "old")
+    old = _release(app, "old", "server_tokens off; # old\n")
+    new = _release(app, "new", "server_tokens off; # new\n")
+    (app / "current").symlink_to(old)
     etc = tmp_path / "etc"
     (etc / "systemd").mkdir(parents=True)
     (etc / "nginx").mkdir(parents=True)
@@ -567,7 +567,7 @@ def test_a_deploy_keeps_the_heartbeat_alive_and_stops_it_when_done(
     )
     marker = f"keepalive-{uuid.uuid4().hex}"
     proc = subprocess.run(
-        ["bash", str(_DEPLOY / "switch.sh"), "new"],
+        ["bash", str(_DEPLOY / "switch.sh"), new.name],
         capture_output=True,
         text=True,
         timeout=120,
@@ -577,6 +577,7 @@ def test_a_deploy_keeps_the_heartbeat_alive_and_stops_it_when_done(
             "APP": str(app),
             "LOG": str(tmp_path / "host.log"),
             "GHSCI_APP_DIR": str(app),
+            "GHSCI_PULL_ROOT": str(tmp_path / "pull"),
             "GHSCI_DEPLOY_LOCK_HELD": "1",
             "GHSCI_SYSTEMD_DIR": str(etc / "systemd"),
             "GHSCI_NGINX_DIR": str(etc / "nginx"),

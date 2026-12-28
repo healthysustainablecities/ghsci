@@ -527,7 +527,18 @@ itself** and those files; `ghsci` owns only the folders it writes (`releases/`,
 `assets/`, `backups/`, `logs/`, `secrets/`). If `ghsci` owned the folder, code
 execution in the API could become root. `ghsci-api.service` also makes the folder
 read-only to the API apart from `data/` and `logs/`, and releases are built in a home
-the API cannot see (`/var/lib/ghsci-deploy/build-home`). On a box where `ghsci` owns
+the API cannot see (`/var/lib/ghsci-deploy/build-home`).
+
+A release is still the service user's work: building it runs code from every npm and
+Python package it installs. So **root runs nothing from a release**. `switch.sh` reads
+its manifest as data and extracts the unit files, the nginx config and the deploy
+scripts from the release's commit in root's own mirror
+(`/var/lib/ghsci-deploy/source.git`), and the release's own Python publishes the web
+assets as `ghsci`. A release whose commit is not on `main` in that mirror is refused
+before anything stops, and so is one whose folder name does not end in its commit.
+
+Going back to a release built before 2026-12-29 brings back that commit's own deploy
+scripts, which did run the release's code as root. Roll forward again soon. On a box where `ghsci` owns
 the folder, once:
 
 ```bash
@@ -800,8 +811,10 @@ sudo systemctl stop ghsci-watchdog.timer ghsci-api
 git clone --bare <repo> /opt/ghsci/source.git
 # --bare omits remote.origin.fetch, so origin/main would never exist:
 git -C /opt/ghsci/source.git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-/opt/ghsci/deploy/release.sh origin/main            # build the first release
-/opt/ghsci/deploy/switch.sh <release-id>            # installs the moved units
+git -C /opt/ghsci/source.git fetch origin
+GHSCI_DEPLOY_OWNER=root:ghsci /opt/ghsci/deploy/release.sh origin/main            # build the first release
+# The commit's files come from the mirror in GHSCI_PULL_ROOT, here /opt/ghsci/source.git:
+GHSCI_PULL_ROOT=/opt/ghsci /opt/ghsci/deploy/switch.sh <release-id>   # installs the moved units
 echo 'GHSCI_EXECUTOR__ADMISSION_MARKER_PATH=/opt/ghsci/.apply-blocked' >> /opt/ghsci/.env
 sudo systemctl restart ghsci-api
 ```

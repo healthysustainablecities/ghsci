@@ -48,7 +48,7 @@ esac
 verdict="$(python3 "$HERE/migration_lint.py" compare --candidate "$TARGET" --live "$LIVE")" \
 	|| die "could not compare the candidate's migrations with the serving release's"
 # One id per line; empty when there is nothing new.
-new="$(printf '%s' "$verdict" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["new"]))')"
+new="$(printf '%s' "$verdict" | python3 -I -c 'import json,sys; print("\n".join(json.load(sys.stdin)["new"]))')"
 if [ -z "$new" ] || [ -z "$LIVE" ]; then
 	# No serving release means a first install: there is nothing to roll back to.
 	say "no migrations new to the serving release; no pre-switch snapshot needed"
@@ -112,6 +112,6 @@ record="$STATE_DIR/pre-switch/$release.json"
 sudo -n install -d -m 0755 "$STATE_DIR/pre-switch" 2>/dev/null || mkdir -p "$STATE_DIR/pre-switch"
 printf '{"release": "%s", "restore_point": "%s", "lsn": "%s", "at": "%s", "new_migrations": %s}\n' \
 	"$release" "$name" "$lsn" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-	"$(printf '%s' "$verdict" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["new"]))')" \
+	"$(printf '%s' "$verdict" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["new"]))')" \
 	>"$record" || warn "could not write $record"
 say "restore point $name at $lsn. To go back to it: docs/DEPLOY.md, 'Restoring the database'."

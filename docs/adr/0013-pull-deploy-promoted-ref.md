@@ -44,7 +44,10 @@ them does not apply here.
    - It repairs anything a killed deploy left behind.
 3. **Least privilege on the box.**
    - Root runs only system binaries and the scripts it extracted itself from
-     the commit.
+     the commit. *Corrected 2026-12-28: until then `switch.sh` ran the
+     release's own Python as root and installed units, nginx config and deploy
+     scripts from the release the service user had built. It now takes them from
+     root's mirror, and root reads only the manifest from a release.*
    - Builds run as the service user.
    - No identity on the box is reachable from GitHub.
 4. **People stay in charge.** `deploy.sh <sha>` deploys any commit on `main`;

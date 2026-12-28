@@ -29,15 +29,12 @@ pytestmark = [
 
 _SWITCH = Path(__file__).resolve().parents[2] / "deploy" / "switch.sh"
 
-# The release venv's python, as switch.sh uses it: the hash re-check (a heredoc
-# on stdin), the asset tool and the .env migration succeed; manifest field reads
-# (`-c`) run for real, so the script reads exactly what the manifest says.
+# The release venv's python. The service user built it, so root must never run it:
+# it works only through `runuser`, and switch.sh needs it only for the asset tool.
 _VENV_PYTHON = """#!/usr/bin/env bash
-case "$*" in
-  *frontend_assets*|*migrate_host_env.py*) exit 0 ;;
-esac
-if [ "$1" = "-" ]; then cat >/dev/null; exit 0; fi
-exec python3 "$@"
+[ "${RUN_AS:-root}" = ghsci ] || { echo "root ran the release's python" >&2; exit 97; }
+case "$*" in *frontend_assets*) exit 0 ;; esac
+exit 98
 """
 
 # Serves whatever release `current` points at. Health fails for the release
@@ -54,14 +51,14 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-live="$(basename "$(readlink "$APP/current")")"
+live="$(basename "$(readlink "$APP/current")")"; id="$live"; live="${live%-*}"
 case "$url" in
   */api/v1/system/admission) body='{"blocked":true,"shared_lease_count":0}' ;;
   */api/v1/health)
     if [ "$live" = "${FAIL_HEALTH_FOR:-}" ]; then exit 22; fi
     body="{\\"status\\":\\"ok\\",\\"code_version\\":\\"$live-version\\"}" ;;
   */api/v1/ready) body='{}' ;;
-  *) body="$(cat "$APP/releases/$live/web/build/index.html")" ;;
+  *) body="$(cat "$APP/releases/$id/web/build/index.html")" ;;
 esac
 if [ -n "$out" ]; then printf '%s' "$body" > "$out"; else printf '%s' "$body"; fi
 if [ -n "$w" ]; then printf '200'; fi
@@ -69,6 +66,8 @@ if [ -n "$w" ]; then printf '200'; fi
 
 _STUBS = {
     "sudo": '#!/usr/bin/env bash\nexec "$@"\n',
+    "setsid": '#!/usr/bin/env bash\nshift\nexec "$@"\n',  # macOS has none
+    "runuser": '#!/usr/bin/env bash\nexport RUN_AS="$2"; shift 3\nexec "$@"\n',
     "systemctl": '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$LOG"\nexit 0\n',
     "nginx": (
         "#!/usr/bin/env bash\n"
@@ -115,15 +114,54 @@ def _darwin_gnu(bindir: Path) -> None:
         (bindir / name).chmod(0o755)
 
 
-def _release(app: Path, name: str, nginx_conf: str) -> None:
-    root = app / "releases" / name
-    units = root / "source" / "deploy" / "systemd"
-    units.mkdir(parents=True)
-    (units / "ghsci-api.service").write_text(f"# {name} api unit\n")
-    (units / "ghsci-watchdog.timer").write_text(f"# {name} watchdog timer\n")
-    (units / "ghsci-watchdog.sh").write_text("#!/usr/bin/env bash\n")
-    (root / "source" / "deploy" / "nginx").mkdir(parents=True)
-    (root / "source" / "deploy" / "nginx" / "ghsci-app.conf").write_text(nginx_conf)
+def _git(repo: Path, *args: str) -> str:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+    return subprocess.run(
+        ["git", *identity, *args], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _commit(app: Path, name: str, nginx_conf: str) -> str:
+    """The release's commit on main, in root's mirror (``GHSCI_PULL_ROOT``)."""
+    repo = app.parent / "pull" / "source.git"
+    if not repo.exists():
+        repo.mkdir(parents=True)
+        _git(repo, "init", "-q")
+    deploy = repo / "deploy"
+    (deploy / "systemd").mkdir(parents=True, exist_ok=True)
+    (deploy / "nginx").mkdir(exist_ok=True)
+    (deploy / "systemd" / "ghsci-api.service").write_text(f"# {name} api unit\n")
+    (deploy / "systemd" / "ghsci-watchdog.timer").write_text(f"# {name} timer\n")
+    (deploy / "systemd" / "ghsci-watchdog.sh").write_text("#!/usr/bin/env bash\n")
+    (deploy / "nginx" / "ghsci-app.conf").write_text(nginx_conf)
+    (deploy / "migrate_host_env.py").write_text(
+        "import os\nopen(os.environ['LOG'], 'a').write('migrated .env\\n')\n"
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", name)
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _release(app: Path, name: str, nginx_conf: str) -> Path:
+    """Built as ``<name>-<first 8 of the commit>``, the form release ids have."""
+    commit = _commit(app, name, nginx_conf)
+    root = app / "releases" / f"{name}-{commit[:8]}"
+    # What a malicious package could leave in the release while it is built.
+    for relative in (
+        "systemd/ghsci-api.service",
+        "systemd/ghsci-watchdog.sh",
+        "nginx/ghsci-app.conf",
+        "migrate_host_env.py",
+    ):
+        planted = root / "source" / "deploy" / relative
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        planted.write_text("raise SystemExit('PLANTED')\n")
+    artifacts = {}
+    for key in ("wheel", "spatial"):
+        (root / key).write_text(f"{name} {key}")
+        digest = hashlib.sha256((root / key).read_bytes()).hexdigest()
+        artifacts[key] = {"path": key, "sha256": digest}
     build = root / "web" / "build"
     build.mkdir(parents=True)
     index = f'<script src="/_app/immutable/entry/start.{name}.js"></script>'
@@ -131,6 +169,8 @@ def _release(app: Path, name: str, nginx_conf: str) -> None:
     (root / "release-manifest.json").write_text(
         json.dumps(
             {
+                **artifacts,
+                "commit": commit,
                 "code_version": f"{name}-version",
                 "frontend_runtime": "static",
                 "supports_auth_enforcement": True,
@@ -142,6 +182,7 @@ def _release(app: Path, name: str, nginx_conf: str) -> None:
     python.parent.mkdir(parents=True)
     python.write_text(_VENV_PYTHON)
     python.chmod(0o755)
+    return root
 
 
 def _switch(
@@ -155,14 +196,17 @@ def _switch(
     rollback_to: str | None = None,
     live_destructive: bool = False,
     allow_destructive_rollback: bool = False,
-    closed_release: bool = False,
+    umask: int = -1,
+    release_env: Path | None = None,
+    claims: dict[str, object] | None = None,
+    env: dict[str, str] | None = None,
 ) -> tuple[int, str, dict[str, Path]]:
     app = tmp_path / "app"
-    _release(app, "old", "server_tokens off; # old\n")
-    _release(app, "new", new_nginx)
+    old = _release(app, "old", "server_tokens off; # old\n")
+    new = _release(app, "new", new_nginx)
     if new_destructive or live_destructive:
-        brings, lacks = ("new", "old") if new_destructive else ("old", "new")
-        for name, files, destructive in (
+        brings, lacks = (new, old) if new_destructive else (old, new)
+        for release, files, destructive in (
             (lacks, {}, {}),
             (
                 brings,
@@ -170,19 +214,22 @@ def _switch(
                 {"postgres/0099_x.sql": ["drop-table"]},
             ),
         ):
-            manifest = app / "releases" / name / "release-manifest.json"
+            manifest = release / "release-manifest.json"
             doc = json.loads(manifest.read_text())
             doc["migrations"] = {"files": files, "destructive": destructive}
             manifest.write_text(json.dumps(doc))
-    (app / "current").symlink_to(app / "releases" / "old")
+    (app / "current").symlink_to(old)
 
     etc_systemd = tmp_path / "etc" / "systemd"
     etc_nginx = tmp_path / "etc" / "nginx"
     etc_systemd.mkdir(parents=True)
     etc_nginx.mkdir(parents=True)
-    for unit in ("ghsci-api.service", "ghsci-watchdog.timer"):
-        shutil.copy(app / "releases/old/source/deploy/systemd" / unit, etc_systemd)
-    shutil.copy(app / "releases/old/source/deploy/nginx/ghsci-app.conf", etc_nginx)
+    (etc_systemd / "ghsci-api.service").write_text("# old api unit\n")
+    (etc_systemd / "ghsci-watchdog.timer").write_text("# old timer\n")
+    (etc_nginx / "ghsci-app.conf").write_text("server_tokens off; # old\n")
+    if claims:
+        path = new / "release-manifest.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **claims}))
 
     stubs = tmp_path / "bin"
     stubs.mkdir()
@@ -193,19 +240,20 @@ def _switch(
         (stubs / "mv").write_text(_DARWIN_MV)
         (stubs / "mv").chmod(0o755)
 
-    if closed_release:  # as release.sh leaves one
-        source = app / "releases" / "new" / "source" / "deploy"
-        for path in (source, *source.rglob("*")):
-            path.chmod(0o750 if path.is_dir() else 0o640)
     if rollback_to is not None:
-        (app / ".previous-release").write_text(rollback_to)
+        (app / ".previous-release").write_text(
+            new.name if rollback_to == "new" else rollback_to
+        )
+    if release_env is not None:
+        (new / "release.env").symlink_to(release_env)
 
     log = tmp_path / "host.log"
     proc = subprocess.run(
-        ["bash", str(_SWITCH), "new" if rollback_to is None else "--rollback"],
+        ["bash", str(_SWITCH), new.name if rollback_to is None else "--rollback"],
         capture_output=True,
         text=True,
         timeout=120,
+        umask=umask,
         env={
             **os.environ,
             "PATH": f"{stubs}:{os.environ['PATH']}",
@@ -215,6 +263,7 @@ def _switch(
             "FAIL_PUBLIC": "1" if fail_public else "",
             "NGINX_T_RC": str(nginx_t_rc),
             "GHSCI_APP_DIR": str(app),
+            "GHSCI_PULL_ROOT": str(tmp_path / "pull"),
             "GHSCI_DEPLOY_LOCK_HELD": "1",
             "GHSCI_SYSTEMD_DIR": str(etc_systemd),
             "GHSCI_NGINX_DIR": str(etc_nginx),
@@ -223,6 +272,7 @@ def _switch(
             "GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK": "1"
             if allow_destructive_rollback
             else "",
+            **(env or {}),
         },
     )
     paths = {"app": app, "systemd": etc_systemd, "nginx": etc_nginx, "log": log}
@@ -230,7 +280,7 @@ def _switch(
 
 
 def _live(app: Path) -> str:
-    return Path(os.readlink(app / "current")).name
+    return Path(os.readlink(app / "current")).name.rpartition("-")[0]
 
 
 def test_a_healthy_switch_activates_everything_and_only_then_reloads_nginx(
@@ -244,7 +294,7 @@ def test_a_healthy_switch_activates_everything_and_only_then_reloads_nginx(
     assert "# new" in (p["nginx"] / "ghsci-app.conf").read_text()
     host = p["log"].read_text().splitlines()
     assert host.index("start ghsci-api") < host.index("reload nginx"), host
-    assert (p["app"] / ".previous-release").read_text().strip() == "old"
+    assert (p["app"] / ".previous-release").read_text().startswith("old-")
     assert (p["app"] / "deploy" / "systemd" / "ghsci-watchdog.sh").exists()
     assert not (p["app"] / ".apply-blocked").exists()
     assert not (p["app"] / ".switch-in-progress").exists()
@@ -254,8 +304,8 @@ def test_a_healthy_switch_activates_everything_and_only_then_reloads_nginx(
 
 def test_the_service_user_can_run_the_synced_deploy_scripts(tmp_path: Path) -> None:
     """The frontend monitor runs its script from there as the service user. Root
-    owning a copy that kept the release's 0750 folders stopped it for a day."""
-    rc, out, p = _switch(tmp_path, closed_release=True)
+    owning a copy closed to others stopped it for a day."""
+    rc, out, p = _switch(tmp_path, umask=0o077)
 
     assert rc == 0, out
     units = p["app"] / "deploy" / "systemd"
@@ -275,15 +325,15 @@ def test_a_release_nginx_does_not_serve_is_rolled_back(tmp_path: Path) -> None:
     assert p["log"].read_text().splitlines().count("reload nginx") == 2
 
 
-@pytest.mark.parametrize("record", ["../../tmp/x", "/tmp/x", ".."])
+@pytest.mark.parametrize("record", ["../../tmp/x", "/tmp/x", "..", "x');SELECT'"])
 def test_a_rollback_record_that_is_not_a_release_id_is_refused(
     tmp_path: Path, record: str
 ) -> None:
-    """Root runs the python of whatever this file names."""
+    """Root switches to whatever this file names."""
     rc, out, p = _switch(tmp_path, rollback_to=record)
 
     assert rc != 0
-    assert "does not hold a release id" in out
+    assert "does not hold a release id" in out or "not a release id" in out
     assert _live(p["app"]) == "old"
 
 
@@ -371,3 +421,77 @@ def test_a_rollback_past_a_destructive_migration_goes_ahead_once_allowed(
 
     assert rc == 0, out
     assert _live(p["app"]) == "new"
+
+
+def _installed(p: dict[str, Path]) -> str:
+    roots = (p["systemd"], p["nginx"], p["app"] / "deploy")
+    files = [f for root in roots if root.exists() for f in root.rglob("*")]
+    return "".join(f.read_text() for f in files if f.is_file())
+
+
+@pytest.mark.parametrize("rollback_to", [None, "new"])
+@pytest.mark.parametrize("fail_health_for", ["", "new"])
+def test_root_takes_nothing_from_the_release_it_switches_to(
+    tmp_path: Path, rollback_to: str | None, fail_health_for: str
+) -> None:
+    """Code from hundreds of packages runs while a release is built, as the user
+    that owns it. Its units, nginx config and scripts would run as root."""
+    rc, out, p = _switch(
+        tmp_path, rollback_to=rollback_to, fail_health_for=fail_health_for
+    )
+
+    assert (rc == 0) is (fail_health_for == ""), out
+    assert "PLANTED" not in _installed(p) and "PLANTED" not in out
+    assert "migrated .env" in p["log"].read_text()
+
+
+def test_the_published_assets_belong_to_the_service_user(tmp_path: Path) -> None:
+    """Root published them before, so the service user could not add to them."""
+    rc, out, p = _switch(tmp_path)
+
+    assert rc == 0, out
+    assert f"chown -hR ghsci {tmp_path}/assets/" in p["log"].read_text()
+
+
+@pytest.mark.parametrize(
+    ("claims", "env", "message"),
+    [
+        ({"commit": "--output=/tmp/x"}, {}, "names no commit"),
+        ({"commit": "0" * 40}, {}, "not on main"),
+        ({}, {"GHSCI_SWITCH_COMMIT": "1" * 40}, "was built from"),
+        ({"wheel": {"path": "wheel", "sha256": "0"}}, {}, "artifact hash mismatch"),
+    ],
+)
+def test_a_release_whose_manifest_is_wrong_is_refused_before_anything_changes(
+    tmp_path: Path, claims: dict[str, object], env: dict[str, str], message: str
+) -> None:
+    rc, out, p = _switch(tmp_path, claims=claims, env=env)
+
+    assert rc != 0
+    assert message in out
+    assert _live(p["app"]) == "old"
+    assert "stop ghsci-api" not in p["log"].read_text()
+
+
+def test_a_manifest_cannot_name_an_older_commit(tmp_path: Path) -> None:
+    """Its deploy scripts would replace root's, and may be ones since fixed."""
+    app = tmp_path / "app"
+    older = _commit(app, "older", "server_tokens off; # older\n")
+
+    rc, out, p = _switch(tmp_path, claims={"commit": older}, rollback_to="new")
+
+    assert rc != 0
+    assert "which its name does not" in out
+    assert not (p["app"] / "deploy").exists()
+
+
+def test_a_release_env_that_is_a_link_is_refused(tmp_path: Path) -> None:
+    """systemd would read whatever it points at, as root."""
+    secret = tmp_path / "secret"
+    secret.write_text("KEY=VALUE\n")
+
+    rc, out, p = _switch(tmp_path, release_env=secret)
+
+    assert rc != 0
+    assert "not a regular file" in out
+    assert _live(p["app"]) == "old"

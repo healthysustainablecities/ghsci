@@ -24,6 +24,12 @@
 # started does not roll back at all: the API stays stopped and masked for a
 # person (rollback()). A switch BACK past one is refused before anything stops,
 # unless GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 says the database is ready for it.
+#
+# Runs as root, and a release is not root's: the service user builds it, running
+# code from every npm and Python package it installs. So root takes only DATA from
+# a release (its manifest). The unit files, the nginx config and the deploy scripts
+# come from the release's commit, which root extracts from its own mirror; the
+# release's own Python runs as the service user.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,6 +48,8 @@ esac
 # The user the API and its workers run as. The drain counts only THEIR worker
 # processes: CI runs on this host too, and its tests spawn the same module.
 SERVICE_USER="${GHSCI_SERVICE_USER:-ghsci}"
+# Root's own mirror of the repository, the one deploy.sh fetches into.
+MIRROR="${GHSCI_PULL_ROOT:-/var/lib/ghsci-deploy}/source.git"
 # Present while this script holds the marker up and the watchdog stopped, so
 # deploy.sh can tell a killed switch from an operator's own maintenance.
 IN_PROGRESS="$APP_DIR/.switch-in-progress"
@@ -110,27 +118,30 @@ SWITCHING=0       # 1 from the moment the API is stopped until the new release p
 NGINX_INSTALLED=0 # 1 while the candidate's ghsci-app.conf is on disk
 NGINX_RELOADED=0  # 1 once nginx is actually serving it
 BODY=""
+# Root's own scratch folder: `deploy/` as the target's commit has it, and in
+# `replaced/` the host files this switch overwrites, for a failure to put back.
+OWN=""
 
-# Install a release's own unit files. Fatal on failure: a refused install used to
-# be swallowed here, leaving the units behind the release that was serving.
+# Copy a folder's unit files into place. Fatal on failure: a refused install used
+# to be swallowed here, leaving the units behind the release that was serving.
 install_units() {
-  local dir="$1/source/deploy/systemd" f units=()
-  for f in "$dir"/*.service "$dir"/*.timer; do
+  local f units=()
+  for f in "$1"/*.service "$1"/*.timer; do
     [ -e "$f" ] && units+=("$f")
   done
   [ "${#units[@]}" -gt 0 ] || return 0
   sudo install -m 0644 "${units[@]}" "$SYSTEMD_DIR/"
 }
 
-# Put back the nginx app config of the release that was serving. Nginx only reads
+# Put back the nginx app config that was installed. Nginx only reads
 # it on reload, so before NGINX_RELOADED this just keeps the next reload (certbot
 # renewals reload too, and this host serves other sites) on a config that works.
 restore_nginx() {
   [ "${NGINX_INSTALLED:-0}" = 1 ] || return 0
   NGINX_INSTALLED=0
-  local live_conf="$LIVE_DIR/source/deploy/nginx/ghsci-app.conf"
-  if [ -n "$LIVE_DIR" ] && [ -f "$live_conf" ]; then
-    sudo install -m 0644 "$live_conf" "$NGINX_DIR/" \
+  local replaced_conf="$OWN/replaced/ghsci-app.conf"
+  if [ -f "$replaced_conf" ]; then
+    sudo install -m 0644 "$replaced_conf" "$NGINX_DIR/" \
       || echo "  !! could not restore $NGINX_DIR/ghsci-app.conf" >&2
   else
     echo "  !! no previous ghsci-app.conf to restore; the candidate's stays installed" >&2
@@ -166,7 +177,7 @@ rollback() {
     else
       rm -f "$APP_DIR/.previous-release"
     fi
-    install_units "$LIVE_DIR" || echo "  !! could not restore the previous unit files" >&2
+    install_units "$OWN/replaced" || echo "  !! could not restore the previous unit files" >&2
     sudo systemctl daemon-reload || true
   else
     echo "  !! nothing was serving before this switch; restarting what is there" >&2
@@ -198,6 +209,7 @@ cleanup() {
   fi
   rm -f "$MARKER"
   if [ -n "${BODY:-}" ]; then rm -f "$BODY"; fi
+  if [ -n "${OWN:-}" ]; then rm -rf "$OWN"; fi
   stop_keepalive
   # `enable --now` rather than `start`: the timer must also survive a reboot, and
   # a watchdog that is merely running is one systemctl daemon-reload from gone.
@@ -236,7 +248,7 @@ trap 'exit 143' TERM
 if [ "${1:-}" = "--rollback" ]; then
   PREV="$(cat "$APP_DIR/.previous-release" 2>/dev/null || true)"
   [ -n "$PREV" ] || die "no .previous-release recorded"
-  # Root runs what this names, so it must name a release and nothing else.
+  # Root switches to what this names, so it must name a release and nothing else.
   case "$PREV" in
     */* | .*) die ".previous-release does not hold a release id: '$PREV'" ;;
   esac
@@ -245,6 +257,8 @@ else
   ID="${1:?usage: switch.sh <release-id> | --rollback}"
   TARGET="$APP_DIR/releases/$ID"
 fi
+# The name reaches SQL (pre-switch-snapshot.sh) and paths root writes to.
+[[ "${TARGET##*/}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "not a release id: '${TARGET##*/}'"
 [ -d "$TARGET" ] || die "$TARGET does not exist"
 [ -f "$TARGET/release-manifest.json" ] || die "$TARGET has no manifest (build incomplete?)"
 
@@ -258,7 +272,7 @@ if [ -n "$LIVE_DIR" ] && [ -f "$SCRIPT_DIR/migration_lint.py" ]; then
   GONE="$(python3 "$SCRIPT_DIR/migration_lint.py" compare --candidate "$LIVE_DIR" \
     --live "$TARGET" --fail-on-destructive)" || GONE_RC=$?
   if [ "$GONE_RC" -eq 3 ]; then
-    GONE="$(python3 -c 'import json,sys; print(", ".join(sorted(json.loads(sys.argv[1])["new_destructive"])))' "$GONE")"
+    GONE="$(python3 -I -c 'import json,sys; print(", ".join(sorted(json.loads(sys.argv[1])["new_destructive"])))' "$GONE")"
     # Nothing has changed yet, so there is nothing to clean up, and cleanup()
     # starts the watchdog: in the middle of a database restore that would bring
     # the serving release back up, to migrate the restored database again.
@@ -271,11 +285,40 @@ if [ -n "$LIVE_DIR" ] && [ -f "$SCRIPT_DIR/migration_lint.py" ]; then
   fi
 fi
 
+# `manifest <Python expression over doc>`. The host's python3, isolated (-I) so
+# that a module lying in the current directory is not imported.
+manifest() {
+  python3 -I -c "import json, sys
+doc = json.load(open(sys.argv[1]))
+print($1)" "$TARGET/release-manifest.json"
+}
+
+say "extracting the release's deploy scripts from root's mirror"
+COMMIT="$(manifest 'doc.get("commit", "")')" || die "cannot read the manifest of $TARGET"
+[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "the manifest of $TARGET names no commit"
+# The manifest is the service user's word, and an older commit's scripts can be
+# less safe than these. So it must agree with what deploy.sh built, and with the id
+# a person or root's own record gave: release ids end in their commit.
+[ "${GHSCI_SWITCH_COMMIT:-$COMMIT}" = "$COMMIT" ] \
+  || die "$TARGET was built from $COMMIT, not from $GHSCI_SWITCH_COMMIT"
+git -C "$MIRROR" merge-base --is-ancestor "$COMMIT" "refs/remotes/origin/${GHSCI_MAIN_BRANCH:-main}" 2>/dev/null \
+  || die "$COMMIT is not on main in $MIRROR. Nothing was changed"
+[[ "${TARGET##*/}" == *-"${COMMIT:0:8}" ]] \
+  || die "$TARGET says it was built from $COMMIT, which its name does not"
+# systemd opens this file as root: a link or a pipe there would be followed.
+if [ -L "$TARGET/release.env" ] || { [ -e "$TARGET/release.env" ] && [ ! -f "$TARGET/release.env" ]; }; then
+  die "$TARGET/release.env is not a regular file"
+fi
+OWN="$(mktemp -d)"
+mkdir "$OWN/replaced"
+git -C "$MIRROR" archive "$COMMIT" deploy | tar -x -C "$OWN" \
+  || die "could not extract the deploy scripts of $COMMIT"
+
 say "re-verifying artifact hashes against the manifest"
 # Recomputed here, immediately before the flip. Recording a hash at build time
 # verifies nothing; the COMPARISON is the check, and it belongs as close to the
 # switch as possible so anything that altered the tree in between is caught.
-"$TARGET/venv/bin/python" - "$TARGET" <<'PY' || die "artifact hash mismatch"
+python3 -I - "$TARGET" <<'PY' || die "artifact hash mismatch"
 import hashlib, json, pathlib, sys
 r = pathlib.Path(sys.argv[1])
 doc = json.loads((r / "release-manifest.json").read_text())
@@ -296,9 +339,7 @@ PY
 # half-worked (API running, no SPA, nginx pointing at a dead port) is worse than
 # one that refuses. Recovering that far back means rebuilding from a commit that
 # predates the migration, which ships its own web unit and nginx config.
-FRONTEND_RUNTIME="$("$TARGET/venv/bin/python" -c \
-  'import json,sys; print(json.load(open(sys.argv[1])).get("frontend_runtime","node"))' \
-  "$TARGET/release-manifest.json")"
+FRONTEND_RUNTIME="$(manifest 'doc.get("frontend_runtime", "node")')"
 [ "$FRONTEND_RUNTIME" = "static" ] || die \
   "release $(basename "$TARGET") declares frontend_runtime='$FRONTEND_RUNTIME', but
    only 'static' is supported since the Node runtime was retired. To run a
@@ -318,9 +359,7 @@ FRONTEND_RUNTIME="$("$TARGET/venv/bin/python" -c \
 # procedure (docs/DEPLOY.md), not a flag on this script.
 AUTH_SENTINEL="${GHSCI_AUTH_SENTINEL:-$APP_DIR/.auth-enforced}"
 if [ -f "$AUTH_SENTINEL" ]; then
-  SUPPORTS_AUTH="$("$TARGET/venv/bin/python" -c \
-    'import json,sys; print("yes" if json.load(open(sys.argv[1])).get("supports_auth_enforcement") else "no")' \
-    "$TARGET/release-manifest.json")"
+  SUPPORTS_AUTH="$(manifest '"yes" if doc.get("supports_auth_enforcement") else "no"')"
   [ "$SUPPORTS_AUTH" = "yes" ] || die \
     "this deployment has activated multi-user enforcement ($AUTH_SENTINEL exists),
    but release $(basename "$TARGET") does not declare supports_auth_enforcement.
@@ -336,10 +375,18 @@ say "verifying the built frontend and publishing its immutable assets"
 #
 # Publication is deliberately not release.sh's job: that script builds only and
 # must never touch production state.
-"$TARGET/venv/bin/python" -m ghsci.tools.frontend_assets publish \
+#
+# As the service user, which owns the store: this is the release's own code. Root
+# published here once, so what it left is handed over first.
+mkdir -p "$ASSET_STORE"
+chown -hR "$SERVICE_USER" "$ASSET_STORE/"
+# A session of its own and no stdin, so that it cannot type into root's terminal;
+# and not the deploy lock, which a process it leaves behind would keep.
+as_service() { setsid -w runuser -u "$SERVICE_USER" -- "$@" </dev/null 9>&-; }
+as_service "$TARGET/venv/bin/python" -m ghsci.tools.frontend_assets publish \
     "$TARGET/web/build" "$ASSET_STORE" \
     --manifest "$TARGET/release-manifest.json" || die "asset publication failed"
-"$TARGET/venv/bin/python" -m ghsci.tools.frontend_assets verify-store \
+as_service "$TARGET/venv/bin/python" -m ghsci.tools.frontend_assets verify-store \
     "$ASSET_STORE" --manifest "$TARGET/release-manifest.json" \
     || die "asset store cannot serve this release"
 
@@ -372,10 +419,11 @@ fi
 # frozen at the pre-hardening version, still chaining a client-supplied
 # X-Forwarded-For. So: keep the actual error, and log to journald as well as
 # stderr.
-NGINX_APP_CONF="$TARGET/source/deploy/nginx/ghsci-app.conf"
+NGINX_APP_CONF="$OWN/deploy/nginx/ghsci-app.conf"
 if [ -f "$NGINX_APP_CONF" ] && command -v nginx >/dev/null 2>&1 \
   && ! cmp -s "$NGINX_APP_CONF" "$NGINX_DIR/ghsci-app.conf" 2>/dev/null; then
   say "installing and validating the nginx app config (changed)"
+  if [ -f "$NGINX_DIR/ghsci-app.conf" ]; then cp "$NGINX_DIR/ghsci-app.conf" "$OWN/replaced/"; fi
   if install_err="$(sudo install -m 0644 "$NGINX_APP_CONF" "$NGINX_DIR/" 2>&1)"; then
     NGINX_INSTALLED=1
     nginx_err="$(sudo nginx -t 2>&1)" || die "nginx rejected the new ghsci-app.conf.
@@ -531,7 +579,7 @@ fi
 # untouched.  This particular migration prevents a stale 12 GiB ceiling from
 # killing every indicator task before computation can begin.
 say "migrating retired host configuration defaults"
-"$TARGET/venv/bin/python" "$TARGET/source/deploy/migrate_host_env.py" \
+python3 -I "$OWN/deploy/migrate_host_env.py" \
   "$APP_DIR/.env" || die "host configuration migration failed"
 
 # Whether the candidate brings destructive migrations the serving release has
@@ -541,6 +589,11 @@ if [ -n "$LIVE_DIR" ] && [ -f "$SCRIPT_DIR/migration_lint.py" ]; then
   python3 "$SCRIPT_DIR/migration_lint.py" compare --candidate "$TARGET" \
     --live "$LIVE_DIR" --fail-on-destructive >/dev/null || DESTRUCTIVE=1
 fi
+
+for unit in "$OWN"/deploy/systemd/*.service "$OWN"/deploy/systemd/*.timer; do
+  installed="$SYSTEMD_DIR/$(basename "$unit")"
+  if [ -f "$installed" ]; then cp "$installed" "$OWN/replaced/"; fi
+done
 
 # From the stop on, any failure puts the serving release back (rollback(), via
 # the EXIT trap): before this, a failed health check left a broken release live
@@ -559,7 +612,7 @@ if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$(basename "$TARGET")" ]; then
 fi
 
 say "installing units and starting"
-install_units "$TARGET" || die "could not install the release's unit files into $SYSTEMD_DIR"
+install_units "$OWN/deploy/systemd" || die "could not install the release's unit files into $SYSTEMD_DIR"
 sudo systemctl daemon-reload
 CANDIDATE_STARTED=1
 sudo systemctl start ghsci-api
@@ -575,9 +628,7 @@ say "health checks"
 curl -fsS -m 10 --retry 30 --retry-delay 2 --retry-connrefused "$API/api/v1/health" >/dev/null || die "health check failed"
 curl -fsS -m 10 --retry 10 --retry-delay 2 "$API/api/v1/ready" >/dev/null || die "readiness check failed"
 
-EXPECTED="$("$TARGET/venv/bin/python" -c \
-  'import json,sys; print(json.load(open(sys.argv[1]))["code_version"])' \
-  "$TARGET/release-manifest.json")"
+EXPECTED="$(manifest 'doc["code_version"]')"
 REPORTED="$(curl -fsS -m 10 "$API/api/v1/health" | grep -oE '"code_version":"[^"]*"' | cut -d'"' -f4)"
 [ "$REPORTED" = "$EXPECTED" ] \
   || die "health reports code_version '$REPORTED', expected '$EXPECTED' — is release.env loaded?"
@@ -593,9 +644,7 @@ BODY="$(mktemp)"
 code() { local p=$1; shift; curl -s -m 30 -o "$BODY" -w '%{http_code}' "$@" "$API$p"; }
 NAV_ACCEPT='Accept: text/html,*/*;q=0.8'
 [ "$(code /)" = "200" ] || die "the SPA shell is not being served at /"
-INDEX_SHA="$("$TARGET/venv/bin/python" -c \
-  'import json,sys; print(json.load(open(sys.argv[1]))["frontend"]["index_html"])' \
-  "$TARGET/release-manifest.json")"
+INDEX_SHA="$(manifest 'doc["frontend"]["index_html"]')"
 [ "$(shasum -a 256 < "$BODY" | cut -d' ' -f1)" = "$INDEX_SHA" ] \
   || die "/ served a shell that is not the one this release built"
 # A deep link exercises the client-routing fallback, which a bare / does not.
@@ -638,13 +687,13 @@ NGINX_INSTALLED=0
 # leaves the box without them.
 say "syncing $APP_DIR/deploy from the activated release"
 rm -rf "$APP_DIR/deploy.new" "$APP_DIR/deploy.prev"
-cp -a "$TARGET/source/deploy" "$APP_DIR/deploy.new" \
+cp -a "$OWN/deploy" "$APP_DIR/deploy.new" \
   || die "could not copy the deploy scripts; $APP_DIR/deploy still holds the previous ones"
 # Readable by all: ghsci-frontend-monitor.service runs its script from here as the
-# service user, and a release is closed to anyone outside its group.
+# service user.
 chmod -R u+w,go-w,a+rX "$APP_DIR/deploy.new"
 # root:root: ghsci-deploy.service and the watchdog run these as root, so no
-# other user may own them (cp -a kept the release's owner).
+# other user may own them.
 chown -R root:root "$APP_DIR/deploy.new"
 # The watchdog and monitor units run these from $APP_DIR/deploy, not the release.
 chmod 0755 "$APP_DIR/deploy.new/systemd/"*.sh 2>/dev/null || true
