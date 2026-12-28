@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { ArrowRight, TriangleAlert } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { accessViewQuery, walkingMap } from '#lib/api/access.js';
+	import { accessViewQuery } from '#lib/api/access.js';
 	import type { AddressLookupResponse } from '#lib/api/addressLookup.js';
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { creditHtml, projectAttributionQuery } from '#lib/api/attribution.js';
@@ -22,7 +22,7 @@
 	import { cityFacts } from '#lib/components/project/home/citySummary.js';
 	import { factTexts, visibleFigures } from '#lib/components/project/home/profile.js';
 	import ProfileMap from '#lib/components/project/home/ProfileMap.svelte';
-	import type { MapRaster } from '#lib/components/project/home/profileMap.js';
+	import { walkingMap, type MapRaster } from '#lib/components/project/home/profileMap.js';
 	import ProjectOverviewHero from '#lib/components/project/home/ProjectOverviewHero.svelte';
 	import ProjectPlaceCard from '#lib/components/project/home/ProjectPlaceCard.svelte';
 	import ProjectStateBlock, {
@@ -383,7 +383,7 @@
 		const known = (url: string | null, state: MapRaster['state'] = 'ready'): MapRaster => ({
 			url,
 			none: null,
-			walk: null,
+			own: null,
 			tally: null,
 			resultSetId: null,
 			state

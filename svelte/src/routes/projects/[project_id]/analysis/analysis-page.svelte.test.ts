@@ -3215,11 +3215,9 @@ test('another indicator under Distance: the last walk stays whole until the next
 
 	await screen.getByRole('option', { name: 'Cafe' }).click();
 	const next = screen.getByRole('button', { name: 'staged tiles loaded' });
-	await expect
-		.element(map)
-		.toHaveAttribute('data-staged-url', painted('pct_access_500m_cafe_score'));
-	await next.click();
+	// The walk is asked for at once: the published squares are not loaded for it.
 	await expect.poll(walks.asked).toBe(1);
+	expect(map.element().getAttribute('data-staged-url')).toBe('');
 	const stays = async () => {
 		expect(mapUrl(screen)).toBe(WALK);
 		await expect.element(map).toHaveAttribute('data-metric-label', 'Access to a bar');
@@ -3240,6 +3238,35 @@ test('another indicator under Distance: the last walk stays whole until the next
 	await expect.element(map).toHaveAttribute('data-waiting', '');
 	await expect.element(screen.getByRole('img', { name: 'Walk to the nearest cafe' })).toBeVisible();
 	expect(seen).toEqual([WALK, cafe]);
+});
+
+test('another indicator whose distance will not come: the last walk stays until the published tiles are in', async () => {
+	setUrl('/projects/p1/analysis?view=distance');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+	const seen = watchMap(screen);
+	holdWalks({ code: 'precondition_failed', status: 409 });
+	const cafe = painted('pct_access_500m_cafe_score');
+	const next = screen.getByRole('button', { name: 'staged tiles loaded' });
+	await screen.getByRole('option', { name: 'Cafe' }).click();
+	await expect.element(map).toHaveAttribute('data-staged-url', cafe);
+	expect(mapUrl(screen)).toBe(WALK);
+	await next.click();
+	await expect.element(map).toHaveAttribute('data-raster-url', cafe);
+
+	// Back and again: that there is none is known from the first.
+	await screen.getByRole('option', { name: 'Bar' }).click();
+	await expect.element(map).toHaveAttribute('data-staged-url', WALK);
+	await next.click();
+	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+	await screen.getByRole('option', { name: 'Cafe' }).click();
+	await expect.element(map).toHaveAttribute('data-staged-url', cafe);
+	expect(mapUrl(screen)).toBe(WALK);
+	await next.click();
+	await expect.element(map).toHaveAttribute('data-raster-url', cafe);
+	expect(seen).toEqual([WALK, cafe, WALK, cafe]);
 });
 
 test('from the areas to the squares under Distance, the ones within 500 m are not shown', async () => {
@@ -3284,11 +3311,8 @@ test('from an indicator without a distance, its chart stays until the walk is in
 	wireAccess();
 	const walks = holdWalks();
 	const screen = await render(Harness, { client: new QueryClient() });
-	const map = screen.getByTestId('results-map');
 	await expect.poll(distribution).not.toBeNull();
 	await screen.getByRole('option', { name: 'Bar' }).click();
-	await expect.element(map).toHaveAttribute('data-staged-url', PUBLISHED);
-	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
 	await expect.poll(walks.asked).toBe(1);
 	// The two bars have the same place.
 	expect(distribution()).not.toBeNull();
@@ -3471,8 +3495,6 @@ test('back to the indicator still on the map, there is nothing to wait for', asy
 	const map = screen.getByTestId('results-map');
 	await expect.element(map).toHaveAttribute('data-raster-url', '/r/walkability/rs-walk.json');
 	await screen.getByRole('option', { name: 'Bar' }).click();
-	await expect.element(map).toHaveAttribute('data-staged-url', PUBLISHED);
-	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
 	await expect.poll(walks.asked).toBe(1);
 	await expect.element(map).toHaveAttribute('data-waiting', 'Loading Access to a bar…');
 
@@ -3547,15 +3569,7 @@ test('while a run holds the project, Distance keeps the present map and then ans
 	const screen = await render(Harness, { client: createAppQueryClient() });
 	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
 	const answers = get.getMockImplementation()!;
-	get.mockImplementation((path: string, init?: { params?: { query?: AccessQuery } }) =>
-		init?.params?.query?.statistic
-			? Promise.resolve({
-					data: undefined,
-					error: { code: 'pipeline_running' },
-					response: { status: 409 }
-				})
-			: answers(path, init)
-	);
+	holdWalks({ code: 'pipeline_running', status: 409 });
 	await choice(screen, 'Distance').click();
 	await expect
 		.poll(viewCalls)

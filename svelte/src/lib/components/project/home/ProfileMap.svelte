@@ -7,7 +7,6 @@
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { useRasterTileJson } from '#lib/api/layers.js';
 	import { resultClassesQuery } from '#lib/api/results.js';
-	import { walkingLegend } from '#lib/choropleth/index.js';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import GraduatedLegend from '#lib/components/layers/GraduatedLegend.svelte';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
@@ -55,7 +54,7 @@
 	);
 	const tileJson = useRasterTileJson(() => drawn);
 	const scale = $derived(
-		measure && scaleFor(measure, tileJson.data?.percentiles, raster.walk?.horizon_m ?? null)
+		measure && (raster.own?.scale ?? scaleFor(measure, tileJson.data?.percentiles))
 	);
 	const missing = $derived(
 		raster.state === 'busy'
@@ -70,16 +69,16 @@
 	const frame = $derived.by((): MapFrame | null => {
 		if (!measure || !drawn || !scale || missing) return null;
 		const { title, benchmark, formatUnit } = measure;
-		const walk = raster.walk && walkingLegend(raster.walk);
+		const own = raster.own?.legend;
 		const legend = {
 			title,
 			fullName: title,
 			benchmark,
 			format: formatOf(measure, scale),
 			formatUnit,
-			formatBar: walk ? undefined : formatHeadline,
-			...walk,
-			notes: [...(measure.streets ? [m.about_blank_squares()] : []), ...(walk?.notes ?? [])]
+			formatBar: own ? undefined : formatHeadline,
+			...own,
+			notes: [...(measure.streets ? [m.about_blank_squares()] : []), ...(own?.notes ?? [])]
 		};
 		return {
 			value: raster.url,

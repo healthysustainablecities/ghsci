@@ -18,11 +18,16 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.attribution import published_generation
-from ghsci.api.class_counts import cell_class_counts, checked_breaks
+from ghsci.api.class_counts import (
+    cell_class_counts,
+    checked_breaks,
+    reporting_scope,
+    unprocessable,
+)
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import ensure_project_readable, open_project_backend_or_404
@@ -212,10 +217,7 @@ async def get_access_view(
     if breaks is not None:
         checked_breaks(breaks)
         if unit != "region":
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="breaks is supported only for unit=region",
-            )
+            raise unprocessable("breaks is supported only for unit=region")
     ensure_project_readable(request, project_id)
     if access_share_slug(scored_key(key)) not in indicator_registry:
         raise NotFoundError("unknown destination", context={"key": key})
@@ -270,10 +272,9 @@ async def get_access_view(
         view = _request_view(published, threshold_m, scoring, slope, statistic)
         # A client's threshold only: the published one is any per-slug override.
         if threshold_m is not None and (threshold_m % 50 or threshold_m > horizon):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"the threshold must be a multiple of 50 m up to the search "
-                f"horizon, {horizon:g} m",
+            raise unprocessable(
+                "the threshold must be a multiple of 50 m up to the search "
+                f"horizon, {horizon:g} m"
             )
         is_published = view == published
         try:
@@ -299,9 +300,7 @@ async def get_access_view(
                     input_cache=cache,
                 )
         except BeyondHorizonError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
-            ) from exc
+            raise unprocessable(str(exc)) from exc
         raster_key = distance_key = no_result_key = None
         if area_file is None:
             shares = view.model_copy(update={"statistic": "share_within"})
@@ -334,7 +333,7 @@ async def get_access_view(
                 published=is_published,
                 input_cache=cache,
             )
-            scope = reporting_scope_feature_ids(backend, "grid_cell")
+            scope = reporting_scope(request, project_id, backend, "grid_cell")
             if view.statistic == "median_distance":
                 squares = {
                     fid: math.inf if past_search(value, horizon) else value

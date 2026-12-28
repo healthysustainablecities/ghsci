@@ -310,7 +310,7 @@ test('a raster the server pruned is written again by reading its view, once', as
 test('the walking distance is read at the limits of its chart, and painted from both rasters', async () => {
 	change({ mode: 'distance' });
 	const { store } = await open();
-	await vi.waitFor(() => expect(store.mode).toBe('distance'));
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
 	// The published view first: it says how far the search went.
 	expect(queries()).toEqual([
 		{ breaks: [...PERCENT_BREAKS] },
@@ -322,7 +322,7 @@ test('the walking distance is read at the limits of its chart, and painted from 
 		scale: walkingScale(2000)
 	});
 	expect([350, Infinity].map(store.paint!.format!)).toEqual(['350 m', 'More than 2 km']);
-	expect(store.tally?.breaks).toEqual(walkingBars(2000));
+	expect(store.answer?.view.classes?.breaks).toEqual(walkingBars(2000));
 	expect(store.legend).toMatchObject({
 		title: 'Walking distance (km)',
 		fullName: 'Walk to the nearest bar',
@@ -340,7 +340,7 @@ test('a short search is counted and coloured no further than it went', async () 
 	);
 	change({ mode: 'distance' });
 	const { store } = await open();
-	await vi.waitFor(() => expect(store.mode).toBe('distance'));
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
 	expect(queries()[1].breaks).toEqual(walkingBars(1000));
 	expect(store.paint?.scale).toEqual(walkingScale(1000));
 	expect(store.legend?.notes).toHaveLength(1);
@@ -357,19 +357,19 @@ test.each([
 		);
 		change({ mode: 'distance' });
 		const { store } = await open();
-		await vi.waitFor(() => expect(store.mode).toBe('distance'));
-		expect(store.legend?.notes[1]).toBe(note);
+		await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
+		expect(store.legend?.notes?.[1]).toBe(note);
 	}
 );
 
 test('the shares are counted at the percentages, whatever the slider holds', async () => {
 	const { store } = await open();
-	await vi.waitFor(() => expect(store.tally?.cells[0]).toBe(500));
+	await vi.waitFor(() => expect(store.answer?.view.classes?.cells[0]).toBe(500));
 	store.set(800);
-	await vi.waitFor(() => expect(store.tally?.cells[0]).toBe(800));
-	expect(store.tally?.breaks).toEqual([...PERCENT_BREAKS]);
+	await vi.waitFor(() => expect(store.answer?.view.classes?.cells[0]).toBe(800));
+	expect(store.answer?.view.classes?.breaks).toEqual([...PERCENT_BREAKS]);
 	expect(store.paint?.scale.breaks).toEqual([...PERCENT_BREAKS]);
-	expect(store.mode).toBe('within');
+	expect(store.answer?.mode).toBe('within');
 });
 
 test('going back from the walking distance restores the distance held before', async () => {
@@ -378,11 +378,15 @@ test('going back from the walking distance restores the distance held before', a
 	store.set(800);
 	await vi.waitFor(() => expect(store.current?.threshold).toBe(800));
 	change({ mode: 'distance' });
-	await vi.waitFor(() => expect(store.mode).toBe('distance'));
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
 	expect(store.value).toBe(800);
 	change({ mode: 'within' });
 	await vi.waitFor(() => expect(store.current?.threshold).toBe(800));
-	expect([store.mode, store.current?.mode, shown(store)]).toEqual(['within', 'within', 'bar-800']);
+	expect([store.answer?.mode, store.current?.mode, shown(store)]).toEqual([
+		'within',
+		'within',
+		'bar-800'
+	]);
 });
 
 test('a walking distance a run holds back keeps the last answer until the run lets go', async () => {
@@ -395,11 +399,11 @@ test('a walking distance a run holds back keeps the last answer until the run le
 	change({ mode: 'distance' });
 	await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
 	await new Promise((resolve) => setTimeout(resolve, 10));
-	expect([store.mode, shown(store), store.failed]).toEqual(['within', 'bar-800', false]);
+	expect([store.answer?.mode, shown(store), store.failed]).toEqual(['within', 'bar-800', false]);
 	expect(store.paint?.rasterUrl).toMatch(/bar-800/);
 	expect(store.current).toBeNull();
 	get.mockImplementation(answers);
-	await vi.waitFor(() => expect(store.mode).toBe('distance'), { timeout: 5000 });
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'), { timeout: 5000 });
 });
 
 test('a walking distance that cannot be read is failed, and leaves the slider alone', async () => {
@@ -410,7 +414,7 @@ test('a walking distance that cannot be read is failed, and leaves the slider al
 	get.mockRejectedValue(new Error('down'));
 	change({ mode: 'distance' });
 	await vi.waitFor(() => expect(store.failed).toBe(true));
-	expect([store.mode, store.value]).toEqual(['within', 800]);
+	expect([store.answer?.mode, store.value]).toEqual(['within', 800]);
 	change({ mode: 'within' });
 	expect([store.failed, store.current?.threshold]).toEqual([false, 800]);
 });
@@ -418,7 +422,7 @@ test('a walking distance that cannot be read is failed, and leaves the slider al
 test('the areas are asked for the walking distance without limits to count at', async () => {
 	change({ areas: true, mode: 'distance' });
 	const { store } = await open();
-	await vi.waitFor(() => expect(store.mode).toBe('distance'));
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
 	const ofAreas = queries().filter((query) => query.unit);
 	expect(ofAreas).toContainEqual({ statistic: 'median_distance', unit: 'area:f1' });
 	expect(ofAreas.filter((query) => query.breaks)).toEqual([]);
@@ -434,7 +438,7 @@ test('a pruned raster of the squares past the search is written again too', asyn
 	);
 	change({ mode: 'distance' });
 	const { store } = await open();
-	await vi.waitFor(() => expect(store.mode).toBe('distance'));
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
 	await vi.waitFor(() => expect(reads()).toBe(3));
 	expect(queries()[2]).toEqual(queries()[1]);
 });
@@ -450,10 +454,10 @@ test('a view is on its way until it answers, fails, is held by a run, or does no
 	await vi.waitFor(() => expect(late).toHaveLength(1));
 	late[0](ok(view('bar', 500)));
 	await vi.waitFor(() => expect(late).toHaveLength(2));
-	expect([store.mode, store.reading]).toEqual(['within', true]);
+	expect([store.answer?.mode, store.reading]).toEqual(['within', true]);
 	late[1](ok(walk('bar', walkingBars(2000))));
 	await vi.waitFor(() => expect(store.reading).toBe(false));
-	expect(store.mode).toBe('distance');
+	expect(store.answer?.mode).toBe('distance');
 
 	for (const [key, refusal] of [
 		['cafe', refused('boom', 400)],
@@ -466,7 +470,7 @@ test('a view is on its way until it answers, fails, is held by a run, or does no
 		change({ key });
 		expect(store.reading).toBe(true);
 		await vi.waitFor(() => expect(store.reading).toBe(false));
-		expect(store.mode).toBe('within');
+		expect(store.answer?.mode).toBe('within');
 	}
 	change({ key: null });
 	expect(store.reading).toBe(false);

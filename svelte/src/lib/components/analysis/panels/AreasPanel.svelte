@@ -8,7 +8,6 @@
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import type { AreasController } from '#lib/analysis/areasController.svelte.js';
 	import type { AreaSummary } from '#lib/api/areaSummary.js';
-	import type { AreaRow } from '#lib/components/analysis/areaModel.js';
 	import { walkReading } from '#lib/choropleth/index.js';
 	import { formatHeadline, formatNumber } from '#lib/utils.js';
 	import * as msg from '#lib/paraglide/messages.js';
@@ -23,10 +22,8 @@
 	]);
 	const figure = (value: number | null) =>
 		value === null ? '—' : formatHeadline(value, measure?.unitLabel);
-	const reading = ({ value, beyond }: AreaRow) => {
-		if (areas.horizon === null || (value === null && !beyond)) return figure(value);
-		return walkReading(areas.horizon)(value ?? Infinity);
-	};
+	const reading = (value: number | null) =>
+		areas.horizon === null || value === null ? figure(value) : walkReading(areas.horizon)(value);
 	const people = (value: number | null) => (value === null ? '—' : formatHeadline(value, 'people'));
 	// The areas' residents against the city's, said as the report says it.
 	const addUp = $derived(areas.addUp);
@@ -116,7 +113,7 @@
 						{/if}
 					</th>
 					{#if measure}
-						<td class="py-1 pl-2 text-right">{reading(row)}</td>
+						<td class="py-1 pl-2 text-right">{reading(row.value)}</td>
 					{/if}
 					<td class="py-1 pl-2 text-right">{people(row.people)}</td>
 				</tr>

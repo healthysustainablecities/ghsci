@@ -11,12 +11,7 @@
 import { poiColorExpression } from './poiCategories';
 import { circlePaint, densityPaint, fillPaint, linePaint } from './paint';
 import { scaleColours, scaleOfLayer, STUDY_AREA } from '#lib/colours/index.js';
-import {
-	choroplethScale,
-	DEFAULT_CLASSIFICATION,
-	fixedScaleFor,
-	type ChoroplethScale
-} from '#lib/choropleth/index.js';
+import { classedScale, fixedScaleFor, type ChoroplethScale } from '#lib/choropleth/index.js';
 import type {
 	LayerStyleOverride,
 	MapPrefs,
@@ -328,7 +323,7 @@ export function clampLayerSize(raw: string | number, renderAs: RenderKind): numb
 }
 
 /** The scale a raster layer is painted and keyed with: the unit's fixed ruler when
- *  it has one (NDVI), else fifths of the band's own values.
+ *  it has one (NDVI), else equal shares of the band's own values.
  *  `null` for a band with no value at all. */
 export function rasterScale(
 	id: string,
@@ -336,9 +331,9 @@ export function rasterScale(
 	values: number[]
 ): ChoroplethScale | null {
 	if (values.length === 0) return null;
-	const fixed = fixedScaleFor(unit);
-	const cls = fixed?.classification ?? DEFAULT_CLASSIFICATION;
-	return choroplethScale(values, cls, scaleColours(scaleOfLayer(id), cls.classes), fixed?.domain);
+	return classedScale(values, fixedScaleFor(unit), (classes) =>
+		scaleColours(scaleOfLayer(id), classes)
+	);
 }
 
 /** What a raster layer paints: the scale of its TileJSON's `percentiles` once its

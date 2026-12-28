@@ -27,11 +27,9 @@ import type { CityFigure } from '#lib/api/citySummary.js';
 import { windowDays, type TimeWindow } from '#lib/api/gtfs.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
 import {
-	choroplethScale,
-	DEFAULT_CLASSIFICATION,
+	classedScale,
 	fixedScaleFor,
 	percentText,
-	walkingScale,
 	type ChoroplethScale
 } from '#lib/choropleth/index.js';
 import { rangeOfMetric, scaleColours, type ScaleName } from '#lib/colours/index.js';
@@ -101,7 +99,7 @@ type Row = {
 	score?: (walk: Walk) => boolean;
 	statement: (input: TopicInput, walk: Walk) => string;
 	note?: (input: TopicInput) => string;
-	map: (walk: Walk, input: TopicInput) => MeasureMap;
+	map: (input: TopicInput) => MeasureMap;
 };
 
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
@@ -152,7 +150,7 @@ const gridMap = (
 	scale: ScaleName,
 	more: (input: TopicInput) => Partial<MeasureMap> = () => ({})
 ): Row['map'] => {
-	return (_, input) => ({ source: { grid }, title: title(), scale, ...more(input) });
+	return (input) => ({ source: { grid }, title: title(), scale, ...more(input) });
 };
 
 const TOPICS: readonly { id: string; title: () => string; icon: Component; rows: Row[] }[] = [
@@ -341,7 +339,7 @@ export function topicViews(input: TopicInput): TopicView[] {
 					residents: row.text || row.score?.(walk) ? null : value,
 					statement: row.statement(input, walk),
 					note: row.note?.(input) ?? '',
-					map: row.map(walk, input)
+					map: row.map(input)
 				}
 			];
 		});
@@ -350,24 +348,10 @@ export function topicViews(input: TopicInput): TopicView[] {
 }
 
 /** The classes of `map`: null while one classed by its own values waits for their sorted
- *  `sample`, and a walk for how far it was searched, in metres. */
-export function scaleFor(
-	map: MeasureMap,
-	sample: number[] | undefined,
-	horizon: number | null
-): ChoroplethScale | null {
-	if ('access' in map.source) return horizon === null ? null : walkingScale(horizon);
+ *  `sample`. A walk's come with its raster (`MapRaster.own`). */
+export function scaleFor(map: MeasureMap, sample: number[] | undefined): ChoroplethScale | null {
 	if (!map.fixed && !sample?.length) return null;
-	const classification = map.fixed?.classification ?? DEFAULT_CLASSIFICATION;
-	return {
-		...choroplethScale(
-			sample ?? [],
-			classification,
-			scaleColours(map.scale, classification.classes),
-			map.fixed?.domain
-		),
-		...map.fixed?.ends
-	};
+	return classedScale(sample ?? [], map.fixed, (classes) => scaleColours(map.scale, classes));
 }
 
 /** How the legend's table writes a limit of the `scale` of `map`: in full. */

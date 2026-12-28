@@ -9,7 +9,7 @@
 	// classed by a scale computed client-side from its value summary.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
-	import { untrack, type ComponentProps } from 'svelte';
+	import { untrack } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ChevronDown, Clock, Layers, TriangleAlert } from '@lucide/svelte';
@@ -34,7 +34,7 @@
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import {
 		createAccessController,
-		type AccessLegend
+		type LegendWords
 	} from '#lib/analysis/accessController.svelte.js';
 	import { createAreasController } from '#lib/analysis/areasController.svelte.js';
 	import AnalysisSidePanel, {
@@ -48,7 +48,7 @@
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
-	import type { AccessMode, AccessView } from '#lib/api/access.js';
+	import type { AccessAnswer, AccessMode } from '#lib/api/access.js';
 	import { foldClasses, percentText, type ClassTally } from '#lib/choropleth/index.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
@@ -73,13 +73,21 @@
 	// never what the page itself writes there.
 	const arrival = { from: page.url.href, url: visibleUrl() };
 	const requested = () => (page.url.href === arrival.from ? arrival.url : page.url).searchParams;
+	// Read once. It stays from one access metric to the next, and says nothing of a metric
+	// without a distance.
+	let accessMode = $state<AccessMode>(
+		requested().get('view') === 'distance' ? 'distance' : 'within'
+	);
+	/** Painted by its walking distance: its published raster is not waited for. */
+	const byWalk = (item: ResultFrame['item']) => accessMode === 'distance' && !!item.access_key;
 	const results = createAnalysisResultsController(
 		projectId,
 		() =>
 			projectWorkspace.isError && projectWorkspace.data?.indicator_reads_paused
 				? undefined
 				: projectWorkspace.data,
-		() => requested().get('metric')
+		() => requested().get('metric'),
+		byWalk
 	);
 	const layerState = createAnalysisLayersController(
 		projectId,
@@ -161,11 +169,6 @@
 	/** The result to show: the areas' or the grid's. An access one is read as the reader
 	 *  has chosen, and the squares wait for that (`picture`). */
 	const readItem = $derived(areas.published ?? results.frame?.item ?? null);
-	// Read once. It stays from one access metric to the next, and says nothing of a metric
-	// without a distance.
-	let accessMode = $state<AccessMode>(
-		requested().get('view') === 'distance' ? 'distance' : 'within'
-	);
 	/** The address opens the map on screen: its metric, and how its access is read. */
 	function writeView() {
 		const url = new SvelteURL(visibleUrl().href);
@@ -185,14 +188,11 @@
 		mode: accessMode
 	}));
 	// --- the squares on screen ------------------------------------------------------
-	type LegendWords = Omit<AccessLegend, 'about' | 'formatUnit'> &
-		Pick<ComponentProps<typeof GraduatedLegend>, 'about' | 'formatUnit'>;
 	/** The legend's words for a metric read as it is. A unit that explains itself in
 	 *  brackets ("score (0 to 100)") is left to the information button. */
 	const wordsOf = (name: string, unit: string): LegendWords => ({
 		title: unit && !unit.includes('(') ? `${name} (${unit})` : name,
 		fullName: name,
-		notes: [],
 		...(unit.startsWith('%') && { formatUnit: percentText })
 	});
 	/** All the page says of the squares on the map. It is held whole: colours, title,
@@ -207,11 +207,8 @@
 		classes: ClassTally | null;
 		counting: boolean;
 		/** The access answer it is drawn from, for an access metric. */
-		access: { mode: AccessMode; view: AccessView; tally: ClassTally | null } | null;
+		access: AccessAnswer | null;
 	};
-	const answered = $derived(
-		access.answer && { mode: access.mode, view: access.answer.view, tally: access.tally }
-	);
 	/** The squares of the reader's choice; null while the walking distance is on its way,
 	 *  since the published ones would say something else. */
 	const wanted = $derived.by<Picture | null>(() => {
@@ -219,7 +216,7 @@
 			results;
 		const { paint, legend, reading } = access;
 		if (!frame || !paintFrame) return null;
-		const of = areas.published ? null : answered;
+		const of = areas.published ? null : access.answer;
 		if (!areas.published && accessMode === 'distance' && reading) return null;
 		const painted = (of && paint) || paintFrame;
 		return {
@@ -235,7 +232,7 @@
 					basis: paintedMetric.paint.basisNote
 				}
 			},
-			classes: of ? of.tally && foldClasses(of.tally, painted.scale.breaks) : classes,
+			classes: of ? of.view.classes && foldClasses(of.view.classes, painted.scale.breaks) : classes,
 			counting: !of && classesPending,
 			access: of
 		};
@@ -259,8 +256,10 @@
 	$effect(() => {
 		const { frame, paintFrame, stagedFrame } = results;
 		const ready = next.ready;
-		// A new frame came with its tiles in: the controller has waited for them.
-		const arrived = frame !== committed && wanted?.paint === paintFrame;
+		// A new frame came with its tiles in: the controller has waited for them, but for a
+		// walk's, which are waited for here.
+		const arrived =
+			!!frame && frame !== committed && wanted?.paint === paintFrame && !byWalk(frame.item);
 		committed = frame;
 		// Nothing is held under the areas: the squares are off the map. Nor a view whose
 		// raster is gone, which the controller answers for.
@@ -288,9 +287,9 @@
 	/** What the access control speaks of: the map's answer, or the latest while the map has
 	 *  nothing yet. */
 	const controlled = $derived.by(() => {
-		if (areas.published) return areaFrame ? answered : null;
+		if (areas.published) return areaFrame ? access.answer : null;
 		if (!results.frame || !results.indicatorVisible) return null;
-		return picture ? picture.access : answered;
+		return picture ? picture.access : access.answer;
 	});
 	/** The access control is on the map: an access metric is painted. */
 	const showAccessControl = $derived(
@@ -398,7 +397,7 @@
 			!areas.published &&
 			!selectedFailed &&
 			results.indicatorVisible
-			? picture.frame
+			? picture
 			: null
 	);
 </script>
@@ -549,7 +548,7 @@
 
 			<!-- How an access metric is read, while one is painted. -->
 			{#if showAccessControl && controlled}
-				{@const walk = controlled.mode === 'distance' ? controlled.tally : null}
+				{@const walk = controlled.mode === 'distance' ? controlled.view.classes : null}
 				<AccessDistanceControl
 					{access}
 					mode={accessMode}
@@ -557,7 +556,6 @@
 						accessMode = mode;
 						writeView();
 					}}
-					value={access.value}
 					view={(accessMode === 'within' && access.answer?.view) || controlled.view}
 					tally={walk}
 					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
@@ -570,12 +568,12 @@
 					load={() => import('#lib/components/results/MetricDistribution.svelte')}
 					props={{
 						projectId: projectStore.id,
-						item: distribution.item,
-						summary: distribution.summary,
-						scale: picture?.paint.scale ?? results.scale,
+						item: distribution.frame.item,
+						summary: distribution.frame.summary,
+						scale: distribution.paint.scale,
 						label: paintedLabel,
 						unit: paintedUnit,
-						city: distribution.city,
+						city: distribution.frame.city,
 						class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
 					}}
 					failureTitle={msg.distribution_load_failed()}

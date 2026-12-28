@@ -361,7 +361,7 @@ _TICK_TEXT = 12.24  # the box of a 12 pt tick label (measured, P7)
 _NORTH_SIZE = 14.0
 
 
-_PERCENT = colours.percent_breaks()
+_PERCENT = tuple(classes.equal_breaks((0, 100)))
 
 
 @dataclass(frozen=True)

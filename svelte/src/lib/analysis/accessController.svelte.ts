@@ -4,6 +4,7 @@
 // view's and carries what it was read at, so an old share is never shown for a new distance.
 import {
 	accessAnswerQuery,
+	accessScope,
 	rasterUrl,
 	type AccessAnswer,
 	type AccessMode
@@ -20,14 +21,15 @@ import {
 	walkingLegend,
 	walkingScale,
 	walkReading,
-	type ChoroplethScale,
-	type ClassTally
+	type ChoroplethScale
 } from '#lib/choropleth/index.js';
 import { CLASSES, scaleColours } from '#lib/colours/index.js';
+import type GraduatedLegend from '#lib/components/layers/GraduatedLegend.svelte';
 import * as msg from '#lib/paraglide/messages.js';
 import { ACCESS_THRESHOLD_PREFIX } from '#lib/stores/resetAll.js';
 import { formatNumber } from '#lib/utils.js';
 import { useQueryClient } from '@tanstack/svelte-query';
+import type { ComponentProps } from 'svelte';
 
 export const ACCESS_STEP_M = 50;
 export const MIN_THRESHOLD_M = 100;
@@ -39,27 +41,20 @@ const SHARE_SCALE: ChoroplethScale = {
 	max: 100
 };
 
-/** What the legend says of an access answer. */
-export interface AccessLegend {
-	/** Short, with the unit. */
-	title: string;
-	fullName: string;
-	/** What the value of a square is. */
-	about: { summary: string };
-	/** What the squares' colours, or their absence, leave unsaid. */
-	notes: string[];
-	format?: (value: number) => string;
-	formatUnit: (value: number) => string;
-}
+/** What the legend says of the squares: the short title with its unit, what a value is,
+ *  and what the colours, or their absence, leave unsaid. */
+export type LegendWords = Pick<
+	ComponentProps<typeof GraduatedLegend>,
+	'title' | 'fullName' | 'about' | 'notes' | 'format' | 'formatUnit'
+>;
 
 export interface AccessController {
 	/** The distance the control holds; null until the published one is read. */
 	readonly value: number | null;
-	/** The latest answer, with the distance it was read at; it lags `value` while a
-	 *  read is on its way. */
+	/** The latest answer, with the view and the distance it was read at; it lags the ones
+	 *  asked for while a read is on its way. Its classes are per share within a distance,
+	 *  per bar of the chart (`walkingBars`) by distance. */
 	readonly answer: AccessAnswer | null;
-	/** The view of `answer`, which lags the one asked for as its distance does. */
-	readonly mode: AccessMode;
 	/** `answer` when it is the one asked for, else null (still reading). */
 	readonly current: AccessAnswer | null;
 	/** The view asked for is on its way, with nothing yet to say that it will not come:
@@ -69,17 +64,14 @@ export interface AccessController {
 	readonly failed: boolean;
 	set(metres: number): void;
 	/** The legend's words for the answer; null where they are the indicator's own. */
-	readonly legend: AccessLegend | null;
-	/** The answer's squares and residents: per class within a distance, per bar of the
-	 *  chart (`walkingBars`) by distance. */
-	readonly tally: ClassTally | null;
+	readonly legend: LegendWords | null;
 	/** The answer's squares; those whose walk is past the search are the ones without a
 	 *  result. Null while the published raster stands. */
 	readonly paint: PaintFrame | null;
 }
 
 /** Null for a gradual score: it is no share of anything within the distance. */
-function legendOf({ mode, threshold, view }: AccessAnswer): AccessLegend | null {
+function legendOf({ mode, threshold, view }: AccessAnswer): LegendWords | null {
 	const blank = msg.about_blank_squares();
 	if (mode === 'distance') {
 		const words = walkingLegend(view);
@@ -114,6 +106,11 @@ export function createAccessController(
 		const { projectId, key } = input();
 		return key && `${ACCESS_THRESHOLD_PREFIX}${projectId}:${key}`;
 	});
+	/** Another destination's answer, or another run's, is never shown for this one. A query
+	 *  can still hold it in the moment its input changes. */
+	const scope = $derived(slot && accessScope(input()));
+	const ours = (found: AccessAnswer | null | undefined) =>
+		found && found.scope !== scope ? undefined : found;
 
 	// Read first: it says where the control starts and how far it goes.
 	const publishedQuery = accessAnswerQuery(() => ({
@@ -122,7 +119,8 @@ export function createAccessController(
 		threshold: null,
 		breaks: PERCENT_BREAKS
 	}));
-	const limits = $derived(publishedQuery.data?.view ?? null);
+	const publishedAnswer = $derived(ours(publishedQuery.data));
+	const limits = $derived(publishedAnswer?.view ?? null);
 
 	/** The distance chosen in this visit, per slot: later than the stored one. */
 	let chosen = $state<{ slot: string; metres: number } | null>(null);
@@ -147,6 +145,7 @@ export function createAccessController(
 				}
 	);
 	const query = accessAnswerQuery(() => ({ ...input(), ...asked }));
+	const found = $derived(ours(query.data));
 	/** The squares of `answer`, or null: the published ones, or the areas on the map. */
 	function paintOf(answer: AccessAnswer | null | undefined): PaintFrame | null {
 		const { projectId, areas } = input();
@@ -170,7 +169,7 @@ export function createAccessController(
 	// The server prunes old view rasters: a view whose raster is gone is no answer. It is
 	// read again, which writes the raster, and only then is the raster asked for again:
 	// once per reading, also when a run holds that reading back for a while.
-	const askedPaint = $derived(paintOf(query.data));
+	const askedPaint = $derived(paintOf(found));
 	const rasters = [() => askedPaint?.rasterUrl ?? null, () => askedPaint?.noneUrl ?? null].map(
 		(url) => ({ url, tileJson: useRasterTileJson(url) })
 	);
@@ -181,9 +180,9 @@ export function createAccessController(
 	let tried: { urls: string; answer: AccessAnswer } | null = null; // read only by the effect below
 	/** The reading whose raster was gone again. */
 	let abandoned = $state.raw<AccessAnswer | null>(null);
-	const lost = $derived(gone && abandoned === query.data);
+	const lost = $derived(gone && abandoned === found);
 	$effect(() => {
-		const answer = query.data;
+		const answer = found;
 		const addresses = rasters.flatMap(({ url }) => url() ?? []);
 		if (!gone || !answer) return;
 		const urls = addresses.join(' ');
@@ -195,20 +194,12 @@ export function createAccessController(
 			addresses.map((url) => queryClient.resetQueries({ queryKey: queryKeys.rasterTileJson(url) }))
 		).then(() => (abandoned = answer));
 	});
-	/** What an answer is of, whatever its view or distance: another destination's, or another
-	 *  run's, is never shown for it. */
-	const scope = $derived(slot && [slot, input().version, input().areas].join('|'));
 	// Kept while another one is read, or held back by a run (409).
-	let last = $state.raw<{ scope: string; answer: AccessAnswer } | null>(null);
+	let last = $state.raw<AccessAnswer | null>(null);
 	$effect(() => {
-		if (scope && query.data && rastersIn) last = { scope, answer: query.data };
+		if (found && rastersIn) last = found;
 	});
-	const answer = $derived(
-		(gone ? null : query.data) ??
-			(last?.scope === scope ? last.answer : null) ??
-			publishedQuery.data ??
-			null
-	);
+	const answer = $derived((gone ? null : found) ?? ours(last) ?? publishedAnswer ?? null);
 	const current = $derived(
 		answer?.mode === asked.mode && (asked.mode === 'distance' || answer.threshold === value)
 			? answer
@@ -224,7 +215,7 @@ export function createAccessController(
 			!slot ||
 			!scope ||
 			!(query.isError || lost) ||
-			(query.data && !gone) ||
+			(found && !gone) ||
 			!answer ||
 			value === null
 		)
@@ -244,7 +235,7 @@ export function createAccessController(
 
 	const reading = $derived.by(() => {
 		// All of them first: a query tells only of the fields that were read.
-		const answers = [publishedQuery.data, query.data];
+		const answers = [publishedAnswer, found];
 		const refusals = [publishedFailure.current, failure.current];
 		return (
 			!!scope &&
@@ -265,9 +256,6 @@ export function createAccessController(
 		get answer() {
 			return answer;
 		},
-		get mode() {
-			return answer?.mode ?? 'within';
-		},
 		get current() {
 			return current;
 		},
@@ -285,9 +273,6 @@ export function createAccessController(
 		},
 		get legend() {
 			return legend;
-		},
-		get tally() {
-			return answer?.view.classes ?? null;
 		},
 		get paint() {
 			return paint;

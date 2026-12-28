@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { CityFigure } from '#lib/api/citySummary.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
-import { legendClasses, walkingScale } from '#lib/choropleth/index.js';
+import { legendClasses } from '#lib/choropleth/index.js';
 import { scaleColours, scaleOfLayer, scaleOfMetric } from '#lib/colours/index.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
@@ -78,7 +78,7 @@ test('four topics and their measures, in the page’s order', () => {
 
 test('every map has a colour per class', () => {
 	for (const { map } of views().flatMap(({ measures }) => measures)) {
-		const { breaks, colors } = scaleFor(map!, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 2000)!;
+		const { breaks, colors } = scaleFor(map!, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])!;
 		expect(colors).toHaveLength(breaks.length + 1);
 	}
 });
@@ -94,15 +94,11 @@ test('a walk: the share, the distance and the place, and its map', () => {
 	});
 });
 
-test('every walk has the classes of Analysis, whatever distance its share is of', () => {
-	const walks = [...ROWS.access, ...ROWS.eating, LARGE_GREEN];
-	for (const distances_m of [[500], [400], [800, 400]])
-		for (const slug of walks) {
-			const { map } = measure(slug, figure(slug, 60, { distances_m, gradual: false }));
-			expect(scaleFor(map!, undefined, null)).toBeNull();
-			for (const horizon of [700, 1000, 2000, 3000])
-				expect(scaleFor(map!, [1, 2, 3], horizon)).toEqual(walkingScale(horizon));
-		}
+test('every walk waits for the classes that come with its raster', () => {
+	for (const slug of [...ROWS.access, ...ROWS.eating, LARGE_GREEN]) {
+		const { map } = measure(slug, figure(slug, 60, { distances_m: [500], gradual: false }));
+		expect(scaleFor(map!, undefined)).toBeNull();
+	}
 });
 
 test('a walk scored with other distances, or gradually, says so', () => {
@@ -128,19 +124,19 @@ test('vegetation and temperature are not shares of residents', () => {
 
 test('temperature is classed by the city’s own fifths, once its values are known', () => {
 	const map = measure(SURFACE).map!;
-	expect(scaleFor(map, undefined, null)).toBeNull();
-	const scale = scaleFor(map, [30, 32, 34, 36, 38, 40], null)!;
+	expect(scaleFor(map, undefined)).toBeNull();
+	const scale = scaleFor(map, [30, 32, 34, 36, 38, 40])!;
 	expect(scale).toMatchObject({ breaks: [32, 34, 36, 38], min: 30, max: 40 });
 	expect(formatOf(map, scale)(32)).toBe('32.0');
 	// Equal fifths are one class, not several of no width, and no class is empty.
 	// Nor is the noise of one value stored in 32 bits.
 	for (const flatSample of [Array(5).fill(30), [30.447429656982422, 30.44742774963379]]) {
-		const flat = scaleFor(map, flatSample, null)!;
+		const flat = scaleFor(map, flatSample)!;
 		expect(flat.breaks).toEqual([]);
 		expect(flat.colors).toHaveLength(1);
 		expect(formatOf(map, flat)(flat.min)).toMatch(/^30/);
 	}
-	expect(scaleFor(map, [30, 30, 30, 30, 38], null)!.breaks).toEqual([38]);
+	expect(scaleFor(map, [30, 30, 30, 30, 38])!.breaks).toEqual([38]);
 });
 
 test('shown but not computed: a row that says so, without a map', () => {
@@ -284,24 +280,24 @@ test('a map is on the scale of what it measures, as on Analysis and in the repor
 test('density and intersections are classed by the city’s own fifths', () => {
 	for (const slug of [DENSITY, CONNECTIVITY]) {
 		const map = measure(slug).map!;
-		expect(scaleFor(map, undefined, null)).toBeNull();
-		const scale = scaleFor(map, [0, 2000, 4000, 6000, 8000, 10_000], null)!;
+		expect(scaleFor(map, undefined)).toBeNull();
+		const scale = scaleFor(map, [0, 2000, 4000, 6000, 8000, 10_000])!;
 		expect(scale.breaks).toEqual([2000, 4000, 6000, 8000]);
 		expect(scale.colors).toEqual(scaleColours('amount', 5));
 		expect(scale.breaks.map(formatOf(map, scale))).toEqual(['2,000', '4,000', '6,000', '8,000']);
 	}
 	// A break is written with the decimals that tell it from the next.
 	const map = measure(DENSITY).map!;
-	const close = scaleFor(map, [1, 1.1, 1.2, 1.3, 1.4, 1.5], null)!;
+	const close = scaleFor(map, [1, 1.1, 1.2, 1.3, 1.4, 1.5])!;
 	expect(formatOf(map, close)(close.breaks[0])).toBe('1.1');
 });
 
 test('vegetation is classed in fifths of the whole, heat vulnerability by its classes 1 to 5', () => {
-	const cover = scaleFor(measure(COVER).map!, undefined, null)!;
+	const cover = scaleFor(measure(COVER).map!, undefined)!;
 	expect(cover).toMatchObject({ breaks: [20, 40, 60, 80], min: 0, max: 100 });
 	expect(cover.colors).toEqual(scaleColours('vegetation', 5));
 	const map = measure(HEAT).map!;
-	const heat = scaleFor(map, undefined, null)!;
+	const heat = scaleFor(map, undefined)!;
 	expect(heat.breaks).toEqual([1.5, 2.5, 3.5, 4.5]);
 	expect(heat.colors).toEqual(scaleColours('heat', 5));
 	expect(

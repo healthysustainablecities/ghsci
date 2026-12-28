@@ -20,7 +20,7 @@
 	data-no-result-raster={raster.none}
 	data-state={raster.state}
 	data-counted={JSON.stringify({
-		walk: raster.walk,
+		legend: raster.own?.legend.fullName ?? null,
 		tally: raster.tally,
 		resultSetId: raster.resultSetId
 	})}

@@ -25,7 +25,6 @@ it('shares, and maps classed by their own values, have that many classes', () =>
 		id: '',
 		name: '',
 		value,
-		beyond: false,
 		people: 1,
 		analysedShare: 1
 	}));

@@ -14,8 +14,8 @@
 // not there.
 import { CLASSES } from '#lib/colours/index.js';
 import { formatNumber } from '#lib/utils.js';
-import { classify, type Classification } from './classification';
-import type { ChoroplethScale } from './scale';
+import { classify, DEFAULT_CLASSIFICATION, type Classification } from './classification';
+import { choroplethScale, type ChoroplethScale } from './scale';
 
 /** A constant ruler: the extent the classes span, how they divide it, and what the
  *  legend calls their ends where those are not the extent's. */
@@ -79,4 +79,20 @@ export function fixedScaleFor(
 	}
 	if (!unit) return null;
 	return FIXED_SCALES[unit] ?? null;
+}
+
+/** The scale of a map: by its `fixed` ruler, or else by its own `values`, divided as
+ *  `fallback` says. `ramp` gives the colours of so many classes; `whole` as in
+ *  `choroplethScale`. */
+export function classedScale(
+	values: ArrayLike<number>,
+	fixed: FixedScale | null | undefined,
+	ramp: (classes: number) => readonly string[],
+	{ fallback = DEFAULT_CLASSIFICATION, whole = false } = {}
+): ChoroplethScale {
+	const classification = fixed?.classification ?? fallback;
+	return {
+		...choroplethScale(values, classification, ramp(classification.classes), fixed?.domain, whole),
+		...fixed?.ends
+	};
 }

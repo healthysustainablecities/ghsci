@@ -14,6 +14,7 @@ import ghsci.indicators.builtins  # noqa: F401 - registers the published metrics
 from ghsci import colours
 from ghsci.indicators._metric_labels import Topic
 from ghsci.indicators.metrics import published_metrics
+from ghsci.reports import classes
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
 
 pytestmark = pytest.mark.unit
@@ -79,7 +80,9 @@ def test_the_file_ships_with_the_package() -> None:
 def test_the_number_of_classes_is_the_file_s() -> None:
     assert colours.CLASSES == _FILE["classes"]
     n = _FILE["classes"]
-    assert colours.percent_breaks() == pytest.approx([100 * k / n for k in range(1, n)])
+    assert classes.equal_breaks((0, 100)) == pytest.approx(
+        [100 * k / n for k in range(1, n)]
+    )
 
 
 _ANOTHER_COUNT = """

@@ -17,7 +17,7 @@ const view = (horizon_m = 2000) =>
 	}) as unknown as AccessView;
 function answered(mode: AccessMode, horizon = 2000): AccessController {
 	return {
-		mode,
+		value: 500,
 		failed: false,
 		current: { mode, threshold: 500, view: view(horizon), areaGroups: null },
 		set: vi.fn()
@@ -36,7 +36,6 @@ const props = (mode: AccessMode, horizon = 2000) => ({
 	access: answered(mode, horizon),
 	mode,
 	onMode: vi.fn(),
-	value: 500,
 	view: view(horizon),
 	tally: mode === 'distance' ? tally(horizon) : null
 });
@@ -126,7 +125,7 @@ test('on a phone the switch stands above the slider or the chart, in a bar of on
 	await page.viewport(375, 812);
 	const given = {
 		...props('within'),
-		value: 2000,
+		access: { ...answered('within'), value: 2000 },
 		// Where the page puts it: clear of the map's buttons.
 		class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
 	};

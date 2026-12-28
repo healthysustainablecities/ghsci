@@ -9,8 +9,7 @@ import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#li
 import { HeldFrame } from '#lib/async/heldFrame.svelte.js';
 import { rasterReady } from '#lib/async/rasterReady.svelte.js';
 import {
-	DEFAULT_CLASSIFICATION,
-	choroplethScale,
+	classedScale,
 	emptyBelowFor,
 	fixedScaleFor,
 	isCount,
@@ -60,8 +59,7 @@ interface AnalysisResultsController {
 	readonly metrics: PickableMetric[];
 	readonly selectedFamilyKey: string | null;
 	readonly indicatorVisible: boolean;
-	readonly scale: ChoroplethScale;
-	/** The committed frame's cells and people per class of `scale`; null until
+	/** The committed frame's cells and people per class of its scale; null until
 	 *  counted, or when they could not be. */
 	readonly classes: ClassCounts | null;
 	/** Those counts are on their way. */
@@ -99,7 +97,10 @@ export function createAnalysisResultsController(
 	projectId: () => string,
 	manifest: () => PublishedIndicators | undefined,
 	/** The `?metric=` of the address: a metric key to open on, or null. */
-	requestedMetric: () => string | null = () => null
+	requestedMetric: () => string | null = () => null,
+	/** Whether a metric is read another way than by its own raster, which its frame then
+	 *  does not wait for: who paints it waits for what it paints. */
+	readOtherwise: (item: WorkspaceIndicatorDescriptor) => boolean = () => false
 ): AnalysisResultsController {
 	// Observe the map's credits without issuing a second request.
 	const credits = projectAttributionQuery(
@@ -197,18 +198,12 @@ export function createAnalysisResultsController(
 		const unit = frame?.item.unit;
 		// The frame's own metric: the next frame is painted while another is on screen.
 		const { key = '', topic = '' } = metricOf(frame) ?? {};
-		const fixed = fixedScaleFor(unit, rangeOfMetric(key));
-		const classification = fixed?.classification ?? DEFAULT_CLASSIFICATION;
-		return {
-			...choroplethScale(
-				frame?.summary.values ?? new Float64Array(),
-				classification,
-				scaleColours(scaleOfMetric(key, topic), classification.classes),
-				fixed?.domain,
-				isCount(unit)
-			),
-			...fixed?.ends
-		};
+		return classedScale(
+			frame?.summary.values ?? new Float64Array(),
+			fixedScaleFor(unit, rangeOfMetric(key)),
+			(classes) => scaleColours(scaleOfMetric(key, topic), classes),
+			{ whole: isCount(unit) }
+		);
 	}
 	const paintOf = (frame: ResultFrame): PaintFrame => ({
 		rasterUrl: frame.item.raster_url ?? null,
@@ -249,7 +244,7 @@ export function createAnalysisResultsController(
 	const stagedFrame = $derived.by<PaintFrame | null>(() => {
 		const url = target?.item.raster_url;
 		if (!target || !url || !paintFrame?.rasterUrl || url === paintFrame.rasterUrl) return null;
-		return paintOf(target);
+		return readOtherwise(target.item) ? null : paintOf(target);
 	});
 	const stagedUrl = $derived(stagedFrame?.rasterUrl ?? null);
 	// Warm the same query keys that the legend and distribution will read.
@@ -337,9 +332,6 @@ export function createAnalysisResultsController(
 		},
 		get indicatorVisible() {
 			return indicatorVisible;
-		},
-		get scale() {
-			return scale;
 		},
 		get classes() {
 			// Right after a switch the counts can still be the last metric's.

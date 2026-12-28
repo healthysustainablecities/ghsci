@@ -34,7 +34,6 @@
 		access,
 		mode,
 		onMode,
-		value,
 		view,
 		tally,
 		class: className
@@ -43,8 +42,6 @@
 		/** The view chosen, which the answer may still lag. */
 		mode: AccessMode;
 		onMode: (mode: AccessMode) => void;
-		/** The distance the control holds; null until it is known. */
-		value: number | null;
 		/** What the figures are of: within a distance the latest answer's, by distance
 		 *  that of the map on screen. */
 		view: AccessAnswer['view'];
@@ -52,6 +49,8 @@
 		tally: ClassTally | null;
 		class?: string;
 	} = $props();
+
+	const value = $derived(access.value);
 
 	// Below it the bar has no room for the minutes beside the switch and the slider.
 	const roomy = new MediaQuery('min-width: 64rem', true);

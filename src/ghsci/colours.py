@@ -33,11 +33,6 @@ STUDY_AREA: str = _file()["study_area"]
 CLASSES: int = _file()["classes"]
 
 
-def percent_breaks() -> tuple[float, ...]:
-    """Where the classes of a share, 0 to 100 %, meet."""
-    return tuple(100 / CLASSES * k for k in range(1, CLASSES))
-
-
 def sample(scale: str, n: int) -> list[str]:
     """``n`` colours evenly along ``scale``, lowest first; one is its highest."""
     stops = [
@@ -74,7 +69,6 @@ def scale_of_layer(layer_id: str) -> str:
 __all__ = [
     "CLASSES",
     "STUDY_AREA",
-    "percent_breaks",
     "sample",
     "scale_of_layer",
     "scale_of_metric",

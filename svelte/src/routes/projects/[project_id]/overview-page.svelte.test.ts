@@ -448,7 +448,7 @@ test('results up to date: the city profile over its one map', async () => {
 		{ statistic: 'median_distance', breaks: [250, 500, 1000, 1500, 2000] }
 	]);
 	expect(counted()).toMatchObject({
-		walk: { destination: 'public transport stop', horizon_m: 1000 },
+		legend: 'Walk to the nearest public transport stop',
 		tally: { breaks: [250, 500, 1000], cells: [5, 4, 3, 2], population: [50, 40, 30, 20] },
 		resultSetId: null
 	});
@@ -899,14 +899,14 @@ test('each measure chosen draws its own raster, on the one map', async () => {
 	await screen.getByRole('button', { name: 'Walkability' }).click();
 	await expect.poll(mapSources).toEqual(['/density-rs-1.json']);
 	expect(counted()).toEqual({
-		walk: null,
+		legend: null,
 		tally: null,
 		resultSetId: 'local_nh_population_density-rs-1'
 	});
 	await screen.getByRole('button', { name: 'Green and heat' }).click();
 	await expect.poll(mapSources).toEqual(['/lst.json']);
 	// An input layer has no counts to ask for.
-	expect(counted()).toEqual({ walk: null, tally: null, resultSetId: null });
+	expect(counted()).toEqual({ legend: null, tally: null, resultSetId: null });
 	expect(map.element()).toBe(element);
 	expect(document.querySelectorAll('h1')).toHaveLength(1);
 	expectOneWayForward();

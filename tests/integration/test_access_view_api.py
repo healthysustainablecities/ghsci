@@ -751,12 +751,7 @@ def test_the_two_rasters_draw_the_median_of_all_points(city: City) -> None:
         return _drawn(city, rasters._view_path(city.root, key.removeprefix("view-")))
 
     distance, no_result = drawn("distance"), drawn("no_result")
-    medians = square_values(
-        city.project,
-        SHORT,
-        _share(500).model_copy(update={"statistic": "median_distance"}),
-        **kwargs,
-    )
+    medians = _medians(city, SHORT)
     within = {fid: m for fid, m in medians.items() if m is not None and m <= 600}
     assert distance and distance == pytest.approx(within, abs=1e-3)
     assert no_result == dict.fromkeys(medians.keys() - within.keys(), 1.0)
@@ -856,12 +851,7 @@ def test_only_squares_in_the_reporting_scope_count(
     squares = list(_medians(city, SHORT))
     half = set(squares[: len(squares) // 2])
 
-    def scope(backend: Any, grain: str) -> Any:
-        if grain == "grid_cell":
-            return half
-        return reporting_scope_feature_ids(backend, grain)
-
-    monkeypatch.setattr(access_route, "reporting_scope_feature_ids", scope)
+    monkeypatch.setattr(access_route, "reporting_scope", lambda *_: half)
     body = _ok(city, SHORT, statistic="median_distance", breaks=[500])
     assert sum(body["classes"]["cells"]) == len(half) < len(squares)
 

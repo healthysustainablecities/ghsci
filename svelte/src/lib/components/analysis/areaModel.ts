@@ -13,7 +13,7 @@ import { bisectRight } from 'd3-array';
 import type { AreaSummary } from '#lib/api/areaSummary.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
 import {
-	choroplethScale,
+	classedScale,
 	fixedScaleFor,
 	type ChoroplethScale,
 	type Classification,
@@ -41,8 +41,6 @@ export type AreaRow = {
 	id: string;
 	name: string;
 	value: number | null;
-	/** Its walk is past the search: there is no figure, but it is farther than any. */
-	beyond: boolean;
 	people: number | null;
 	/** The share of the area as uploaded that lies inside the study region. */
 	analysedShare: number;
@@ -95,8 +93,8 @@ export function areaMeasures(
 }
 
 /** One row per area: by `slug` highest first, areas without a value last. Without a
- *  measure, the file's order. With `horizon` the values are walks searched that far:
- *  nearest first, and one past it is `beyond`. */
+ *  measure, the file's order. With `horizon` the values are walks searched that far,
+ *  one past it being any longer number: nearest first. */
 export function areaRows(
 	summary: AreaSummary | undefined,
 	slug: string | null,
@@ -110,13 +108,10 @@ export function areaRows(
 	if (slug) features.sort((a, b) => order * (rank(a) - rank(b)));
 	return features.map((feature) => {
 		const properties = feature.properties as Record<string, unknown>;
-		const value = read(feature);
-		const beyond = horizon !== null && value !== null && value > horizon;
 		return {
 			id: String(feature.id),
 			name: String(properties.name ?? ''),
-			value: beyond ? null : value,
-			beyond,
+			value: read(feature),
 			people: figure(properties, POPULATION),
 			analysedShare: figure(properties, 'analysed_share') ?? 1
 		};
@@ -131,13 +126,8 @@ export function areaScale(
 	ramp: (classes: number) => readonly string[],
 	range: readonly [number, number] | null = null
 ): ChoroplethScale {
-	const fixed = fixedScaleFor(unit, range);
-	const classification = fixed?.classification ?? EQUAL_BANDS;
 	const values = rows.flatMap((row) => (row.value === null ? [] : [row.value]));
-	return {
-		...choroplethScale(values, classification, ramp(classification.classes), fixed?.domain),
-		...fixed?.ends
-	};
+	return classedScale(values, fixedScaleFor(unit, range), ramp, { fallback: EQUAL_BANDS });
 }
 
 /** The areas and people in each class. The map's `step`: a value at a break is in
@@ -146,8 +136,8 @@ export function areaTally(rows: readonly AreaRow[], scale: ChoroplethScale): Cla
 	const cells = scale.colors.map(() => 0);
 	const population = scale.colors.map(() => 0);
 	for (const row of rows) {
-		if (row.value === null && !row.beyond) continue;
-		const index = bisectRight(scale.breaks, row.value ?? Infinity);
+		if (row.value === null) continue;
+		const index = bisectRight(scale.breaks, row.value);
 		cells[index] += 1;
 		population[index] += row.people ?? 0;
 	}

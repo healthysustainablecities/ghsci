@@ -18,7 +18,6 @@ const row = (name: string, value: number | null, analysedShare = 1): AreaRow => 
 	id: name,
 	name,
 	value,
-	beyond: false,
 	people: 1200,
 	analysedShare
 });
@@ -74,12 +73,7 @@ test('by walking distance each area reads its walk, and the city none', async ()
 		areas: areas({
 			measure: { ...measure, cityValue: null },
 			horizon: 2000,
-			rows: [
-				row('Centre', 350),
-				row('Hills', 1449),
-				{ ...row('Coast', null), beyond: true },
-				row('Port', null)
-			]
+			rows: [row('Centre', 350), row('Hills', 1449), row('Coast', 2001), row('Port', null)]
 		})
 	});
 
@@ -99,7 +93,7 @@ test.each([
 	[1250, 'More than 1.25 km']
 ])('a search of %i m is named as it is, not rounded', async (horizon, text) => {
 	const screen = await render(AreasPanel, {
-		areas: areas({ measure, horizon, rows: [{ ...row('Coast', null), beyond: true }] })
+		areas: areas({ measure, horizon, rows: [row('Coast', horizon + 1)] })
 	});
 	await expect.element(screen.getByRole('cell', { name: text, exact: true })).toBeVisible();
 });

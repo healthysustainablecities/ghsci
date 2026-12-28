@@ -35,7 +35,7 @@ vi.mock('#lib/components/map/ValueRasterLayer.svelte', async () => ({
 
 import { themeStore } from '#lib/stores/theme.svelte.js';
 import ProfileMapHarness from './ProfileMapHarness.svelte';
-import { walkingScale } from '#lib/choropleth/index.js';
+import { walkingLegend, walkingScale } from '#lib/choropleth/index.js';
 import { scaleColours } from '#lib/colours/index.js';
 import { MAP_INK } from './profile.js';
 import type { MapRaster } from './profileMap.js';
@@ -72,10 +72,14 @@ const TALLY = {
 	cells: [10, 20, 30, 20, 10, 10],
 	population: [50, 20, 10, 10, 5, 5]
 };
+const walkTo = (horizon_m: number) => ({
+	scale: walkingScale(horizon_m),
+	legend: walkingLegend({ destination: 'food market', horizon_m })
+});
 const known = (value: string | null, over: Partial<MapRaster> = {}): MapRaster => ({
 	url: value,
 	none: null,
-	walk: null,
+	own: null,
 	tally: null,
 	resultSetId: null,
 	state: 'ready',
@@ -84,7 +88,7 @@ const known = (value: string | null, over: Partial<MapRaster> = {}): MapRaster =
 const ready = (value: string | null, none: string | null = null): MapRaster =>
 	known(value, {
 		none,
-		walk: { destination: 'food market', horizon_m: 2000 },
+		own: walkTo(2000),
 		tally: TALLY
 	});
 const props: ComponentProps<typeof ProfileMapHarness> = {
@@ -163,7 +167,7 @@ test('draws the walk in the classes of Analysis, and one past the search in the 
 });
 
 test('a search past the last limit is said with the classes', async () => {
-	const raster = known(url('distance'), { walk: { destination: 'food market', horizon_m: 3000 } });
+	const raster = known(url('distance'), { own: walkTo(3000) });
 	const screen = await mount({ raster });
 	await screen.getByRole('button', { name: 'Show classes' }).click();
 	await expect

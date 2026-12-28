@@ -58,7 +58,7 @@ export function legendClasses(scale: ChoroplethScale, tally: ClassTally | null):
 }
 
 /** What is written under the legend's bar; `at` is counted in classes along it. */
-export interface LegendLimit {
+interface LegendLimit {
 	at: number;
 	text: string;
 }

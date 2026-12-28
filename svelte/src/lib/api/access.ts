@@ -5,8 +5,7 @@ import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { statusOf, unwrap } from '#lib/api/submit.js';
-import { foldClasses, walkingScale } from '#lib/choropleth/index.js';
+import { unwrap } from '#lib/api/submit.js';
 import { WALKING_LIMITS_M } from '#lib/colours/index.js';
 import type { components, operations } from '#lib/api/schema.js';
 
@@ -46,6 +45,8 @@ export type AccessMode = 'within' | 'distance';
 
 /** One view: the city's, and every area file's groups. */
 export type AccessAnswer = {
+	/** What it is of, whatever its view or distance (`accessScope`). */
+	scope: string;
 	mode: AccessMode;
 	/** The distance of a `within` answer; the published one for `distance`. */
 	threshold: number;
@@ -53,18 +54,24 @@ export type AccessAnswer = {
 	areaGroups: AccessGroup[] | null;
 };
 
+type AccessSubject = {
+	projectId: string;
+	key: string | null;
+	version: string | null;
+	areas: boolean;
+};
+/** The destination and the results an answer is of. */
+export const accessScope = ({ projectId, key, version, areas }: AccessSubject) =>
+	[projectId, key, version, areas].join('|');
+
 /** `key`'s access within `threshold` metres (null: the published one), or the walking
  *  distance to it, for the results `version` names, its squares counted at `breaks`;
  *  with `areas`, of the custom areas of every file too. */
 export function accessAnswerQuery(
-	input: () => {
-		projectId: string;
-		key: string | null;
-		version: string | null;
+	input: () => AccessSubject & {
 		mode: AccessMode;
 		threshold: number | null;
 		breaks: readonly number[];
-		areas: boolean;
 	}
 ) {
 	return createQuery<AccessAnswer | null>(() => {
@@ -104,6 +111,7 @@ export function accessAnswerQuery(
 					)
 				);
 				return {
+					scope: accessScope({ projectId, key, version, areas }),
 					mode,
 					threshold: threshold ?? view.published.threshold_m,
 					view,
@@ -143,34 +151,4 @@ export function accessViewQuery(
 				)
 		};
 	});
-}
-
-/** The walking map of `view`: its rasters' addresses, null for none, what is walked to and
- *  how far it was searched, the squares and residents per class, and where it stands:
- *  still to be read, kept from readers by a run
- *  (`unsettled`: there may be one), or known. */
-export function walkingMap(
-	projectId: string,
-	view: ReturnType<typeof accessViewQuery>,
-	/** Why the view is unread (`lastFailure`), or null. */
-	failure: unknown,
-	unsettled: boolean
-) {
-	const { data } = view;
-	return {
-		url: rasterUrl(projectId, data?.distance_raster_key),
-		none: rasterUrl(projectId, data?.no_result_raster_key),
-		walk: data ?? null,
-		tally: data?.classes ? foldClasses(data.classes, walkingScale(data.horizon_m).breaks) : null,
-		resultSetId: null,
-		state:
-			data === undefined && failure !== null
-				? unsettled && statusOf(failure) === 409
-					? 'busy'
-					: 'ready'
-				: // Keys read before this map was shown wait for the server to say they stand.
-					view.isPending || (view.isFetching && !view.isFetchedAfterMount)
-					? 'pending'
-					: 'ready'
-	} as const;
 }

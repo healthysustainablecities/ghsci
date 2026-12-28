@@ -160,9 +160,9 @@ test('by walking distance the areas read nearest first, those past the search la
 		{ feature_id: 'a', value: null },
 		{ feature_id: 'b', value: 350 }
 	];
-	expect(areas.rows.map(({ name, value, beyond }) => [name, value, beyond])).toEqual([
-		['South', 350, false],
-		['North', null, true]
+	expect(areas.rows.map(({ name, value }) => [name, value])).toEqual([
+		['South', 350],
+		['North', 2001]
 	]);
 	expect(areas.horizon).toBe(2000);
 	// No figure for the city: it would be a median.
@@ -180,9 +180,9 @@ test('by walking distance the areas read nearest first, those past the search la
 
 	// Nobody lives in North: no figure, and no class.
 	input.groups = [{ feature_id: 'b', value: 350 }];
-	expect(areas.rows.map(({ name, value, beyond }) => [name, value, beyond])).toEqual([
-		['South', 350, false],
-		['North', null, false]
+	expect(areas.rows.map(({ name, value }) => [name, value])).toEqual([
+		['South', 350],
+		['North', null]
 	]);
 	expect(areaTally(areas.rows, areas.frame!.scale).cells).toEqual([0, 1, 0, 0, 0, 0]);
 
