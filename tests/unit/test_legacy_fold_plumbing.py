@@ -189,3 +189,23 @@ def test_the_projects_street_network_settings_reach_the_fold(
     assert network["connection_threshold"] == 5
     # The loader takes what the resolver hands over.
     NetworkLoaderParams.model_validate(network)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "version,required", [("legacy_v4_16", True), ("legacy_v0", False)]
+)
+def test_only_the_network_policy_can_require_osm_bounds(
+    project_backend: Any, version: str, required: bool
+) -> None:
+    cfg = make_project_config(
+        methodology=version,
+        osm=make_osm_source(params={"require_network_coverage": not required}),
+        population=make_population_source(
+            params={"source_path": "pop.tif", "validate_as_cog": False}
+        ),
+    )
+    params = resolve_apply_args(cfg, project_backend).params_by_role["osm"]
+    assert params.get("require_network_coverage", False) is required
+    if not required:
+        assert "require_network_coverage" not in params

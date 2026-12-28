@@ -613,6 +613,11 @@ def _shape_osm_chain(
         if policy.network_construction == "legacy_directed_fold"
         else None
     )
+    # This requirement belongs to the network method, never the source preset.
+    if legacy_fold is not None:
+        params_by_role["osm"]["require_network_coverage"] = True
+    else:
+        params_by_role["osm"].pop("require_network_coverage", None)
     # ``policy`` (the project's science version) decides the loader-side shape
     # policies (junction dedup, the legacy fold).
     # Resolver-owned keys, spread after the typed sections so they always win.

@@ -1031,6 +1031,9 @@ class OsmLoaderParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    require_network_coverage: bool = False
+    """Resolver-owned. The legacy fold needs bounds on an unclipped source."""
+
     source_path: str | None = None
     """Local file path to a ``*.osm.pbf`` file. When set, takes
     precedence over auto-fetch. When ``None``, ``aoi_bbox`` MUST
@@ -1672,6 +1675,23 @@ class OsmLoader:
         prepared_osm, prepared_cache_hit = _prepare_osm_asset(
             ctx, raw, aoi_bbox=params.aoi_bbox
         )
+        # Legacy network construction requires bounds for an unmodified PBF.
+        # The exact guarded polygon is still checked by the network loader.
+        if (
+            params.require_network_coverage
+            and prepared_osm.completeness_strategy == "source_passthrough"
+            and prepared_osm.source_bounds is None
+        ):
+            from ghsci.storage.errors import ExpectationSuiteFailed
+
+            raise ExpectationSuiteFailed(
+                "The OSM file has no coverage bounds. Choose an extract with "
+                "declared bounds covering the network and its 500 m buffer.",
+                context={
+                    "error_code": "osm_source_coverage_unknown",
+                    "ingestion_run_id": str(ctx.ingestion_run_id),
+                },
+            )
         prepare_seconds = time.monotonic() - prepare_started
 
         # Durable, content-addressed Standardized parse (Tier-2 artifact cache).
