@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { invalidateAfterPhase } from '#lib/api/afterPhase.svelte.js';
 	import { api } from '#lib/api/client.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	import { deleteProjectAndReconcile } from '#lib/api/projectActions.js';
@@ -120,8 +121,7 @@
 				});
 				if (error) throw new Error(problemMessage(error, m.maintenance_reset_failed()));
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
-				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
-				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
+				await invalidateAfterPhase(queryClient, id);
 				notice = m.maintenance_reset_done({ name });
 			}
 		});

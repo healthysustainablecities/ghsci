@@ -195,12 +195,16 @@ def publish_data_preparation(
     generation: int = 1,
     phase_run_id: str | None = None,
     warning_count: int = 0,
+    provenance: dict[str, Any] | None = None,
+    phase_key: str = "data_preparation",
+    created_at: datetime = NOW,
 ) -> str:
-    """A data-preparation output published for ``project_id`` (current in
+    """A data-preparation output (or ``phase_key``'s) published for ``project_id`` (current in
     ``project_phase_state``), under a workflow left in ``workflow_status`` that
     built ``config_snapshot_id``; its output id. ``phase_run_id``: the phase's id,
     which keys the generation's artifacts (a fresh one by default).
-    ``warning_count``: the optional steps it left out."""
+    ``warning_count``: the optional steps it left out. ``provenance``: the record of
+    what it read."""
     from ghsci.storage.ids import ProjectId
     from ghsci.storage.interfaces.workflow import (
         PhaseOutputRow,
@@ -217,7 +221,7 @@ def publish_data_preparation(
             scenario_key="",
             scope="required",
             start_phase=None,
-            target_phase="data_preparation",
+            target_phase=phase_key,
             recompute_policy="if_changed",
             stop_after_phase=False,
             status=workflow_status,
@@ -235,7 +239,7 @@ def publish_data_preparation(
     phase = PhaseRunRow(
         id=phase_run_id or str(uuid4()),
         workflow_run_id=workflow.id,
-        phase_key="data_preparation",
+        phase_key=phase_key,
         phase_version=1,
         position=100,
         status="succeeded",
@@ -250,12 +254,13 @@ def publish_data_preparation(
             project_id=project_id,
             scenario_id=None,
             scenario_key="",
-            phase_key="data_preparation",
+            phase_key=phase_key,
             phase_version=1,
             generation=generation,
             phase_run_id=phase.id,
             input_fingerprint="fp",
-            created_at=NOW,
+            artifact_manifest_json={"provenance": provenance} if provenance else {},
+            created_at=created_at,
         ),
         invalidates=[],
         now=NOW,

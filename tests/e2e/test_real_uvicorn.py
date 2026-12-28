@@ -49,7 +49,7 @@ def test_real_server_liveness_and_readiness_under_locked_db(tmp_path: Path) -> N
             db_max_concurrent_execution=1,
         )
         gate = app.state.db_gate
-        # Projects live in the control plane (SQLite); the project's assets are
+        # Projects live in the control plane (SQLite); the project's credits are
         # DuckDB, so that request is the one that blocks on the DuckDB lock.
         pid = uuid4()
         seed_project(
@@ -73,7 +73,7 @@ def test_real_server_liveness_and_readiness_under_locked_db(tmp_path: Path) -> N
                     hung_started.set()
                     with httpx.Client(base_url=base, timeout=_BOUND) as c2:
                         c2.get(
-                            f"/api/v1/projects/{pid}/assets"
+                            f"/api/v1/projects/{pid}/attribution"
                         )  # blocks until lock released
 
                 th = threading.Thread(target=_fire_hung_db_request, daemon=True)

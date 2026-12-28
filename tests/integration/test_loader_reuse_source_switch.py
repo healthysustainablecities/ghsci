@@ -119,26 +119,30 @@ def test_returning_to_an_earlier_source_restores_its_population(
 ) -> None:
     """The store holds A's population again, and the Data page names A's file.
 
-    The page lists the assets of the run that most recently settled for each
-    source. A reused run is never re-completed by a no-op reuse, so after
+    The project's data are of the run that most recently settled for each source. A reused run is never re-completed by a no-op reuse, so after
     A -> B -> A the newest settled run was B's: the page kept naming B's file,
     sha256, citation and vintage for A's data. The runner now re-completes a
     reused run whenever it writes the store from it again."""
-    from ghsci.api.routes.assets import _current_rows
+    from ghsci.workflow.provenance import settled_at
 
     _, project_backend, _, _ = backends
     source_a = write_population_raster(tmp_path / "a.tif", base=1.0, **_RASTER)
     source_b = write_population_raster(tmp_path / "b.tif", base=5000.0, **_RASTER)
 
     def current_files() -> set[str]:
-        listed = project_backend.file_asset.list_assets(zone=None)
-        runs = {
-            run.id: run
-            for run in project_backend.ingestion_run.list_by_ids(
-                [row.ingestion_run_id for row in listed if row.ingestion_run_id]
+        assets = project_backend.file_asset.list_assets(zone=None)
+        names = set()
+        for source in project_backend.source_catalog.list():
+            runs = project_backend.ingestion_run.list_by_source(
+                source.id, status="succeeded"
             )
-        }
-        return {Path(row.storage_uri).name for row in _current_rows(listed, runs)}
+            newest = max(runs, key=settled_at, default=None)
+            names |= {
+                Path(asset.storage_uri).name
+                for asset in assets
+                if newest is not None and asset.ingestion_run_id == newest.id
+            }
+        return names
 
     _apply(backends, source_a, tmp_path / "scratch-1")
     first = _population(project_backend)

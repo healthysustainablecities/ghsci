@@ -2385,7 +2385,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/assets": {
+    "/api/v1/projects/{project_id}/sources": {
         parameters: {
             query?: never;
             header?: never;
@@ -2393,12 +2393,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Assets
-         * @description The project's file-asset inventory, newest-first, and what it read with no
-         *     file recorded (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the
-         *     project DB.
+         * List Sources
+         * @description The sources of the results the project publishes now, one row each.
          */
-        get: operations["list_assets"];
+        get: operations["list_sources"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3278,6 +3276,8 @@ export interface components {
         AnalysisState: {
             /** Project Id */
             project_id: string;
+            /** Has Data */
+            has_data: boolean;
             map_layers: components["schemas"]["AnalysisComponentState"];
             indicators: components["schemas"]["AnalysisComponentState"];
             results: components["schemas"]["AnalysisComponentState"];
@@ -3370,240 +3370,6 @@ export interface components {
             features: {
                 [key: string]: unknown;
             }[];
-        };
-        /**
-         * AssetIngest
-         * @description The ``catalog.ingestion_run`` that produced this file.
-         *
-         *     Its ``error`` is left out: it is the exception's own text, which can name a path
-         *     on the server.
-         *
-         *     Six small facts only — ``parameters_json`` / ``details_json`` carry the
-         *     full allocation manifest (candidate rows, audit trail) and would inflate
-         *     every row of a list response.
-         */
-        AssetIngest: {
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "running" | "succeeded" | "failed" | "cancelled";
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /** Completed At */
-            completed_at?: string | null;
-            /** Code Version */
-            code_version: string;
-            /** Source Content Sha256 */
-            source_content_sha256?: string | null;
-        };
-        /**
-         * AssetItem
-         * @description One file asset + its source's citation block.
-         */
-        AssetItem: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Zone
-             * @enum {string}
-             */
-            zone: "raw" | "standardized" | "curated" | "serving" | "report";
-            /** File Name */
-            file_name: string;
-            /** Format */
-            format: string;
-            /** Sha256 */
-            sha256?: string | null;
-            /** Size Bytes */
-            size_bytes?: number | null;
-            /**
-             * Retrieved At
-             * Format: date-time
-             */
-            retrieved_at: string;
-            /** Provider */
-            provider?: string | null;
-            /** Title */
-            title?: string | null;
-            /** License */
-            license?: string | null;
-            /** Attribution */
-            attribution?: string | null;
-            /** Source Slot */
-            source_slot?: string | null;
-            /** Ingestion Run Id */
-            ingestion_run_id?: string | null;
-            /**
-             * Metadata
-             * @default {}
-             */
-            metadata: {
-                [key: string]: unknown;
-            };
-            source?: components["schemas"]["AssetSource"] | null;
-            spatial?: components["schemas"]["AssetSpatial"] | null;
-            ingest?: components["schemas"]["AssetIngest"] | null;
-            vintage?: components["schemas"]["AssetVintage"] | null;
-        };
-        /** AssetListResponse */
-        AssetListResponse: {
-            /** Items */
-            items: components["schemas"]["AssetItem"][];
-            /**
-             * Reads
-             * @default []
-             */
-            reads: components["schemas"]["AssetRead"][];
-        };
-        /**
-         * AssetRead
-         * @description A dataset one step read without a file of it being recorded.
-         *
-         *     A satellite scene is read by window from its provider: no file is kept, so the
-         *     file inventory says nothing of it, and the layer's one feature says what was
-         *     read. The other data urban heat reads is fetched inside its step, which the
-         *     file recorder does not see; its run says what it read.
-         */
-        AssetRead: {
-            /** Layer */
-            layer: string;
-            /** Dataset */
-            dataset: string;
-            /** Provider */
-            provider: string;
-            /** Attribution */
-            attribution: string;
-            /** License */
-            license: string;
-            /**
-             * Source Url
-             * Format: uri
-             */
-            source_url: string;
-            /** Period From */
-            period_from?: string | null;
-            /** Period To */
-            period_to?: string | null;
-            /** Scenes Found */
-            scenes_found?: number | null;
-            /** Release */
-            release?: string | null;
-            ingest?: components["schemas"]["AssetIngest"] | null;
-        };
-        /**
-         * AssetSource
-         * @description The ``catalog.data_source`` row behind this asset, plus freshness.
-         *
-         *     Column names are kept verbatim (``coverage_temporal_from`` rather than
-         *     STAC's ``start_datetime``): this block IS the catalog row, and STAC names
-         *     on a column mirror would invent a third vocabulary. The STAC template is
-         *     scoped to ``metadata_json`` — see ``AssetSpatial``.
-         */
-        AssetSource: {
-            /** Slot */
-            slot: string;
-            /**
-             * Integration Role
-             * @enum {string}
-             */
-            integration_role: "population" | "osm" | "gtfs" | "region" | "reference_benchmark" | "custom";
-            /**
-             * Storage Type
-             * @enum {string}
-             */
-            storage_type: "raster" | "vector" | "tabular" | "network" | "gtfs";
-            /** Loader */
-            loader: string;
-            /** Preset Id */
-            preset_id?: string | null;
-            /** Short Name */
-            short_name?: string | null;
-            /**
-             * Citations
-             * @default []
-             */
-            citations: string[];
-            /** Methodology Url */
-            methodology_url?: string | null;
-            /** Source Url */
-            source_url?: string | null;
-            /** Coverage Spatial */
-            coverage_spatial?: string | null;
-            /** Coverage Temporal From */
-            coverage_temporal_from?: string | null;
-            /** Coverage Temporal To */
-            coverage_temporal_to?: string | null;
-            /** Upstream Version */
-            upstream_version?: string | null;
-            /** Last Known Upstream Version */
-            last_known_upstream_version?: string | null;
-            /** Expected Update Frequency */
-            expected_update_frequency?: ("continuous" | "daily" | "weekly" | "monthly" | "annual" | "irregular" | "static") | null;
-            /**
-             * Freshness
-             * @enum {string}
-             */
-            freshness: "current" | "due" | "upstream_changed" | "unknown";
-        };
-        /**
-         * AssetSpatial
-         * @description Footprint of the file, STAC-shaped per ``05_DATA_PIPELINE.md``.
-         *
-         *     ``bbox`` is EPSG:4326 (the STAC contract, and the only thing a web map can
-         *     draw). ``crs`` is the file's own CRS — STAC's ``proj:epsg`` analogue, kept
-         *     as a string because not every CRS has an EPSG code.
-         */
-        AssetSpatial: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | null;
-            /** Crs */
-            crs?: string | null;
-            /** Gsd */
-            gsd?: number | null;
-            /** Resolution */
-            resolution?: string | null;
-        };
-        /**
-         * AssetVintage
-         * @description Which vintage of a fetched product the run actually read.
-         *
-         *     The project asks for a year; the product has the vintages it has (GHSL's 5-year
-         *     epochs, WorldPop's 2015 to 2030), so the two can differ, and the
-         *     source's ``coverage_temporal_*`` only says what the product spans. The year asked
-         *     for is not recorded here (a run is reused when the same product recurs, so it would
-         *     go stale): the page compares ``year`` with the project's own target year.
-         *
-         *     ``projection`` is ``None`` when the publisher does not say.
-         */
-        AssetVintage: {
-            /** Year */
-            year: number;
-            /** Projection */
-            projection?: boolean | null;
-            /** Release */
-            release?: string | null;
-            /**
-             * Warnings
-             * @default []
-             */
-            warnings: string[];
         };
         /** AttributionResponse */
         AttributionResponse: {
@@ -4157,6 +3923,88 @@ export interface components {
             /** Uploads */
             uploads: components["schemas"]["ExportUpload"][] | null;
             audit_log: components["schemas"]["ExportAuditLog"];
+        };
+        /**
+         * DataSource
+         * @description One source behind the project's results. What is not known is null or empty.
+         */
+        DataSource: {
+            /** Name */
+            name: string;
+            /**
+             * Topics
+             * @description What it is used for: the keys of the metrics' topics, the city profile first.
+             */
+            topics: string[];
+            /**
+             * Licences
+             * @default []
+             */
+            licences: components["schemas"]["SourceLicence"][];
+            /**
+             * Citations
+             * @default []
+             */
+            citations: string[];
+            /**
+             * Credit
+             * @description The line its licence asks a map or a figure to carry.
+             */
+            credit?: string | null;
+            /**
+             * Page Url
+             * @description The dataset's own page, or the paper a reference is from.
+             */
+            page_url?: string | null;
+            /**
+             * Paper
+             * @description The page is a paper, not a dataset.
+             * @default false
+             */
+            paper: boolean;
+            /** Publisher */
+            publisher?: string | null;
+            /**
+             * Read Through
+             * @description The service it was read through, when not its publisher's own.
+             */
+            read_through?: string | null;
+            /**
+             * Periods
+             * @default []
+             */
+            periods: components["schemas"]["SourcePeriod"][];
+            /** Release */
+            release?: string | null;
+            /** Resolution M */
+            resolution_m?: number | null;
+            /** Retrieved At */
+            retrieved_at?: string | null;
+            /**
+             * Scenes
+             * @description How many satellite images were read.
+             */
+            scenes?: number | null;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["SourceFile"][];
+            /** Crs */
+            crs?: string | null;
+        };
+        /** DataSourcesResponse */
+        DataSourcesResponse: {
+            /**
+             * Prepared At
+             * @description When the data were last prepared; null before they ever were.
+             */
+            prepared_at?: string | null;
+            /**
+             * Sources
+             * @description Null when the data were prepared before runs recorded what they read.
+             */
+            sources?: components["schemas"]["DataSource"][] | null;
         };
         /**
          * Dataset
@@ -6321,6 +6169,57 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * SourceFile
+         * @description A file of a source, as the run read it.
+         */
+        SourceFile: {
+            /** Name */
+            name?: string | null;
+            /** Format */
+            format?: string | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Sha256 */
+            sha256?: string | null;
+        };
+        /**
+         * SourceLicence
+         * @description One licence of a source.
+         */
+        SourceLicence: {
+            /** Name */
+            name: string;
+            /**
+             * Url
+             * @description Where it is published.
+             */
+            url?: string | null;
+        };
+        /**
+         * SourcePeriod
+         * @description A time a source is about.
+         */
+        SourcePeriod: {
+            /**
+             * Describes
+             * @description In ISO 8601: a year, a day, or the first and the last of several
+             *     (``2026-05-01/2026-08-31``).
+             */
+            describes: string;
+            /**
+             * Projection
+             * @description The publisher projected that year; nobody measured it.
+             * @default false
+             */
+            projection: boolean;
+            /**
+             * Hot Season
+             * @description The warm months only.
+             * @default false
+             */
+            hot_season: boolean;
         };
         /**
          * StorageBreakdown
@@ -10677,11 +10576,9 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
-    list_assets: {
+    list_sources: {
         parameters: {
-            query?: {
-                zone?: ("raw" | "standardized" | "curated" | "serving" | "report") | null;
-            };
+            query?: never;
             header?: never;
             path: {
                 project_id: string;
@@ -10696,7 +10593,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AssetListResponse"];
+                    "application/json": components["schemas"]["DataSourcesResponse"];
                 };
             };
             /** @description Unchanged since the client's ETag */
@@ -10710,7 +10607,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];

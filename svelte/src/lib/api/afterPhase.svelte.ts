@@ -17,7 +17,7 @@ export async function invalidateAfterPhase(
 			queryKeys.analysisState(projectId),
 			queryKeys.layers(projectId),
 			queryKeys.projectIndicators(projectId),
-			queryKeys.projectAssets(projectId),
+			queryKeys.projectSources(projectId),
 			queryKeys.citySummaries(projectId),
 			queryKeys.areaSummaries(projectId),
 			queryKeys.accessViews(projectId),

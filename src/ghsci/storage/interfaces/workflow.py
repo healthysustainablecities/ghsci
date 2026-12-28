@@ -646,6 +646,8 @@ class PhaseOutputRepository(Protocol):
         ``workflow_run_id`` is supplied only for a reversible, same-input
         upstream refresh. Permanent invalidations (changed inputs, removed
         data, or a newly published upstream generation) omit it.
+        An output already stale keeps its first reason, unless the project was
+        reset (``project_reset``): then what it names no longer exists.
         """
         ...
 

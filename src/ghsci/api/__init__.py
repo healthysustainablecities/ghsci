@@ -13,7 +13,7 @@ staging); (b) response assembly that joins multiple repositories or computes
 derived values (e.g. ``layers_service`` — feature-count ∩ registry join +
 server-side choropleth quantiles). Otherwise the route reads repositories
 directly — a single ``repo.method()`` + Pydantic mapping is NOT a service
-(projects list/draft/delete, assets inventory, current-region read, indicators
+(projects list/draft/delete, data sources, current-region read, indicators
 list). Don't wrap a trivial read in a service for symmetry.
 """
 

@@ -157,25 +157,6 @@ def test_list_by_source_filter_by_status(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_list_by_ids_batches_and_tolerates_unknown_ids(project_backend: Any) -> None:
-    """The assets route holds a set of run ids and must resolve them in one
-    query. Unknown ids are omitted rather than raising, because the caller
-    already tolerates dangling references."""
-    sid = _seed_source(project_backend)
-    a = _start(project_backend, source_id=sid, idempotency_key="key-B1")
-    b = _start(project_backend, source_id=sid, idempotency_key="key-B2")
-
-    rows = project_backend.ingestion_run.list_by_ids([a.id, b.id])
-    assert {r.id for r in rows} == {a.id, b.id}
-
-    mixed = project_backend.ingestion_run.list_by_ids([a.id, IngestionRunId(uuid4())])
-    assert [r.id for r in mixed] == [a.id]
-
-    assert project_backend.ingestion_run.list_by_ids([]) == []
-    assert project_backend.ingestion_run.list_by_ids([IngestionRunId(uuid4())]) == []
-
-
-@pytest.mark.contract
 def test_record_reuse_points_a_succeeded_run_at_the_phase_that_reused_it(
     project_backend: Any,
 ) -> None:

@@ -1144,7 +1144,8 @@ class SqlitePhaseOutputRepository:
         workflow_run_id: str | None = None,
     ) -> bool:
         # Only a currently-fresh pointer is stamped; a repeat call keeps the
-        # original stale_since instead of sliding it forward. The schema
+        # original stale_since instead of sliding it forward. A reset also says so on
+        # one that was stale already: what it names is gone, whatever came first. The schema
         # requires every stale row to name its invalidating output, and no
         # workflow output caused this — the data under the CURRENT output was
         # removed — so the pointer names itself and the reason says why.
@@ -1153,11 +1154,12 @@ class SqlitePhaseOutputRepository:
         with atomic(self._con):
             changed = execute(
                 self._con,
-                "UPDATE project_phase_state SET stale_since = ?, "
+                "UPDATE project_phase_state SET "
+                "stale_since = COALESCE(stale_since, ?), "
                 "invalidated_by_output_id = current_output_id, "
                 "invalidation_reason = ?, updated_at = ? "
                 "WHERE project_id = ? AND scenario_key = ? AND phase_key = ? "
-                "AND stale_since IS NULL",
+                "AND (stale_since IS NULL OR ? = 'project_reset')",
                 (
                     to_timestamp_text(now),
                     reason,
@@ -1165,6 +1167,7 @@ class SqlitePhaseOutputRepository:
                     to_uuid_text(project_id),
                     scenario_key,
                     phase_key,
+                    reason,
                 ),
             )
             if changed and workflow_run_id is not None:

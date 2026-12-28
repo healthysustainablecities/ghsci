@@ -190,7 +190,7 @@ These columns are **NOT NULL** because reports cannot cite anonymous data. They'
 - `retrieved_at` — UTC timestamp.
 - `source_url` — origin URL.
 - `storage_uri` — where the raw asset lives in our storage.
-- `expected_update_frequency` — controlled vocabulary aligned with DCAT `accrualPeriodicity`: `continuous`, `daily`, `weekly`, `monthly`, `annual`, `irregular`, `static`. Drives UI freshness indicators.
+- `expected_update_frequency` — controlled vocabulary aligned with DCAT `accrualPeriodicity`: `continuous`, `daily`, `weekly`, `monthly`, `annual`, `irregular`, `static`. Recorded only.
 
 ### Free-form
 

@@ -106,7 +106,7 @@ GTFS_GUAGUAS_2023_DATASET_METADATA = DatasetMetadata(
         "Guaguas Municipales (2023): GTFS feed, "
         "http://www.guaguas.com/transit/google_transit.zip (retrieved 2023-02-22)"
     ],
-    # Coverage + cadence, so the Data page's freshness indicator has inputs.
+    # Coverage + cadence.
     # ``static`` is the literal truth for a BUNDLED snapshot: the file ships
     # with the package and is never re-fetched, so it is never "due". The live
     # upstream feed does update — that is a different source record.

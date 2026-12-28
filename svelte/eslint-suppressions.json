@@ -123,10 +123,5 @@
     "ghsci/no-raw-text": {
       "count": 1
     }
-  },
-  "src/routes/projects/[project_id]/data/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 28
-    }
   }
 }
