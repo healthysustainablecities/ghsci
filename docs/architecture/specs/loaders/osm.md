@@ -12,7 +12,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: OsmLoaderParams
 parameters_fields:
-  [aoi_bbox, fetch_timeout_seconds, keep_all_tags, osm_extract_source, reuse_cached_extract_max_age_days, sidecar_timeout_seconds, source_path, tags_filter]
+  [aoi_bbox, fetch_timeout_seconds, keep_all_tags, osm_extract_source, require_network_coverage, reuse_cached_extract_max_age_days, sidecar_timeout_seconds, source_path, tags_filter]
 expectation_set: OsmExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_records, expected_min_relationships, expected_source_crs]
@@ -48,6 +48,7 @@ Standardized parquet *is* its deliverable.
 
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
+| `require_network_coverage` | `bool` | `False` | Resolver only | The legacy network workflow rejects a passthrough PBF without declared bounds before conversion. The network loader still checks the exact buffered extent. Source presets cannot override this flag. |
 | `source_path` | `str \| None` | `None` | Mode A | Local path to a `*.osm.pbf` file. When set, takes precedence over auto-fetch. When `None`, Mode B auto-fetch runs; `aoi_bbox` is then required but is normally supplied by the runtime region-derivation hook (see `aoi_bbox`) rather than the operator. |
 | `tags_filter` | `dict[str,Any] \| None` | `None` | — | Tag-filter passed to QuackOSM at standardize time so operators can avoid persisting OSM objects they don't need. `None` keeps all tags. |
 | `keep_all_tags` | `bool` | `True` | — | When `tags_filter` is set, whether QuackOSM keeps OTHER tags on a matched object. Default keeps everything (downstream loaders may need adjacent tags). |
