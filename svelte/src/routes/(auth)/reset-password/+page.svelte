@@ -9,14 +9,16 @@
 	import { problemMessage, settled } from '#lib/api/submit.js';
 	import {
 		isEmail,
+		isPasswordRefused,
 		isPasswordTooShort,
 		takeFragmentToken,
 		unansweredMessage
 	} from '#lib/auth/credentials.js';
+	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import AuthFrame from '#lib/components/auth/AuthFrame.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
-	import { Label } from '#lib/components/ui/label/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
 
@@ -25,6 +27,8 @@
 	let password = $state('');
 	let sentTo = $state<string | null>(null);
 	let error = $state<string | null>(null);
+	/** Of the one field on screen. */
+	let fieldError = $state<string | null>(null);
 	let busy = $state(false);
 
 	// Also on `hashchange`: opening the mailed link in the tab that asked for
@@ -34,17 +38,17 @@
 		if (!mailed) return;
 		token = mailed;
 		sentTo = null;
-		error = null;
+		error = fieldError = null;
 	}
 
 	readToken();
 
 	async function request(event: SubmitEvent) {
 		event.preventDefault();
-		error = null;
+		error = fieldError = null;
 		const address = email.trim();
 		if (!isEmail(address)) {
-			error = m.reset_invalid_email();
+			fieldError = m.reset_invalid_email();
 			return;
 		}
 		busy = true;
@@ -63,9 +67,9 @@
 
 	async function choose(event: SubmitEvent) {
 		event.preventDefault();
-		error = null;
+		error = fieldError = null;
 		if (isPasswordTooShort(password)) {
-			error = m.reset_password_too_short();
+			fieldError = m.reset_password_too_short();
 			return;
 		}
 		busy = true;
@@ -85,7 +89,8 @@
 				token = null;
 				password = '';
 				error = m.reset_link_invalid();
-			} else if (response?.status === 429) error = m.login_too_many_attempts();
+			} else if (isPasswordRefused(err)) fieldError = problemMessage(err, m.reset_failed());
+			else if (response?.status === 429) error = m.login_too_many_attempts();
 			else error = problemMessage(err, m.reset_failed());
 			return;
 		}
@@ -102,55 +107,50 @@
 <svelte:window onhashchange={readToken} />
 <svelte:head><title>{m.reset_page_title()}</title></svelte:head>
 
-<div class="mx-auto w-full max-w-sm space-y-6">
+<AuthFrame
+	title={token ? m.reset_choose_title() : m.reset_title()}
+	intro={token || sentTo ? undefined : m.reset_body()}
+	back={!token}
+>
 	{#if sentTo}
 		<InlineMessage
 			variant="success"
 			title={m.signup_check_title()}
 			description={m.reset_check_body({ email: sentTo })}
 		/>
-	{:else if token}
-		<h1 class="text-xl font-semibold">{m.reset_choose_title()}</h1>
-		<form class="space-y-4" onsubmit={choose} novalidate>
-			<div class="space-y-2">
-				<Label for="new-password">{m.reset_new_password()}</Label>
-				<PasswordInput
-					id="new-password"
-					bind:value={password}
-					autocomplete="new-password"
-					required
-				/>
-				<p class="text-muted-foreground text-xs">{m.signup_password_hint()}</p>
-			</div>
-			{#if error}
-				<InlineMessage variant="error" title={error} />
-			{/if}
-			<Button type="submit" class="w-full" disabled={busy}>{m.reset_choose_submit()}</Button>
-		</form>
 	{:else}
-		<div class="space-y-1">
-			<h1 class="text-xl font-semibold">{m.reset_title()}</h1>
-			<p class="text-muted-foreground text-sm">{m.reset_body()}</p>
-		</div>
-		<form class="space-y-4" onsubmit={request} novalidate>
-			<div class="space-y-2">
-				<Label for="reset-email">{m.signup_email()}</Label>
-				<Input
-					id="reset-email"
-					type="email"
-					bind:value={email}
-					autocomplete="username"
-					maxlength={320}
-					required
-				/>
-			</div>
+		<form class="space-y-4" onsubmit={token ? choose : request} novalidate>
+			{#if token}
+				<AuthField
+					id="new-password"
+					label={m.reset_new_password()}
+					hint={m.signup_password_hint()}
+					error={fieldError}
+				>
+					{#snippet children(field)}
+						<PasswordInput {...field} bind:value={password} autocomplete="new-password" required />
+					{/snippet}
+				</AuthField>
+			{:else}
+				<AuthField id="reset-email" label={m.signup_email()} error={fieldError}>
+					{#snippet children(field)}
+						<Input
+							{...field}
+							type="email"
+							bind:value={email}
+							autocomplete="username"
+							maxlength={320}
+							required
+						/>
+					{/snippet}
+				</AuthField>
+			{/if}
 			{#if error}
 				<InlineMessage variant="error" title={error} />
 			{/if}
-			<Button type="submit" class="w-full" disabled={busy}>{m.reset_submit()}</Button>
+			<Button type="submit" class="w-full" disabled={busy}>
+				{token ? m.reset_choose_submit() : m.reset_submit()}
+			</Button>
 		</form>
 	{/if}
-	{#if !token}
-		<p class="text-sm"><a class="underline" href="/login">{m.reset_back()}</a></p>
-	{/if}
-</div>
+</AuthFrame>

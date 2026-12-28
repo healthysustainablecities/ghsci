@@ -9,13 +9,15 @@
 	import { settled } from '#lib/api/submit.js';
 	import { unansweredMessage } from '#lib/auth/credentials.js';
 	import { oauthFailureMessage } from '#lib/auth/oauthErrors.js';
+	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import AuthFrame from '#lib/components/auth/AuthFrame.svelte';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
 	import CreateAccountForm from '#lib/components/auth/CreateAccountForm.svelte';
 	import RequestAccessForm from '#lib/components/auth/RequestAccessForm.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
-	import { Label } from '#lib/components/ui/label/index.js';
+	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { onMount, untrack } from 'svelte';
@@ -29,6 +31,7 @@
 	let step = $state<'password' | 'totp'>('password');
 	let error = $state<string | null>(null);
 	let errorHint = $state<string | undefined>();
+	let codeError = $state<string | null>(null);
 	let busy = $state(false);
 
 	// Enrollment material, shown exactly once when this administrator has no
@@ -82,7 +85,10 @@
 	 *  confirmed, so go straight to code entry. */
 	async function beginTotp() {
 		step = 'totp';
+		// Nor a way back meanwhile: a late answer must not land on the password step.
+		busy = true;
 		const { data, response } = await settled(api.POST('/api/v1/auth/totp/enroll'));
+		busy = false;
 		// 409 = already enrolled. Anything else leaves no code that could be
 		// accepted — most often the pending session is gone — so asking for
 		// one would be a dead end.
@@ -99,6 +105,25 @@
 			enrollQr = encode(data.provisioning_uri, { border: 2 });
 			recoveryCodes = data.recovery_codes;
 		}
+	}
+
+	/** Ends the pending session first: while it lasts, this page (and a reload of it)
+	 *  goes straight back to the code step. */
+	async function backToPassword() {
+		error = codeError = null;
+		busy = true;
+		const { response } = await settled(api.POST('/api/v1/auth/logout', {}));
+		busy = false;
+		if (response?.status !== 204) {
+			error = m.account_sign_out_failed();
+			return;
+		}
+		authStore.clear();
+		password = code = recoveryCode = '';
+		useRecovery = false;
+		enrollSecret = enrollQr = null;
+		recoveryCodes = [];
+		step = 'password';
 	}
 
 	function nextTarget(): string {
@@ -131,7 +156,7 @@
 		if (err || !data) {
 			error = unansweredMessage(response);
 			if (error) return;
-			error = 'Incorrect email or password.';
+			error = m.login_refused();
 			// Shown to everyone: the server must not say which addresses are
 			// waiting for their confirmation.
 			if (signup) errorHint = m.login_unconfirmed_hint();
@@ -147,7 +172,7 @@
 
 	async function submitTotp(event: SubmitEvent) {
 		event.preventDefault();
-		error = null;
+		error = codeError = null;
 		busy = true;
 		const {
 			data,
@@ -160,9 +185,8 @@
 		);
 		busy = false;
 		if (err || !data) {
-			error =
-				unansweredMessage(response) ??
-				(useRecovery ? 'Invalid recovery code.' : 'Invalid authentication code.');
+			error = unansweredMessage(response);
+			if (!error) codeError = useRecovery ? m.mfa_recovery_invalid() : m.mfa_code_invalid();
 			return;
 		}
 		authStore.setUser(data);
@@ -172,181 +196,166 @@
 
 <svelte:head><title>{m.login_page_title()}</title></svelte:head>
 
-{#snippet tab(value: typeof panel, label: string)}
-	<button
-		type="button"
-		class={[
-			'rounded-md py-1.5',
-			panel === value
-				? 'bg-background font-medium shadow-sm'
-				: 'text-muted-foreground hover:text-foreground'
-		]}
-		aria-pressed={panel === value}
-		onclick={() => showPanel(value)}
-	>
-		{label}
-	</button>
-{/snippet}
+<AuthFrame title="GHSCI" intro={m.login_tagline()}>
+	{#if step === 'password'}
+		<Segmented
+			value={panel}
+			onValueChange={showPanel}
+			options={[
+				{ value: 'sign-in', label: m.signup_sign_in() },
+				{ value: 'other', label: signup ? m.signup_submit() : m.request_access_submit() }
+			]}
+			label={m.login_tabs_label()}
+			class="grid w-full grid-cols-2 [&>button]:justify-center"
+		/>
+	{/if}
 
-<!-- The ordinary auth-page shape: one centred column, one card. A logged-out
-	 visitor has exactly one thing to do — sign in, or ask to. -->
-<div class="mx-auto w-full max-w-md space-y-6">
-	<div class="space-y-1 text-center">
-		<h1 class="text-2xl font-bold tracking-tight">GHSCI</h1>
-		<p class="text-muted-foreground text-sm">Global Healthy &amp; Sustainable City Indicators</p>
-	</div>
-
-	<div class="bg-card space-y-5 rounded-xl border p-6 shadow-sm">
-		{#if step === 'password'}
-			<div class="bg-muted/50 grid grid-cols-2 gap-1 rounded-lg p-1 text-sm">
-				{@render tab('sign-in', 'Sign in')}
-				{@render tab('other', signup ? 'Create account' : 'Request access')}
-			</div>
+	{#if error}
+		<InlineMessage variant="error" title={error} description={errorHint} />
+	{:else if oauthError}
+		<InlineMessage variant="error" title={oauthError} />
+		{#if failedProvider}
+			<!-- A link, like the buttons: see ProviderButtons. No email in the URL. -->
+			<a
+				class="text-sm underline"
+				href={`/api/v1/auth/oauth/${failedProvider}/start?next=${encodeURIComponent(nextTarget())}`}
+			>
+				{m.try_again()}
+			</a>
 		{/if}
+	{/if}
 
-		{#if error}
-			<InlineMessage variant="error" title={error} description={errorHint} />
-		{:else if oauthError}
-			<InlineMessage variant="error" title={oauthError} />
-			{#if failedProvider}
-				<!-- A link, like the buttons: see ProviderButtons. No email in the URL. -->
-				<a
-					class="text-sm underline"
-					href={`/api/v1/auth/oauth/${failedProvider}/start?next=${encodeURIComponent(nextTarget())}`}
-				>
-					{m.try_again()}
-				</a>
-			{/if}
+	{#if step === 'password' && panel === 'other'}
+		{#if signup}
+			<CreateAccountForm />
+		{:else}
+			<RequestAccessForm />
 		{/if}
-
-		{#if step === 'password' && panel === 'other'}
-			{#if signup}
-				<CreateAccountForm />
-			{:else}
-				<RequestAccessForm />
-			{/if}
-		{:else if step === 'password'}
-			<ProviderButtons next={nextTarget()} divider={{ label: 'or' }} />
-			<form class="space-y-4" onsubmit={submitPassword}>
-				<div class="space-y-2">
-					<Label for="email">Email</Label>
-					<Input id="email" type="email" bind:value={email} autocomplete="username" required />
-				</div>
-				<div class="space-y-2">
-					<Label for="password">Password</Label>
+	{:else if step === 'password'}
+		<ProviderButtons next={nextTarget()} divider={{ label: m.login_or() }} />
+		<form class="space-y-4" onsubmit={submitPassword}>
+			<AuthField id="email" label={m.signup_email()}>
+				{#snippet children(field)}
+					<Input {...field} type="email" bind:value={email} autocomplete="username" required />
+				{/snippet}
+			</AuthField>
+			<AuthField id="password" label={m.login_password()}>
+				{#snippet children(field)}
 					<PasswordInput
-						id="password"
+						{...field}
 						bind:value={password}
 						autocomplete="current-password"
 						required
 					/>
-				</div>
-				<Button type="submit" class="w-full" disabled={busy}>Sign in</Button>
-				{#if signup}
-					<!-- Same condition as Create account: the reset link is mailed. -->
-					<p class="text-center text-sm">
-						<a class="underline" href="/reset-password">{m.login_forgot_password()}</a>
-					</p>
-				{/if}
-			</form>
-		{:else}
-			{#if enrollSecret}
-				<!-- First sign-in for this administrator: the authenticator secret and
+				{/snippet}
+			</AuthField>
+			<Button type="submit" class="w-full" disabled={busy}>{m.signup_sign_in()}</Button>
+			{#if signup}
+				<!-- Same condition as Create account: the reset link is mailed. -->
+				<p class="text-center text-sm">
+					<a class="underline" href="/reset-password">{m.login_forgot_password()}</a>
+				</p>
+			{/if}
+		</form>
+	{:else}
+		{#if enrollSecret}
+			<!-- First sign-in for this administrator: the authenticator secret and
 					 recovery codes are shown exactly once (§4.9). -->
-				<div class="space-y-3 rounded-md border p-3">
-					<p class="text-sm font-medium">Set up your authenticator</p>
-					<p class="text-muted-foreground text-xs">
-						Scan this with your authenticator app, then enter the 6-digit code it shows.
-					</p>
-					{#if enrollQr}
-						<!-- Drawn from uqr's module matrix rather than its SVG string, so
+			<div class="space-y-3 rounded-md border p-3">
+				<p class="text-sm font-medium">{m.login_enroll_title()}</p>
+				<p class="text-muted-foreground text-xs">
+					{m.login_enroll_body()}
+				</p>
+				{#if enrollQr}
+					<!-- Drawn from uqr's module matrix rather than its SVG string, so
 							 there is no `{@html}` to justify. Always black on white, never
 							 themed: a QR needs real contrast in the light the camera sees,
 							 and a dark-mode inversion is a scan that silently fails —
 							 `forced-color-adjust-none` keeps forced-colours mode from
 							 repainting it to the system palette for the same reason. -->
-						<svg
-							class="forced-color-adjust-none mx-auto block h-40 w-40 rounded bg-white p-2"
-							viewBox="0 0 {enrollQr.size} {enrollQr.size}"
-							role="img"
-							aria-label="Authenticator setup QR code"
-						>
-							{#each enrollQr.data as row, y (y)}
-								{#each row as filled, x (x)}
-									{#if filled}
-										<rect {x} {y} width="1" height="1" fill="#000" />
-									{/if}
-								{/each}
+					<svg
+						class="forced-color-adjust-none mx-auto block h-40 w-40 rounded bg-white p-2"
+						viewBox="0 0 {enrollQr.size} {enrollQr.size}"
+						role="img"
+						aria-label={m.login_enroll_qr()}
+					>
+						{#each enrollQr.data as row, y (y)}
+							{#each row as filled, x (x)}
+								{#if filled}
+									<rect {x} {y} width="1" height="1" fill="#000" />
+								{/if}
 							{/each}
-						</svg>
-					{/if}
-					<details class="text-xs">
-						<summary class="text-muted-foreground cursor-pointer">
-							Can't scan? Enter this key by hand
-						</summary>
-						<code class="bg-muted mt-2 block rounded px-2 py-1 font-mono text-xs break-all">
-							{enrollSecret}
-						</code>
-					</details>
-					{#if recoveryCodes.length}
-						<p id="recovery-codes" class="text-xs font-medium">
-							Recovery codes — save these now, shown once:
-						</p>
-						<!-- Each code on its own numbered line. A phone too narrow for
+						{/each}
+					</svg>
+				{/if}
+				<details class="text-xs">
+					<summary class="text-muted-foreground cursor-pointer">
+						{m.login_enroll_by_hand()}
+					</summary>
+					<code class="bg-muted mt-2 block rounded px-2 py-1 font-mono text-xs break-all">
+						{enrollSecret}
+					</code>
+				</details>
+				{#if recoveryCodes.length}
+					<p id="recovery-codes" class="text-xs font-medium">
+						{m.login_enroll_recovery()}
+					</p>
+					<!-- Each code on its own numbered line. A phone too narrow for
 							 its 39 characters wraps it between groups of four, under
 							 its own number, never inside a group: a code cut at any
 							 character is copied or written down wrong. -->
-						<ol
-							aria-labelledby="recovery-codes"
-							class="bg-muted list-decimal space-y-0.5 rounded py-1 pr-2 pl-7 font-mono text-xs"
-						>
-							{#each recoveryCodes as recovery (recovery)}
-								{@const groups = recovery.split('-')}
-								<li>
-									{#each groups as group, i (i)}<span class="inline-block">
-											{group}{i < groups.length - 1 ? '-' : ''}
-										</span>{/each}
-								</li>
-							{/each}
-						</ol>
-					{/if}
-				</div>
-			{/if}
-			<form class="space-y-4" onsubmit={submitTotp}>
-				{#if useRecovery}
-					<div class="space-y-2">
-						<Label for="recovery">Recovery code</Label>
-						<Input id="recovery" bind:value={recoveryCode} autocomplete="one-time-code" required />
-					</div>
-				{:else}
-					<div class="space-y-2">
-						<Label for="code">Authentication code</Label>
+					<ol
+						aria-labelledby="recovery-codes"
+						class="bg-muted list-decimal space-y-0.5 rounded py-1 pr-2 pl-7 font-mono text-xs"
+					>
+						{#each recoveryCodes as recovery (recovery)}
+							{@const groups = recovery.split('-')}
+							<li>
+								{#each groups as group, i (i)}<span class="inline-block">
+										{group}{i < groups.length - 1 ? '-' : ''}
+									</span>{/each}
+							</li>
+						{/each}
+					</ol>
+				{/if}
+			</div>
+		{/if}
+		<form class="space-y-4" onsubmit={submitTotp}>
+			{#if useRecovery}
+				<AuthField id="recovery" label={m.mfa_recovery_code()} error={codeError}>
+					{#snippet children(field)}
+						<Input {...field} bind:value={recoveryCode} autocomplete="one-time-code" required />
+					{/snippet}
+				</AuthField>
+			{:else}
+				<AuthField id="code" label={m.mfa_code()} error={codeError}>
+					{#snippet children(field)}
 						<Input
-							id="code"
+							{...field}
 							inputmode="numeric"
 							bind:value={code}
 							autocomplete="one-time-code"
 							required
 						/>
-					</div>
-				{/if}
-				<Button type="submit" class="w-full" disabled={busy}>Verify</Button>
-				<button
-					type="button"
-					class="text-muted-foreground hover:text-foreground text-xs underline"
+					{/snippet}
+				</AuthField>
+			{/if}
+			<Button type="submit" class="w-full" disabled={busy}>{m.login_code_verify()}</Button>
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<Button variant="ghost" size="sm" disabled={busy} onclick={backToPassword}>
+					{m.reset_back()}
+				</Button>
+				<Button
+					variant="ghost"
+					size="sm"
 					onclick={() => {
 						useRecovery = !useRecovery;
-						error = null;
+						error = codeError = null;
 					}}
 				>
-					{useRecovery ? 'Use an authenticator code' : 'Use a recovery code instead'}
-				</button>
-			</form>
-		{/if}
-	</div>
-	<p class="text-center text-xs">
-		<a class="text-muted-foreground hover:text-foreground underline" href="/accessibility">
-			{m.a11y_title()}
-		</a>
-	</p>
-</div>
+					{useRecovery ? m.login_code_use() : m.login_recovery_use()}
+				</Button>
+			</div>
+		</form>
+	{/if}
+</AuthFrame>

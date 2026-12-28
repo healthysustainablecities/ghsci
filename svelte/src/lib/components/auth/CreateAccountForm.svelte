@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { api } from '#lib/api/client.js';
 	import { problemMessage, settled } from '#lib/api/submit.js';
-	import { isEmail, isPasswordTooShort } from '#lib/auth/credentials.js';
+	import { isEmail, isPasswordRefused, isPasswordTooShort } from '#lib/auth/credentials.js';
+	import AuthField from '#lib/components/auth/AuthField.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
-	import { Label } from '#lib/components/ui/label/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 
@@ -17,19 +17,16 @@
 	let busy = $state(false);
 	let sentTo = $state<string | null>(null);
 	let error = $state<string | null>(null);
+	let emailError = $state<string | null>(null);
+	let passwordError = $state<string | null>(null);
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		error = null;
 		const address = email.trim();
-		if (!isEmail(address)) {
-			error = 'Enter a valid email address.';
-			return;
-		}
-		if (isPasswordTooShort(password)) {
-			error = 'Password must be at least 15 characters.';
-			return;
-		}
+		emailError = isEmail(address) ? null : m.reset_invalid_email();
+		passwordError = isPasswordTooShort(password) ? m.reset_password_too_short() : null;
+		if (emailError || passwordError) return;
 		busy = true;
 		const { error: err, response } = await settled(
 			api.POST('/api/v1/auth/signup', {
@@ -38,10 +35,12 @@
 		);
 		busy = false;
 		if (err) {
-			error =
+			const why =
 				response?.status === 429
-					? 'Too many requests just now. Please try again a little later.'
-					: problemMessage(err, 'Could not create your account. Please try again.');
+					? m.auth_too_many_requests()
+					: problemMessage(err, m.signup_failed());
+			if (isPasswordRefused(err)) passwordError = why;
+			else error = why;
 			return;
 		}
 		sentTo = address;
@@ -56,27 +55,28 @@
 	/>
 {:else}
 	<form class="space-y-4" onsubmit={submit} novalidate>
-		<div class="space-y-2">
-			<Label for="signup-email">{m.signup_email()}</Label>
-			<Input
-				id="signup-email"
-				type="email"
-				bind:value={email}
-				autocomplete="email"
-				maxlength={320}
-				required
-			/>
-		</div>
-		<div class="space-y-2">
-			<Label for="signup-password">{m.signup_password()}</Label>
-			<PasswordInput
-				id="signup-password"
-				bind:value={password}
-				autocomplete="new-password"
-				required
-			/>
-			<p class="text-muted-foreground text-xs">{m.signup_password_hint()}</p>
-		</div>
+		<AuthField id="signup-email" label={m.signup_email()} error={emailError}>
+			{#snippet children(field)}
+				<Input
+					{...field}
+					type="email"
+					bind:value={email}
+					autocomplete="email"
+					maxlength={320}
+					required
+				/>
+			{/snippet}
+		</AuthField>
+		<AuthField
+			id="signup-password"
+			label={m.signup_password()}
+			hint={m.signup_password_hint()}
+			error={passwordError}
+		>
+			{#snippet children(field)}
+				<PasswordInput {...field} bind:value={password} autocomplete="new-password" required />
+			{/snippet}
+		</AuthField>
 
 		<div class="hidden" aria-hidden="true">
 			<label for="signup-company">{m.signup_honeypot()}</label>
@@ -92,7 +92,7 @@
 		{/if}
 
 		<Button type="submit" class="w-full" disabled={busy}>
-			{busy ? 'Sending…' : m.signup_submit()}
+			{busy ? m.auth_sending() : m.signup_submit()}
 		</Button>
 	</form>
 {/if}

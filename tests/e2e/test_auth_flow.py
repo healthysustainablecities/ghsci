@@ -110,6 +110,21 @@ def test_bootstrap_invite_accept_totp_me_logout(
     assert client.get("/api/v1/auth/me").status_code == 200
 
 
+def test_a_half_finished_two_step_sign_in_can_be_left(
+    client: TestClient,
+    app_root: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # "Back to sign in" on the code step ends the pending session; while it lasts, the
+    # login page goes straight back to the code.
+    accept_invite(client, _bootstrap_invite_token(app_root, capsys, monkeypatch))
+    pending = dict(client.cookies)
+    logout(client)
+    client.cookies.update(pending)
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
 def test_reinvite_resets_password_and_revokes_other_sessions(
     client: TestClient,
     app_root: Path,

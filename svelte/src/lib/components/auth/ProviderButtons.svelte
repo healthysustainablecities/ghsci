@@ -10,6 +10,8 @@
 	// rendered. Icons are inline SVG — no brand SDKs, no web fonts.
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api/client.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// `divider` is the "or ..." rule between these buttons and the form beside
 	// them: below when the buttons lead (login), above when they follow (invite).
@@ -44,10 +46,11 @@
 		<div class="grid gap-2">
 			{#each providers as provider (provider)}
 				<!-- A link, never a form: see the note above. -->
-				<a
+				<Button
 					href={startUrl(provider)}
 					data-testid={`oauth-${provider}`}
-					class="border-input hover:bg-accent inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border text-sm font-medium"
+					variant="outline"
+					size="lg"
 				>
 					{#if provider === 'google'}
 						<svg class="size-4" viewBox="0 0 24 24" aria-hidden="true">
@@ -65,11 +68,11 @@
 						</svg>
 					{/if}
 					<span>{LABELS[provider] ?? provider}</span>
-				</a>
+				</Button>
 			{/each}
 		</div>
 		<p class="text-muted-foreground text-center text-xs">
-			Use the email address your invitation was sent to.
+			{m.login_provider_hint()}
 		</p>
 		{#if divider && !divider.above}{@render rule(divider.label)}{/if}
 	</div>

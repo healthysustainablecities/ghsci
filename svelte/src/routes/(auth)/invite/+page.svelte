@@ -10,11 +10,16 @@
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { PasswordInput } from '#lib/components/ui/input/index.js';
-	import { Label } from '#lib/components/ui/label/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import AuthFrame from '#lib/components/auth/AuthFrame.svelte';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
-	import { isPasswordTooShort, takeFragmentToken } from '#lib/auth/credentials.js';
+	import {
+		isPasswordRefused,
+		isPasswordTooShort,
+		takeFragmentToken
+	} from '#lib/auth/credentials.js';
 	import { inviteFailureMessage } from '#lib/auth/inviteErrors.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -24,6 +29,8 @@
 	let password = $state('');
 	let confirm = $state('');
 	let error = $state<string | null>(null);
+	let passwordError = $state<string | null>(null);
+	let confirmError = $state<string | null>(null);
 	let loading = $state(true);
 	let busy = $state(false);
 
@@ -38,7 +45,7 @@
 		error = null;
 		token = takeFragmentToken();
 		if (!token) {
-			error = 'This invite link is missing its token. Ask an administrator for a new one.';
+			error = m.invite_token_missing();
 			loading = false;
 			return;
 		}
@@ -66,14 +73,9 @@
 	async function accept(event: SubmitEvent) {
 		event.preventDefault();
 		error = null;
-		if (isPasswordTooShort(password)) {
-			error = 'Password must be at least 15 characters.';
-			return;
-		}
-		if (password !== confirm) {
-			error = 'Passwords do not match.';
-			return;
-		}
+		passwordError = isPasswordTooShort(password) ? m.reset_password_too_short() : null;
+		confirmError = !passwordError && password !== confirm ? m.invite_passwords_differ() : null;
+		if (passwordError || confirmError) return;
 		busy = true;
 		const {
 			data,
@@ -93,11 +95,8 @@
 			if (!response || response.status === 403 || response.status === 503)
 				error = inviteFailureMessage(response?.status, window.location.origin);
 			else if (response.status === 429) error = m.login_too_many_attempts();
-			else
-				error = problemMessage(
-					err,
-					'Could not complete sign-up. The invite may have expired; ask for a new one.'
-				);
+			else if (isPasswordRefused(err)) passwordError = problemMessage(err);
+			else error = problemMessage(err, m.invite_accept_failed());
 			return;
 		}
 		authStore.setUser(data);
@@ -109,16 +108,15 @@
 
 <svelte:window onhashchange={() => void readInviteFromFragment()} />
 
-<div class="mx-auto w-full max-w-sm space-y-6">
-	<div class="space-y-1">
-		<h1 class="text-xl font-semibold">
-			{existingAccount ? 'Reset your password' : 'Create your account'}
-		</h1>
-		{#if email}
-			<p class="text-muted-foreground text-sm">for <span class="font-medium">{email}</span></p>
-		{/if}
-	</div>
+<svelte:head>
+	<title>{existingAccount ? m.reset_page_title() : m.invite_page_title()}</title>
+</svelte:head>
 
+<AuthFrame
+	title={existingAccount ? m.reset_title() : m.invite_title()}
+	intro={email ? m.invite_for({ email }) : undefined}
+	back={!loading && !token}
+>
 	{#if error}
 		<InlineMessage variant="error" title={error} />
 	{/if}
@@ -127,21 +125,27 @@
 		<LoadingState size="inline" message={m.invite_checking()} />
 	{:else if token}
 		<form class="space-y-4" onsubmit={accept}>
-			<div class="space-y-2">
-				<Label for="password">Password</Label>
-				<PasswordInput id="password" bind:value={password} autocomplete="new-password" required />
-				<p class="text-muted-foreground text-xs">At least 15 characters.</p>
-			</div>
-			<div class="space-y-2">
-				<Label for="confirm">Confirm password</Label>
-				<PasswordInput id="confirm" bind:value={confirm} autocomplete="new-password" required />
-			</div>
+			<AuthField
+				id="password"
+				label={m.login_password()}
+				hint={m.signup_password_hint()}
+				error={passwordError}
+			>
+				{#snippet children(field)}
+					<PasswordInput {...field} bind:value={password} autocomplete="new-password" required />
+				{/snippet}
+			</AuthField>
+			<AuthField id="confirm" label={m.invite_confirm_password()} error={confirmError}>
+				{#snippet children(field)}
+					<PasswordInput {...field} bind:value={confirm} autocomplete="new-password" required />
+				{/snippet}
+			</AuthField>
 			<Button type="submit" class="w-full" disabled={busy}>
-				{existingAccount ? 'Reset password' : 'Create account'}
+				{existingAccount ? m.invite_reset_submit() : m.signup_submit()}
 			</Button>
 		</form>
 		<!-- The probe above set the one-time invite-flow cookie; OAuth start
 			 consumes it, so the provider link carries no invite token (§4.5). -->
-		<ProviderButtons divider={{ label: 'or continue with', above: true }} />
+		<ProviderButtons divider={{ label: m.login_or_continue(), above: true }} />
 	{/if}
-</div>
+</AuthFrame>

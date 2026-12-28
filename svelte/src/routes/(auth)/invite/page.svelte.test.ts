@@ -72,3 +72,16 @@ test('a spent invite still says to ask for a new one', async () => {
 	});
 	await expect.element(screen.getByText(/for a new one/)).toBeVisible();
 });
+
+test('the page is named, and two different passwords are said at the second field', async () => {
+	history.replaceState(null, '', '/invite#token=abc.1.def');
+	mocks.post.mockResolvedValueOnce(PROBE);
+	const screen = await render(Page);
+	await screen.getByLabelText('Password', { exact: true }).fill(PASSWORD);
+	const confirm = screen.getByLabelText('Confirm password');
+	await confirm.fill('another-password');
+	await screen.getByRole('button', { name: 'Create account' }).click();
+	await expect.element(confirm).toHaveAccessibleDescription('Passwords do not match.');
+	expect(mocks.post).toHaveBeenCalledTimes(1); // the probe alone
+	expect(document.title).toBe('GHSCI — Create your account');
+});

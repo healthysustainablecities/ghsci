@@ -3,6 +3,7 @@
 import type { CitySummary } from '#lib/api/citySummary.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
 import { cityProfileFirst } from '#lib/components/indicators/families.js';
+import * as m from '#lib/paraglide/messages.js';
 
 /** One topic of a comparison. */
 export type TopicSection<Row> = { topic: string; label: string; rows: Row[] };
@@ -68,7 +69,9 @@ export function compareCsv(
 	sections: readonly { label: string; rows: readonly CompareRow[] }[],
 	cities: readonly string[]
 ): string {
-	const lines = [['Topic', 'Measure', 'Unit', ...cities]];
+	const lines = [
+		[m.compare_csv_topic(), m.compare_snapshots_measure(), m.compare_csv_unit(), ...cities]
+	];
 	for (const section of sections) {
 		for (const row of section.rows) {
 			lines.push([

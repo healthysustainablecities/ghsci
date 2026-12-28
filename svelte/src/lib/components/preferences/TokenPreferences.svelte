@@ -12,6 +12,7 @@
 	import { api } from '#lib/api/client.js';
 	import type { components } from '#lib/api/schema.js';
 	import RecentMfaDialog from '#lib/components/admin/RecentMfaDialog.svelte';
+	import AuthField from '#lib/components/auth/AuthField.svelte';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
@@ -19,8 +20,9 @@
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { around } from '#lib/i18n/around.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -57,6 +59,7 @@
 	let password = $state('');
 	let creating = $state(false);
 	let createError = $state<string | null>(null);
+	let passwordError = $state<string | null>(null);
 	let created = $state<Created | null>(null);
 
 	let revoking = $state<Token | null>(null);
@@ -100,7 +103,6 @@
 
 	function failure(error: unknown, status: number | undefined): string {
 		const code = (error as { code?: unknown } | undefined)?.code;
-		if (status === 401) return m.tokens_wrong_password();
 		if (status === 429) return m.tokens_rate_limited();
 		if (code === 'token_limit_reached') return m.tokens_limit_reached();
 		if (code === 'recent_mfa_required') return m.tokens_reverify();
@@ -111,7 +113,7 @@
 	async function create(event: SubmitEvent) {
 		event.preventDefault();
 		if (!list || !canCreate) return;
-		createError = null;
+		createError = passwordError = null;
 		creating = true;
 		const reauthentication = list.reauthentication;
 		const body = {
@@ -128,7 +130,8 @@
 		creating = false;
 		password = '';
 		if (error || !data) {
-			createError = failure(error, response?.status);
+			if (response?.status === 401) passwordError = m.tokens_wrong_password();
+			else createError = failure(error, response?.status);
 			return;
 		}
 		created = data;
@@ -167,9 +170,22 @@
 		<!-- A `disabled` deployment has no accounts and the section is hidden
 			 there; this answers someone who typed its address. -->
 		<InlineMessage variant="info" title={m.tokens_need_account()} />
-	{:else if loadFailed}
-		<InlineMessage variant="error" title={m.tokens_load_failed()} />
-	{:else if list}
+	{:else if !list}
+		{#if loadFailed}
+			<InlineMessage
+				variant="error"
+				title={m.tokens_load_failed()}
+				actionLabel={m.try_again()}
+				onAction={load}
+			/>
+		{:else}
+			<LoadingState size="inline" message={m.loading()} />
+		{/if}
+	{:else}
+		<!-- A failed re-read keeps what is on screen: a new token is shown only once. -->
+		{#if loadFailed}
+			<InlineMessage variant="error" title={m.tokens_load_failed()} />
+		{/if}
 		{#if created}
 			<PreferenceSection
 				class="border-primary/40"
@@ -239,16 +255,16 @@
 				</PreferenceRow>
 
 				{#if list.reauthentication === 'password'}
-					<div class="space-y-2">
-						<Label for="token-password">{m.tokens_password_label()}</Label>
-						<Input
-							id="token-password"
-							type="password"
-							bind:value={password}
-							autocomplete="current-password"
-						/>
-						<p class="text-muted-foreground text-xs">{m.tokens_password_description()}</p>
-					</div>
+					<AuthField
+						id="token-password"
+						label={m.tokens_password_label()}
+						hint={m.tokens_password_description()}
+						error={passwordError}
+					>
+						{#snippet children(field)}
+							<PasswordInput {...field} bind:value={password} autocomplete="current-password" />
+						{/snippet}
+					</AuthField>
 				{:else if list.reauthentication === 'authenticator'}
 					<p class="text-muted-foreground text-xs">{m.tokens_authenticator_note()}</p>
 				{:else}

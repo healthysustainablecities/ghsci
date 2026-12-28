@@ -239,6 +239,8 @@
 				variant="error"
 				title={m.compare_snapshots_load_failed()}
 				description={problemMessage(comparison.error, '')}
+				actionLabel={m.try_again()}
+				onAction={() => void comparison.refetch()}
 			/>
 		{:else if result?.status === 'running'}
 			<p>{m.compare_snapshots_running({ started: formatDateTime(result.started_at) })}</p>

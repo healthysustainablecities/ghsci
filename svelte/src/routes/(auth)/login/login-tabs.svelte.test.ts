@@ -11,14 +11,12 @@ vi.mock('#lib/api/client.js', () => ({
 import LoginPage from './+page.svelte';
 
 test('which of the two forms is showing is exposed, not only drawn', async () => {
-	// The chosen button differs from the other by background alone; a screen
-	// reader hears two identical buttons.
 	const screen = await render(LoginPage);
-	const signIn = screen.getByRole('button', { name: 'Sign in', exact: true }).first();
-	const other = screen.getByRole('button', { name: 'Request access' }).first();
-	await expect.element(signIn).toHaveAttribute('aria-pressed', 'true');
-	await expect.element(other).toHaveAttribute('aria-pressed', 'false');
+	const signIn = screen.getByRole('radio', { name: 'Sign in' });
+	const other = screen.getByRole('radio', { name: 'Request access' });
+	await expect.element(signIn).toBeChecked();
+	await expect.element(other).not.toBeChecked();
 	await other.click();
-	await expect.element(signIn).toHaveAttribute('aria-pressed', 'false');
-	await expect.element(other).toHaveAttribute('aria-pressed', 'true');
+	await expect.element(signIn).not.toBeChecked();
+	await expect.element(other).toBeChecked();
 });

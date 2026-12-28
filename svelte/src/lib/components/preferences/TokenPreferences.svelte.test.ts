@@ -110,6 +110,21 @@ test('a member confirms with their password and sees the new token once', async 
 	await expect.element(screen.getByText(RAW)).not.toBeInTheDocument();
 });
 
+test('a list that cannot be read again keeps the new token on screen', async () => {
+	api.POST.mockResolvedValue({
+		data: { ...TOKEN, id: 't2', name: 'CI', token: RAW },
+		error: undefined,
+		response: { status: 201 }
+	});
+	api.GET.mockResolvedValueOnce(listing()).mockResolvedValue({ error: { status: 503 } });
+	const screen = await mount();
+	await screen.getByLabelText('Name').fill('CI');
+	await screen.getByLabelText('Your password').fill('a-long-enough-passphrase-42');
+	await screen.getByRole('button', { name: 'Create token' }).click();
+	await expect.element(screen.getByText(/could not be loaded/)).toBeVisible();
+	await expect.element(screen.getByText(RAW)).toBeVisible();
+});
+
 test('a wrong password says so and shows no token', async () => {
 	api.POST.mockResolvedValue({
 		data: undefined,

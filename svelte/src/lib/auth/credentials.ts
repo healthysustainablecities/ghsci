@@ -16,6 +16,10 @@ export function takeFragmentToken(): string | null {
 	return match ? decodeURIComponent(match[1]) : null;
 }
 
+/** The server refused the new password itself, not the link or the address. */
+export const isPasswordRefused = (error: unknown): boolean =>
+	(error as { code?: unknown } | undefined)?.code === 'password_policy';
+
 /** Why an attempt got no verdict (server failing or unreachable, too many tries), or
  *  null when the server did judge what was typed. */
 export function unansweredMessage(response: Response | undefined): string | null {

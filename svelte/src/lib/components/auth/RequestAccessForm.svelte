@@ -24,6 +24,7 @@
 	let submitted = $state(false);
 	let error = $state<string | null>(null);
 
+	const [noteBefore, noteAfter] = around((optional) => m.request_access_note({ optional }));
 	// Article 13: what happens to the address is said where it is asked for,
 	// to someone who has no account and so no other way to have read it.
 	const [noticeBefore, noticeAfter] = around((notice) => m.request_access_privacy({ notice }));
@@ -41,10 +42,7 @@
 		if (err) {
 			// 429 is the only failure a normal person meets here, and it is the
 			// one worth wording carefully: it is about volume, not about them.
-			error =
-				response?.status === 429
-					? 'Too many requests just now. Please try again a little later.'
-					: 'Could not send your request. Please try again.';
+			error = response?.status === 429 ? m.auth_too_many_requests() : m.request_access_failed();
 			return;
 		}
 		submitted = true;
@@ -54,13 +52,13 @@
 {#if submitted}
 	<InlineMessage
 		variant="success"
-		title="Request sent"
-		description="An administrator will be in touch by email if your request is approved."
+		title={m.request_access_sent()}
+		description={m.request_access_sent_body()}
 	/>
 {:else}
 	<form class="space-y-4" onsubmit={submit}>
 		<div class="space-y-2">
-			<Label for="request-email">Your email</Label>
+			<Label for="request-email">{m.request_access_email()}</Label>
 			<Input
 				id="request-email"
 				type="email"
@@ -72,14 +70,16 @@
 		</div>
 		<div class="space-y-2">
 			<Label for="request-note">
-				Anything we should know? <span class="text-muted-foreground">(optional)</span>
+				{noteBefore}<span class="text-muted-foreground">
+					{m.request_access_optional()}
+				</span>{noteAfter}
 			</Label>
 			<Textarea
 				id="request-note"
 				bind:value={note}
 				maxlength={1000}
 				rows={3}
-				placeholder="Who you are, or which city you are working on."
+				placeholder={m.request_access_note_placeholder()}
 			/>
 		</div>
 
@@ -88,7 +88,7 @@
 			 using assistive technology can fill it by accident and be silently
 			 discarded. -->
 		<div class="hidden" aria-hidden="true">
-			<label for="request-company">Company</label>
+			<label for="request-company">{m.signup_honeypot()}</label>
 			<input id="request-company" bind:value={company} tabindex="-1" autocomplete="off" />
 		</div>
 
@@ -103,7 +103,7 @@
 		{/if}
 
 		<Button type="submit" class="w-full" disabled={busy}>
-			{busy ? 'Sending…' : 'Request access'}
+			{busy ? m.auth_sending() : m.request_access_submit()}
 		</Button>
 	</form>
 {/if}

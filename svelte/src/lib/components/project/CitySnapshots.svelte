@@ -8,13 +8,15 @@
 	import { api } from '#lib/api/client.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	import type { components } from '#lib/api/schema.js';
-	import { problemMessage, settled } from '#lib/api/submit.js';
+	import { forProject, problemMessage, settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card } from '#lib/components/ui/card/index.js';
 	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
 	import { ConfirmedAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { QueryState } from '#lib/components/ui/query-state/index.js';
 	import SnapshotComparison from './SnapshotComparison.svelte';
 	import SnapshotContents from './SnapshotContents.svelte';
 	import * as m from '#lib/paraglide/messages.js';
@@ -44,7 +46,7 @@
 		saving = true;
 		const { error } = await settled(
 			api.POST('/api/v1/projects/{project_id}/city-snapshots', {
-				params: { path: { project_id: id } },
+				...forProject(id),
 				body: { label: name }
 			})
 		);
@@ -72,7 +74,7 @@
 	}
 </script>
 
-<section class="bg-card space-y-4 rounded-lg border p-4" aria-labelledby="snapshots-title">
+<Card aria-labelledby="snapshots-title">
 	<div>
 		<h2 id="snapshots-title" class="font-semibold">{m.snapshots_title()}</h2>
 		<p class="text-muted-foreground text-sm">{m.snapshots_description()}</p>
@@ -98,15 +100,18 @@
 		<InlineMessage variant="error" title={failure.title} description={failure.description} />
 	{/if}
 
-	{#if snapshots.isError}
-		<InlineMessage
-			variant="error"
-			title={m.snapshots_load_failed()}
-			description={problemMessage(snapshots.error, '')}
-		/>
-	{:else if snapshots.data?.length}
+	<QueryState
+		loading={snapshots.isPending}
+		loadingMessage={m.snapshots_loading()}
+		failed={snapshots.isLoadingError && m.snapshots_load_failed()}
+		onretry={() => void snapshots.refetch()}
+		empty={!snapshots.data?.length}
+	>
+		{#snippet emptyState()}
+			<p class="text-muted-foreground text-sm">{m.snapshots_none()}</p>
+		{/snippet}
 		<ul class="divide-y">
-			{#each snapshots.data as snapshot (snapshot.id)}
+			{#each snapshots.data ?? [] as snapshot (snapshot.id)}
 				<li class="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
 					<div class="min-w-0 flex-1">
 						<p class="text-sm font-medium break-words">{snapshot.label}</p>
@@ -148,10 +153,10 @@
 			{/each}
 		</ul>
 		<p class="text-muted-foreground text-xs">{m.snapshots_download_note()}</p>
-		{#if snapshots.data.length > 1}
+		{#if snapshots.data && snapshots.data.length > 1}
 			<SnapshotComparison {projectId} snapshots={snapshots.data} />
 		{/if}
-	{/if}
-</section>
+	</QueryState>
+</Card>
 
 <ConfirmedActionDialog action={deletion} />
