@@ -111,6 +111,9 @@ class UploadResponse(BaseModel):
     filename: str
     size_bytes: int
     kind: str
+    fits_worldwide_grid: bool | None = None
+    """Whether a population raster has the cells of the worldwide grids (GHS-POP's
+    100 m, World Mollweide), which take no other. ``None`` for any other kind."""
 
 
 @router.get("/profiles", status_code=status.HTTP_200_OK)
@@ -118,6 +121,30 @@ def list_profiles() -> dict[str, UploadProfileInfo]:
     """The accepted file types + size caps per upload kind — the read-only
     single source the web file-upload component configures itself from."""
     return public_profiles()
+
+
+def _fits_worldwide_grid(path: Path) -> bool:
+    """By the check the run makes of a raster on a worldwide grid."""
+    import rasterio
+    from rasterio.errors import RasterioIOError
+
+    from ghsci.loaders.builtins._population_dataset_registry import (
+        get_population_dataset,
+    )
+    from ghsci.loaders.builtins._raster_grid_canonical import certification_mismatch
+
+    certification = get_population_dataset("ghs_pop_2023a")
+    try:
+        with rasterio.open(path) as raster:
+            return (
+                raster.crs is not None
+                and certification_mismatch(
+                    certification, raster.crs.to_wkt(), raster.transform
+                )
+                is None
+            )
+    except RasterioIOError:  # not a raster the run could read either
+        return False
 
 
 def _free_bytes(path: Path) -> int:
@@ -369,4 +396,7 @@ async def _store_upload(
         filename=dest.filename or dest.path.name,
         size_bytes=dest.size,
         kind=profile.kind,
+        fits_worldwide_grid=await run_in_threadpool(_fits_worldwide_grid, dest.path)
+        if profile.kind == "population_raster"
+        else None,
     )
