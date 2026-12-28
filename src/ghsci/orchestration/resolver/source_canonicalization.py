@@ -26,6 +26,7 @@ from ghsci.settings.project_config import ProjectConfig, source_crs_for
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.uploads import (
+    ensure_raster_upload,
     ensure_single_file_vector_upload,
     source_error_context,
     stage_source_file,
@@ -436,6 +437,10 @@ def _validate(
         # Only an uploaded raster has a local file to sandbox. A ``fetch``
         # source has no source_path here — the loader downloads it at run time.
         if "source_path" in pop_params:
+            ensure_raster_upload(
+                pop_params["source_path"],
+                field_label="sources.population.params.source_path",
+            )
             staged_pop, pop_sha256 = stage_source_file(
                 pop_params["source_path"],
                 uploads_dir=uploads_dir,

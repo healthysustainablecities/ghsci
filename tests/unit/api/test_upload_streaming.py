@@ -67,6 +67,12 @@ def _form(filename: str, content: bytes) -> bytes:
     return _head(filename) + content + _TAIL
 
 
+def _object(size: int) -> bytes:
+    """A GeoJSON's worth of ``size`` bytes: the kept files' content is checked."""
+    head, tail = b'{"type":"FeatureCollection","features":[', b"]}"
+    return head + b" " * (size - len(head) - len(tail)) + tail
+
+
 def _zeros(total: int, chunk: int = 64 * 1024) -> Iterator[bytes]:
     """``total`` bytes, made as they are asked for: a 1 GiB body costs nothing
     unless the server reads it."""
@@ -284,7 +290,7 @@ def test_a_client_that_goes_away_leaves_no_partial_file(tmp_path: Path) -> None:
 
 def test_an_account_s_uploads_stop_at_its_quota(tmp_path: Path) -> None:
     app = _app(tmp_path, uploads_quota_bytes=6 * _MIB)
-    first = _post(app, "region_boundary", [_form("a.geojson", bytes(4 * _MIB))])
+    first = _post(app, "region_boundary", [_form("a.geojson", _object(4 * _MIB))])
     assert first.status == 200, first.body
 
     # Declared: refused before its body is read.
@@ -304,7 +310,7 @@ def test_an_account_s_uploads_stop_at_its_quota(tmp_path: Path) -> None:
     assert late.read <= 3 * _MIB
     assert len(_stored(tmp_path)) == 1
 
-    small = _post(app, "region_boundary", [_form("c.geojson", bytes(_MIB))])
+    small = _post(app, "region_boundary", [_form("c.geojson", _object(_MIB))])
     assert small.status == 200, small.body
 
 
@@ -314,7 +320,7 @@ def test_the_quota_counts_what_the_usage_page_shows(tmp_path: Path) -> None:
     from ghsci.api.maintenance_service import dir_size
 
     app = _app(tmp_path, uploads_quota_bytes=6 * _MIB)
-    first = _post(app, "region_boundary", [_form("a.geojson", bytes(4 * _MIB))])
+    first = _post(app, "region_boundary", [_form("a.geojson", _object(4 * _MIB))])
     assert first.status == 200, first.body
     outside = tmp_path / "outside.bin"
     outside.write_bytes(bytes(_MIB))
@@ -334,7 +340,7 @@ def test_an_upload_never_takes_the_volume_s_last_free_space(
     reserve = 100 * _MIB
     monkeypatch.setattr(uploads, "_free_bytes", lambda _path: reserve + 2 * _MIB)
     app = _app(tmp_path, uploads_reserve_bytes=reserve)
-    fits = _post(app, "region_boundary", [_form("a.geojson", bytes(_MIB))])
+    fits = _post(app, "region_boundary", [_form("a.geojson", _object(_MIB))])
     assert fits.status == 200, fits.body
 
     body = [_head("b.geojson"), *_zeros(3 * _MIB), _TAIL]
@@ -348,7 +354,7 @@ def test_an_upload_never_takes_the_volume_s_last_free_space(
 def test_uploads_are_rate_limited_per_account(tmp_path: Path) -> None:
     app = _app(tmp_path, uploads_per_hour=2)
     for name in ("a.geojson", "b.geojson"):
-        assert _post(app, "region_boundary", [_form(name, b"{}")]).status == 200
+        assert _post(app, "region_boundary", [_form(name, _object(99))]).status == 200
     third = _post(app, "region_boundary", [_form("c.geojson", b"{}")])
     assert third.status == 429
     assert third.json()["code"] == RateLimitedProblem.problem_code
