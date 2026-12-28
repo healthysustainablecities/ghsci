@@ -26,6 +26,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from tests._support.geotiff import tiny_geotiff
 from tests.e2e.conftest import (
     phase_of,
     run_workflow,
@@ -44,7 +45,7 @@ _DATA_PREP = {
 
 def _outside(tmp_path: Path, _uploads: Path) -> Path:
     outside = tmp_path / "outside.tif"
-    outside.write_bytes(b"not yours")
+    outside.write_bytes(tiny_geotiff())
     return outside
 
 
@@ -53,7 +54,7 @@ def _leaf_symlink(tmp_path: Path, uploads: Path) -> Path:
     by the ``O_NOFOLLOW`` open on the leaf, so swapping the target between
     validation and read cannot redirect anything."""
     secret = tmp_path / "secret.tif"
-    secret.write_bytes(b"not yours")
+    secret.write_bytes(tiny_geotiff())
     link = uploads / "link.tif"
     link.symlink_to(secret)
     return link
@@ -63,7 +64,7 @@ def _parent_symlink(tmp_path: Path, uploads: Path) -> Path:
     """Not just the leaf: the walk opens every component with ``O_NOFOLLOW``."""
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    (elsewhere / "pop.tif").write_bytes(b"not yours")
+    (elsewhere / "pop.tif").write_bytes(tiny_geotiff())
     (uploads / "linked").symlink_to(elsewhere, target_is_directory=True)
     return uploads / "linked" / "pop.tif"
 
@@ -79,7 +80,7 @@ def _directory(_tmp_path: Path, uploads: Path) -> Path:
     """Rejected on the fstat, before a staged tempfile is created — otherwise a
     directory passed sizing, got a staging file made for it, and failed later as
     a generic 500 with an empty file left behind."""
-    a_directory = uploads / "adir"
+    a_directory = uploads / "adir.tif"
     a_directory.mkdir()
     return a_directory
 

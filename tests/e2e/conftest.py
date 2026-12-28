@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from ghsci.orchestration.resolver import ResolvedApplyArgs
 from ghsci.settings.deployment import DeploymentConfig
 from tests._support.documented_statuses import watch_documented_statuses
+from tests._support.geotiff import tiny_geotiff
 from tests._support.stub_chain import (
     isolate_loaders,
     seed_backend_for_stub_chain,
@@ -188,7 +189,7 @@ def workflow_config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
     uploads.mkdir(parents=True, exist_ok=True)
     raster = uploads / "pop.tif"
     if not raster.exists():
-        raster.write_bytes(b"stub raster; the loader chain is stubbed out")
+        raster.write_bytes(tiny_geotiff())  # staged; the loader chain is a stub
 
     defaults: dict[str, Any] = {
         "name": "Workflow Test",

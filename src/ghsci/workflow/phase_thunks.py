@@ -341,7 +341,7 @@ def _sandboxed_reader(paths: Any) -> Any:
         is_package_locator,
         resolve_source_locator,
     )
-    from ghsci.uploads import stage_source_file
+    from ghsci.uploads import ensure_single_file_vector_upload, stage_source_file
 
     @contextmanager
     def reader() -> Iterator[Callable[[str, str], str]]:
@@ -358,6 +358,8 @@ def _sandboxed_reader(paths: Any) -> Any:
                     raise NoSchedulableWorkError(
                         f"{field}: no uploads directory to read {path!r} from"
                     )
+                if field.startswith("reporting.boundary_layers."):
+                    ensure_single_file_vector_upload(path, field_label=field)
                 staged, _ = stage_source_file(
                     path,
                     uploads_dir=paths.uploads_dir,

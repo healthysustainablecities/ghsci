@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict
 # The region boundary allowlist is owned by the shared upload-staging module
 # (the single authoritative definition); import it so the upload gate and apply
 # can never disagree on accepted formats.
-from ghsci.uploads import SINGLE_FILE_VECTOR_EXTENSIONS
+from ghsci.uploads import RASTER_EXTENSIONS, SINGLE_FILE_VECTOR_EXTENSIONS
 
 # OSM extracts, population rasters and GTFS feeds can each run to hundreds of
 # MB, so their ceiling sits at the global cap (``storage.uploads_max_size_bytes``,
@@ -72,7 +72,7 @@ UPLOAD_PROFILES: dict[str, UploadProfile] = {
         ),
         UploadProfile(
             kind="population_raster",
-            extensions=frozenset({".tif", ".tiff"}),
+            extensions=RASTER_EXTENSIONS,
             max_size_bytes=_GIB,
         ),
         UploadProfile(

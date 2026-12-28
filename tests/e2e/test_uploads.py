@@ -101,7 +101,9 @@ def _upload(
         (
             "region_boundary",
             "big.geojson",
-            b'{"x":"' + b"A" * 1_300_000 + b'"}',
+            b'{"type":"FeatureCollection","features":[],"x":"'
+            + b"A" * 1_300_000
+            + b'"}',
             ".geojson",
         ),
     ],
