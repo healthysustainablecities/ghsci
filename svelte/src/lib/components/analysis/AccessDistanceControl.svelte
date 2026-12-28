@@ -103,7 +103,7 @@
 					<button
 						{...props}
 						class={[
-							'focus-visible:ring-ring touch-area h-7 rounded underline-offset-4 outline-hidden focus-visible:ring-2',
+							'focus-visible:ring-ring touch-area h-7 rounded underline-offset-4 pointer-coarse:min-w-9 outline-hidden focus-visible:ring-2',
 							checked
 								? 'text-foreground underline decoration-1'
 								: 'text-muted-foreground hover:text-foreground'

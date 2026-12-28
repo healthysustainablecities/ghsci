@@ -83,6 +83,10 @@ test("the access map's switch and its legend's buttons are big enough to touch",
 	await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
 	const legend = page.getByTestId('results-legend');
 	const show = page.getByRole('radiogroup', { name: 'Show' });
+	// The system's font decides how wide the words are: a narrow one leaves the least room.
+	await page.addStyleTag({
+		content: '* { font-family: "Arial Narrow", Arial, sans-serif !important }'
+	});
 	for (const view of ['Within', 'Distance']) {
 		await show.getByRole('radio', { name: view }).tap();
 		await expect(show.getByRole('radio', { name: view })).toBeChecked();
