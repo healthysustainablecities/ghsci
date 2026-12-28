@@ -1,10 +1,9 @@
 <script lang="ts">
-	import { cn } from '#lib/utils.js';
 	import type { Condition } from '#lib/workflow/vocabulary.js';
 	// Only the dot takes the condition colour here; the label stays muted (except
 	// error). This pill sits in a settings sidebar reporting save state — colouring
 	// the word too would make routine autosave shout.
-	import { conditionDotClass } from './conditionClasses';
+	import StatusDot from './StatusDot.svelte';
 
 	// One status indicator (colored dot + label) used everywhere we show state —
 	// the settings sync indicator, the region status — so they look identical. The
@@ -25,13 +24,7 @@
 </script>
 
 <div class="flex items-center gap-2 text-xs" role="status" aria-live="polite">
-	<span
-		class={cn(
-			'h-2 w-2 shrink-0 rounded-full',
-			conditionDotClass(condition),
-			variant === 'working' && 'animate-pulse'
-		)}
-	></span>
+	<StatusDot {condition} class={variant === 'working' ? 'animate-pulse' : ''} />
 	<span class={variant === 'error' ? 'text-destructive font-medium' : 'text-muted-foreground'}>
 		{label}
 	</span>

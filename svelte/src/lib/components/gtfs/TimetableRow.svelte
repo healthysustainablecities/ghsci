@@ -94,7 +94,7 @@
 			<p class="text-destructive mt-0.5 flex flex-wrap items-center gap-2 text-sm">
 				{m.gtfs_check_failed()}
 				<Button variant="link" size="xs" class="h-auto p-0" onclick={() => check.refetch()}>
-					{m.gtfs_try_again()}
+					{m.try_again()}
 				</Button>
 			</p>
 		{:else}

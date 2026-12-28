@@ -214,7 +214,7 @@
 					class="text-sm underline"
 					href={`/api/v1/auth/oauth/${failedProvider}/start?next=${encodeURIComponent(nextTarget())}`}
 				>
-					{m.login_try_again()}
+					{m.try_again()}
 				</a>
 			{/if}
 		{/if}

@@ -8,13 +8,13 @@
 	// never in a store, storage or the query cache, so it cannot outlive the
 	// screen it was shown on.
 	import { Copy, Trash2 } from '@lucide/svelte';
-	import { toast } from 'svelte-sonner';
 	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
 	import { api } from '#lib/api/client.js';
 	import type { components } from '#lib/api/schema.js';
 	import RecentMfaDialog from '#lib/components/admin/RecentMfaDialog.svelte';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
@@ -136,12 +136,6 @@
 		await load();
 	}
 
-	async function copy() {
-		if (!created) return;
-		await navigator.clipboard?.writeText(created.token);
-		toast.success(m.tokens_copied());
-	}
-
 	function askRevoke(token: Token) {
 		revoking = token;
 		revokeError = null;
@@ -186,10 +180,10 @@
 					<code class="bg-muted min-w-0 flex-1 rounded px-2 py-1.5 font-mono text-xs break-all">
 						{created.token}
 					</code>
-					<Button variant="outline" size="sm" onclick={copy}>
+					<CopyButton text={created.token}>
 						<Copy class="size-4" aria-hidden="true" />
 						{m.tokens_copy()}
-					</Button>
+					</CopyButton>
 				</div>
 				<p class="text-muted-foreground text-xs">
 					{usageBefore}<code class="text-foreground font-mono">{HEADER}</code>{usageAfter}

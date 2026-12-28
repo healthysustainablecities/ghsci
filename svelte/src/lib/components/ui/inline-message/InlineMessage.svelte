@@ -17,16 +17,16 @@
 		variants: {
 			variant: {
 				info: {
-					root: 'border-sky-500/25 bg-sky-500/10 text-sky-500'
+					root: 'border-busy/30 bg-busy/10 text-busy-foreground'
 				},
 				warning: {
-					root: 'border-amber-500/30 bg-amber-500/10 text-amber-500'
+					root: 'border-attention/35 bg-attention/10 text-attention-foreground'
 				},
 				error: {
 					root: 'border-destructive/35 bg-destructive/10 text-destructive'
 				},
 				success: {
-					root: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
+					root: 'border-ok/30 bg-ok/10 text-ok-foreground'
 				}
 			}
 		},
@@ -53,6 +53,7 @@
 </script>
 
 <script lang="ts">
+	import * as m from '#lib/paraglide/messages.js';
 	import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from '@lucide/svelte';
 
 	let {
@@ -98,8 +99,8 @@
 				<button
 					type="button"
 					onclick={onDismiss}
-					aria-label="Dismiss"
-					class="text-muted-foreground hover:text-foreground focus-visible:ring-ring -mt-1 -mr-1 shrink-0 rounded p-1 focus-visible:ring-2 focus-visible:outline-hidden"
+					aria-label={m.message_dismiss()}
+					class="text-muted-foreground hover:text-foreground focus-visible:ring-ring touch-area -mt-1 -mr-1 shrink-0 rounded p-1 focus-visible:ring-2 focus-visible:outline-hidden"
 				>
 					<X class="size-4" />
 				</button>

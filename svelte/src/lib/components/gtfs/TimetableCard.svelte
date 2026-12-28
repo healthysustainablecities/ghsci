@@ -275,7 +275,7 @@
 			<div class="mt-1 flex flex-wrap gap-2">
 				{#if failed && !gone}
 					<Button variant="outline" size="sm" onclick={() => void start()}>
-						{m.gtfs_try_again()}
+						{m.try_again()}
 					</Button>
 				{/if}
 				{#if fixed}

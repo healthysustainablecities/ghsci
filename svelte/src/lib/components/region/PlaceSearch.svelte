@@ -140,7 +140,7 @@
 			class="mt-2"
 			variant="warning"
 			title={m.region_search_unavailable()}
-			actionLabel={m.region_search_retry()}
+			actionLabel={m.try_again()}
 			onAction={() => query.refetch()}
 		/>
 	{/if}

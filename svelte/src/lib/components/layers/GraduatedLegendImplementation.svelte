@@ -15,14 +15,14 @@
 	import { Blend, Eye, EyeOff, List } from '@lucide/svelte';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
-	import { conditionDotClass } from '#lib/components/ui/status-pill/index.js';
+	import { StatusDot } from '#lib/components/ui/status-pill/index.js';
 	import {
 		legendClasses,
 		legendLimits,
 		type ChoroplethScale,
 		type ClassTally
 	} from '#lib/choropleth/index.js';
-	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
+	import { HelpHint } from '#lib/components/ui/help-hint/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { compact, formatHeadline } from '#lib/utils.js';
 	import { benchmarkMark } from './benchmark.js';
@@ -101,23 +101,24 @@
 	<div class="flex items-start gap-0.5 pointer-coarse:flex-wrap pointer-coarse:items-center">
 		<div class="min-w-0 flex-1 basis-30 pt-0.5 text-xs font-medium break-words">
 			{#if stale}
-				<span
-					class="mr-1 inline-block size-1.5 rounded-full align-middle {conditionDotClass(
-						'attention'
-					)}"
-					role="img"
-					aria-label={m.indicator_mark_stale()}
-				></span>
+				<StatusDot
+					condition="attention"
+					label={m.indicator_mark_stale()}
+					class="mr-1 size-1.5 align-middle"
+				/>
 			{/if}{title}
 		</div>
 		<div class="ml-auto flex shrink-0 gap-0.5">
 			{#if about}
-				<IndicatorAbout
-					label={fullName}
-					{about}
-					notes={stale ? [m.legend_stale_note()] : []}
-					class="pointer-coarse:size-11"
-				/>
+				<HelpHint
+					label={m.legend_about({ label: fullName })}
+					title={fullName}
+					content={about.summary}
+				>
+					{#each [about.detail, about.basis, stale && m.legend_stale_note()].filter(Boolean) as line (line)}
+						<p class="text-muted-foreground text-xs">{line}</p>
+					{/each}
+				</HelpHint>
 			{/if}
 			{#if onToggleVisible}
 				<button

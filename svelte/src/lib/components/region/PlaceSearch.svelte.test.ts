@@ -83,7 +83,7 @@ test('a geocoder outage is a retryable outage, not "no places match"', async () 
 	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
 
 	await expect.element(screen.getByText(/temporarily unavailable/i)).toBeInTheDocument();
-	await expect.element(screen.getByRole('button', { name: /search again/i })).toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
 	// `Command.Empty` keys off "no options mounted", which is equally true here.
 	expect(document.body.textContent).not.toMatch(/no places match/i);
 });

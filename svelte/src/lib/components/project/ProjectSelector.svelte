@@ -339,7 +339,7 @@
 			variant="error"
 			title={m.projects_load_failed_title()}
 			description={m.projects_load_failed_detail()}
-			actionLabel={m.projects_retry()}
+			actionLabel={m.try_again()}
 			actionDisabled={cardsQuery.isFetching}
 			onAction={() => void cardsQuery.refetch()}
 		/>

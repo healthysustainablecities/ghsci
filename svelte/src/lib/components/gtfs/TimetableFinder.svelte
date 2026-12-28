@@ -234,7 +234,7 @@
 			variant="error"
 			title={m.gtfs_catalogue_unavailable()}
 			onAction={() => list.refetch()}
-			actionLabel={m.gtfs_try_again()}
+			actionLabel={m.try_again()}
 		/>
 	{:else}
 		<figure class="space-y-2">

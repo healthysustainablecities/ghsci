@@ -30,7 +30,7 @@
 		variant="error"
 		{title}
 		{description}
-		actionLabel={m.render_failure_retry()}
+		actionLabel={m.try_again()}
 		onAction={reset}
 	/>
 </div>

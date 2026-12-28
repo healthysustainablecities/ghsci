@@ -49,7 +49,7 @@ export function createDownloads(workspace: AnalysisWorkspace) {
 			status === 'stale'
 				? { text: msg.download_stale(), action: msg.download_update_report() }
 				: status === 'failed'
-					? { text: msg.download_failed(), action: msg.download_try_again() }
+					? { text: msg.download_failed(), action: msg.try_again() }
 					: status === 'absent' && workspace.metrics.length
 						? { text: msg.download_not_made(), action: msg.download_make_report() }
 						: null;
