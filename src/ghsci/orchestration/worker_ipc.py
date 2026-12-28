@@ -87,7 +87,6 @@ class WorkerJob(BaseModel):
     or the canonical params, whose links have none."""
     indicator_slugs: list[str] | None = None
     indicator_params_by_slug: dict[str, dict[str, Any]] | None = None
-    disabled_indicator_slugs: list[str] | None = None
     network_mode: str | None = None
     uploads_dir: str | None = None
     uploads_max_size_bytes: int | None = None

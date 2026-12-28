@@ -1513,7 +1513,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -1527,20 +1527,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -1565,7 +1551,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -1579,20 +1565,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -1617,7 +1589,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -1631,20 +1603,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -1669,7 +1627,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -1683,20 +1641,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -1721,7 +1665,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -1735,20 +1679,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -1773,7 +1703,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -1787,20 +1717,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -1825,7 +1741,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -1839,20 +1755,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -1897,7 +1799,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -1911,20 +1813,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -1949,7 +1837,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -1963,20 +1851,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -2001,7 +1875,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2015,20 +1889,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -2053,7 +1913,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2067,20 +1927,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -2105,7 +1951,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2119,20 +1965,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -2157,7 +1989,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2171,20 +2003,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -2209,7 +2027,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2223,20 +2041,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -2261,7 +2065,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. A point scores 1 within 500 m, else 0 (the published GHSCI method). The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2275,20 +2079,6 @@
             "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
-            "type": "number"
-          },
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
             "type": "number"
           },
           "threshold_m": {
@@ -3053,7 +2843,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_bar_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_bar_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3061,22 +2851,8 @@
       "name": "Sample-point access to bar",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3099,7 +2875,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_cafe_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_cafe_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3107,22 +2883,8 @@
       "name": "Sample-point access to cafe",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3145,7 +2907,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_convenience_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_convenience_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3153,22 +2915,8 @@
       "name": "Sample-point access to convenience store",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3191,7 +2939,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_fast_food_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_fast_food_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3199,22 +2947,8 @@
       "name": "Sample-point access to fast food outlet",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3237,7 +2971,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_food_court_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_food_court_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3245,22 +2979,8 @@
       "name": "Sample-point access to food court",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3283,7 +3003,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_fresh_food_market_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_fresh_food_market_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3291,22 +3011,8 @@
       "name": "Sample-point access to fresh food market",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3329,7 +3035,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_large_public_green_space_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_large_public_green_space_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3337,22 +3043,8 @@
       "name": "Sample-point access to large public green space (>=1 ha, NDVI >=0.2)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3395,7 +3087,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_gtfs_any_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_gtfs_any_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3403,22 +3095,8 @@
       "name": "Sample-point access to transit stop (GTFS)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3441,7 +3119,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_gtfs_freq_20_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_gtfs_freq_20_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3449,22 +3127,8 @@
       "name": "Sample-point access to transit stop (GTFS, headway <=20min)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3487,7 +3151,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_gtfs_freq_30_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_gtfs_freq_30_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3495,22 +3159,8 @@
       "name": "Sample-point access to transit stop (GTFS, headway <=30min)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3533,7 +3183,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_osm_any_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_osm_any_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3541,22 +3191,8 @@
       "name": "Sample-point access to public transport (OSM)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3579,7 +3215,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pub_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pub_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3587,22 +3223,8 @@
       "name": "Sample-point access to pub",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3625,7 +3247,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_open_space_any_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_open_space_any_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3633,22 +3255,8 @@
       "name": "Sample-point access to public open space (any size)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3671,7 +3279,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_open_space_large_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_open_space_large_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3679,22 +3287,8 @@
       "name": "Sample-point access to public open space (>=1.5 ha)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",
@@ -3717,7 +3311,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_restaurant_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_restaurant_m': 1 if the nearest destination is within the threshold, else 0 (published GHSCI v0).",
       "materializations_json": {
         "kinds": []
       },
@@ -3725,22 +3319,8 @@
       "name": "Sample-point access to restaurant",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\nA point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:\nthe published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
         "properties": {
-          "scoring": {
-            "default": "binary",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring",
-            "type": "string"
-          },
-          "slope": {
-            "default": 5.0,
-            "title": "Slope",
-            "type": "number"
-          },
           "threshold_m": {
             "default": 500,
             "title": "Threshold M",

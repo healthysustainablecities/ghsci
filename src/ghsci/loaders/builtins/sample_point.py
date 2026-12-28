@@ -272,8 +272,7 @@ class SamplePointLoaderParams(BaseModel):
     duplicate points emitted at a junction where several edges share a start
     node), as legacy GHSCI's ``_07_locate_origins_destinations`` does
     (``DELETE … st_equals``). Resolver-owned from the methodology
-    (``dedup_junctions``); the project setting ``sample_points.dedup_coincident`` is
-    not read."""
+    (``dedup_junctions``)."""
 
     exclude_highways: tuple[str, ...] = Field(
         default=(),

@@ -505,7 +505,7 @@ async def export_legacy_layer(
         write_legacy_layer,
     )
     from ghsci.launch.run_launcher import resolve_paths
-    from ghsci.settings.draft import project_config_from_stored_json
+    from ghsci.settings.draft import stored_project_config
 
     ensure_project_readable(request, project_id)
     pid = ProjectId(project_id)
@@ -528,7 +528,7 @@ async def export_legacy_layer(
                 f"no published snapshot to export: {exc}",
                 context={"project_id": str(project_id)},
             ) from exc
-        config = project_config_from_stored_json(published[1].config_json)
+        config = stored_project_config(published[1].config_json)
         if layer == "indicators_sample_points":
             reason = per_point_unavailable(snapshot)
             if reason is not None:

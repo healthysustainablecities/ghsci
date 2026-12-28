@@ -18,7 +18,6 @@ from typing import Any
 from ghsci._hashing import canonical_digest
 from ghsci.catalog.resolution import hash_project_config, resolve_project_sources_json
 from ghsci.settings import ProjectConfig
-from ghsci.settings.draft import normalize_draft
 from ghsci.storage.codenames import free_codename
 from ghsci.storage.errors import (
     DraftChangedError,
@@ -551,7 +550,7 @@ class SqliteProjectConfigRepository:
         if row is None or row["draft_config_json"] is None:
             return None
         parsed: dict[str, object] = from_json_text(row["draft_config_json"])
-        return normalize_draft(parsed)
+        return parsed
 
     def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         row = fetch_one(

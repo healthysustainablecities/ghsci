@@ -461,8 +461,7 @@ class RasterGridLoaderParams(BaseModel):
                     "Which cells a canonical grid has is required to be "
                     "dataset-independent, and a threshold would drop cells by their "
                     "values. Curated canonical grids "
-                    "are complete by contract; filter for VISUALISATION downstream "
-                    "(settings.population.threshold)."
+                    "are complete by contract."
                 )
             if self.dataset_id is None:
                 raise ValueError(

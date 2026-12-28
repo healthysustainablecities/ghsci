@@ -20,7 +20,6 @@ from ghsci.settings import (
     SourceSelection,
 )
 from ghsci.settings.metadata import OSM_DATASET_METADATA
-from ghsci.settings.population import PopulationConfig
 
 # ---------------------------------------------------------------------------
 # Project-config builders (Test Data Builder pattern).
@@ -70,8 +69,7 @@ def make_project_sources(
     **overrides: Any,
 ) -> ProjectSources:
     """``ProjectSources`` with all mandatory sources filled. Pass a source to
-    override its default; ``**overrides`` covers any other field (e.g. ``gtfs``,
-    ``custom_data``). (Processing config — ``street_network`` and the
+    override its default; ``**overrides`` covers any other field. (Processing config — ``street_network`` and the
     accessibility-pipeline sections ``sample_points`` / ``accessibility`` /
     ``poi`` — lives on ``ProjectConfig``, not here; pass it to
     ``make_project_config``.)"""
@@ -88,7 +86,6 @@ def make_project_config(
     region: Any | None = None,
     buffer_m: float = 0.0,
     population: SourceSelection | None = None,
-    population_config: PopulationConfig | None = None,
     osm: SourceSelection | None = None,
     gtfs: list[SourceSelection] | None = None,
     sources: ProjectSources | None = None,
@@ -98,8 +95,8 @@ def make_project_config(
 
     Defaults: a ``bounds`` region (no place-pin, so it passes apply
     validation), a raster population source, and a Mode-B OSM source with
-    provenance metadata. Override the region, individual sources, or population
-    processing config via the keyword args, hand a fully-built ``sources`` to
+    provenance metadata. Override the region or individual sources
+    via the keyword args, hand a fully-built ``sources`` to
     replace the bundle, or pass any other top-level field through ``**overrides``.
 
     ``buffer_m`` sets ``region.buffer_m`` (the acquisition buffer). It is a
@@ -124,6 +121,5 @@ def make_project_config(
         "target_year": 2024,
         "country": CountryReference(code="ES"),
         "sources": sources,
-        "population": population_config or PopulationConfig(),
     }
     return ProjectConfig(**{**defaults, **overrides})

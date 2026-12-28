@@ -205,7 +205,7 @@ def test_every_value_is_the_projects_own(tmp_path: Path) -> None:
 
 
 def test_distances_and_thresholds_are_those_of_the_results(tmp_path: Path) -> None:
-    walk = SimpleNamespace(parameters_json={"threshold_m": 800, "scoring": "binary"})
+    walk = SimpleNamespace(parameters_json={"threshold_m": 800})
     context = build_context(
         open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES)),
         las_palmas_template(),
@@ -489,7 +489,7 @@ def _with_heat(root: Path, *, lst_computed: bool = True) -> Path:
     """The snapshot, with the green and heat results, the season's observations and
     the grid layer ``lst_c``: 31, 32, ... on the scoped cells, none on the first, and
     99 on the one in the buffer. Its grid indicator is a step with no stored rows.
-    Without ``lst_computed`` the city's temperature is switched off, its data loaded."""
+    Without ``lst_computed`` the city's temperature is not computed, its data loaded."""
     write_snapshot(root, REGION_VALUES)
     directory = root / "snapshots" / GENERATION
     with spatial_session() as con:
@@ -576,7 +576,7 @@ def test_lst_map_drawn_from_grid_layer(tmp_path: Path) -> None:
 
 
 def test_no_lst_map_when_the_project_did_not_compute_it(tmp_path: Path) -> None:
-    """Switched off (``indicators.display``) with its data still loaded: no map, no
+    """Not computed, with its data loaded: no map, no
     season and no credit, and the rest of the report as it was."""
     on, off = (
         build_context(

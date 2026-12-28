@@ -181,8 +181,9 @@ def test_a_loader_code_carried_by_an_expectation_failure_is_the_subtype(
         ),
         pytest.param(
             ValueError(
-                "indicator run rejected: street_network.profile='cycling' is a "
-                "DIRECTED profile and the accessibility engine routes undirected"
+                "indicator run rejected: street_network.profile='cycling'. Indicators "
+                "can be calculated for walking only: set it to ghsci_pedestrian in the "
+                "project file."
             ),
             "workflow",
             "unknown_error",
@@ -209,15 +210,6 @@ def test_a_loader_code_carried_by_an_expectation_failure_is_the_subtype(
             "unknown_error",
             "osm_source_coverage_insufficient",
             id="extraction-error-unwrapped",
-        ),
-        pytest.param(
-            UnresolvableConfigError(
-                "indicators.display references unknown metric(s) ['walkability_x'] or state(s) []"
-            ),
-            "workflow",
-            "unresolvable_config",
-            "indicator_settings_invalid",
-            id="unknown-metric",
         ),
         pytest.param(
             UnresolvableConfigError(

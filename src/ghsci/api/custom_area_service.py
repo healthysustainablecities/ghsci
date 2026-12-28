@@ -20,6 +20,7 @@ import shapely
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import canonical_digest
+from ghsci.api.class_counts import unprocessable
 from ghsci.api.errors import RegionResolutionError
 from ghsci.api.region_service import (
     RegionPreviewRequest,
@@ -203,7 +204,10 @@ def preview_custom_areas(
     """The areas of ``request.areas`` over ``request.region``, as the run reads them.
 
     A file that cannot be read or checked is a ``RegionResolutionError`` (400),
-    as for the region preview."""
+    as for the region preview; no file at all is a 422."""
+    areas = request.areas
+    if not areas.path:
+        raise unprocessable("areas.path is not set: choose a file of areas first")
     summary = preview_region(
         RegionPreviewRequest(
             region=request.region,
@@ -217,7 +221,6 @@ def preview_custom_areas(
     region_geojson = summary.geometry_geojson
     if region_geojson is None:  # include_geometry=True asked for it
         raise RegionResolutionError("The region preview returned no geometry.")
-    areas = request.areas
     source_crs = source_crs_for(areas.source_crs, request.default_source_crs)
     metric_crs = crs_id(request.metric_crs)
     try:

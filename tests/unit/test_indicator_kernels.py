@@ -20,7 +20,6 @@ from ghsci.indicators.builtins._kernels import (
     element_wise_max,
     element_wise_weighted_mean,
     grouped_population_weighted_mean,
-    soft_threshold_score,
     z_score_sum_against_benchmark,
 )
 from ghsci.indicators.builtins._params import (
@@ -45,46 +44,6 @@ class _Row:
 
 def _fid(label: str) -> UUID:
     return UUID(int=hash(label) & ((1 << 128) - 1))
-
-
-# ---- soft_threshold_score (Pattern A) -------------------------------
-
-
-def test_soft_threshold_at_zero_distance_is_near_one() -> None:
-    s = soft_threshold_score(0.0, threshold_m=500, slope=5.0)
-    assert s == pytest.approx(1.0 / (1.0 + math.exp(-5.0)), rel=1e-9)
-    assert s > 0.99
-
-
-def test_soft_threshold_at_threshold_is_half() -> None:
-    s = soft_threshold_score(500.0, threshold_m=500, slope=5.0)
-    assert s == pytest.approx(0.5, rel=1e-9)
-
-
-def test_soft_threshold_at_double_threshold_decays() -> None:
-    s = soft_threshold_score(1000.0, threshold_m=500, slope=5.0)
-    # exp(5 * (1000-500)/500) = exp(5) ≈ 148.41 → 1/(1+148.41) ≈ 0.0067
-    assert s == pytest.approx(1.0 / (1.0 + math.exp(5.0)), rel=1e-9)
-    assert s < 0.01
-
-
-@pytest.mark.parametrize(
-    "distance_m",
-    [
-        None,
-        math.nan,
-        1e9,  # math.exp would overflow without the clamp
-        math.inf,
-        # Corrupted distances: unguarded, the logistic gives them full access.
-        -math.inf,
-        -1e9,
-        -100.0,
-    ],
-)
-def test_soft_threshold_unreachable_or_corrupted_distance_is_zero(
-    distance_m: float | None,
-) -> None:
-    assert soft_threshold_score(distance_m, threshold_m=500, slope=5.0) == 0.0
 
 
 def _rows(batch: Any) -> list[Any]:
@@ -370,8 +329,7 @@ def test_grouped_pop_weighted_reads_a_nonfinite_value_as_a_null() -> None:
     ("values", "message"),
     [
         ({"threshold_m": 0}, "threshold_m"),
-        ({"slope": 0.0}, "slope"),
-        ({"slope": math.inf}, "finite"),
+        ({"threshold_m": math.inf}, "finite"),
     ],
 )
 def test_access_score_params_rejects(values: dict[str, Any], message: str) -> None:

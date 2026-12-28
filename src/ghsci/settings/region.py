@@ -9,7 +9,7 @@ from pydantic import Field, field_validator, model_validator
 
 from ghsci.roi import require_osm_pin_pair, require_valid_lonlat_bbox
 from ghsci.roi._geometry import LEGACY_STUDY_BUFFER_M
-from ghsci.settings._base import CRSCode, SettingsModel
+from ghsci.settings._base import CRSCode, SettingsModel, UploadedFile
 
 _GEOJSON_REGION_TYPES = frozenset(
     {"Polygon", "MultiPolygon", "Feature", "FeatureCollection", "GeometryCollection"}
@@ -26,7 +26,7 @@ class _RegionBase(SettingsModel):
     unbuffered analysis region. Common to every region ``kind``."""
 
 
-class RegionFromFile(_RegionBase):
+class RegionFromFile(_RegionBase, UploadedFile):
     kind: Literal["file"] = "file"
     path: str
     """Server-side locator of the region file: an absolute path, or a
@@ -41,15 +41,6 @@ class RegionFromFile(_RegionBase):
     """CRS used only when the file carries no embedded CRS metadata. Embedded
     file metadata wins; the project-level default_source_crs fills this when
     omitted."""
-    original_filename: str | None = None
-    """Provenance/UI only: the human filename the user uploaded (``path`` is an
-    opaque server path). Recorded in the snapshot so lineage shows which file
-    backs the region, and re-shown by the web editor after a tab switch. The
-    resolver excludes it from the RegionLoader file spec — it never influences
-    geometry resolution."""
-    size_bytes: int | None = None
-    """Provenance/UI only: the uploaded file's size in bytes. Same exclusion
-    as ``original_filename`` — display/lineage, not a loader input."""
     # Legacy GHSCI's ``urban_intersection: true`` makes the region the boundary
     # INTERSECTED with the urban centre (``_01``). There is no clip step here: supply
     # the intersected polygon. Pointing ``path`` at the urban-centre polygon alone

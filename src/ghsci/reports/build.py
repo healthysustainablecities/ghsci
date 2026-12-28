@@ -62,6 +62,7 @@ from ghsci.roi._where import (
     respell_gdal_where,
 )
 from ghsci.settings import ProjectConfig
+from ghsci.settings._base import without_file_names
 from ghsci.settings.reporting import ReportImage
 from ghsci.storage.ids import IndicatorResultSetId
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
@@ -540,7 +541,9 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
     report node, are over this."""
 
     def dump(value: Any) -> Any:
-        return None if value is None else value.model_dump(mode="json", by_alias=True)
+        if value is None:
+            return None
+        return without_file_names(value.model_dump(mode="json", by_alias=True))
 
     return {
         "reporting": dump(project.reporting),
@@ -562,7 +565,7 @@ def report_settings_identity(project: ProjectConfig) -> dict[str, Any]:
 def reports_by_areas(project: ProjectConfig) -> bool:
     """Whether ``project`` asks for a report drawn by its custom areas: the one
     test the report's identity, its inputs (``assets.graph``) and its maps ask."""
-    return project.custom_areas is not None and project.custom_areas.report_by_areas
+    return project.own_areas is not None and project.own_areas.report_by_areas
 
 
 def report_slugs(*, by_areas: bool) -> frozenset[str]:
@@ -572,8 +575,7 @@ def report_slugs(*, by_areas: bool) -> frozenset[str]:
 
 def grid_layers_drawn(snapshot: GenerationSnapshot, mode: str) -> list[str]:
     """The ``GRID_LAYER_MAPS`` layers the report draws: temperature's only when the
-    project computed the city's temperature. Its data stays loaded when the indicator
-    is switched off, and an indicator that is off has no map."""
+    run computed the city's temperature."""
     computed = _set_ids(snapshot, {_HEAT_TEMPERATURE}, mode)
     return list(GRID_LAYER_MAPS.values()) if computed else []
 

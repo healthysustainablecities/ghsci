@@ -1,8 +1,8 @@
-"""Tier 2 — tests for spatial validation, YAML 1.2, Accept negotiation, and pure draft migrations."""
+"""Tier 2 — tests for spatial validation, YAML 1.2, Accept negotiation, and stored settings."""
 
 from __future__ import annotations
 
-import logging
+import json
 from typing import Any
 
 import pytest
@@ -11,7 +11,8 @@ from pydantic import ValidationError
 from ghsci.api.routes.config import _prefers_yaml
 from ghsci.settings.aggregation import RegularGridAggregation
 from ghsci.settings.custom_areas import CustomAreasConfig
-from ghsci.settings.draft import normalize_draft
+from ghsci.settings.draft import stored_project_config
+from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromFile, RegionFromGeoJSON, RegionFromWKT
 from ghsci.settings.serialization import (
     YamlParseError,
@@ -109,50 +110,32 @@ def test_accept_header_prefers_yaml_respects_q_weights(
     assert _prefers_yaml(accept) is expected
 
 
-def test_normalize_draft_is_pure_and_logs_applied_steps(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    original: dict[str, object] = {
-        "name": "Legacy",
-        "accessibility": {"obsolete": True},
-        "indicators": {"disabled": ["foo"], "display": {}},
-        "population": {
-            "grid_method": "canonical",
-            "active_grid_name": "g1_mollweide_100m",
-        },
-    }
-    snapshot = {
-        "name": "Legacy",
-        "accessibility": {"obsolete": True},
-        "indicators": {"disabled": ["foo"], "display": {}},
-        "population": {
-            "grid_method": "canonical",
-            "active_grid_name": "g1_mollweide_100m",
-        },
-    }
+def test_stored_settings_skip_unknown_keys_and_outside_ones_refuse_them() -> None:
+    known = make_project_config()
+    stored = known.model_dump(mode="json", by_alias=True)
+    stored["population"] = {"round_value": False}
+    stored["sources"]["custom_data"] = []
+    stored["street_network"]["reader"] = "pyrosm"
 
-    with caplog.at_level(logging.DEBUG, logger="ghsci.settings.draft"):
-        normalized = normalize_draft(original)
+    assert stored_project_config(stored) == known
+    assert stored_project_config(json.dumps(stored)) == known
+    for section, key in (("population", None), ("street_network", "reader")):
+        outside = known.model_dump(mode="json", by_alias=True)
+        if key is None:
+            outside[section] = stored[section]
+        else:
+            outside[section][key] = stored[section][key]
+        with pytest.raises(ValidationError, match=key or section):
+            ProjectConfig.model_validate(outside)
+        with pytest.raises(ValidationError, match=key or section):
+            project_config_from_yaml(json.dumps(outside))
 
-    # Caller's dict and nested dicts were never mutated in place.
-    assert original == snapshot
-    assert "accessibility" not in normalized
-    assert normalized["indicators"] == {"display": {}}
-    assert normalized["aggregation"] == {
-        "method": "canonical",
-        "active_grid_name": "g1_mollweide_100m",
-    }
-    assert any(
-        "normalized legacy project draft" in rec.message for rec in caplog.records
-    )
 
-    # Already-clean drafts return the exact same object with no copy.
-    assert normalize_draft(normalized) is normalized
-
-    # Unhashable malformed grid_method passes through without TypeError.
-    malformed: dict[str, object] = {"population": {"grid_method": {"bad": 1}}}
-    migrated = normalize_draft(malformed)
-    assert migrated["aggregation"] == {"method": {"bad": 1}}
+def test_a_stored_value_that_is_no_longer_valid_is_still_an_error() -> None:
+    stored = make_project_config().model_dump(mode="json", by_alias=True)
+    stored["indicators"]["display"] = {"sp_walkability_index": "off"}
+    with pytest.raises(ValidationError, match="display"):
+        stored_project_config(stored)
 
 
 def test_region_geojson_unhashable_type_raises_validation_error() -> None:

@@ -6,14 +6,12 @@ This is a **separate config surface** from the loader/pipeline sections
 its own Pydantic ``parameters`` model — see ``@indicator(parameters=...)``).
 
 The indicator set is unified — **one slug per metric**. Wherever v2's
-computation can diverge from the published GHSCI methodology (binary vs
-soft-threshold access, sum vs weighted-mean daily-living, within-city vs
-benchmark walkability, percent vs fraction, ``sample_point_snap`` …) the choice
+computation can diverge from the published GHSCI methodology (sum vs weighted-mean
+daily-living, within-city vs benchmark walkability, ``sample_point_snap`` …) the choice
 is a **parameter ``override``** on that slug.
 Defaults reproduce the published methodology; the modern alternatives are opt-in
 override values. ``display`` says, per published metric, whether Analysis lists
-it and whether it is computed at all (it is not a variant selector — there are
-no ``__legacy`` twins).
+it; every indicator is computed whatever it says.
 
 Permissive by design at authoring time (the draft stores partial config); each
 override is validated against the target indicator's parameter schema at apply /
@@ -40,22 +38,16 @@ class IndicatorSettings(BaseModel):
     ``{slug: {param: value}}``. Each value overrides that indicator's parameter
     defaults; unspecified params keep their (published) defaults. Validated
     against the indicator's parameter schema at apply (an unknown slug, unknown
-    param, or bad value fails there). Example — opt into the modern soft-threshold
-    score and nearest-node snap: ``{"sp_access_fresh_food_market_score":
-    {"scoring": "soft_threshold"}, "sp_distance_fresh_food_market_m":
-    {"sample_point_snap": "nearest_node"}}``. Each item of
+    param, or bad value fails there). Example — the nearest-node snap:
+    ``{"sp_distance_fresh_food_market_m": {"sample_point_snap": "nearest_node"}}``.
+    Each item of
     ``GET /api/v1/projects/{project_id}/indicators`` carries that slug's
     ``parameters_schema`` (JSON Schema 2020-12) — the options and their defaults.
     (``/api/v1/catalog/indicators`` is a *planned* surface, not routed in v1.)"""
 
-    display: dict[str, Literal["shown", "hidden", "off"]] = Field(default_factory=dict)
+    display: dict[str, Literal["shown", "hidden"]] = Field(default_factory=dict)
     """Per published metric (the key ``GET /api/v1/catalog/metrics`` gives each
-    item), how this project treats it: ``shown`` lists it in Analysis,
-    ``hidden`` keeps computing it (downloads, the metrics that need it) without
-    listing it, ``off`` stops computing it. Only choices that differ from the
-    code default are stored; an absent key is the default. ``off`` reaches every
-    slug of the metric: a metric that *requires* one cascades out too, one whose
-    input on it is *optional* still computes with the absent-fallback (e.g.
-    ``sp_access_pt_any_score`` falls back to OSM-only) — never the switched-off
-    slug's frozen prior results. Showing or hiding changes no fingerprint;
-    switching off takes effect at the next run. An unknown key fails at apply."""
+    item), whether Analysis lists it: ``shown`` or ``hidden``. Both are computed and
+    downloadable. Only choices that differ from the code default are stored; an
+    absent key is the default. Changes no fingerprint. A key of no
+    published metric is ignored."""

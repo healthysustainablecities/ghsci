@@ -35,7 +35,7 @@ from ghsci.api.errors import SnapshotUnusableError
 from ghsci.api.snapshot_compare import IndicatorVerdict, compare_results
 from ghsci.loaders.builtins.kept_layers import KEPT_DIR, KEPT_NAME
 from ghsci.redaction import redact_secrets
-from ghsci.settings import ProjectConfig
+from ghsci.settings.draft import stored_project_config
 from ghsci.settings.gtfs_links import feed_source
 from ghsci.storage.errors import NotFoundError, ProjectDbUnavailableError
 from ghsci.storage.ids import ProjectId, new_row_id
@@ -120,7 +120,7 @@ def kept_settings(
     )
     sources["gtfs"] = _timetables(sources.get("gtfs", []), files)
     config["region"] = _region(config["region"], files)
-    if config.get("custom_areas"):
+    if (config.get("custom_areas") or {}).get("path"):
         config["custom_areas"] = _custom_areas(config["custom_areas"], files)
     (kept / KEPT_NAME).write_text(json.dumps(_layer_facts(files.inputs)))
     return config
@@ -382,7 +382,7 @@ class SnapshotReruns:
             config = settings(self.artifacts_dir(hidden) / KEPT_DIR)
             config["codename"] = codename
             try:
-                ProjectConfig.model_validate(config)
+                stored_project_config(config)
             except ValidationError as exc:
                 # Not the error's own text: it quotes values, paths among them.
                 wrong = "; ".join(

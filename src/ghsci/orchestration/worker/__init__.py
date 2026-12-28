@@ -166,7 +166,6 @@ def _resolve_run_phases(
                 "sources": {},
                 "params_by_role": {},
                 "params_by_slug": job.indicator_params_by_slug or {},
-                "disabled_slugs": set(job.disabled_indicator_slugs or []),
                 "network_mode": job.network_mode or "ghsci_pedestrian",
                 "methodology": methodology,
             }
@@ -179,7 +178,6 @@ def _resolve_run_phases(
             "sources": {},
             "params_by_role": {},
             "params_by_slug": ind_args.params_by_slug,
-            "disabled_slugs": set(ind_args.disabled_slugs),
             "network_mode": ind_args.network_mode,
             "methodology": methodology,
         }
@@ -190,7 +188,6 @@ def _resolve_run_phases(
         "sources": args.sources,
         "params_by_role": args.params_by_role,
         "params_by_slug": {},
-        "disabled_slugs": set(),
         "network_mode": args.network_mode,
         "methodology": methodology,
     }
@@ -327,10 +324,10 @@ def _run_job(job: WorkerJob) -> int:
     # and the parent's reaper still marks the run failed on the abnormal exit.
     try:
         from ghsci.settings import DeploymentConfig
-        from ghsci.settings.draft import project_config_from_stored_json
+        from ghsci.settings.draft import stored_project_config
 
         deployment = DeploymentConfig.model_validate_json(job.deployment_json)
-        config = project_config_from_stored_json(job.config_json)
+        config = stored_project_config(job.config_json)
 
         # Structured logging + correlation context for the subprocess: every
         # worker log line carries the originating trace_id (from the launching
@@ -406,7 +403,6 @@ def _run_job(job: WorkerJob) -> int:
             sources=phases["sources"],
             params_by_role=phases["params_by_role"],
             params_by_slug=phases["params_by_slug"],
-            disabled_slugs=phases["disabled_slugs"],
             indicator_max_workers=deployment.executor.indicator_workers,
             network_mode=phases["network_mode"],
             methodology=phases["methodology"],

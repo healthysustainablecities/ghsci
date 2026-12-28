@@ -107,30 +107,20 @@ def test_indicators_before_any_ingest_are_refused(
     assert "data_preparation" in repr(problem), problem
 
 
-def test_nothing_to_compute_leaves_an_incident_naming_the_indicators(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+def test_own_areas_without_a_file_refuse_the_run(
+    workflow_client: TestClient, tmp_path: Path
 ) -> None:
-    """Every indicator turned off: the phase is refused at launch, and the
-    failure screen sends the user to Settings > Indicators on this subtype."""
-    from ghsci.indicators.metrics import published_metrics
-
+    """Refused at the start, naming the setting: nothing is prepared for nothing."""
     pid = str(uuid4())
-    _ingest(
+    seed_draft(
         workflow_client,
         pid,
-        tmp_path,
-        indicators={"display": {m.key: "off" for m in published_metrics()}},
+        _config(tmp_path, custom_areas={"report_by_areas": True}),
     )
-
-    state = run_workflow(workflow_client, pid, **_INDICATORS)
-
-    assert state["status"] == "failed", state
-    phase = phase_of(state, "indicator_computation")
-    diagnostics = workflow_client.get(f"/api/v1/runs/{phase['id']}/diagnostics")
-    assert diagnostics.status_code == 200, diagnostics.text
-    root = diagnostics.json()["root_incident"]
-    assert root is not None
-    assert root["error_subtype"] == "no_schedulable_indicators"
+    status, problem = start_workflow(workflow_client, pid, **_DATA_PREP)
+    assert status == 400, problem
+    assert problem["code"] == "unresolvable_config"
+    assert "custom_areas.path" in repr(problem)
 
 
 def test_a_directed_profile_leaves_an_incident_naming_the_street_network(

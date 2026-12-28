@@ -282,7 +282,7 @@ def bound_upstream_result_set(
     ``upstream_result_sets`` is the dispatcher's map of the sets that succeeded
     in THIS run (computed, reused or re-adopted on resume). A consumer binds to
     those and only those: a slug missing from the map was not dispatched in this
-    run and counts as absent, as a disabled one does. The newest succeeded set
+    run and counts as absent. The newest succeeded set
     is not a substitute — after a failed run it can be one that was never
     published, so the consumer would be computed from, and keyed on, an
     upstream other than the one published beside it.
@@ -382,8 +382,8 @@ class InputResolver:
         fingerprint reflects them.
 
         ``unavailable_upstreams`` is the run-scoped consistency invariant: slugs
-        whose result_sets must NOT be served this run — indicators the project
-        disabled plus indicators that failed/skipped earlier in the same run.
+        whose result_sets must NOT be served this run: the indicators that
+        failed or were skipped earlier in it.
         This is the single compute-path consumption point for upstream results,
         so enforcing it here holds for any dispatcher (sequential, the future
         parallel pool, direct worker calls). An unavailable *optional* dependency
@@ -890,7 +890,7 @@ class InputResolver:
                 f"IndicatorResultInput {alias!r} on indicator "
                 f"{spec.slug!r}: dependency "
                 f"{input_obj.dependency_indicator_slug!r} is unavailable "
-                "this run (disabled or failed upstream); refusing to "
+                "this run (failed upstream); refusing to "
                 "serve its prior result_set (stale-epoch guard)"
             )
         upstream_rs = bound_upstream_result_set(

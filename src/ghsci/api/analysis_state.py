@@ -27,7 +27,7 @@ from ghsci.indicators.methodology import DEFAULT_METHODOLOGY
 from ghsci.indicators.metrics import indicator_outputs
 from ghsci.launch.fingerprints import AnalysisFingerprints
 from ghsci.settings import ProjectConfig
-from ghsci.settings.draft import project_config_from_stored_json
+from ghsci.settings.draft import stored_project_config
 from ghsci.storage.errors import (
     NotFoundError,
     ProjectDbUnavailableError,
@@ -260,8 +260,8 @@ def compute_fingerprints(
     A phase reads the phases before it through their outputs, not their
     settings: a change upstream reaches it as ``blocked`` and then
     ``upstream_generation_changed``, so hashing upstream settings again only made
-    a setting that feeds none of a phase's nodes (a citation, the map's
-    population threshold) mark it out of date. Code is left out on purpose: a
+    a setting that feeds none of a phase's nodes (a citation, an
+    uploaded file's name) mark it out of date. Code is left out on purpose: a
     deploy is not a settings change, and the runtime keys already notice it.
 
     ``population_revisions=False`` leaves out the population revisions (the
@@ -437,7 +437,7 @@ class AnalysisStateService:
 
         config: ProjectConfig | None
         try:
-            config = ProjectConfig.model_validate(draft) if draft is not None else None
+            config = stored_project_config(draft) if draft is not None else None
         except ValidationError:
             config = None
         if config is None:
@@ -778,7 +778,7 @@ class AnalysisStateService:
             snapshot = self._control_plane.project_config.get_snapshot(
                 ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
             )
-            config = project_config_from_stored_json(snapshot.config_json)
+            config = stored_project_config(snapshot.config_json)
         except Exception:  # noqa: BLE001 - an unreadable snapshot has no build to compare
             return None, None, None
         return (

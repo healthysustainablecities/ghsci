@@ -20,21 +20,18 @@ def test_each_share_has_the_walk_of_its_own_scores() -> None:
     rules = published_walk_rules(
         _sets(
             pop_pct_access_500m_convenience_score={},
-            pct_access_500m_convenience_score={
-                "threshold_m": 800,
-                "scoring": "soft_threshold",
-            },
+            pct_access_500m_convenience_score={"threshold_m": 800},
             # The better of two sources, each scored at its own distance.
             pop_pct_access_500m_pt_any_score={},
-            sp_access_pt_osm_any_score={"threshold_m": 500, "scoring": "binary"},
+            sp_access_pt_osm_any_score={"threshold_m": 500},
             sp_distance_pt_gtfs_any_m={},
-            sp_access_pt_gtfs_any_score={"threshold_m": 400, "scoring": "binary"},
+            sp_access_pt_gtfs_any_score={"threshold_m": 400},
             # No published score behind it: no walk to state.
             pop_pct_access_500m_bar_score={},
             region_population={},
         )
     )
     assert rules == {
-        share("convenience"): WalkRule(distances_m=[800], gradual=True),
-        share("pt_any"): WalkRule(distances_m=[400, 500], gradual=False),
+        share("convenience"): WalkRule(distances_m=[800]),
+        share("pt_any"): WalkRule(distances_m=[400, 500]),
     }

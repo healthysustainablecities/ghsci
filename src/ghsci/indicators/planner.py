@@ -45,11 +45,6 @@ class IndicatorRunArgs(BaseModel):
     ``parameters_json``. Populated from ``project_config.indicators.overrides``
     (validated + merged over each indicator's parameter-model defaults). Empty
     for indicators that take only spec defaults."""
-    disabled_slugs: list[str] = Field(default_factory=list)
-    """Every slug switched off by ``indicators.display`` (sorted). Threaded into the
-    orchestrator → resolver ``unavailable_upstreams`` invariant so a disabled
-    producer's frozen prior result_set is never consumed by a scheduled
-    consumer (optional inputs fall back to the absent container instead)."""
 
 
 def required_upstreams(spec: IndicatorSpec) -> set[str]:
@@ -106,7 +101,6 @@ def _resolve_schedulable_indicator_slugs(
     loader_classes: list[type],
     project_backend: Any,
     params_by_role: dict[str, dict[str, Any]] | None = None,
-    disabled_slugs: set[str] | None = None,
 ) -> list[str]:
     """Filter the registered indicator catalog to those whose declared inputs
     are satisfiable in this run (see module docstring).
@@ -115,14 +109,6 @@ def _resolve_schedulable_indicator_slugs(
     composites strictly after their dependencies. Indicators whose inputs
     cannot be satisfied are omitted (not failed): scheduling an unrunnable
     indicator is a planner error to avoid, not a worker error to report.
-
-    ``disabled_slugs`` (the slugs ``indicators.display`` switches off) are treated as unschedulable
-    *inside* the feasibility pass, so the cascade the config promises falls out
-    of the existing clause-c logic: a composite whose required dependency is
-    disabled (and has no other satisfaction path) drops out of the run instead
-    of failing at compute — and a disabled producer's *prior* result_set is not
-    a valid dependency target either (a composite must not keep consuming a
-    frozen result the project explicitly turned off).
     """
     from ghsci.indicators.idl import (
         FeatureAttributeInput,
@@ -156,8 +142,6 @@ def _resolve_schedulable_indicator_slugs(
     # Per-input lookups against prior project state are issued lazily inside
     # the feasibility loop below — one short query per declared input via the
     # protocol's existing read methods.
-
-    disabled = disabled_slugs or set()
 
     # ---- 2. Execution (topological) order over IndicatorResultInput edges -
 
@@ -239,8 +223,6 @@ def _resolve_schedulable_indicator_slugs(
         )
 
     for slug in ordered:
-        if slug in disabled:
-            continue
         spec = specs_by_slug[slug]
         ok = True
         for inp in spec.inputs.values():
@@ -254,8 +236,7 @@ def _resolve_schedulable_indicator_slugs(
             if not ok:
                 break
         # Only an upstream scheduled in this run (clause c — transitive
-        # feasibility) satisfies a required dependency; a disabled one never
-        # is. A prior result_set is not a satisfaction path: the worker binds
+        # feasibility) satisfies a required dependency. A prior result_set is not a satisfaction path: the worker binds
         # consumers to this run's sets (``bound_upstream_result_set``), and
         # consuming a producer's frozen output would silently mix a live
         # composite with dead upstream data.
@@ -278,7 +259,7 @@ def resolve_indicator_run_args(
     — exactly the state a previous ingest apply produced. Callers must have
     verified an ingest succeeded (else the result is ``[]``).
     """
-    from ghsci.indicators.config import disabled_slugs, indicator_params_by_slug
+    from ghsci.indicators.config import indicator_params_by_slug
     from ghsci.loaders.builtins.network_profiles import resolve_profile
 
     # Fail at submit, not 40 minutes into routing: the accessibility engine is
@@ -288,21 +269,15 @@ def resolve_indicator_run_args(
     profile = project_config.street_network.profile
     if not resolve_profile(profile).bidirectional:
         raise ValueError(
-            f"indicator run rejected: street_network.profile={profile!r} is a "
-            "DIRECTED profile and the accessibility engine routes undirected — "
-            "one-way restrictions would be silently ignored. Directed profiles "
-            "are ingest-only until the directed routing engine lands; switch "
-            "the project to a pedestrian profile for indicator computation."
+            f"indicator run rejected: street_network.profile={profile!r}. "
+            "Indicators can be calculated for walking only: set it to "
+            "ghsci_pedestrian in the project file."
         )
 
-    disabled = disabled_slugs(project_config)
     slugs = _resolve_schedulable_indicator_slugs(
         loader_classes=[],
         project_backend=project_backend,
         params_by_role=None,
-        # ``indicators.display`` ``off`` participates in feasibility (not a
-        # post-filter) so disabling a producer cascades to its dependents.
-        disabled_slugs=disabled,
     )
     # Per-indicator parameter overrides (the indicator analogue of the loaders'
     # ``params_by_role``): each ``indicators.overrides[slug]`` is validated
@@ -313,7 +288,6 @@ def resolve_indicator_run_args(
         indicator_slugs=slugs,
         network_mode=project_config.street_network.profile,
         params_by_slug=params_by_slug,
-        disabled_slugs=sorted(disabled),
     )
 
 

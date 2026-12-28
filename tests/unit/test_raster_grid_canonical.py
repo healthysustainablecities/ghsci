@@ -48,7 +48,6 @@ from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.settings.aggregation import CanonicalGridAggregation
-from ghsci.settings.population import PopulationConfig
 from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -188,8 +187,8 @@ def _run(
 
 @pytest.mark.unit
 def test_aggregation_config_transports_active_grid_name() -> None:
-    """The resolver threads the typed sections by ``model_dump()`` spreads into an
-    ``extra="forbid"`` model — so the fields must exist on BOTH sides (with one
+    """The resolver threads the typed section by a ``model_dump()`` spread into an
+    ``extra="forbid"`` model — so its fields must exist on BOTH sides (with one
     ``method`` → ``grid_method`` rename) or apply fails. Mirrors the exact
     spread in ``apply_resolution.raster_grid_params``."""
     aggregation = CanonicalGridAggregation(
@@ -198,7 +197,6 @@ def test_aggregation_config_transports_active_grid_name() -> None:
     dumped = {
         "grid_method": aggregation.method,
         **aggregation.model_dump(mode="json", exclude={"method"}),
-        **PopulationConfig().model_dump(mode="json", exclude={"threshold"}),
     }
     assert dumped["active_grid_name"] == GRID_NAME
     params = RasterGridLoaderParams(

@@ -9,18 +9,17 @@ from __future__ import annotations
 
 from pydantic import field_validator
 
-from ghsci.settings._base import CRSCode, SettingsModel
+from ghsci.settings._base import CRSCode, UploadedFile
 
 
-class CustomAreasConfig(SettingsModel):
+class CustomAreasConfig(UploadedFile):
     """One uploaded file of polygons."""
 
-    path: str
-    """Server-side path of the uploaded file. Named ``path`` so ownership transfers
-    and the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``)."""
-    original_filename: str | None = None
-    """Provenance/UI only: the name of the file as uploaded (``path`` is opaque), so
-    the settings page can show it. Never a loader input."""
+    path: str | None = None
+    """Server-side path of the uploaded file. Unset while the user has chosen own areas
+    but not yet a file: such a project reads as one without them
+    (``ProjectConfig.own_areas``) and its run is refused. Named ``path`` so ownership
+    transfers and the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``)."""
     name_column: str | None = None
     """Column holding each area's name. Empty: areas are numbered in file order."""
     report_by_areas: bool = False

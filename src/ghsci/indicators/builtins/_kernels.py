@@ -36,83 +36,6 @@ from ghsci.storage.ids import FeatureId
 
 type CompositeInput = list[Any] | dict[Any, float | None]
 
-# ---- Pattern A: binary access score (Family 1 default) -------------
-
-
-def binary_access_score(
-    distance_m: float | None,
-    *,
-    threshold_m: float,
-) -> float:
-    """Binary accessibility score: 1 if reachable within
-    ``threshold_m`` network distance, 0 otherwise.
-
-    Reproduces legacy v0's ``setup_sp.binary_access_score`` (the
-    formula actually used in the published GHSCI 25-city study,
-    Boeing et al. 2022). Counterintuitively the legacy code carries
-    soft / cumulative-Gaussian alternatives in the source but
-    only ``binary_access_score`` is wired into
-    ``_11_neighbourhood_analysis.calculate_sample_point_access_scores``.
-
-    Same numeric-corruption guards as ``soft_threshold_score``:
-    None / non-finite / negative distance → 0.0.
-
-    8 callers (Family 1: every sample-point access score, under the
-    default ``scoring="binary"`` branch).
-    """
-    if distance_m is None:
-        return 0.0
-    d = float(distance_m)
-    if not math.isfinite(d) or d < 0:
-        return 0.0
-    return 1.0 if d <= threshold_m else 0.0
-
-
-# ---- Pattern A: soft-threshold score (Family 1 modern) -------------
-
-
-def soft_threshold_score(
-    distance_m: float | None,
-    *,
-    threshold_m: float,
-    slope: float,
-) -> float:
-    """Soft-threshold accessibility score per Higgs et al. 2019.
-
-    ``score = 1 / (1 + exp(slope * (d - T) / T))``
-
-    - At ``d == 0`` → ~1.0 (full access).
-    - At ``d == threshold_m`` → 0.5.
-    - At ``d == 2 * threshold_m`` → ~0.007 with slope=5.
-    - ``None`` / non-finite (``NaN``, ``+Inf``, ``-Inf``) distance
-      → 0.0. Non-finite is treated as data corruption / "feature
-      unreachable" rather than allowed into the formula, where
-      ``-Inf`` would otherwise yield perfect access — the worst
-      possible failure mode for corrupted distance data.
-
-    Defaults in ``AccessScoreParams`` (``threshold_m=500``,
-    ``slope=5.0``) match the legacy GHSCI v0 catalog.
-
-    8 callers (Family 1: every sample-point access score).
-    """
-    if distance_m is None:
-        return 0.0
-    d = float(distance_m)
-    if not math.isfinite(d) or d < 0:
-        # Negative distance is physically impossible; treat as
-        # corrupted data and fail closed (0.0). Without this guard,
-        # a corrupted value like -1e9 would pass the finite check
-        # and produce ~1.0 (full access), the same failure mode as
-        # the -Inf bypass that triggered the round-3 fix.
-        return 0.0
-    exponent = slope * (d - threshold_m) / threshold_m
-    # exp() can overflow for very large positive exponents; clamp
-    # the score numerically rather than letting it raise.
-    if exponent > 700:
-        return 0.0
-    return 1.0 / (1.0 + math.exp(exponent))
-
-
 # ---- Pattern C: element-wise composition (Family 3.1, 3.2) ---------
 
 
@@ -694,11 +617,9 @@ def aggregated_mean_passthrough(
 
 __all__ = [
     "aggregated_mean_passthrough",
-    "binary_access_score",
     "element_wise_max",
     "element_wise_weighted_mean",
     "grouped_population_weighted_mean",
-    "soft_threshold_score",
     "sum_components",
     "within_city_z_sum",
     "z_score_sum_against_benchmark",

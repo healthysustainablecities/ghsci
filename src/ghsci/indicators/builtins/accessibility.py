@@ -16,7 +16,7 @@ Two families live here, all sharing one Dijkstra/graph core:
 
 * **Distance producers** (8): ``sp_distance_<destination>_m`` — per-sample-point
   network distance to the nearest destination of a category. Consumed by the
-  Family-1 ``sp_access_<x>_score`` composites (soft-threshold scoring).
+  Family-1 ``sp_access_<x>_score`` composites.
 * **Density producers** (2): ``sp_local_nh_avg_pop_density`` /
   ``sp_local_nh_avg_intersection_density`` — neighbourhood population +
   intersection density within a network buffer. Consumed by the Family-2-gc
@@ -47,7 +47,7 @@ destination category is routed once for all of them
 radius (or a category with zero destinations in the AOI) yields a
 ``quality_flag="null"`` row. The downstream ``ObservationInput``/
 ``IndicatorResultInput(projection="values")`` path filters NULLs at the SQL
-level, so the soft-threshold scorer naturally lands at "no access" — matching
+level, so the access score naturally lands at "no access" — matching
 the legacy loader's null-observation behaviour.
 """
 

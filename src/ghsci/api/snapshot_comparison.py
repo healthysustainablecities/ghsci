@@ -48,6 +48,7 @@ from ghsci.code_version import code_version
 from ghsci.loaders.builtins.kept_layers import KEPT_NAME
 from ghsci.redaction import redact_secrets
 from ghsci.settings import ProjectConfig
+from ghsci.settings.draft import stored_project_config
 from ghsci.storage.errors import NotFoundError, ProjectDbUnavailableError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import (
@@ -366,7 +367,7 @@ class SnapshotComparisons:
         )
         terms = pair.terms(newer_recomputed=now is not None)
         # The settings both sides followed.
-        config = ProjectConfig.model_validate(
+        config = stored_project_config(
             self.reruns.plane.project_config.get_draft(
                 next(r.project.id for r in runs if r.snapshot_id == older["id"])
             )

@@ -661,8 +661,7 @@ POINT_COUNTS: tuple[PointCount, ...] = (
             ),
             "network": _NETWORK,
             # The per-cell counts, which only the cells the analysis keeps have.
-            # Optional: a project that disabled the grid count is counted by the
-            # region's polygon.
+            # Optional: without it the region's polygon counts them.
             "grid_count": IndicatorResultInput(
                 dependency_indicator_slug="grid_sample_point_count",
                 projection="values",

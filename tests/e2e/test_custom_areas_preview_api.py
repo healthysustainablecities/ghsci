@@ -118,3 +118,12 @@ def test_preview_malformed_body_is_400(app: Any) -> None:
         response = client.post(URL, json=body)
         assert response.status_code == 400, body
         assert response.json()["code"] == "request_validation_failed"
+
+
+@pytest.mark.e2e
+def test_preview_without_a_file_is_422(app: Any) -> None:
+    response = TestClient(app).post(
+        URL, json={"region": REGION, "areas": {"name_column": "barrio"}}
+    )
+    assert response.status_code == 422, response.text
+    assert "areas.path" in response.text

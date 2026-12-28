@@ -23,7 +23,7 @@ Two things this base deliberately does NOT do:
 
 Variants are built by constructing the real settings models, so their
 cross-field rules (``Threshold`` requires a value when enabled;
-``PopulationConfig`` constrains ``grid_method``) are enforced by the config
+the ``aggregation`` union constrains its ``method``) are enforced by the config
 layer rather than re-encoded here as a second, weaker copy.
 """
 
@@ -32,6 +32,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ghsci.settings.aggregation import RegularGridAggregation
 from ghsci.settings.project_config import CountryReference, ProjectConfig
 from ghsci.settings.region import RegionFromPlace
 from ghsci.settings.sources import ProjectSources
@@ -128,10 +129,6 @@ def build_config(
         # different features and no per-cell delta exists — the region-grain
         # figures are the comparable quantity.
         config = config.model_copy(
-            update={
-                "population": config.population.model_copy(
-                    update={"grid_size_m": grid_size_m}
-                )
-            }
+            update={"aggregation": RegularGridAggregation(grid_size_m=grid_size_m)}
         )
     return config.model_dump(mode="json", by_alias=True)

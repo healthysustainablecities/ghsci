@@ -36,6 +36,7 @@ from ghsci.indicators.methodology import result_set_methodology
 from ghsci.indicators.metrics import (
     ProjectMetric,
     ProjectMetricsResponse,
+    metrics_needing_timetables,
     published_metrics,
 )
 from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
@@ -55,13 +56,10 @@ async def list_project_metrics(
 ) -> Response:
     """The portal metric catalog (``GET /api/v1/catalog/metrics``, same order and
     copy) with this project's choice for each resolved from its **draft**:
-    ``display`` (``shown`` / ``hidden`` / ``off``), the code ``default_display``,
-    ``needed_by`` and ``off_reason``. Showing or hiding takes effect at once;
-    switching off stops the computation at the next run. A key the draft names
-    that no metric has is ignored here (the run rejects it). Reads the global
+    ``display`` (``shown`` / ``hidden``), the code ``default_display`` where the draft
+    says nothing valid; every metric is computed either way. Reads the global
     database and the registry only, never the project's own."""
     from ghsci.api.vocabulary import localized_metrics
-    from ghsci.indicators.display import resolve_display
 
     def _build() -> ProjectMetricsResponse:
         pid = ProjectId(project_id)
@@ -69,16 +67,15 @@ async def list_project_metrics(
         indicators = (repo.get_draft(pid) or {}).get("indicators")
         display = indicators.get("display") if isinstance(indicators, dict) else None
         choices = display if isinstance(display, dict) else {}
-        resolved = resolve_display(
-            {k: v for k, v in choices.items() if isinstance(v, str)}, strict=False
-        )
+        timetables = metrics_needing_timetables()
         return ProjectMetricsResponse(
             items=[
                 ProjectMetric(
                     **metric.model_dump(),
-                    display=resolved[metric.key].display,
-                    needed_by=resolved[metric.key].needed_by,
-                    off_reason=resolved[metric.key].off_reason,
+                    display=choice
+                    if (choice := choices.get(metric.key)) in ("shown", "hidden")
+                    else metric.default_display,
+                    needs_timetables=metric.key in timetables,
                 )
                 for metric in localized_metrics(published_metrics(), locale)
             ]

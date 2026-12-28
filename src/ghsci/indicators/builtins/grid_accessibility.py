@@ -63,12 +63,7 @@ class GridAccessibilityParams(AccessScoreParams):
     """
 
     accessibility_distance_m: PositiveFloat = 2000.0
-    """Bounded shortest-path radius. Must cover the scoring threshold.
-
-    Binary scores are exact at the threshold. A soft score's low-probability
-    tail beyond this explicit computational horizon is classified as no
-    access, so deployments should choose a horizon appropriate to the slope.
-    """
+    """Bounded shortest-path radius. Must cover the scoring threshold."""
 
     @model_validator(mode="after")
     def _search_covers_threshold(self) -> Self:
@@ -172,7 +167,7 @@ def _sample_point_rows(
         np.isfinite(distance[inside]).any()
     )
     means, counts = cell_means(
-        score_array(distance, params), covering, len(cells), absent=absent
+        score_array(distance, params.threshold_m), covering, len(cells), absent=absent
     )
     if absent:
         lineage: dict[str, Any] = {
@@ -221,9 +216,8 @@ def _accessibility_kernel(
 
 
 _GRID_UNIT_LABEL = "Average access score of the street points (%)"
-"""A square's value is the mean of its sample points' access scores × 100: under
-binary scoring the share of its street points with access, under soft scoring
-their mean score; never a share of residents."""
+"""A square's value is the mean of its sample points' access scores × 100: the share
+of its street points with access, never a share of residents."""
 
 
 def _destination_inputs(dest: Destination) -> dict[str, Any]:
@@ -265,10 +259,8 @@ def _build_accessibility(
                 "Per-cell access score: 100 × the mean of the access scores "
                 "of the sample points in the cell, over the cells that hold "
                 "one (legacy GHSCI's grid aggregation); a cell without a "
-                "sample point has no value. Binary scoring (the published "
-                "GHSCI method, default) scores a point 1 within 500 m, else "
-                "0; soft-threshold scoring (Higgs et al. 2019 sigmoid, "
-                "scoring='soft_threshold') is continuous. The population "
+                "sample point has no value. A point scores 1 within 500 m, else "
+                "0 (the published GHSCI method). The population "
                 "share lives in the regional pop_pct_* twin. A category no "
                 "sample point reaches scores 0 everywhere, or has no value "
                 "where the methodology's absent_category_score is 'nan' "

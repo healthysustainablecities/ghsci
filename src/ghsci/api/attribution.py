@@ -20,7 +20,7 @@ from ghsci.api.dependencies import get_control_plane
 from ghsci.api.map_generation import published_snapshot
 from ghsci.catalog.attribution import Credit, read_credits
 from ghsci.settings import ProjectConfig
-from ghsci.settings.draft import project_config_from_stored_json
+from ghsci.settings.draft import stored_project_config
 
 
 def published_generation(
@@ -32,9 +32,7 @@ def published_generation(
     if found is None:
         return None
     published, snapshot = found
-    return published.output.phase_run_id, project_config_from_stored_json(
-        snapshot.config_json
-    )
+    return published.output.phase_run_id, stored_project_config(snapshot.config_json)
 
 
 def published_credits(

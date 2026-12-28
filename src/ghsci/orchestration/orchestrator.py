@@ -141,7 +141,6 @@ class Orchestrator:
         sources: dict[str, DataSourceId],
         params_by_role: dict[str, dict[str, Any]] | None = None,
         params_by_slug: dict[str, dict[str, Any]] | None = None,
-        disabled_slugs: set[str] | None = None,
         indicator_max_workers: int = 1,
         scenario_id: ScenarioId | None = None,
         network_mode: str | None = None,
@@ -241,11 +240,6 @@ class Orchestrator:
         # density buffer / destination criteria) reach its kernel. Empty for
         # indicators with no project overrides → spec-default params.
         self._params_by_slug = params_by_slug or {}
-        # The slugs ``indicators.display`` switches off for this run — folded into the resolver's
-        # ``unavailable_upstreams`` so a disabled producer's frozen prior
-        # result_set is never consumed (optional inputs fall back to the
-        # absent container instead).
-        self._disabled_slugs = disabled_slugs or set()
         # Indicator-phase thread-pool width (``deployment.executor.
         # indicator_workers`` in production; 1 = sequential). Kernels run
         # concurrently; project-DB statements stay serialized by
@@ -1390,9 +1384,7 @@ class Orchestrator:
                                 task_id=tid_by_slug[slug],
                                 parameters_json=self._params_by_slug.get(slug),
                                 methodology=self._methodology,
-                                unavailable_upstreams=set(
-                                    self._disabled_slugs | failed_slugs
-                                ),
+                                unavailable_upstreams=set(failed_slugs),
                                 upstream_result_sets=dict(succeeded),
                             )
                             succeeded[slug] = resumed.id
@@ -1421,7 +1413,7 @@ class Orchestrator:
                     # Snapshot is final for THIS slug: all its in-run deps are
                     # already terminal (the sorter released it), so later
                     # failures of unrelated slugs can't affect it.
-                    unavailable = set(self._disabled_slugs | failed_slugs)
+                    unavailable = set(failed_slugs)
                     # Same moment, same finality: the sets this slug's
                     # dependencies produced (or reused, or re-adopted on
                     # resume) in THIS run — the only ones it may read. A copy,

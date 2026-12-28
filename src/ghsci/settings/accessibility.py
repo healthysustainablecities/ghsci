@@ -18,11 +18,8 @@ The accessibility *indicator* knobs (routing radius, density buffer,
 sample-point snap, per-slug threshold tweaks) are per-indicator and live in
 ``ghsci.settings.indicators.IndicatorSettings`` (the ``project_config.indicators``
 surface), validated against each indicator's parameter schema — with ONE
-project-level exception: :class:`AccessScoresConfig` selects the scoring
-*method* for every access score at once (13 slugs across the sample-point and
-grid families would otherwise need the same override entry twice per family,
-and nothing would detect the two halves diverging). Per-slug overrides still
-win. ``SamplePointsConfig`` stays here because it configures the sample-point
+project-level exception: :class:`AccessScoresConfig` holds the one search limit of
+every walk. ``SamplePointsConfig`` stays here because it configures the sample-point
 *loader*, not an indicator.
 
 Each holds only *operator-facing* knobs. Resolver-owned plumbing
@@ -43,29 +40,9 @@ _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
 
 class AccessScoresConfig(BaseModel):
-    """One scoring decision for ALL access scores (§ module docstring).
-
-    Seeded by field name into every scheduled indicator whose parameters model
-    declares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` —
-    the 5 sample-point and 8 grid access scores). For ``scoring`` and ``slope``,
-    ``None`` = no preference: nothing is seeded, defaults apply, existing results
-    stay current. ``search_limit_m`` is always seeded (into every slug declaring
-    ``accessibility_distance_m``); its default equals the params' default."""
+    """The settings all access indicators share."""
 
     model_config = _CONFIG
-
-    scoring: Literal["binary", "soft_threshold"] | None = None
-    """Access-score method. ``binary`` (the published GHSCI 1000-city / legacy
-    v0 method, and the catalog default): 1 within the threshold distance, 0
-    beyond. ``soft_threshold``: the Higgs et al. 2019 sigmoid — continuous,
-    0.5 at the threshold. Omitted: catalog defaults (binary) apply."""
-
-    slope: PositiveFloat | None = None
-    """Sigmoid steepness for ``soft_threshold`` (catalog default 5.0). Ignored
-    under binary scoring. The 500 m threshold itself is deliberately NOT
-    seedable here: the published slugs encode it by name
-    (``pct_access_500m_*``), so changing it globally would make every slug
-    lie — override ``threshold_m`` per slug if you must."""
 
     search_limit_m: int = Field(default=2000, ge=500, le=3000)
     """How far, in metres, each sample point's walk to the nearest destination
@@ -101,15 +78,6 @@ class SamplePointsConfig(BaseModel):
     urban polygon, and unclipped suburban sample points corrupt within-city
     z-scores."""
 
-    dedup_coincident: bool = Field(default=False, deprecated=True)
-    """NOT READ. The methodology decides whether coincident sample points (the
-    duplicates emitted where several edges share a start node) are dropped:
-    ``dedup_junctions`` is on in ``legacy_v4_16`` and off in ``legacy_v0``,
-    and the resolver hands it to the sample-point loader as ``dedup_coincident``,
-    whatever this says. Kept so that saved configurations stay valid, and because
-    honouring an explicit value would let the editor's ``false`` (written by "Restore
-    default settings") switch the dedup off under a methodology that has it."""
-
     exclude_open_space: bool = False
     """When ``True``, drop sample points inside areas of open space (points on
     paths *through* parks are not residential origins). Legacy GHSCI v0 parity
@@ -143,7 +111,7 @@ class SamplePointsConfig(BaseModel):
 
     The published walkability contract needs it ON, so the packaged Las Palmas
     example opts in explicitly alongside the other v0 parity filters
-    (``clip_to_grid_cells``, ``dedup_coincident``, ``exclude_open_space``).
+    (``clip_to_grid_cells``, ``exclude_open_space``).
     Enable it on any project reproducing published GHSCI v0 numbers.
 
     ``on_missing`` controls origins with no population data (outside the grid,

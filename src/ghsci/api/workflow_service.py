@@ -42,7 +42,8 @@ from uuid import UUID
 
 from ghsci.api.analysis_state import compute_fingerprints
 from ghsci.code_version import code_version
-from ghsci.settings import ProjectConfig
+from ghsci.settings.draft import stored_project_config
+from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
@@ -55,6 +56,7 @@ from ghsci.storage.interfaces.workflow import (
 )
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci.storage.sqlite.backend import SqliteControlPlane
+from ghsci.uploads import source_error_context
 from ghsci.workflow.creation import (
     NothingToDoError,
     WorkflowRequest,
@@ -97,7 +99,15 @@ def create_workflow_run(
     draft = plane.project_config.get_draft(project_pid)
     if draft is None:
         raise UnknownProjectError(project_id)
-    config = ProjectConfig.model_validate(draft)
+    config = stored_project_config(draft)
+    if config.custom_areas is not None and config.own_areas is None:
+        # Here and not in the plan: the freshness check reads the plan, and there an
+        # unfinished choice changes nothing.
+        raise UnresolvableConfigError(
+            "custom_areas.path is not set: add the file of your own areas, or "
+            "choose to show results by grid cells.",
+            context=source_error_context("custom_areas."),
+        )
 
     desired = compute_fingerprints(config)
     freshness = current_freshness(

@@ -30,7 +30,7 @@ from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.publication import ServingArtifactConfig
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.settings import ProjectConfig
-from ghsci.settings.draft import normalize_draft, project_config_from_stored_json
+from ghsci.settings.draft import stored_project_config
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.task import TaskRow
@@ -139,7 +139,6 @@ def indicator_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> An
                 ),
                 indicator_slugs=list(args.indicator_slugs),
                 indicator_params_by_slug=args.params_by_slug,
-                disabled_indicator_slugs=list(args.disabled_slugs),
                 network_mode=args.network_mode,
                 scratch_dir=str(paths.scratch_root),
                 data_dir=str(paths.data_root) if paths.data_root else None,
@@ -183,7 +182,6 @@ def indicator_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> An
                 sources={},
                 params_by_role={},
                 params_by_slug=args.params_by_slug,
-                disabled_slugs=set(args.disabled_slugs),
                 indicator_max_workers=(
                     context.deployment.executor.indicator_workers
                     if context.deployment
@@ -493,15 +491,14 @@ def _config_for(
                     rewritten,
                     workflow.id,
                 )
-                return ProjectConfig.model_validate(normalize_draft(raw))
-        return project_config_from_stored_json(snapshot.config_json)
+        return stored_project_config(raw)
     draft = plane.project_config.get_draft(project_id)
     if draft is None:
         # Unknown project or no draft yet — same guard as WorkflowService.create.
         # Without it, model_validate(None) surfaces as a pydantic ValidationError
         # that reads like a corrupt config rather than a missing one.
         raise UnknownProjectError(str(project_id))
-    return ProjectConfig.model_validate(draft)
+    return stored_project_config(draft)
 
 
 def _snapshot_id(workflow: Any) -> Any:
@@ -786,14 +783,14 @@ def _assert_resumable(stored: list[Any]) -> None:
 def _stored_indicator_args(config: ProjectConfig, stored: list[Any]) -> Any:
     """Rebuild ``IndicatorRunArgs`` from the phase's durable task rows.
 
-    Only the *slug set* comes from the rows — parameters, disabled set and
+    Only the *slug set* comes from the rows — parameters and
     network mode are pure functions of the pinned config. Ordering follows the
     catalog's topological order, and the deterministic uuid5 task identity
     then reproduces the exact stored DAG, so ``create_tasks`` sees a byte-equal
     replay.
     """
 
-    from ghsci.indicators.config import disabled_slugs, indicator_params_by_slug
+    from ghsci.indicators.config import indicator_params_by_slug
     from ghsci.indicators.planner import IndicatorRunArgs, catalog_execution_order
 
     stored_slugs = {
@@ -811,7 +808,6 @@ def _stored_indicator_args(config: ProjectConfig, stored: list[Any]) -> Any:
         indicator_slugs=ordered,
         network_mode=config.street_network.profile,
         params_by_slug=indicator_params_by_slug(config, ordered),
-        disabled_slugs=sorted(disabled_slugs(config)),
     )
 
 

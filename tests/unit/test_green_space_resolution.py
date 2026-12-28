@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date
 
 import pytest
-from pydantic import ValidationError
 
 from ghsci.loaders.builtins.greenness import GreennessLoader
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
@@ -15,9 +13,8 @@ from ghsci.orchestration.resolver.apply_resolution import (
     loader_settings_identities,
     planned_loader_classes,
 )
-from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.settings.green_space import GreenSpaceConfig
-from ghsci.settings.project_config import CRSReference, ProjectConfig
+from ghsci.settings.project_config import CRSReference
 from ghsci.testing import make_project_config
 
 pytestmark = pytest.mark.unit
@@ -39,18 +36,6 @@ def test_every_project_plans_the_loader_after_open_space() -> None:
     assert set(identities["greenness"]) >= {"ndvi_threshold", "region_record_ref"}
     assert not {"year", "method", "max_scene_cloud_pct"} & set(identities["greenness"])
     assert identities["ndvi_year"]["year"] == imagery_year(config.target_year)
-
-
-def test_a_stored_switch_is_dropped_on_read_and_refused_in_an_import() -> None:
-    stored = make_project_config().model_dump(mode="json", by_alias=True)
-    stored["green_space"] = {"enabled": False, "ndvi_threshold": 0.3}
-
-    config = project_config_from_stored_json(json.dumps(stored))
-
-    assert config.green_space == GreenSpaceConfig(ndvi_threshold=0.3)
-    assert GreennessLoader in planned_loader_classes(config)
-    with pytest.raises(ValidationError, match="enabled"):
-        ProjectConfig.model_validate(stored)
 
 
 def test_a_project_that_names_no_method_gets_legacy_from_earth_engine() -> None:

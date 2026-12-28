@@ -65,7 +65,6 @@ from ghsci.api.routes.project_deletions import (
     project_deletion_out,
 )
 from ghsci.launch.gtfs_link_keys import GtfsLinkKeys, LinkKeysNotKept
-from ghsci.settings.draft import normalize_draft
 from ghsci.settings.examples import is_builtin_fixture
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.errors import NotFoundError
@@ -457,7 +456,7 @@ def _store_draft(
             link_keys.forget_removed(project_id, {})
             raise
     link_keys.forget_removed(project_id, config)
-    return record, normalize_draft({**config, "codename": record.codename})
+    return record, {**config, "codename": record.codename}
 
 
 def _draft_etag(draft: Mapping[str, object]) -> str:

@@ -220,7 +220,7 @@ def loader_settings_identities(
     Pure, unlike ``resolve_apply_args``: nothing is provisioned or staged and no
     backend is read, so the freshness oracle can ask on every poll. The project-DB
     ids and cache paths are stand-ins, which name no setting. A setting that feeds
-    no loader (a citation, the map's population threshold) is in none of them.
+    no loader (a citation, an uploaded file's name) is in none of them.
     Raises ``UnresolvableConfigError`` for a config no run could resolve either."""
     from ghsci.loaders._ingestion import params_for_key
 
@@ -248,7 +248,6 @@ def planned_indicator_slugs(project_config: ProjectConfig) -> list[str]:
     ``UnresolvableConfigError`` for a config no run could resolve either."""
     import ghsci.indicators.builtins  # noqa: F401 - the catalog
     from ghsci.indicators.builtins.walkability_benchmark import BENCHMARK_TYPE_SLUG
-    from ghsci.indicators.config import disabled_slugs
     from ghsci.indicators.planner import _resolve_schedulable_indicator_slugs
 
     # The planner's probes of the project database, answered for one only
@@ -270,7 +269,6 @@ def planned_indicator_slugs(project_config: ProjectConfig) -> list[str]:
         loader_classes=args.loader_classes,
         project_backend=provisioned,
         params_by_role=args.params_by_role,
-        disabled_slugs=disabled_slugs(project_config),
     )
 
 
@@ -327,25 +325,17 @@ def _shape_apply_args(
 
     # ---- RasterGrid (population) params ---------------------------
     pop_params = dict(static_config.canonical_pop_params)
-    # Drop the legacy synthetic-grid ``cell_size_deg`` knob (RasterGridLoader
-    # uses cells = pixels, has no cell_size_deg). Silently ignored so existing
-    # configs migrate.
-    pop_params.pop("cell_size_deg", None)
     # The lattice knobs (grid_method, grid_size_m / grid_crs / active_grid_name)
     # come from the typed project-level ``aggregation`` union — its field names
     # are the ``RasterGridLoaderParams`` wire names, so it threads by
     # ``model_dump()`` spread with one rename (``method`` → ``grid_method``).
-    # ``round_value`` comes from the ``population`` section (a value knob, not a
-    # lattice knob). Legacy GHSCI's grid is not a loader method of its own: it is
+    # Legacy GHSCI's grid is not a loader method of its own: it is
     # raster pixels resampled to ``cell_size_m`` and stored as whole people. The
     # SOURCE identity (``fetch`` / ``source_path``) comes
     # from ``pop_params`` (the SourceSelection; processing keys are stripped
     # there). Resolver-owned identity keys (``feature_type_id`` /
     # ``attribute_key`` / ``unit``) are spread LAST so they always win. The grid
-    # is ALWAYS built complete — ``population.threshold`` is a
-    # VISUALISATION-only map filter (applied client-side on ``population_total``),
-    # NOT an ingest cell drop, so it is excluded from the loader params here (keeps
-    # the grid complete → aggregations stay unbiased, intersection density intact).
+    # is ALWAYS built complete, so aggregations stay unbiased.
     aggregation = project_config.aggregation
     lattice: dict[str, Any] = (
         {
@@ -357,7 +347,6 @@ def _shape_apply_args(
         else {
             "grid_method": aggregation.method,
             **aggregation.model_dump(mode="json", exclude={"method"}),
-            **project_config.population.model_dump(mode="json", exclude={"threshold"}),
         }
     )
     raster_grid_params: dict[str, Any] = {

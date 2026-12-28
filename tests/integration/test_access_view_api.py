@@ -94,7 +94,7 @@ def city(
             *([distance_slug(key)] if key != "pt_any" else []),
         )
     ]
-    # Whose own scoring ``pt_any``'s squares take.
+    # Whose own threshold ``pt_any``'s squares take.
     slugs.append(grid_access_slug("pt_osm_any"))
     with isolate_loaders(), open_backend("duckdb", tmp / "backend") as backend:
         project, current, network_mode = run_city(
@@ -235,12 +235,10 @@ def _slug(key: str, unit: str) -> str:
 @pytest.mark.parametrize("key", KEYS)
 def test_the_published_view_is_the_stored_figure(city: City, key: str) -> None:
     for unit in _units(city):
-        for params in ({}, {"threshold_m": 500, "scoring": "binary"}):
+        for params in ({}, {"threshold_m": 500}):
             body = _ok(city, key, unit=unit, **params)
             assert body["published"] == {
                 "threshold_m": 500,
-                "scoring": "binary",
-                "slope": None,
                 "statistic": "share_within",
             }
             assert body["exploratory"] is False
@@ -274,13 +272,6 @@ def test_the_median_distance(city: City) -> None:
     assert values and all(0 <= v <= 1500 for v in values)
 
 
-def test_a_soft_view_without_a_slope_takes_the_default(city: City) -> None:
-    implicit = _ok(city, SHORT, scoring="soft_threshold")
-    explicit = _ok(city, SHORT, scoring="soft_threshold", slope=5)
-    assert implicit["exploratory"] is True
-    assert _figures(implicit) == _figures(explicit)
-
-
 def test_a_threshold_beyond_the_horizon_is_422(city: City) -> None:
     response = _get(city, SHORT, threshold_m=800)
     assert response.status_code == 422
@@ -309,10 +300,7 @@ def test_the_city_summary_says_the_share_is_per_person(city: City) -> None:
 def test_the_city_summary_says_which_walk_a_share_was_scored_with(city: City) -> None:
     body = city.client.get(f"/api/v1/projects/{city.project_id}/city-summary").json()
     walks = {f["slug"]: f["walk"] for f in body["figures"]}
-    assert walks[access_share_slug("pt_any")] == {
-        "distances_m": [500],
-        "gradual": False,
-    }
+    assert walks[access_share_slug("pt_any")] == {"distances_m": [500]}
     assert not any(walk for slug, walk in walks.items() if "access" not in slug)
 
 
@@ -416,9 +404,7 @@ def test_the_view_names_its_horizon_and_area_files(city: City) -> None:
 
 
 def _share(threshold_m: int) -> AccessView:
-    return AccessView(
-        threshold_m=threshold_m, scoring="binary", statistic="share_within"
-    )
+    return AccessView(threshold_m=threshold_m, statistic="share_within")
 
 
 def _view_key(city: City, threshold_m: int) -> str:
@@ -621,7 +607,7 @@ def test_daily_needs_is_the_longest_of_its_walks(city: City) -> None:
     assert body["groups"]
     assert _ok(city, "daily_needs", statistic="median_distance")["groups"]
     # Backend level: a square whose longest walk is within reach has each walk so.
-    view = AccessView(threshold_m=500, scoring="binary", statistic="share_within")
+    view = AccessView(threshold_m=500, statistic="share_within")
 
     def squares(key: str) -> dict[Any, float | None]:
         return square_values(
@@ -714,7 +700,7 @@ def test_a_square_with_no_distance_is_drawn_only_in_the_no_result_raster(
         "network_mode": city.network_mode,
         "per_point": edited,
     }
-    view = AccessView(threshold_m=500, scoring="binary", statistic="share_within")
+    view = AccessView(threshold_m=500, statistic="share_within")
     key = rasters.view_raster_key(
         city.project, city.root, "convenience", view, raster="no_result", **kwargs
     )

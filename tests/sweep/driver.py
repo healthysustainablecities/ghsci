@@ -494,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=None,
         help=(
-            "override PopulationConfig.grid_size_m (default 100). Re-tessellates "
+            "use the metric grid at this cell size. Re-tessellates "
             "the region, so the cells are different features and no per-cell "
             "delta exists across two runs — the region-grain city figures are "
             "what is comparable."

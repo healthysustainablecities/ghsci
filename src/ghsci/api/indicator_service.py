@@ -14,7 +14,7 @@ from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.metrics import indicator_outputs
 from ghsci.indicators.planner import catalog_execution_order
 from ghsci.settings import StreetNetworkConfig
-from ghsci.settings.draft import project_config_from_stored_json
+from ghsci.settings.draft import stored_project_config
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.indicator_catalog import IndicatorDefinitionRow
@@ -156,7 +156,7 @@ def build_indicator_list(
     methodology: str | None = None
     if built_snapshot_id is not None:
         snapshot = repo.get_snapshot(ConfigSnapshotId(UUID(built_snapshot_id)))
-        config = project_config_from_stored_json(snapshot.config_json)
+        config = stored_project_config(snapshot.config_json)
         network_mode = config.street_network.profile
         methodology = config.methodology
     else:
