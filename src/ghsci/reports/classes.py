@@ -57,14 +57,12 @@ def class_of(value: float, breaks: Sequence[float]) -> int:
 
 
 def class_colours(scale: str, count: int) -> list[str]:
-    """The colours of ``count`` classes, lowest first: picked from the scale's five,
-    both ends kept, or evenly along it when there are more. The web app picks from
-    ``colours.CLASSES`` colours: with more than five, a map with fewer groups can
-    differ by a shade from the web's, and with four, any map of four."""
-    shades = colours.sample(scale, max(count, 5))
+    """The colours of ``count`` classes, at most ``colours.CLASSES``, lowest first:
+    picked from that many along the scale, both ends kept."""
+    shades = colours.sample(scale, CLASSES)
     if count <= 1:
         return [shades[-1]]
-    last = len(shades) - 1
+    last = CLASSES - 1
     return [shades[math.floor(i / (count - 1) * last + 0.5)] for i in range(count)]
 
 

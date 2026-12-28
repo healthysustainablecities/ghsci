@@ -449,6 +449,8 @@ def palette(kind: MapKind, breaks: Sequence[float] | None) -> list[str]:
     """The colours of a map's scale, lowest first."""
     if breaks is None:
         return colours.sample(kind.scale, _SHADES)
+    if kind.breaks is not None:
+        return colours.sample(kind.scale, len(breaks) + 1)
     return classes.class_colours(kind.scale, len(breaks) + 1)
 
 

@@ -28,6 +28,8 @@ def _file() -> dict[str, Any]:
 STUDY_AREA: str = _file()["study_area"]
 
 #: The classes of a map of shares, or of one classed by the city's own values.
+#: After changing it, bump ``version`` in ``report_settings_identity``
+#: (``reports/build.py``), or existing PDFs still count as current.
 CLASSES: int = _file()["classes"]
 
 
