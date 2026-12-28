@@ -112,7 +112,7 @@ test('starts at the published distance and remembers the chosen one per project'
 			summary:
 				"A square's value is the share of its street points within 500 m of a bar. It is not a count of residents."
 		},
-		notes: ['Uncoloured squares have no street to measure from.']
+		notes: ['Uncoloured squares have no street points to measure from.']
 	});
 	first.store.set(800);
 	await vi.waitFor(() => expect(first.store.current?.threshold).toBe(800));
@@ -330,7 +330,7 @@ test('the walking distance is read at the limits of its chart, and painted from 
 			summary:
 				"The middle walking distance of the square's street points. A point that reaches nothing within 2 km counts as the farthest."
 		},
-		notes: ['Uncoloured squares have no street to measure from.']
+		notes: ['Uncoloured squares have no street points to measure from.']
 	});
 });
 
@@ -347,8 +347,8 @@ test('a short search is counted and coloured no further than it went', async () 
 });
 
 test.each([
-	[700, '>0.5 km includes squares where nothing was found within 700 m.'],
-	[3000, '>2 km includes squares where nothing was found within 3 km.']
+	[700, '>0.5 km includes squares farther than 700 m, the search limit.'],
+	[3000, '>2 km includes squares farther than 3 km, the search limit.']
 ])(
 	'a search of %i m, past the last limit, says what the last class holds',
 	async (search, note) => {

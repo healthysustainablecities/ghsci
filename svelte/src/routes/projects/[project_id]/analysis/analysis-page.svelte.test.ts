@@ -2947,12 +2947,39 @@ test('the legend within a distance: its title, its limits, and what a square’s
 	await expect.element(legend.getByText('Residents within 800 m of a bar')).toBeVisible();
 	await expect.element(legend.getByText('20–40%')).toBeVisible();
 	await expect
-		.element(legend.getByText('Uncoloured squares have no street to measure from.'))
+		.element(legend.getByText('Uncoloured squares have no street points to measure from.'))
 		.toBeVisible();
 	await legend.getByRole('button', { name: 'About Residents within 800 m of a bar' }).click();
 	await expect
 		.element(screen.getByText(/^A square's value is the share of its street points within 800 m/))
 		.toBeVisible();
+});
+
+test('under gradual scoring the legend keeps the indicator’s own name and information', async () => {
+	wireAccess('soft_threshold');
+	const screen = await render(Harness, { client: new QueryClient() });
+	// The access answer is in: the control stands on it.
+	await expect.element(screen.getByRole('slider')).toBeInTheDocument();
+	const legend = screen.getByTestId('results-legend');
+	await expect.element(legend.getByText('Access to a bar')).toBeVisible();
+	expect(legend.getByText(/Residents within/).query()).toBeNull();
+	await legend.getByRole('button', { name: 'About Access to a bar' }).click();
+	await expect.element(screen.getByText('A bar within a 500 m walk.')).toBeVisible();
+	await expect.element(screen.getByText(/Average access score of the street points/)).toBeVisible();
+});
+
+test('under gradual scoring the areas’ legend keeps the indicator’s own name', async () => {
+	wireAccess('soft_threshold');
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('combobox').selectOptions('Access to a bar');
+	// The areas' own figures at 500 m are in, not the stored 7.
+	const north = screen.getByRole('row', { name: /North/ });
+	await expect.element(north.getByRole('cell', { name: '25', exact: true })).toBeVisible();
+	const legend = screen.getByTestId('areas-legend');
+	await expect.element(legend.getByText('Access to a bar')).toBeVisible();
+	expect(legend.getByText(/Residents within/).query()).toBeNull();
 });
 
 test('area files follow the threshold', async () => {

@@ -70,6 +70,7 @@ test('says the counts are coming, and shows the ranges meanwhile', async () => {
 	await expect.element(table).toHaveAttribute('aria-busy', 'true');
 	await expect.element(table.getByRole('rowheader').nth(0)).toHaveAccessibleName('1 to 34');
 	await expect.element(table.getByRole('rowheader').nth(2)).toHaveAccessibleName('67 to 100');
+	expect(texts(screen, 'thead th')).toEqual(['Value', 'Squares', 'Residents']);
 });
 
 test.each([375, 1280])(
@@ -78,7 +79,7 @@ test.each([375, 1280])(
 		await page.viewport(width, 740);
 		const values = Array.from({ length: 100 }, (_, i) => i + 1);
 		const scale = choroplethScale(values, { method: 'equal', classes: 3 }, RAMP);
-		const notes = ['Uncoloured squares have no street to measure from.'];
+		const notes = ['Uncoloured squares have no street points to measure from.'];
 		const screen = await render(GraduatedLegend, {
 			scale,
 			title: 'Walkability (score)',
@@ -141,7 +142,8 @@ test('areas are counted, not shared out', async () => {
 		classes: { breaks: WALK.scale.breaks, cells: [3, 1, 0, 0, 0, 0], population: null }
 	});
 	await expect.element(screen.getByRole('row').nth(1)).toHaveAccessibleName('0 to 0.25 km 3');
-	await expect.element(screen.getByRole('columnheader').nth(1)).toHaveTextContent('Areas');
+	// Nor the residents', where they are not known.
+	expect(texts(screen, 'thead th')).toEqual(['Value', 'Areas']);
 });
 
 test('counts that cannot be had leave the ranges readable, not a table busy for good', async () => {
@@ -151,6 +153,8 @@ test('counts that cannot be had leave the ranges readable, not a table busy for 
 	const table = screen.getByRole('table', { name: 'Walkability by class' });
 	await expect.element(table).toHaveAttribute('aria-busy', 'false');
 	await expect.element(table.getByRole('row').nth(1)).toHaveAccessibleName('1 to 34');
+	// No column stands empty.
+	expect(texts(screen, 'thead th')).toEqual(['Value']);
 });
 
 test('the eye toggles the layer and says which way it goes', async () => {

@@ -106,10 +106,34 @@ describe('legendLimits', () => {
 		expect(texts({ ...SCALE, open: 'both' })).toEqual(['<20', '>40']);
 	});
 
-	it('leaves out every second limit where two would touch, never an end', () => {
+	it('leaves out a limit that touches the one before it, or the end', () => {
 		expect(texts(classes(5, (i) => i * 20))).toEqual(['0', '20', '40', '60', '80', '100']);
-		expect(texts(classes(10, (i) => i * 10))).toEqual(['0', '20', '40', '60', '80', '100']);
-		// An even number of limits: the one before the end goes too, if it touches it.
+		expect(texts(classes(10, (i) => i * 10))).toEqual([
+			'0',
+			'10',
+			'20',
+			'30',
+			'40',
+			'50',
+			'60',
+			'70',
+			'80',
+			'100'
+		]);
+		const people = ['12', '1.2k', '4.6k', '8.9k', '14.5k', '38.1k'];
+		expect(
+			legendLimits(
+				classes(5, (i) => i),
+				(i) => people[i]
+			)
+		).toEqual([
+			{ at: 0, text: '12' },
+			{ at: 1, text: '1.2k' },
+			{ at: 2, text: '4.6k' },
+			{ at: 3, text: '8.9k' },
+			{ at: 5, text: '38.1k' }
+		]);
+		// Next to one left out there is room again.
 		expect(texts(classes(5, (i) => 1000000 + i))).toEqual(['1000000', '1000002', '1000005']);
 	});
 

@@ -41,8 +41,8 @@ export interface AccessLegend {
 	/** Short, with the unit. */
 	title: string;
 	fullName: string;
-	/** What the value of a square is; null where the published score is not a share. */
-	about: { summary: string } | null;
+	/** What the value of a square is. */
+	about: { summary: string };
 	/** What the squares' colours, or their absence, leave unsaid. */
 	notes: string[];
 	format?: (value: number) => string;
@@ -65,7 +65,7 @@ export interface AccessController {
 	/** The last read failed; `value` went back to the answered distance, if it was of one. */
 	readonly failed: boolean;
 	set(metres: number): void;
-	/** The legend's words for the answer. */
+	/** The legend's words for the answer; null where they are the indicator's own. */
 	readonly legend: AccessLegend | null;
 	/** The answer's squares and residents: per class within a distance, per bar of the
 	 *  chart (`walkingBars`) by distance. */
@@ -75,13 +75,14 @@ export interface AccessController {
 	readonly paint: PaintFrame | null;
 }
 
-function legendOf({ mode, threshold, view }: AccessAnswer): AccessLegend {
+/** Null for a gradual score: it is no share of anything within the distance. */
+function legendOf({ mode, threshold, view }: AccessAnswer): AccessLegend | null {
 	const notes = [msg.about_blank_squares()];
 	if (mode === 'distance') {
 		const limit = walkingScale(view.horizon_m).breaks.at(-1)!;
 		const horizon = exactDistance(view.horizon_m);
 		if (limit < view.horizon_m)
-			notes.push(msg.access_note_beyond({ limit: kilometresText(limit), horizon }));
+			notes.push(msg.access_note_beyond({ limit: kilometres(limit), horizon }));
 		return {
 			title: msg.access_legend_distance(),
 			fullName: msg.access_chart_title({ destination: view.destination }),
@@ -91,15 +92,13 @@ function legendOf({ mode, threshold, view }: AccessAnswer): AccessLegend {
 			formatUnit: kilometresText
 		};
 	}
+	if (view.published.scoring !== 'binary') return null;
 	const distance = `${formatNumber(threshold)} m`;
 	const destination = view.destination_indefinite;
 	return {
 		title: msg.access_legend_within({ distance }),
 		fullName: msg.access_legend_within_full({ distance, destination }),
-		about:
-			view.published.scoring === 'binary'
-				? { summary: msg.access_about_within({ distance, destination }) }
-				: null,
+		about: { summary: msg.access_about_within({ distance, destination }) },
 		notes,
 		formatUnit: percentText
 	};

@@ -81,6 +81,9 @@
 	} = $props();
 
 	const rows = $derived(legendClasses(scale, classes));
+	/** A column without figures, or any on their way, is left out. */
+	const counted = $derived(counting || rows.some((row) => row.cells !== null));
+	const shared = $derived(counting || rows.some((row) => row.share !== null));
 	const limits = $derived(legendLimits(scale, format));
 	const mark = $derived(benchmark === null ? null : benchmarkMark(benchmark, scale));
 	const along = (at: number) => `${(at / rows.length) * 100}%`;
@@ -215,12 +218,16 @@
 			<thead class="text-muted-foreground text-2xs">
 				<tr>
 					<th scope="col" class="pb-0.5 text-left font-medium">{m.legend_column_value()}</th>
-					<th scope="col" class="pb-0.5 text-right font-medium">
-						{countLabel ?? m.legend_column_cells()}
-					</th>
-					<th scope="col" class="pb-0.5 pl-2 text-right font-medium">
-						{m.legend_column_people()}
-					</th>
+					{#if counted}
+						<th scope="col" class="pb-0.5 text-right font-medium">
+							{countLabel ?? m.legend_column_cells()}
+						</th>
+					{/if}
+					{#if shared}
+						<th scope="col" class="pb-0.5 pl-2 text-right font-medium">
+							{m.legend_column_people()}
+						</th>
+					{/if}
 				</tr>
 			</thead>
 			<tbody>
@@ -250,14 +257,18 @@
 								{/if}
 							</span>
 						</th>
-						<td class="py-px text-right">
-							{#if !countLabel}
-								{shareText(row.squares)}
-							{:else if row.cells !== null}
-								{compact(row.cells)}
-							{/if}
-						</td>
-						<td class="py-px pl-2 text-right">{shareText(row.share)}</td>
+						{#if counted}
+							<td class="py-px text-right">
+								{#if !countLabel}
+									{shareText(row.squares)}
+								{:else if row.cells !== null}
+									{compact(row.cells)}
+								{/if}
+							</td>
+						{/if}
+						{#if shared}
+							<td class="py-px pl-2 text-right">{shareText(row.share)}</td>
+						{/if}
 					</tr>
 				{/each}
 			</tbody>

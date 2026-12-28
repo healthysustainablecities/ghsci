@@ -100,16 +100,17 @@ export function legendLimits(
 	);
 }
 
-/** Without every second limit where two would touch, but always with both ends. */
+/** Both ends, and from left to right each limit that touches neither the last one kept
+ *  nor the right end. */
 function thinned(limits: LegendLimit[], count: number): LegendLimit[] {
 	const start = ({ at, text }: LegendLimit) =>
 		// Centred on its joint, or against the end it is at.
 		(at / count) * BAR_EM - widthOf(text) * (at === 0 ? 0 : at === count ? 1 : 0.5);
 	const touch = (one: LegendLimit, next: LegendLimit) =>
 		start(one) + widthOf(one.text) + GAP_EM > start(next);
-	if (!limits.some((limit, index) => index > 0 && touch(limits[index - 1], limit))) return limits;
-	const end = limits.length - 1;
-	const kept = limits.filter((_, index) => index % 2 === 0 || index === end);
-	if (kept.length > 2 && touch(kept.at(-2)!, kept.at(-1)!)) kept.splice(-2, 1);
-	return kept;
+	const end = limits[limits.length - 1];
+	const kept = [limits[0]];
+	for (const limit of limits.slice(1, -1))
+		if (!touch(kept[kept.length - 1], limit) && !touch(limit, end)) kept.push(limit);
+	return limits.length > 1 ? [...kept, end] : kept;
 }
