@@ -62,6 +62,8 @@ export interface AccessController {
 	readonly reading: boolean;
 	/** The last read failed; `value` went back to the answered distance, if it was of one. */
 	readonly failed: boolean;
+	/** Asks again for what `failed` is about. */
+	retry(): void;
 	set(metres: number): void;
 	/** The legend's words for the answer; null where they are the indicator's own. */
 	readonly legend: LegendWords | null;
@@ -264,6 +266,16 @@ export function createAccessController(
 		},
 		get failed() {
 			return failed;
+		},
+		retry() {
+			if (!limits) void publishedQuery.refetch();
+			else if (asked.mode === 'distance') void query.refetch();
+			else if (refused) {
+				// A raster given up on is asked for anew.
+				tried = null;
+				abandoned = null;
+				this.set(refused.metres);
+			}
 		},
 		set(metres) {
 			if (!slot) return;

@@ -2,6 +2,7 @@
 	import type { Map as MlMap } from 'maplibre-gl';
 	import { PenLine, Square, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { MapNotice } from '#lib/components/ui/map-notice/index.js';
 	import type { RegionInput } from '#lib/api/queries.js';
 	import { DEFAULT_REGION_BUFFER_M } from '#lib/stores/project/defaults.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -182,12 +183,11 @@
 {#if mode}
 	<!-- aria-hidden: the sr-only live region below carries the same sentence, and
 		 announcing it twice is worse than not showing it. -->
-	<p
+	<MapNotice
 		aria-hidden="true"
-		class="bg-popover/95 text-muted-foreground absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md border px-2 py-1 text-xs backdrop-blur"
-	>
-		{announcement}
-	</p>
+		message={announcement}
+		class="absolute top-3 left-1/2 z-10 -translate-x-1/2"
+	/>
 {/if}
 
 <!-- Drawing is a pointer gesture with no keyboard equivalent; the Coordinates

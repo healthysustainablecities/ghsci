@@ -107,21 +107,13 @@ test('every keyboard focus stop shows an outline in forced colours', async ({ pa
 });
 
 test('status dots and the selected option stay visible in forced colours', async ({ page }) => {
-	// `prepared_only`, not `current`: "up to date" renders link chips in place of
-	// the per-stage state block (`+page.svelte`'s `links` branch), which is where
-	// `data-slot="status-dot"` actually lives. `prepared_only` also exercises both
-	// dot colours at once — "Prepared data" is current (`DOT.ok`) and "Indicators"
-	// is missing (`DOT.none`) — where `ready_to_run` left both dots on `DOT.none`
-	// and so couldn't catch a typo in the `ok`/`busy`/`attention`/`error` branch.
-	const forcedColorsPage = await openForcedColorsPage(page, ARTIFACT_SCENARIOS.prepared_only);
-	await forcedColorsPage.goto(`/projects/${FIXTURE_PROJECT_ID}`);
-	await expect(forcedColorsPage.getByRole('heading', { name: 'Deterministic City' })).toBeVisible();
+	const forcedColorsPage = await openForcedColorsPage(page, ARTIFACT_SCENARIOS.settings_stale);
+	await forcedColorsPage.goto('/?projects');
 	const canvas = await forcedColorsPage.evaluate(
 		() => getComputedStyle(document.body).backgroundColor
 	);
 	const dots = forcedColorsPage.locator('[data-slot="status-dot"]');
-	// Waits: the dots arrive with the project state, after the heading.
-	await expect(dots.nth(1)).toBeAttached();
+	await expect(dots.first()).toBeAttached();
 	const backgrounds = await dots.evaluateAll((elements) =>
 		elements.map((e) => getComputedStyle(e).backgroundColor)
 	);

@@ -49,7 +49,7 @@ test('Within shows the slider and the city’s share', async () => {
 	const show = screen.getByRole('radiogroup', { name: 'Show' });
 	await expect.element(show.getByRole('radio', { name: 'Within' })).toBeChecked();
 	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '500');
-	await expect.element(screen.getByRole('button', { name: '80.5 %' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '80.5%' })).toBeVisible();
 	expect(bars()).toEqual([]);
 	await show.getByRole('radio', { name: 'Distance' }).click();
 	expect(given.onMode).toHaveBeenCalledExactlyOnceWith('distance');
@@ -93,7 +93,7 @@ test('until the walking distance answers, Distance is chosen and nothing is clai
 		tally: null
 	});
 	await expect.element(screen.getByRole('radio', { name: 'Distance' })).toBeChecked();
-	expect(screen.getByText('80.5 %').query()).toBeNull();
+	expect(screen.getByText('80.5%').query()).toBeNull();
 	expect(screen.getByRole('button', { name: 'Residents' }).query()).toBeNull();
 	expect(bars()).toEqual([]);
 
@@ -148,7 +148,7 @@ test('on a phone the switch stands above the slider or the chart, in a bar of on
 	// 38 steps of 50 m: about 4 px each, for a finger.
 	expect.soft(box('[data-slot="slider"]').width).toBeGreaterThanOrEqual(150);
 	await expect.element(screen.getByText('2,000 m', { exact: true })).toBeVisible();
-	await expect.element(screen.getByRole('button', { name: '80.5 %' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '80.5%' })).toBeVisible();
 
 	await screen.rerender({ ...given, ...props('distance') });
 	expect.soft(await measured('[role="img"]')).toEqual(within);

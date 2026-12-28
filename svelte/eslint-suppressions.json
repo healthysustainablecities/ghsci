@@ -1,72 +1,7 @@
 {
-  "src/lib/components/admin/AccessRequestsPanel.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 5
-    }
-  },
-  "src/lib/components/admin/InvitationsPanel.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 19
-    }
-  },
-  "src/lib/components/admin/IssuedInviteLinks.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 9
-    }
-  },
-  "src/lib/components/admin/RecentMfaDialog.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
-    }
-  },
-  "src/lib/components/admin/SystemMaintenancePanel.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 22
-    }
-  },
-  "src/lib/components/admin/UserDetail.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 21
-    }
-  },
-  "src/lib/components/admin/UserProjects.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
-  "src/lib/components/admin/UserSummaryCards.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
-  "src/lib/components/admin/UsersPanel.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 36
-    }
-  },
-  "src/lib/components/analysis/panels/IndicatorsPanel.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
-  "src/lib/components/auth/ProviderButtons.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
-  "src/lib/components/auth/RequestAccessForm.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 6
-    }
-  },
   "src/lib/components/layers/LayerStyleMenu.svelte": {
     "ghsci/no-raw-text": {
-      "count": 4
-    }
-  },
-  "src/lib/components/map/BaseMap.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
+      "count": 1
     }
   },
   "src/lib/components/nav/AppTopBar.svelte": {
@@ -74,52 +9,12 @@
       "count": 1
     }
   },
-  "src/lib/components/project/home/ProjectOverviewHero.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
-  "src/lib/components/project/home/ProjectRegionPreview.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
-  "src/routes/(auth)/invite/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 4
-    }
-  },
   "src/routes/(auth)/login/+page.svelte": {
     "ghsci/no-raw-text": {
-      "count": 14
+      "count": 1
     }
   },
   "src/routes/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
-  "src/routes/admin/+layout.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
-    }
-  },
-  "src/routes/admin/system/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
-  "src/routes/compare/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 12
-    }
-  },
-  "src/routes/projects/[project_id]/+layout.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
-  "src/routes/projects/[project_id]/+page.svelte": {
     "ghsci/no-raw-text": {
       "count": 1
     }

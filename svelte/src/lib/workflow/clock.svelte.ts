@@ -1,9 +1,9 @@
 // One wall clock for everything that shows a running time.
 //
 // The run's start instants come with the 1.5 s poll, but a duration that moved
-// in 1.5 s jumps reads as a stuttering timer, so readers tick locally. They used
-// to keep an interval each; this is one interval, alive only while something
-// reads `clock.now` inside an effect or template, and gone when nothing does.
+// in 1.5 s jumps reads as a stuttering timer, so readers tick locally: one
+// interval, alive only while something reads `clock.now` inside an effect or
+// template.
 import { createSubscriber } from 'svelte/reactivity';
 
 let now = Date.now();

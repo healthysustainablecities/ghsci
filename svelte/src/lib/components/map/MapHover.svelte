@@ -31,7 +31,7 @@
 		type HoverLayer
 	} from './featureHover.svelte';
 	import FeatureTooltip from './FeatureTooltip.svelte';
-	import { tooltipRows, tooltipTitle } from './tooltip';
+	import { tooltipRows, tooltipTitle, type FeatureProps, type TooltipDescriptor } from './tooltip';
 
 	let {
 		layers,
@@ -137,40 +137,30 @@
 		<FeatureTooltip descriptor={hoverCard.tooltip} properties={hoverCard.properties} />
 	</Popup>
 {/if}
-{#if pinCard}
+{#snippet pinnedCard(
+	lngLat: [number, number],
+	descriptor: TooltipDescriptor,
+	properties: FeatureProps,
+	updating = false
+)}
 	<!-- Anchored where it was clicked, so it moves with the map. Focus stays on the
 		 map, so its keyboard panning keeps working. -->
 	<Popup
-		lnglat={pinCard.lngLat}
+		lnglat={lngLat}
 		closeButton={false}
 		closeOnClick={false}
 		focusAfterOpen={false}
 		offset={12}
 		class="ghsci-tooltip-popup is-pinned"
 	>
-		<FeatureTooltip
-			descriptor={pinCard.tooltip}
-			properties={pinCard.properties}
-			updating={hover.updating}
-			onclose={hover.unpin}
-		/>
+		<FeatureTooltip {descriptor} {properties} {updating} onclose={hover.unpin} />
 	</Popup>
+{/snippet}
+{#if pinCard}
+	{@render pinnedCard(pinCard.lngLat, pinCard.tooltip, pinCard.properties, hover.updating)}
 {/if}
 {#if unavailable}
-	<Popup
-		lnglat={unavailable.lngLat}
-		closeButton={false}
-		closeOnClick={false}
-		focusAfterOpen={false}
-		offset={12}
-		class="ghsci-tooltip-popup is-pinned"
-	>
-		<FeatureTooltip
-			descriptor={{ title: m.map_read_unavailable, fields: [] }}
-			properties={{}}
-			onclose={hover.unpin}
-		/>
-	</Popup>
+	{@render pinnedCard(unavailable.lngLat, { title: m.map_read_unavailable, fields: [] }, {})}
 {/if}
 <!-- Keyed on the reads: Enter on the same card again is said again. The count on
 	 it lets a test wait for the read it asked for. -->

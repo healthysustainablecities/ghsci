@@ -6,8 +6,8 @@
 	import type { components } from '#lib/api/schema.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
-	import { Label } from '#lib/components/ui/label/index.js';
+	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
 	import { loginUrl } from '#lib/nav/authPaths.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
@@ -42,7 +42,8 @@
 	let typed = $state('');
 	let password = $state('');
 	let busy = $state(false);
-	let error = $state<string | null>(null);
+	let error = $state<{ code: unknown; message: string } | null>(null);
+	const errorOf = (code: string) => (error?.code === code ? error.message : null);
 
 	// A fresh form every time it opens: a password typed for an attempt that was
 	// cancelled must not be sitting there for the next person at the keyboard.
@@ -104,7 +105,10 @@
 		busy = false;
 		if (err || !data) {
 			const code = (err as { code?: unknown } | undefined)?.code;
-			error = (typeof code === 'string' && REFUSALS[code]?.()) || m.account_delete_failed();
+			error = {
+				code,
+				message: (typeof code === 'string' && REFUSALS[code]?.()) || m.account_delete_failed()
+			};
 			return;
 		}
 		open = false;
@@ -156,30 +160,33 @@
 			</div>
 		{:else}
 			<form class="space-y-4" onsubmit={submit}>
-				<div class="space-y-2">
-					<Label for="delete-account-email">{m.account_delete_type_email({ email })}</Label>
-					<Input
-						id="delete-account-email"
-						type="email"
-						bind:value={typed}
-						autocomplete="off"
-						required
-					/>
-				</div>
+				<AuthField
+					id="delete-account-email"
+					label={m.account_delete_type_email({ email })}
+					error={errorOf('confirmation_mismatch')}
+				>
+					{#snippet children(field)}
+						<Input {...field} type="email" bind:value={typed} autocomplete="off" required />
+					{/snippet}
+				</AuthField>
 				{#if preview.reauthentication === 'password'}
-					<div class="space-y-2">
-						<Label for="delete-account-password">{m.account_delete_password()}</Label>
-						<Input
-							id="delete-account-password"
-							type="password"
-							bind:value={password}
-							autocomplete="current-password"
-							required
-						/>
-					</div>
+					<AuthField
+						id="delete-account-password"
+						label={m.account_delete_password()}
+						error={errorOf('invalid_credentials')}
+					>
+						{#snippet children(field)}
+							<PasswordInput
+								{...field}
+								bind:value={password}
+								autocomplete="current-password"
+								required
+							/>
+						{/snippet}
+					</AuthField>
 				{/if}
-				{#if error}
-					<p class="text-destructive text-xs" role="alert">{error}</p>
+				{#if error && !errorOf('confirmation_mismatch') && !errorOf('invalid_credentials')}
+					<InlineMessage variant="error" title={error.message} />
 				{/if}
 				<div class="flex justify-end gap-2">
 					<Button type="button" variant="outline" size="sm" onclick={() => (open = false)}>

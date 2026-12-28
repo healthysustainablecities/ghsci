@@ -56,7 +56,7 @@ export type RunStatusInput = {
 /** `report`: that phase alone. */
 export type RunActionKind = WorkflowBarAction['kind'] | 'report';
 
-export type RunAsk =
+type RunAsk =
 	| (Omit<WorkflowBarAction, 'kind'> & { kind: RunActionKind; href?: undefined })
 	| { label: string; kind: 'link'; href: string };
 

@@ -29,10 +29,12 @@ export const TCQSM_TIME_WINDOWS = [
 export type TimeWindow = (typeof TCQSM_TIME_WINDOWS)[number] | { start: string; end: string };
 
 /** A band time as the backend reads it (GTFS `Time`): `HH:MM:SS`, hours past 23
- *  for after midnight, a one-digit hour padded; null when it is not one. */
+ *  for after midnight. Taken with no seconds and a one-digit hour too; null when it
+ *  is not a time. */
 export function bandTime(text: string): string | null {
-	const time = /^\d:[0-5]\d:[0-5]\d$/.test(text.trim()) ? `0${text.trim()}` : text.trim();
-	return /^\d{2,}:[0-5]\d:[0-5]\d$/.test(time) ? time : null;
+	const [, hour, minute, second = '00'] =
+		/^(\d+):([0-5]\d)(?::([0-5]\d))?$/.exec(text.trim()) ?? [];
+	return hour ? `${hour.padStart(2, '0')}:${minute}:${second}` : null;
 }
 
 function seconds(time: string): number {
@@ -40,7 +42,7 @@ function seconds(time: string): number {
 	return h * 3600 + m * 60 + s;
 }
 
-/** What is wrong with a band, or null: a time that is not `HH:MM:SS`, or an end
+/** What is wrong with a band, or null: a time that cannot be read, or an end
  *  not after the start (a band past midnight is written 22:00:00–30:00:00). */
 export function bandProblem(start: string, end: string): 'time' | 'order' | null {
 	const from = bandTime(start);
@@ -200,6 +202,11 @@ export function gtfsDate(text: string): Date {
 }
 
 const DAY = 86_400_000;
+const DATE_FORMAT = { day: 'numeric', month: 'short', year: 'numeric' } as const;
+
+function formatRange(start: Date, end: Date): string {
+	return new Intl.DateTimeFormat(getLocale(), DATE_FORMAT).formatRange(start, end);
+}
 
 /** Whole days from `today` to a GTFS date (negative once it has passed). */
 export function daysUntil(text: string, today: Date = new Date()): number {
@@ -209,24 +216,16 @@ export function daysUntil(text: string, today: Date = new Date()): number {
 
 /** "14 Sep – 19 Oct 2026", in the UI locale. */
 export function formatSpan(start: string, end: string): string {
-	return new Intl.DateTimeFormat(getLocale(), {
-		day: 'numeric',
-		month: 'short',
-		year: 'numeric'
-	}).formatRange(gtfsDate(start), gtfsDate(end));
+	return formatRange(gtfsDate(start), gtfsDate(end));
 }
 
 /** A GTFS date in the UI locale ("19 Oct 2026"). */
 export function formatGtfsDate(text: string): string {
-	return gtfsDate(text).toLocaleDateString(getLocale(), {
-		day: 'numeric',
-		month: 'short',
-		year: 'numeric'
-	});
+	return gtfsDate(text).toLocaleDateString(getLocale(), DATE_FORMAT);
 }
 
 /** The mode a `route_type` stands for, the extended (Google HVT) codes by hundreds. */
-export type Mode =
+type Mode =
 	'metro' | 'tram' | 'rail' | 'bus' | 'trolleybus' | 'ferry' | 'cable' | 'funicular' | 'other';
 
 const BASIC: Record<number, Mode> = {
@@ -300,20 +299,35 @@ export function modeList(routeTypes: readonly number[]): string {
 	return text.charAt(0).toLocaleUpperCase(getLocale()) + text.slice(1);
 }
 
-/** The weekday name (`monday` …) of a GTFS date. */
-export function weekdayOf(text: string): string {
-	return WEEKDAY_NAMES[gtfsDate(text).getDay()];
-}
-
-const WEEKDAY_NAMES = [
-	'sunday',
+/** The weekday names the backend uses, in week order. */
+export const WEEKDAYS = [
 	'monday',
 	'tuesday',
 	'wednesday',
 	'thursday',
 	'friday',
-	'saturday'
+	'saturday',
+	'sunday'
 ];
+
+/** A date's place in its Monday-start week. */
+const weekIndex = (day: Date) => (day.getDay() + 6) % 7;
+
+/** The weekday name (`monday` …) of a GTFS date. */
+export function weekdayOf(text: string): string {
+	return WEEKDAYS[weekIndex(gtfsDate(text))];
+}
+
+/** Whether every timetable states the same days (or none does). */
+export function sameDays(
+	feeds: readonly {
+		params: { representative_date?: string | null; date_range?: readonly string[] | null };
+	}[]
+): boolean {
+	const stated = ({ params }: (typeof feeds)[number]) =>
+		`${params.representative_date} ${params.date_range}`;
+	return feeds.every((feed) => stated(feed) === stated(feeds[0]));
+}
 
 /** The analysed days of a set of days, in the UI locale: one date, or the first
  *  and last analysed day of an end-exclusive `date_range` ("14 – 18 Sep 2026"). */
@@ -322,19 +336,14 @@ export function formatPicked(
 	analysed: readonly string[]
 ): string {
 	if (!dates.date_range) return formatGtfsDate(dates.representative_date);
-	// The first and last analysed day, in order (the representative date may be
-	// any of them).
+	// The representative date may be any of the analysed days, not the first.
 	const [start, end] = dates.date_range.map(gtfsDate);
 	const days: Date[] = [];
 	for (let day = new Date(start); day < end; day.setDate(day.getDate() + 1)) {
-		if (analysed.includes(WEEKDAY_NAMES[day.getDay()])) days.push(new Date(day));
+		if (analysed.includes(WEEKDAYS[weekIndex(day)])) days.push(new Date(day));
 	}
 	if (!days.length) return formatGtfsDate(dates.representative_date);
-	return new Intl.DateTimeFormat(getLocale(), {
-		day: 'numeric',
-		month: 'short',
-		year: 'numeric'
-	}).formatRange(days[0], days[days.length - 1]);
+	return formatRange(days[0], days[days.length - 1]);
 }
 
 /** Whether some measured day of a full check falls outside its timetable's
@@ -360,17 +369,12 @@ export function weekOf(
 	analysed: readonly string[]
 ): { representative_date: string; date_range: [string, string] } {
 	const date = gtfsDate(day);
-	const monday = new Date(
-		date.getFullYear(),
-		date.getMonth(),
-		date.getDate() - ((date.getDay() + 6) % 7)
-	);
+	const monday = date.getDate() - weekIndex(date);
 	const at = (offset: number) =>
-		new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset);
-	const order = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-	const first = Math.max(0, Math.min(...analysed.map((name) => order.indexOf(name))));
+		ymd(new Date(date.getFullYear(), date.getMonth(), monday + offset));
+	const first = WEEKDAYS.findIndex((name) => analysed.includes(name));
 	return {
-		representative_date: ymd(at(Number.isFinite(first) ? first : 0)),
-		date_range: [ymd(monday), ymd(at(7))]
+		representative_date: at(Math.max(0, first)),
+		date_range: [at(0), at(7)]
 	};
 }

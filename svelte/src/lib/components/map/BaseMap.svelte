@@ -3,7 +3,8 @@
 		ControlPosition,
 		FitBoundsOptions,
 		Map as MlMap,
-		MapSourceDataEvent
+		MapSourceDataEvent,
+		StyleSpecification
 	} from 'maplibre-gl';
 	import { tick, type Snippet } from 'svelte';
 	import { AttributionControl, MapLibre, NavigationControl } from 'svelte-maplibre-gl';
@@ -12,11 +13,12 @@
 	import 'svelte-maplibre-gl/vite';
 	// MapLibre's stylesheet, which only a page with a map loads.
 	import './maplibreStyles';
-	import { AlertTriangle, Check, Crosshair, Map as MapIcon } from '@lucide/svelte';
+	import { Check, Crosshair, Map as MapIcon } from '@lucide/svelte';
 	import { applyAuthStatus } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import { MapNotice } from '#lib/components/ui/map-notice/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		BASEMAP_CONFIG,
@@ -52,7 +54,6 @@
 		waiting = null,
 		interactive = true,
 		attributionPosition = 'bottom-right',
-		compactAttribution = true,
 		credits = [],
 		showFitControl = false,
 		onFit,
@@ -88,8 +89,6 @@
 		interactive?: boolean;
 		/** Where the compact credit sits, clear of anything overlaid on the map. */
 		attributionPosition?: ControlPosition;
-		/** The credit folds behind a button. Off keeps its text in view. */
-		compactAttribution?: boolean;
 		/** The credits of the project data drawn, as HTML (`creditHtml`), shown
 		 *  before the basemap's own. */
 		credits?: string[];
@@ -123,6 +122,16 @@
 	// keeps it across theme flips.
 	let userStyle = $state<string | null>(null);
 	const activeStyle = $derived(userStyle ?? defaultBasemapStyleFor(themeStore.resolved).url);
+	// Asked for again by way of an empty one: MapLibre applies only what differs, so the
+	// same style alone would fetch nothing. The app's layers stay through both.
+	const NO_BASEMAP: StyleSpecification = { version: 8, sources: {}, layers: [] };
+	let reloading = $state(false);
+	async function reloadBasemap(): Promise<void> {
+		failure = null;
+		reloading = true;
+		await tick();
+		reloading = false;
+	}
 	const hasContentBounds = $derived(isValidBbox(contentBounds));
 	// The Map display menu is on every interactive map; a preview that only depicts
 	// has it only when asked for the basemap choice.
@@ -248,16 +257,16 @@
 		} else if (action.kind === 'basemap') {
 			// A third party's outage, not a defect here: the app's data still draws.
 			console.warn('The basemap could not be loaded:', event.error);
-			failure = { message: 'The basemap could not be loaded.', basemap: true };
+			failure = { message: m.map_basemap_failed(), basemap: true };
 		} else if (action.kind === 'layer') {
 			console.error(`Map source ${action.sourceId} failed:`, event.error);
 			failure = {
-				message: `The ${layerName(action.sourceId)} layer could not be loaded.`,
+				message: m.map_layer_failed({ layer: layerName(action.sourceId) }),
 				sourceId: action.sourceId
 			};
 		} else {
 			console.error('Map error:', event.error ?? event);
-			failure = { message: 'The map hit an error and may be incomplete.' };
+			failure = { message: m.map_incomplete() };
 		}
 	}
 
@@ -281,24 +290,34 @@
 		fitMapToBbox(map, contentBounds, { animate: true, ...fitOptions });
 		onFit?.();
 	}
-
-	function chooseStyle(url: string): void {
-		userStyle = url;
-	}
 </script>
 
-{#snippet radio(value: string, label: string)}
-	<DropdownMenu.RadioItem
-		{value}
-		class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex h-8 w-full cursor-pointer items-center justify-between rounded-md px-2 text-sm"
-	>
-		{#snippet children({ checked })}
-			<span>{label}</span>
-			{#if checked}
-				<Check class="size-4" />
-			{/if}
-		{/snippet}
-	</DropdownMenu.RadioItem>
+{#snippet choice(
+	heading: string,
+	value: string,
+	options: readonly { value: string; label: string }[],
+	onValueChange: (value: string) => void
+)}
+	<DropdownMenu.Group>
+		<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1.5 text-xs">
+			{heading}
+		</DropdownMenu.GroupHeading>
+		<DropdownMenu.RadioGroup aria-label={heading} {value} {onValueChange}>
+			{#each options as option (option.value)}
+				<DropdownMenu.RadioItem
+					value={option.value}
+					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-sm"
+				>
+					{#snippet children({ checked })}
+						<span>{option.label}</span>
+						{#if checked}
+							<Check class="size-4" />
+						{/if}
+					{/snippet}
+				</DropdownMenu.RadioItem>
+			{/each}
+		</DropdownMenu.RadioGroup>
+	</DropdownMenu.Group>
 {/snippet}
 
 <!-- `isolate`: its layers order themselves only against each other. The curtain covers
@@ -311,7 +330,7 @@
 	     blocks it. The styles are already present; only the redundant request goes. -->
 	<MapLibre
 		bind:map
-		style={activeStyle}
+		style={reloading ? NO_BASEMAP : activeStyle}
 		class="h-full w-full"
 		center={BASEMAP_CONFIG.initialCenter}
 		zoom={BASEMAP_CONFIG.initialZoom}
@@ -323,11 +342,7 @@
 	>
 		<!-- The basemap style credits the basemap; `credits` the project's data, from
 		     the server's attribution registry (the one the report prints). -->
-		<AttributionControl
-			compact={compactAttribution}
-			position={attributionPosition}
-			customAttribution={credits}
-		/>
+		<AttributionControl compact position={attributionPosition} customAttribution={credits} />
 		<!-- Added after the credit, so it stacks above it, and is tabbed to first. -->
 		{#if showNavigationControl && interactive}
 			<NavigationControl position={attributionPosition} />
@@ -363,7 +378,7 @@
 				'absolute top-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-y-1/2 items-center gap-2 sm:max-w-none',
 				controlsSide === 'left' ? 'left-3' : 'right-3'
 			)}
-			aria-label="Map controls"
+			aria-label={m.map_controls()}
 		>
 			<div
 				class="border-border bg-popover/95 text-popover-foreground flex flex-col items-center gap-1 rounded-lg border p-1 shadow-xl shadow-black/30 backdrop-blur"
@@ -372,11 +387,10 @@
 					<Button
 						variant="ghost"
 						size="icon-sm"
-						class="hover:bg-accent hover:text-accent-foreground"
 						onclick={fitContent}
 						disabled={!hasContentBounds}
-						aria-label="Fit map to content"
-						title="Fit map to content"
+						aria-label={m.map_fit()}
+						title={m.map_fit()}
 					>
 						<Crosshair />
 					</Button>
@@ -387,53 +401,28 @@
 						 arrow keys walk the options, Escape closes it, and focus returns to
 						 this button. It is portalled, so the map's overflow cannot clip it. -->
 					<DropdownMenu.Root>
-						<DropdownMenu.Trigger
-							class="hover:bg-accent hover:text-accent-foreground"
-							aria-label={m.map_display()}
-							title={m.map_display()}
-						>
+						<DropdownMenu.Trigger aria-label={m.map_display()} title={m.map_display()}>
 							<MapIcon />
 						</DropdownMenu.Trigger>
-						<DropdownMenu.Content
-							side="right"
-							align="center"
-							sideOffset={8}
-							class="bg-popover/95 w-44 rounded-lg p-1 shadow-xl shadow-black/30 backdrop-blur"
-						>
+						<DropdownMenu.Content side="right" align="center" sideOffset={8}>
 							{#if viewControl}
-								<DropdownMenu.Group>
-									<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1 text-xs">
-										{m.map_view()}
-									</DropdownMenu.GroupHeading>
-									<DropdownMenu.RadioGroup
-										aria-label={m.map_view()}
-										value={chosenView}
-										onValueChange={(v) => (chosenView = v as MapView)}
-									>
-										{#each MAP_VIEWS as option (option.value)}
-											{@render radio(option.value, option.label)}
-										{/each}
-									</DropdownMenu.RadioGroup>
-								</DropdownMenu.Group>
+								{@render choice(
+									m.map_view(),
+									chosenView,
+									MAP_VIEWS,
+									(picked) => (chosenView = picked as MapView)
+								)}
 							{/if}
 							{#if viewControl && showStyleControl}
 								<DropdownMenu.Separator />
 							{/if}
 							{#if showStyleControl}
-								<DropdownMenu.Group>
-									<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1 text-xs">
-										{m.map_basemap()}
-									</DropdownMenu.GroupHeading>
-									<DropdownMenu.RadioGroup
-										aria-label={m.map_basemap()}
-										value={activeStyle}
-										onValueChange={chooseStyle}
-									>
-										{#each OPENFREEMAP_STYLES as option (option.id)}
-											{@render radio(option.url, option.label)}
-										{/each}
-									</DropdownMenu.RadioGroup>
-								</DropdownMenu.Group>
+								{@render choice(
+									m.map_basemap(),
+									activeStyle,
+									OPENFREEMAP_STYLES.map(({ url, label }) => ({ value: url, label })),
+									(url) => (userStyle = url)
+								)}
 							{/if}
 						</DropdownMenu.Content>
 					</DropdownMenu.Root>
@@ -445,13 +434,12 @@
 
 	{#if banner}
 		<div class="pointer-events-none absolute inset-x-3 top-3 z-10 flex justify-center">
-			<div
-				class="bg-card/95 text-card-foreground border-border flex max-w-md items-start gap-2 rounded-lg border px-3 py-2 text-sm shadow-lg backdrop-blur"
-				role="status"
-			>
-				<AlertTriangle class="text-muted-foreground mt-0.5 h-4 w-4 shrink-0" />
-				<span>{banner}</span>
-			</div>
+			<MapNotice
+				tone="warning"
+				message={banner}
+				actionLabel={failure?.basemap && !withdrawn.length ? m.try_again() : undefined}
+				onAction={reloadBasemap}
+			/>
 		</div>
 	{/if}
 </div>

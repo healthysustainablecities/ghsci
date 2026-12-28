@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PaddingOptions } from 'maplibre-gl';
+	import * as m from '#lib/paraglide/messages.js';
 	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
 
 	// The study area as a picture: region solid, buffer dashed, no interaction. Its
@@ -10,8 +11,7 @@
 		bufferGeometry = null,
 		bbox = null,
 		loading = false,
-		// The map is sized by whoever mounts it — a strip beside a form, or the
-		// dashboard hero. `h-52` stays the default so existing callers are unchanged.
+		// The map is sized by whoever mounts it.
 		heightClass = 'h-52',
 		// The hero keeps the region clear of its card and its fade; the default is
 		// even padding on all four sides.
@@ -32,7 +32,7 @@
 	} = $props();
 </script>
 
-<section class="relative h-full" aria-label="Study area preview">
+<section class="relative h-full" aria-label={m.overview_region_preview()}>
 	<MapPreview
 		{regionGeometry}
 		{bufferGeometry}

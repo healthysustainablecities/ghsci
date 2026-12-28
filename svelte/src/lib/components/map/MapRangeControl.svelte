@@ -64,9 +64,10 @@
 
 	// While the next figure is read (readout null), the last one stays, dimmed:
 	// swapping it for a spinner and back made the control flicker as you dragged.
-	let shown = $state<{ readout: string; html: string | undefined } | null>(null);
-	$effect.pre(() => {
-		if (readout !== null) shown = { readout, html: explanationHtml };
+	let last: { readout: string; html: string | undefined } | null = null;
+	const shown = $derived.by(() => {
+		if (readout !== null) last = { readout, html: explanationHtml };
+		return last;
 	});
 	const reading = $derived(readout === null);
 

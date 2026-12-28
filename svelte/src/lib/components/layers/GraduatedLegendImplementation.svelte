@@ -13,21 +13,22 @@
 	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
 	// hides the surface while the legend stays, so it can be shown again.
 	import { Blend, Eye, EyeOff, List } from '@lucide/svelte';
+	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
-	import { conditionDotClass } from '#lib/components/ui/status-pill/index.js';
+	import { StatusDot } from '#lib/components/ui/status-pill/index.js';
 	import {
 		legendClasses,
 		legendLimits,
 		type ChoroplethScale,
 		type ClassTally
 	} from '#lib/choropleth/index.js';
-	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
+	import { HelpHint } from '#lib/components/ui/help-hint/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { compact, formatHeadline } from '#lib/utils.js';
+	import { cn, compact, formatHeadline } from '#lib/utils.js';
 	import { benchmarkMark } from './benchmark.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
-	import { shareText } from './shareText.js';
+	import { shareText, wholePercent } from './shareText.js';
 
 	let {
 		scale,
@@ -91,9 +92,6 @@
 	const mark = $derived(benchmark === null ? null : benchmarkMark(benchmark, scale));
 	const along = (at: number) => `${(at / rows.length) * 100}%`;
 	let expanded = $state(false);
-
-	const iconButton =
-		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2 pointer-coarse:size-11';
 </script>
 
 <div class="space-y-1">
@@ -101,41 +99,46 @@
 	<div class="flex items-start gap-0.5 pointer-coarse:flex-wrap pointer-coarse:items-center">
 		<div class="min-w-0 flex-1 basis-30 pt-0.5 text-xs font-medium break-words">
 			{#if stale}
-				<span
-					class="mr-1 inline-block size-1.5 rounded-full align-middle {conditionDotClass(
-						'attention'
-					)}"
-					role="img"
-					aria-label={m.indicator_mark_stale()}
-				></span>
+				<StatusDot
+					condition="attention"
+					label={m.indicator_mark_stale()}
+					class="mr-1 size-1.5 align-middle"
+				/>
 			{/if}{title}
 		</div>
 		<div class="ml-auto flex shrink-0 gap-0.5">
 			{#if about}
-				<IndicatorAbout
-					label={fullName}
-					{about}
-					notes={stale ? [m.legend_stale_note()] : []}
-					class="pointer-coarse:size-11"
-				/>
+				<HelpHint
+					label={m.legend_about({ label: fullName })}
+					title={fullName}
+					content={about.summary}
+				>
+					{#each [about.detail, about.basis, stale && m.legend_stale_note()].filter(Boolean) as line (line)}
+						<p class="text-muted-foreground text-xs">{line}</p>
+					{/each}
+				</HelpHint>
 			{/if}
 			{#if onToggleVisible}
-				<button
-					type="button"
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					class="text-muted-foreground"
 					aria-pressed={!visible}
 					aria-label={visible ? m.legend_hide() : m.legend_show()}
 					title={visible ? m.legend_hide() : m.legend_show()}
 					data-testid="indicator-visibility"
 					onclick={onToggleVisible}
-					class={iconButton}
 				>
 					{#if visible}<Eye class="size-3.5" />{:else}<EyeOff class="size-3.5" />{/if}
-				</button>
+				</Button>
 			{/if}
 			{#if opacity !== null && onOpacity}
 				<Popover.Root>
 					<Popover.Trigger
-						class={iconButton}
+						class={cn(
+							buttonVariants({ variant: 'ghost', size: 'icon-xs' }),
+							'text-muted-foreground'
+						)}
 						aria-label={m.legend_opacity()}
 						title={m.legend_opacity()}
 					>
@@ -145,7 +148,7 @@
 						<div class="mb-2 flex items-center text-xs font-medium">
 							{m.legend_opacity()}
 							<span class="text-muted-foreground ml-auto tabular-nums">
-								{Math.round(opacity * 100)}%
+								{wholePercent(opacity)}
 							</span>
 						</div>
 						<Slider
@@ -157,16 +160,17 @@
 					</Popover.Content>
 				</Popover.Root>
 			{/if}
-			<button
-				type="button"
+			<Button
+				variant="ghost"
+				size="icon-xs"
+				class="text-muted-foreground"
 				aria-expanded={expanded}
 				aria-label={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
 				title={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
 				onclick={() => (expanded = !expanded)}
-				class={[iconButton, expanded && 'bg-accent text-accent-foreground']}
 			>
 				<List class="size-3.5" />
-			</button>
+			</Button>
 		</div>
 	</div>
 	<!-- Class colours, in order — identical to the map's `step` ramp. Faded while
@@ -181,7 +185,7 @@
 			></span>
 		{/if}
 		<div class="outline-muted-foreground flex h-2.5 outline" data-testid="legend-bar">
-			<PaletteSwatches colors={scale.colors} layout="flex" />
+			<PaletteSwatches colors={scale.colors} />
 		</div>
 		<span class="bg-muted-foreground absolute top-0 left-0 h-4.5 w-px" data-legend-end></span>
 		<span class="bg-muted-foreground absolute top-0 right-0 h-4.5 w-px" data-legend-end></span>

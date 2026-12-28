@@ -67,16 +67,14 @@ async function mount() {
 	return await render(Harness, { editor: TimetablesEditor, client: new QueryClient() });
 }
 
-test('a band time that is not HH:MM:SS is said and not saved', async () => {
+test('a band time that cannot be read is said and not saved', async () => {
 	projectStore.config.sources.gtfs = [
 		timetable({ time_window: { start: '07:00:00', end: '10:00:00' } })
 	];
 	const screen = await mount();
-	await screen.getByLabelText('Window start').fill('7:00');
+	await screen.getByLabelText('Window start').fill('7h');
 	await screen.getByLabelText('Window end').click(); // leave the field: it commits
-	await expect
-		.element(screen.getByText('Write each time as HH:MM:SS, such as 07:30:00.'))
-		.toBeVisible();
+	await expect.element(screen.getByText('Write each time as HH:MM, such as 07:30.')).toBeVisible();
 	expect(gtfs()[0].params.time_window).toEqual({ start: '07:00:00', end: '10:00:00' });
 });
 
@@ -91,16 +89,17 @@ test('a band that ends before it starts is said and not saved', async () => {
 	expect(gtfs()[0].params.time_window).toEqual({ start: '07:00:00', end: '10:00:00' });
 });
 
-test('a one-digit hour is written as HH:MM:SS', async () => {
+test('a time with no seconds and a one-digit hour is saved as HH:MM:SS', async () => {
 	projectStore.config.sources.gtfs = [
 		timetable({ time_window: { start: '07:00:00', end: '10:00:00' } })
 	];
 	const screen = await mount();
-	await screen.getByLabelText('Window start').fill('6:30:00');
+	await screen.getByLabelText('Window start').fill('6:30');
 	await screen.getByLabelText('Window end').click();
 	await vi.waitFor(() =>
 		expect(gtfs()[0].params.time_window).toEqual({ start: '06:30:00', end: '10:00:00' })
 	);
+	await expect.element(screen.getByLabelText('Window start')).toHaveValue('06:30');
 });
 
 test('days set that the new hours do not measure are picked again', async () => {

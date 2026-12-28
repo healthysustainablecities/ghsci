@@ -23,8 +23,8 @@
 	// What a row shows and what it does belong to the caller.
 	import type { Snippet } from 'svelte';
 	import { Command as CommandPrimitive, computeCommandScore } from 'bits-ui';
-	import { Search } from '@lucide/svelte';
 	import * as Command from '#lib/components/ui/command/index.js';
+	import { SearchField } from '#lib/components/ui/search-field/index.js';
 	import { cn } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -38,7 +38,6 @@
 		checked,
 		label,
 		placeholder = m.grouped_list_search(),
-		chips = true,
 		footer,
 		class: className
 	}: {
@@ -54,7 +53,6 @@
 		checked?: (item: T) => boolean | undefined;
 		label: string;
 		placeholder?: string;
-		chips?: boolean;
 		/** Pinned under the list, e.g. the downloads' format and button. */
 		footer?: Snippet;
 		class?: string;
@@ -77,12 +75,12 @@
 			}))
 			.filter((g) => g.items.length > 0)
 	);
-	let root = $state<HTMLElement | null>(null);
+	let root: HTMLElement;
 
 	function onKey(event: KeyboardEvent) {
 		if (event.key !== '/') return;
 		if ((event.target as HTMLElement).closest('input, textarea, [contenteditable]')) return;
-		const input = root?.querySelector<HTMLInputElement>('[data-grouped-search]');
+		const input = root.querySelector<HTMLInputElement>('[data-grouped-search]');
 		if (!input || !input.offsetParent) return;
 		event.preventDefault();
 		input.focus();
@@ -95,34 +93,32 @@
 
 <svelte:window onkeydown={onKey} />
 
-{#snippet top()}
-	<label
-		class="border-input bg-background focus-within:ring-ring flex h-9 shrink-0 items-center gap-2 rounded-lg border px-2.5 focus-within:ring-2"
-	>
-		<Search class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-		{#if as === 'list'}
-			<input
-				type="search"
-				bind:value={search}
-				{placeholder}
-				aria-label={label}
-				data-grouped-search
-				class="placeholder:text-muted-foreground h-full w-full min-w-0 flex-1 bg-transparent text-sm outline-hidden [&::-webkit-search-cancel-button]:hidden"
-			/>
-		{:else}
-			<Command.Input
-				bind:value={search}
-				{placeholder}
-				data-grouped-search
-				class="h-full min-w-0 flex-1 text-sm"
-			/>
-		{/if}
-		<kbd class="text-muted-foreground rounded border px-1.5 text-[0.6875rem]" aria-hidden="true">
-			/
-		</kbd>
-	</label>
+{#snippet optionSearch()}
+	<Command.Input
+		bind:value={search}
+		{placeholder}
+		data-grouped-search
+		class="h-full min-w-0 flex-1 text-sm"
+	/>
+{/snippet}
 
-	{#if chips && groups.length > 1}
+{#snippet slashHint()}
+	<kbd class="text-muted-foreground rounded border px-1.5 text-[0.6875rem]" aria-hidden="true">
+		/
+	</kbd>
+{/snippet}
+
+{#snippet top()}
+	<SearchField
+		bind:value={search}
+		{label}
+		{placeholder}
+		data-grouped-search
+		input={as === 'listbox' ? optionSearch : undefined}
+		trailing={slashHint}
+	/>
+
+	{#if groups.length > 1}
 		<!-- One row that scrolls sideways: the groups never push the list down. -->
 		<div class="flex shrink-0 gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
 			{#each [{ key: null, label: m.grouped_list_all(), chip: m.grouped_list_all() }, ...groups] as g (g.key ?? 'all')}

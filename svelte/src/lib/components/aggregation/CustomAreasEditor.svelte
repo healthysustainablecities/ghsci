@@ -22,6 +22,7 @@
 	import { problemMessage, problemOf } from '#lib/api/submit.js';
 	import { regionPreviewable } from '#lib/region/previewable.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { offerUndo, withdrawUndo } from '#lib/settings/undo.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 
 	let { reportByAreas }: { reportByAreas: boolean } = $props();
@@ -34,12 +35,18 @@
 	// The upload field keeps its "uploaded" state until it is remounted.
 	let removals = $state(0);
 	function remove(): void {
+		const removed = $state.snapshot(projectStore.config.custom_areas);
 		delete projectStore.config.custom_areas;
 		removals += 1;
+		offerUndo(m.custom_areas_removed(), () => {
+			projectStore.config.custom_areas = removed;
+			removals += 1;
+		});
 	}
 
 	// A new file has its own columns and layers: none of the old file's options carry.
 	function uploaded({ path, filename }: { path: string; filename: string }): void {
+		withdrawUndo();
 		projectStore.config.custom_areas = {
 			path,
 			original_filename: filename,

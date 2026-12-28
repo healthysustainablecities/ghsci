@@ -6,11 +6,9 @@
 // only shape that can sort on project counts, which live in a different
 // database file from the accounts and cannot be reached by any ORDER BY.
 
-// Aliases over the generated schema, not hand-mirrors: a server field change
-// reaches every consumer through `npm run check` (the exact drift
-// `inviteTable.ts` documents having fixed).
 import type { ReadonlyURL } from '$app/state';
 import type { components } from '#lib/api/schema.js';
+import * as m from '#lib/paraglide/messages.js';
 import { compareText } from '#lib/utils.js';
 
 export type UserRow = components['schemas']['ghsci__api__routes__admin__users__UserOut'];
@@ -25,30 +23,32 @@ export function displayStatus(row: UserRow): string {
 	return row.deletion_stage === 'failed' ? 'deletion_failed' : 'deleting';
 }
 
-export const STATUS_LABELS: Record<string, string> = {
-	active: 'Active',
-	disabled: 'Disabled',
-	deleting: 'Deleting',
-	deletion_failed: 'Deletion failed'
+export const STATUS_LABELS: Record<string, () => string> = {
+	active: m.admin_users_status_active,
+	disabled: m.admin_users_status_disabled,
+	deleting: m.admin_users_status_deleting,
+	deletion_failed: m.admin_users_status_deletion_failed
 };
+
+/** An administrator `require_admin` refuses on every admin route: the row looks like a
+ * working administrator and is not one. */
+export const isUnenrolledAdmin = (row: UserRow): boolean =>
+	row.role === 'admin' && !row.totp_confirmed;
 
 /** The role as words. The table renders the ICON only — two roles, one of them
  * on nearly every row, so the word was a column's worth of width restating the
  * shield — and this is what it gives assistive tech and the hover tooltip
  * instead. An icon with no name is a decoration, not a column. */
 export function roleLabel(row: UserRow): string {
-	if (row.role !== 'admin') return 'Member';
-	return row.totp_confirmed ? 'Administrator' : 'Administrator — no TOTP';
+	if (row.role !== 'admin') return m.account_role_member();
+	return isUnenrolledAdmin(row) ? m.admin_role_admin_no_totp() : m.admin_role_admin();
 }
 
 /** The tooltip: the label, plus the CONSEQUENCE where there is one. `no TOTP`
  * names a symptom; "every admin route refuses this account" is the thing an
  * administrator has to act on. */
 export function roleTitle(row: UserRow): string {
-	if (row.role === 'admin' && !row.totp_confirmed) {
-		return 'Administrator — no TOTP, so every admin route refuses this account';
-	}
-	return roleLabel(row);
+	return isUnenrolledAdmin(row) ? m.admin_role_admin_no_totp_hint() : roleLabel(row);
 }
 
 /** Badge variant per status, mapped to the app's SEMANTIC colour tokens rather
@@ -70,41 +70,31 @@ type Column = {
 	key: string;
 	/** What appears in the URL. One vocabulary, so a bookmarked `?sort=` keeps working. */
 	token: string;
-	label: string;
+	label: () => string;
 	sortable: boolean;
 	/** Right-aligned numerics read better against their header. */
 	numeric?: boolean;
 	/** Tailwind visibility, keyed to the PANEL's width via a container query
 	 * (`@min-[…]`), not the window's via a media query.
 	 *
-	 * The distinction is the whole point. This table lives in a column that is
-	 * narrower than the window — an admin console has chrome around it — so
-	 * viewport breakpoints answered the wrong question: on a wide display they
-	 * kept every column and the table scrolled sideways inside a box that could
-	 * never fit them. The thresholds below are the width THE TABLE has.
+	 * This table lives in a column narrower than the window, so viewport breakpoints
+	 * would keep columns that cannot fit it.
 	 *
 	 * Empty means always visible. A hidden column's sort header hides with it,
 	 * but the SORT ITSELF persists — see the sort notice in the panel. */
 	responsive?: string;
 };
 
-// EIGHT columns — the set an administrator scans. Runs, Last run and Joined
-// moved into the row's detail drawer: they answer "tell me about this account",
-// which is a question about one row, not a comparison across rows.
-//
-// Storage sorts on a value that is null until a sweep has run, and nulls sink in
-// both directions — an unmeasured account is not the smallest.
+// The set an administrator compares across rows. What is about ONE account (runs, last
+// run, date joined) is on its page, which the address links to.
 export const COLUMNS: Column[] = [
-	// No disclosure column. There used to be one, opening an in-row drawer; every
-	// fact it held is on the account page, which the address links to, so the
-	// drawer was a second, smaller copy of a page one click away.
-	{ key: 'account', token: 'email', label: 'Account', sortable: true },
-	{ key: 'role', token: 'role', label: 'Role', sortable: true },
-	{ key: 'status', token: 'status', label: 'Status', sortable: true },
+	{ key: 'account', token: 'email', label: m.admin_users_account, sortable: true },
+	{ key: 'role', token: 'role', label: m.admin_role, sortable: true },
+	{ key: 'status', token: 'status', label: m.admin_status, sortable: true },
 	{
 		key: 'projects',
 		token: 'projects',
-		label: 'Projects',
+		label: m.admin_projects,
 		sortable: true,
 		numeric: true,
 		responsive: 'hidden @min-[640px]:table-cell'
@@ -112,7 +102,7 @@ export const COLUMNS: Column[] = [
 	{
 		key: 'storage',
 		token: 'storage',
-		label: 'Storage',
+		label: m.admin_storage,
 		sortable: true,
 		numeric: true,
 		responsive: 'hidden @min-[760px]:table-cell'
@@ -120,11 +110,11 @@ export const COLUMNS: Column[] = [
 	{
 		key: 'last_login',
 		token: 'last_login',
-		label: 'Last login',
+		label: m.admin_users_last_login,
 		sortable: true,
 		responsive: 'hidden @min-[880px]:table-cell'
 	},
-	{ key: 'actions', token: '', label: 'Actions', sortable: false }
+	{ key: 'actions', token: '', label: m.admin_actions, sortable: false }
 ];
 
 const SORT_TOKENS = COLUMNS.filter((c) => c.sortable).map((c) => c.token);
@@ -134,19 +124,17 @@ const SORT_TOKENS = COLUMNS.filter((c) => c.sortable).map((c) => c.token);
  * Not just the column labels: `joined` is the DEFAULT sort and is no longer a
  * column, so a lookup over COLUMNS alone would announce "sorted by , descending"
  * on the view every administrator sees first. */
-export const SORT_LABELS: Record<string, string> = {
+export const SORT_LABELS: Record<string, () => string> = {
 	...Object.fromEntries(COLUMNS.filter((c) => c.sortable).map((c) => [c.token, c.label])),
-	joined: 'date joined'
+	joined: m.admin_users_date_joined
 };
 
-/** Responsive class per column key, so a row cell asks for `RESPONSIVE.storage`
- * rather than `COLUMNS[5].responsive`. Index-addressing a shared array silently
- * retargets every cell after any column that is ever inserted — which is
- * exactly what adding the disclosure column at the front would have done. */
+/** Responsive class per column key, for the cells under each header. */
 export const RESPONSIVE: Record<string, string> = Object.fromEntries(
 	COLUMNS.map((column) => [column.key, column.responsive ?? ''])
 );
 export const PER_PAGE_CHOICES = [25, 50, 100];
+const DEFAULT_PER = 50;
 const DEFAULT_SORT = 'joined';
 export const DEFAULT_ORDER = 'desc';
 
@@ -199,11 +187,8 @@ type Filters = {
 export function matches(row: UserRow, filters: Filters): boolean {
 	if (filters.role !== 'all' && row.role !== filters.role) return false;
 	if (filters.status !== 'all' && displayStatus(row) !== filters.status) return false;
-	// Not "administrators", but "administrators `require_admin` refuses on every
-	// admin route" — the banner's number and this view have to agree.
-	if (filters.totp === 'missing' && !(row.role === 'admin' && !row.totp_confirmed)) {
-		return false;
-	}
+	// The banner's number and this view have to agree.
+	if (filters.totp === 'missing' && !isUnenrolledAdmin(row)) return false;
 	const q = filters.q.trim().toLowerCase();
 	if (!q) return true;
 	return (
@@ -235,16 +220,12 @@ export function readParams(url: ReadonlyURL): TableParams {
 	return {
 		q: p.get('q') ?? '',
 		role: oneOf(p.get('role'), ['all', 'admin', 'member'], 'all'),
-		status: oneOf(
-			p.get('status'),
-			['all', 'active', 'disabled', 'deleting', 'deletion_failed'],
-			'all'
-		),
+		status: oneOf(p.get('status'), ['all', ...Object.keys(STATUS_LABELS)], 'all'),
 		totp: oneOf(p.get('totp'), ['all', 'missing'], 'all'),
 		sort: oneOf(p.get('sort'), SORT_TOKENS, DEFAULT_SORT),
 		order: oneOf(p.get('order'), ['asc', 'desc'], DEFAULT_ORDER),
 		page: Math.max(1, Math.floor(Number(p.get('page'))) || 1),
-		per: PER_PAGE_CHOICES.includes(per) ? per : PER_PAGE_CHOICES[1]
+		per: PER_PAGE_CHOICES.includes(per) ? per : DEFAULT_PER
 	};
 }
 
@@ -258,26 +239,28 @@ export function clampPage(page: number, matching: number, per: number): number {
 	return Math.min(Math.max(1, page), pageCount(matching, per));
 }
 
+const DEFAULTS: Record<keyof TableParams, string> = {
+	q: '',
+	role: 'all',
+	status: 'all',
+	totp: 'all',
+	sort: DEFAULT_SORT,
+	order: DEFAULT_ORDER,
+	page: '1',
+	per: String(DEFAULT_PER)
+};
+
 /** The URL a control writes. Filter changes reset to page 1: staying on page 3
  * of a set that just shrank shows an empty table with no explanation. */
 export function nextUrl(url: ReadonlyURL, patch: Partial<TableParams>): URL {
 	const next = new URL(url.href);
-	const resets = ['q', 'role', 'status', 'totp', 'per'];
 	for (const [key, value] of Object.entries(patch)) {
-		const text = String(value);
-		const isDefault =
-			(key === 'q' && text === '') ||
-			(['role', 'status', 'totp'].includes(key) && text === 'all') ||
-			(key === 'sort' && text === DEFAULT_SORT) ||
-			(key === 'order' && text === DEFAULT_ORDER) ||
-			(key === 'page' && text === '1') ||
-			(key === 'per' && Number(value) === PER_PAGE_CHOICES[1]);
 		// Defaults are absent rather than spelled out, so a shared link carries
 		// only what the sender actually changed.
-		if (isDefault) next.searchParams.delete(key);
-		else next.searchParams.set(key, text);
+		if (String(value) === DEFAULTS[key as keyof TableParams]) next.searchParams.delete(key);
+		else next.searchParams.set(key, String(value));
 	}
-	if (Object.keys(patch).some((key) => resets.includes(key))) {
+	if (['q', 'role', 'status', 'totp', 'per'].some((key) => key in patch)) {
 		next.searchParams.delete('page');
 	}
 	return next;

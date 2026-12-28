@@ -19,20 +19,16 @@
 	// Draft autosave status — settings is the only place that edits the config
 	// draft, so the sync pill lives here (not the global top bar, where it would
 	// read "Changes saved" about nothing on every other route).
-	const syncVariant = $derived(
-		projectStore.syncStatus === 'synced'
-			? 'saved'
-			: projectStore.syncStatus === 'saving'
-				? 'working'
-				: 'error'
-	);
-	const syncLabel = $derived(
-		projectStore.syncStatus === 'synced'
-			? m.settings_sync_saved()
-			: projectStore.syncStatus === 'saving'
-				? m.settings_sync_saving()
-				: m.settings_sync_error()
-	);
+	const sync = $derived.by(() => {
+		switch (projectStore.syncStatus) {
+			case 'synced':
+				return { variant: 'saved', label: m.settings_sync_saved() } as const;
+			case 'saving':
+				return { variant: 'working', label: m.settings_sync_saving() } as const;
+			default:
+				return { variant: 'error', label: m.settings_sync_error() } as const;
+		}
+	});
 
 	const failure = $derived(projectStore.failure);
 	async function loadLatest() {
@@ -40,7 +36,7 @@
 	}
 
 	const readiness = $derived(getProjectReadiness(projectStore.config));
-	const activeReadinessSection = $derived.by(() =>
+	const activeReadinessSection = $derived(
 		readiness.sections.find(
 			(section) => page.url.pathname === projectPath(projectStore.id, section.href)
 		)
@@ -59,7 +55,7 @@
 	};
 	const sections = $derived(
 		settingsSections.map(({ slug, label }) => {
-			const status = statusBySlug[slug] ?? '';
+			const status = statusBySlug[slug];
 			const word = STATUS_LABEL[status]?.();
 			return {
 				href: settingsHref(projectStore.id, slug),
@@ -97,7 +93,7 @@
 		{/if}
 	{/snippet}
 	{#snippet status()}
-		<StatusPill variant={syncVariant} label={syncLabel} />
+		<StatusPill {...sync} />
 	{/snippet}
 	{#snippet footer()}
 		<!-- Last in DOM order, so reading order still puts "what now" after the work. -->

@@ -147,7 +147,9 @@ describe('dates', () => {
 	it('reads a band as the backend does: HH:MM:SS, the end after the start', () => {
 		expect(bandTime('7:30:00')).toBe('07:30:00');
 		expect(bandTime('25:00:00')).toBe('25:00:00');
-		expect(bandTime('7:00')).toBeNull();
+		expect(bandTime('7:00')).toBe('07:00:00');
+		expect(bandTime('25:30')).toBe('25:30:00');
+		expect(bandTime('7')).toBeNull();
 		expect(bandTime('07:60:00')).toBeNull();
 		expect(bandProblem('07:00:00', '10:00:00')).toBeNull();
 		expect(bandProblem('22:00:00', '30:00:00')).toBeNull();

@@ -4,10 +4,16 @@
 	import { api } from '#lib/api/client.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	import type { components } from '#lib/api/schema.js';
-	import { problemMessage } from '#lib/api/submit.js';
+	import { problemMessage, settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import ConfirmDialog from '#lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
+	import { Card } from '#lib/components/ui/card/index.js';
+	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
+	import { ConfirmedAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import ActionRow from '#lib/components/settings/ActionRow.svelte';
+	import { QueryState } from '#lib/components/ui/query-state/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { resetAllClientState } from '#lib/stores/resetAll.js';
 	import { formatBytes } from '#lib/utils.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
@@ -16,24 +22,13 @@
 	import { toast } from 'svelte-sonner';
 
 	type StorageUsage = components['schemas']['StorageUsage'];
-	type PendingAction = {
-		title: string;
-		description: string;
-		confirmLabel: string;
-		requireText?: string;
-		refreshUsage?: boolean;
-		run: () => Promise<void>;
-	};
 
 	const queryClient = useQueryClient();
 	let usage = $state<StorageUsage | null>(null);
 	let usageLoading = $state(false);
-	let pageError = $state<string | null>(null);
-	let notice = $state<string | null>(null);
-	let busy = $state(false);
+	let usageFailed = $state<string | null>(null);
+	const action = new ConfirmedAction();
 	let listing = $state(false);
-	let confirmOpen = $state(false);
-	let pending = $state<PendingAction | null>(null);
 
 	const bytesOf = (key: string) => usage?.categories.find((item) => item.key === key)?.bytes ?? 0;
 	const downloadsBytes = $derived(bytesOf('downloads'));
@@ -41,37 +36,19 @@
 
 	async function loadUsage() {
 		usageLoading = true;
-		const { data, error } = await api.GET('/api/v1/system/storage');
+		usageFailed = null;
+		const { data, error } = await settled(api.GET('/api/v1/system/storage'));
 		usageLoading = false;
-		if (error) {
-			pageError = problemMessage(error, 'Could not load storage usage.');
+		if (error || !data) {
+			const message = problemMessage(error, m.admin_system_usage_failed());
+			if (usage) action.error = message;
+			else usageFailed = message;
 			return;
 		}
-		usage = data ?? null;
+		usage = data;
 	}
 
 	onMount(loadUsage);
-
-	function ask(action: PendingAction) {
-		pageError = null;
-		notice = null;
-		pending = action;
-		confirmOpen = true;
-	}
-
-	async function run(action: PendingAction) {
-		busy = true;
-		pageError = null;
-		try {
-			await action.run();
-			if (action.refreshUsage !== false) await loadUsage();
-		} catch (error) {
-			pageError = error instanceof Error ? error.message : String(error);
-		} finally {
-			busy = false;
-			pending = null;
-		}
-	}
 
 	/** How many projects the Clear downloads warning names before "and N more". */
 	const LISTED_PROJECTS = 5;
@@ -79,7 +56,8 @@
 	function namesOf(projects: { name: string }[]): string {
 		const shown = projects.slice(0, LISTED_PROJECTS).map((project) => project.name);
 		const more = projects.length - shown.length;
-		return more > 0 ? `${shown.join(', ')} and ${more} more` : shown.join(', ');
+		const names = shown.join(', ');
+		return more > 0 ? m.admin_system_downloads_more({ projects: names, count: more }) : names;
 	}
 
 	async function clearDownloads() {
@@ -94,73 +72,72 @@
 			const { data: pinned, error } = await api.GET('/api/v1/system/cache/pinned-projects');
 			if (error) throw error;
 			stuck = pinned?.length
-				? ` These projects may need Check for source updates before they can run again: ${namesOf(pinned)}.`
+				? ` ${m.admin_system_downloads_stuck({ projects: namesOf(pinned) })}`
 				: '';
 		} catch {
-			stuck = ' The projects that may need Check for source updates could not be listed.';
+			stuck = ` ${m.admin_system_downloads_unlisted()}`;
 		} finally {
 			listing = false;
 		}
-		ask({
-			title: 'Clear downloaded sources?',
-			description: `Removes cached OSM extracts, population rasters, GTFS and geocoding downloads shared by all projects. The next analysis that needs them downloads them again. This cannot be undone.${stuck}`,
-			confirmLabel: 'Clear downloads',
+		action.ask({
+			title: m.admin_system_downloads_confirm(),
+			description: m.admin_system_downloads_warning() + stuck,
+			confirmLabel: m.admin_system_downloads_action(),
 			run: async () => {
 				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/cache'));
-				if (error) throw new Error(problemMessage(error, 'Could not clear downloads.'));
-				notice = 'Downloaded sources cleared.';
+				if (error) throw new Error(problemMessage(error, m.admin_system_downloads_failed()));
+				action.notice = m.admin_system_downloads_done();
+				await loadUsage();
 			}
 		});
 	}
 
 	function clearScratch() {
-		ask({
-			title: 'Clear temporary files?',
-			description:
-				'Removes orphaned run-staging directories and worker logs. Project data is not affected.',
-			confirmLabel: 'Clear temporary files',
+		action.ask({
+			title: m.admin_system_scratch_confirm(),
+			description: m.admin_system_scratch_warning(),
+			confirmLabel: m.admin_system_scratch_action(),
 			run: async () => {
 				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/scratch'));
-				if (error) throw new Error(problemMessage(error, 'Could not clear temporary files.'));
-				notice = 'Temporary files cleared.';
+				if (error) throw new Error(problemMessage(error, m.admin_system_scratch_failed()));
+				action.notice = m.admin_system_scratch_done();
+				await loadUsage();
 			}
 		});
 	}
 
 	function deleteAllResults() {
-		ask({
-			title: 'Delete all indicator results?',
-			description:
-				'Removes computed indicator results from every project while keeping project configuration and prepared data. This cannot be undone.',
-			confirmLabel: 'Delete all results',
+		action.ask({
+			title: m.admin_system_results_confirm(),
+			description: m.admin_system_results_warning(),
+			confirmLabel: m.admin_system_results_action(),
 			requireText: 'DELETE ALL RESULTS',
 			run: async () => {
 				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/indicator-results'));
-				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
+				if (error) throw new Error(problemMessage(error, m.admin_system_results_failed()));
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicatorsAll() });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.layersAll() });
-				notice = 'Indicator results deleted from every project.';
+				action.notice = m.admin_system_results_done();
+				await loadUsage();
 			}
 		});
 	}
 
 	function factoryReset() {
-		ask({
-			title: 'Factory reset — delete everything?',
-			description:
-				'Permanently deletes every project and all caches, downloads, uploads, staging, and lineage data. Accounts and packaged templates are retained. This cannot be undone.',
-			confirmLabel: 'Delete everything',
+		action.ask({
+			title: m.admin_system_reset_confirm(),
+			description: m.admin_system_reset_warning(),
+			confirmLabel: m.admin_system_reset_action(),
 			requireText: 'DELETE EVERYTHING',
-			refreshUsage: false,
 			run: async () => {
 				const { error } = await withRecentMfa(() =>
 					api.POST('/api/v1/system/reset', { body: { confirm: 'DELETE EVERYTHING' } })
 				);
-				if (error) throw new Error(problemMessage(error, 'Could not complete the factory reset.'));
+				if (error) throw new Error(problemMessage(error, m.admin_system_reset_failed()));
 
 				// Every live project reference became invalid at the same instant.
 				resetAllClientState(queryClient);
-				toast.success('System reset to an empty state.');
+				toast.success(m.admin_system_reset_done());
 				await goto('/');
 			}
 		});
@@ -169,145 +146,127 @@
 
 <div class="max-w-3xl space-y-6">
 	<header class="space-y-1">
-		<h2 class="text-xl font-semibold tracking-tight">System maintenance</h2>
+		<h2 class="text-xl font-semibold tracking-tight">{m.admin_system_title()}</h2>
 		<p class="text-muted-foreground text-sm">
-			Manage deployment-wide storage and data. These controls do not depend on an open project.
+			{m.admin_system_intro()}
 		</p>
 	</header>
 
-	{#if pageError}
-		<div
-			class="border-destructive/30 bg-destructive/10 text-destructive rounded-lg border px-4 py-3 text-sm"
-		>
-			{pageError}
-		</div>
+	{#if action.error}
+		<InlineMessage variant="error" title={action.error} />
 	{/if}
-	{#if notice}
-		<div
-			class="border-primary/30 bg-primary/10 text-foreground rounded-lg border px-4 py-3 text-sm"
-		>
-			{notice}
-		</div>
+	{#if action.notice}
+		<InlineMessage variant="success" title={action.notice} />
 	{/if}
 
-	<section class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
+	<Card>
 		<div class="flex items-center justify-between gap-4">
 			<h3 class="flex items-center gap-2 text-base font-semibold tracking-tight">
-				<Database class="size-4" aria-hidden="true" /> Storage usage
+				<Database class="size-4" aria-hidden="true" />
+				{m.admin_system_usage()}
 			</h3>
-			<Button variant="outline" size="sm" onclick={loadUsage} disabled={usageLoading || busy}>
+			<Button
+				variant="outline"
+				size="sm"
+				onclick={loadUsage}
+				disabled={usageLoading || action.busy}
+			>
 				{#if usageLoading}
 					<Spinner class="size-4" aria-hidden="true" />
 				{:else}
 					<RefreshCw class="size-4" aria-hidden="true" />
 				{/if}
-				Refresh
+				{m.admin_system_refresh()}
 			</Button>
 		</div>
-		{#if usage && usage.categories.length > 0}
+		<QueryState
+			loading={!usage}
+			loadingMessage={m.admin_system_usage_loading()}
+			failed={usageFailed}
+			onretry={loadUsage}
+			empty={usage?.categories.length === 0}
+		>
+			{#snippet emptyState()}
+				<p class="text-muted-foreground text-sm">{m.admin_system_usage_none()}</p>
+			{/snippet}
 			<dl class="divide-border divide-y text-sm">
-				{#each usage.categories as category (category.key)}
+				{#each usage?.categories ?? [] as category (category.key)}
 					<div class="flex items-center justify-between py-2">
 						<dt class="text-muted-foreground">{category.label}</dt>
 						<dd class="font-mono">{formatBytes(category.bytes)}</dd>
 					</div>
 				{/each}
 				<div class="flex items-center justify-between py-2 font-semibold">
-					<dt>Total</dt>
+					<dt>{m.admin_system_total()}</dt>
 					<dd class="font-mono">
-						{usage.total_bytes === null ? '—' : formatBytes(usage.total_bytes)}
+						{formatBytes(usage?.total_bytes)}
 					</dd>
 				</div>
 			</dl>
-			{#each usage.warnings as warning (warning)}
+			{#each usage?.warnings ?? [] as warning (warning)}
 				<p class="text-destructive text-xs">{warning}</p>
 			{/each}
-		{:else if !usageLoading}
-			<p class="text-muted-foreground text-sm">Storage usage is unavailable.</p>
-		{/if}
-	</section>
+		</QueryState>
+	</Card>
 
-	<section class="bg-card text-card-foreground space-y-5 rounded-xl border p-6 shadow-sm">
-		<h3 class="border-b pb-2 text-base font-semibold tracking-tight">Reclaim space</h3>
-		<div class="flex items-start justify-between gap-4">
-			<div class="space-y-1">
-				<p class="text-sm font-medium">Downloaded sources</p>
-				<p class="text-muted-foreground text-xs">
-					Clear shared OSM, population, GTFS, and geocoding downloads.
-				</p>
-				{#if downloadsBytes === 0}<p class="text-muted-foreground/70 text-xs italic">
-						Nothing to clear.
-					</p>{/if}
-			</div>
+	<Card class="space-y-5">
+		<h3 class="border-b pb-2 text-base font-semibold tracking-tight">{m.admin_system_reclaim()}</h3>
+		<ActionRow
+			title={m.admin_system_downloads()}
+			description={m.admin_system_downloads_description()}
+			note={downloadsBytes === 0 ? m.admin_system_nothing() : undefined}
+		>
 			<Button
 				variant="outline"
 				size="sm"
 				onclick={() => void clearDownloads()}
-				disabled={busy || downloadsBytes === 0}
+				disabled={action.busy || downloadsBytes === 0}
 				aria-disabled={listing}
 			>
-				<Trash2 class="size-4" aria-hidden="true" /> Clear
+				<Trash2 class="size-4" aria-hidden="true" />
+				{m.admin_system_clear()}
 			</Button>
-		</div>
-		<div class="flex items-start justify-between gap-4">
-			<div class="space-y-1">
-				<p class="text-sm font-medium">Temporary files</p>
-				<p class="text-muted-foreground text-xs">
-					Clear orphaned staging directories and worker logs.
-				</p>
-				{#if scratchBytes === 0}<p class="text-muted-foreground/70 text-xs italic">
-						Nothing to clear.
-					</p>{/if}
-			</div>
+		</ActionRow>
+		<ActionRow
+			title={m.admin_system_scratch()}
+			description={m.admin_system_scratch_description()}
+			note={scratchBytes === 0 ? m.admin_system_nothing() : undefined}
+		>
 			<Button
 				variant="outline"
 				size="sm"
 				onclick={clearScratch}
-				disabled={busy || scratchBytes === 0}
+				disabled={action.busy || scratchBytes === 0}
 			>
-				<Trash2 class="size-4" aria-hidden="true" /> Clear
+				<Trash2 class="size-4" aria-hidden="true" />
+				{m.admin_system_clear()}
 			</Button>
-		</div>
-	</section>
+		</ActionRow>
+	</Card>
 
-	<section class="border-destructive/40 space-y-5 rounded-xl border p-6">
+	<Card class="border-destructive/40 space-y-5">
 		<h3
 			class="text-destructive border-destructive/30 border-b pb-2 text-base font-semibold tracking-tight"
 		>
-			Danger zone
+			{m.maintenance_danger_zone()}
 		</h3>
-		<div class="flex items-start justify-between gap-4">
-			<div class="space-y-1">
-				<p class="text-sm font-medium">Delete all indicator results</p>
-				<p class="text-muted-foreground text-xs">
-					Remove results from every project while retaining prepared data and configuration.
-				</p>
-			</div>
-			<Button variant="destructive" size="sm" onclick={deleteAllResults} disabled={busy}>
-				<Trash2 class="size-4" aria-hidden="true" /> Delete results
+		<ActionRow title={m.admin_system_results()} description={m.admin_system_results_description()}>
+			<Button variant="destructive" size="sm" onclick={deleteAllResults} disabled={action.busy}>
+				<Trash2 class="size-4" aria-hidden="true" />
+				{m.admin_system_results_button()}
 			</Button>
-		</div>
-		<div class="border-destructive/20 flex items-start justify-between gap-4 border-t pt-5">
-			<div class="space-y-1">
-				<p class="text-sm font-medium">Factory reset</p>
-				<p class="text-muted-foreground text-xs">
-					Delete every project and all deployment data. Accounts and packaged templates remain.
-				</p>
-			</div>
-			<Button variant="destructive" size="sm" onclick={factoryReset} disabled={busy}>
-				<Trash2 class="size-4" aria-hidden="true" /> Delete everything
+		</ActionRow>
+		<ActionRow
+			title={m.admin_system_reset()}
+			description={m.admin_system_reset_description()}
+			class="border-destructive/20 border-t pt-5"
+		>
+			<Button variant="destructive" size="sm" onclick={factoryReset} disabled={action.busy}>
+				<Trash2 class="size-4" aria-hidden="true" />
+				{m.admin_system_reset_action()}
 			</Button>
-		</div>
-	</section>
+		</ActionRow>
+	</Card>
 </div>
 
-{#if pending}
-	<ConfirmDialog
-		bind:open={confirmOpen}
-		title={pending.title}
-		description={pending.description}
-		confirmLabel={pending.confirmLabel}
-		requireText={pending.requireText}
-		onconfirm={() => pending && run(pending)}
-	/>
-{/if}
+<ConfirmedActionDialog {action} />

@@ -5,6 +5,7 @@
 	//
 	// The headline is the city's published figure, so it reads as on the Overview and
 	// in the report. The bars count the people of whole squares, as the legend does.
+	import { headlinePercent } from '#lib/components/layers/shareText.js';
 	import MapControlBar from '#lib/components/map/MapControlBar.svelte';
 
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
@@ -88,7 +89,7 @@
 			label: m.distribution_label({ label })
 		};
 		if (target && city.slug === target.share_slug) {
-			const share = `${formatHeadline(valueOfCity, '%')} %`;
+			const share = headlinePercent(valueOfCity);
 			return {
 				...chart,
 				readout: share,

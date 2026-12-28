@@ -2,7 +2,6 @@
 // distribution of a computed indicator result_set, which classifies the map and
 // draws its legend. The per-feature values themselves ride the map's value-raster
 // tiles, so the browser never downloads them whole.
-import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import {
@@ -28,7 +27,7 @@ export function resultSummaryQuery(
 ) {
 	return createQuery(() => ({
 		queryKey: queryKeys.resultSummary(projectId(), resultSetId(), minimum()),
-		enabled: browser && !!projectId() && !!resultSetId(),
+		enabled: !!projectId() && !!resultSetId(),
 		// The rows are immutable, but the endpoint filters them through the current
 		// reporting-region generation, so the representation must revalidate.
 		staleTime: 30_000,
@@ -49,7 +48,7 @@ export function resultClassesQuery(
 ) {
 	return createQuery(() => ({
 		queryKey: queryKeys.resultClasses(projectId(), resultSetId(), breaks(), minimum()),
-		enabled: browser && !!projectId() && !!resultSetId(),
+		enabled: !!projectId() && !!resultSetId(),
 		// The summary's freshness: the same rows through the same reporting region.
 		staleTime: 30_000,
 		gcTime: 60 * 60_000,

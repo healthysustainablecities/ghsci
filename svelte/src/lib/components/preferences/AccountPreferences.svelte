@@ -5,6 +5,7 @@
 	import { goto } from '$app/navigation';
 	import { Download } from '@lucide/svelte';
 	import { issuedInvites } from '#lib/admin/issuedInvites.svelte.js';
+	import { saveFile } from '#lib/saveFile.js';
 	import { api } from '#lib/api/client.js';
 	import type { components } from '#lib/api/schema.js';
 	import RecentMfaDialog from '#lib/components/admin/RecentMfaDialog.svelte';
@@ -46,12 +47,7 @@
 		}
 		// The server names the file for the day it was made.
 		const disposition = response.headers.get('content-disposition') ?? '';
-		const url = URL.createObjectURL(data as Blob);
-		const anchor = document.createElement('a');
-		anchor.href = url;
-		anchor.download = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'ghsci-my-data.json';
-		anchor.click();
-		URL.revokeObjectURL(url);
+		saveFile(data as Blob, /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'ghsci-my-data.json');
 	}
 
 	// Asked when the button is pressed, not on mount: the project count it
@@ -84,7 +80,7 @@
 
 <ConfigSection title={m.preferences_account()} description={m.account_preferences_description()}>
 	{#if deletion}
-		<PreferenceSection class="max-w-2xl">
+		<PreferenceSection>
 			<InlineMessage
 				variant="success"
 				title={m.account_deleted_title()}
@@ -96,11 +92,7 @@
 			</div>
 		</PreferenceSection>
 	{:else if authStore.user}
-		<PreferenceSection
-			class="max-w-2xl"
-			title={m.account_data_title()}
-			description={m.account_data_description()}
-		>
+		<PreferenceSection title={m.account_data_title()} description={m.account_data_description()}>
 			<div>
 				<Button variant="outline" onclick={download} disabled={downloading} loading={downloading}>
 					{#if !downloading}<Download class="size-4" aria-hidden="true" />{/if}
@@ -118,7 +110,7 @@
 		</PreferenceSection>
 
 		<PreferenceSection
-			class="border-destructive/40 max-w-2xl"
+			class="border-destructive/40"
 			title={m.account_delete_title()}
 			description={m.account_delete_description()}
 		>

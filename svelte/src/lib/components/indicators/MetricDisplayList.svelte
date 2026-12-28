@@ -18,17 +18,7 @@
 	}));
 	const metrics = $derived(query.data?.items ?? []);
 	const labelOf = $derived(new Map(metrics.map((metric) => [metric.key, metric.label])));
-	const groups = $derived.by(() => {
-		// Local to this derivation, never mutated after it: not reactive state.
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity
-		const byTopic = new Map<string, { label: string; metrics: ProjectMetric[] }>();
-		for (const metric of metrics) {
-			const group = byTopic.get(metric.topic) ?? { label: metric.topic_label, metrics: [] };
-			group.metrics.push(metric);
-			byTopic.set(metric.topic, group);
-		}
-		return [...byTopic.entries()];
-	});
+	const groups = $derived([...Map.groupBy(metrics, (metric) => metric.topic)]);
 
 	function cfg(): IndicatorsCfg {
 		// Seed the section for drafts created before it existed.
@@ -61,13 +51,13 @@
 			<h3 id="metric-display-heading" class="text-sm font-medium">{m.metric_display_title()}</h3>
 			<p class="text-muted-foreground text-xs">{m.metric_display_help()}</p>
 		</div>
-		{#each groups as [topic, group] (topic)}
+		{#each groups as [topic, own] (topic)}
 			<div class="rounded-md border">
 				<div class="text-muted-foreground border-b px-4 py-2 text-xs font-medium">
-					{group.label}
+					{own[0].topic_label}
 				</div>
 				<ul class="divide-y">
-					{#each group.metrics as metric (metric.key)}
+					{#each own as metric (metric.key)}
 						{@const state = stateOf(metric)}
 						{@const locked = metric.off_reason.length > 0}
 						<li class="flex flex-col gap-1 px-4 py-2">

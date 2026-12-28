@@ -106,7 +106,7 @@ test('nothing below the choice moves with it', async () => {
 
 test('a measure without a figure says so, and opens Analysis on nothing', async () => {
 	const screen = await render(CityProfile, props);
-	const analysis = screen.getByRole('link', { name: 'Explore in Analysis' });
+	const analysis = screen.getByRole('link', { name: 'Explore results' });
 	await expect
 		.element(analysis)
 		.toHaveAttribute('href', `/projects/p1/analysis?metric=key-${FOOD}`);
@@ -156,7 +156,7 @@ test('report and Analysis; Analysis is the next action unless a banner has one',
 	await expect
 		.element(screen.getByRole('button', { name: 'Full spatial report (PDF)' }))
 		.toBeVisible();
-	const analysis = screen.getByRole('link', { name: 'Explore in Analysis' });
+	const analysis = screen.getByRole('link', { name: 'Explore results' });
 	await expect.element(analysis).toHaveAttribute('data-role', 'next-action');
 
 	await screen.rerender({ nextAction: false, reports: null });
@@ -177,7 +177,7 @@ test('a measure drawn from an input layer opens Analysis on that layer', async (
 		selected: SURFACE
 	});
 	await expect
-		.element(screen.getByRole('link', { name: 'Explore in Analysis' }))
+		.element(screen.getByRole('link', { name: 'Explore results' }))
 		.toHaveAttribute('href', '/projects/p1/analysis?layer=heat_lst');
 });
 

@@ -26,10 +26,7 @@
 			[getLocale()],
 			all.map((report) => report.language)
 		);
-		return [
-			...all.filter((report) => report.language === mine),
-			...all.filter((report) => report.language !== mine)
-		];
+		return all.toSorted((a, b) => Number(b.language === mine) - Number(a.language === mine));
 	});
 
 	function open(href: string, view: boolean): void {
@@ -52,11 +49,7 @@
 		<FileText />
 		{short ? m.card_report_short() : m.report_menu()}
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Content
-		align="end"
-		sideOffset={6}
-		class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-hidden"
-	>
+	<DropdownMenu.Content align="end">
 		{#if reports.status !== 'available'}
 			<p class="text-muted-foreground max-w-[16rem] px-2 py-1.5 text-xs">
 				{m.report_menu_stale()}
@@ -66,16 +59,14 @@
 		{#each [true, false] as view (view)}
 			{#if !view}<DropdownMenu.Separator />{/if}
 			<DropdownMenu.Group>
-				<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1 text-xs font-medium">
+				<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1.5 text-xs">
 					{view ? m.report_view() : m.report_download()}
 				</DropdownMenu.GroupHeading>
 				{#each items as report (report.report_id)}
-					{@const language = languageName(report.language)}
 					<DropdownMenu.Item
 						onSelect={() => open(view ? report.view_url : report.download_url, view)}
-						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 					>
-						<span class="flex-1">{language}</span>
+						<span class="flex-1">{languageName(report.language)}</span>
 					</DropdownMenu.Item>
 				{/each}
 			</DropdownMenu.Group>

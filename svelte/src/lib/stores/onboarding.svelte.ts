@@ -1,13 +1,6 @@
-// App-level onboarding flags (Pattern A — same shape as preferences.svelte.ts):
-// SSR-guarded constructor read, synchronous persist() on every mutation, no
-// effects. These are one-shot UI flags only; the getting-started CHECKLIST
-// PROGRESS is never stored here — it is derived from real project state every
-// render (see onboarding/manifest.ts) so it can't drift.
-//
-// `checklistDismissed` is gone with the standalone checklist. The remaining setup
-// steps ARE the dashboard's state while setup is incomplete, and a message that
-// is the state of the surface must not be dismissible (see InlineMessage) —
-// dismissing the only path to a first result was a dead end.
+// One-shot onboarding flags, kept in localStorage and written on every change. Setup
+// PROGRESS is never stored here: it is derived from the project's real state
+// (onboarding/manifest.ts), so it cannot drift, and it cannot be dismissed.
 import { readJson, writeJson } from './_localStore';
 
 const KEY = 'ghsci_onboarding';
@@ -23,11 +16,7 @@ const DEFAULTS: Flags = {
 };
 
 class OnboardingStore {
-	flags = $state<Flags>({ ...DEFAULTS });
-
-	constructor() {
-		this.flags = { ...DEFAULTS, ...readJson<Partial<Flags>>(KEY, {}) };
-	}
+	private flags = $state<Flags>({ ...DEFAULTS, ...readJson<Partial<Flags>>(KEY, {}) });
 
 	/** The Analysis page tour has been opened at least once. Set when the tour is
 	 *  torn down, by Done or by Esc alike — opening it is what "seen" means, and

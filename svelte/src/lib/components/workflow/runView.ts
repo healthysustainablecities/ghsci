@@ -1,18 +1,10 @@
-// The words every run surface shows from one RunProgress. Kept apart from lib/workflow/progress.ts so the model stays
-// numbers and this stays copy.
+// The words every run surface shows from one RunProgress. Kept apart from
+// lib/workflow/progress.ts so the model stays numbers and this stays copy.
 import * as m from '#lib/paraglide/messages.js';
-import type { RunProgress } from '#lib/workflow/progress.js';
+import type { CountedPhase, RunProgress } from '#lib/workflow/progress.js';
 import { phaseActivity } from '#lib/workflow/vocabulary.js';
 
-/** What a surface knows about each phase beyond the model. */
-export type RunPhaseInfo = {
-	key: string;
-	startedAt?: string | null;
-	stepsTotal?: number;
-	stepsDone?: number;
-};
-
-export type RunView = {
+type RunView = {
 	/** "Computing indicators" — the one part announced to screen readers. */
 	headline: string;
 	/** "11 of 58 done", or "Publishing results" once every step is. */
@@ -23,7 +15,7 @@ export type RunView = {
 
 export function runView(
 	progress: RunProgress,
-	phases: ReadonlyArray<RunPhaseInfo>,
+	phases: readonly CountedPhase[],
 	{ cancelling = false }: { cancelling?: boolean } = {}
 ): RunView {
 	const info = new Map(phases.map((phase) => [phase.key, phase]));
@@ -36,10 +28,8 @@ export function runView(
 	if (cancelling) headline = m.run_cancelling();
 	else if (running) {
 		headline = phaseActivity(running.key);
-		const phase = info.get(running.key);
-		if (phase?.stepsTotal) {
-			const done = phase.stepsDone ?? 0;
-			const total = phase.stepsTotal;
+		const { stepsTotal: total, stepsDone: done = 0 } = info.get(running.key) ?? {};
+		if (total) {
 			stepShort = done < total ? m.run_step({ done, total }) : m.run_publishing();
 		}
 	} else if (next && started) headline = phaseActivity(next.key);

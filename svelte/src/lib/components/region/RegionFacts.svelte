@@ -5,7 +5,7 @@
 	import { regionKindLabel } from '#lib/region/previewable.js';
 	import * as m from '#lib/paraglide/messages.js';
 
-	export type RegionSummaryLike = {
+	type RegionSummaryLike = {
 		kind: string;
 		area_sqkm: number;
 		boundary_area_sqkm?: number | null;
@@ -41,16 +41,9 @@
 	);
 	const studyArea = $derived(boundaryArea ?? summary.area_sqkm);
 
-	const displayName = $derived(
-		typeof summary.provenance?.display_name === 'string'
-			? (summary.provenance.display_name as string)
-			: null
-	);
-	const osmType = $derived(
-		typeof summary.provenance?.osm_type === 'string'
-			? (summary.provenance.osm_type as string)
-			: null
-	);
+	const text = (value: unknown) => (typeof value === 'string' ? value : null);
+	const displayName = $derived(text(summary.provenance?.display_name));
+	const osmType = $derived(text(summary.provenance?.osm_type));
 	const osmId = $derived(summary.provenance?.osm_id ?? null);
 
 	const fmt = (n: number, digits = 3) => formatNumber(n, { maximumFractionDigits: digits });
@@ -59,8 +52,6 @@
 	// number is not the point — the magnitude is.
 	const area = (n: number) =>
 		n > 0 && n < 0.1 ? m.region_facts_area_tiny() : m.region_facts_area({ area: fmt(n, 1) });
-
-	const kindLabel = $derived(regionKindLabel(summary.kind));
 </script>
 
 <div class="space-y-3">
@@ -116,7 +107,7 @@
 				</dd>
 			{/if}
 			<dt class="text-muted-foreground">{m.region_facts_kind()}</dt>
-			<dd>{kindLabel}</dd>
+			<dd>{regionKindLabel(summary.kind)}</dd>
 			<dt class="text-muted-foreground">{m.region_facts_centroid()}</dt>
 			<dd class="tabular-nums">{fmt(summary.centroid[0], 4)}, {fmt(summary.centroid[1], 4)}</dd>
 			<dt class="text-muted-foreground">{m.region_facts_bbox()}</dt>

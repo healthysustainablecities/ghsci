@@ -1,9 +1,6 @@
 <script lang="ts">
-	// Route-level error page. Until this existed the ssr=false SPA had NO
-	// error surface at the router level: a load/render failure left a blank
-	// document, which reads as "the app is down" rather than "this page
-	// broke". Deliberately minimal — no app chrome imports, so it cannot be
-	// taken down by the same failure it reports.
+	// Route-level error page. Deliberately minimal — no app chrome imports, so it
+	// cannot be taken down by the same failure it reports.
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as m from '#lib/paraglide/messages.js';

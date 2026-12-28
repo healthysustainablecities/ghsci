@@ -19,7 +19,7 @@ test('selects a country by name or ISO code', async () => {
 		onchange
 	});
 
-	await screen.getByLabelText('Country code').click();
+	await screen.getByLabelText('Country').click();
 	await screen.getByPlaceholder('Search country or code...').fill('ita');
 	await screen.getByText('Italy').click();
 
@@ -29,21 +29,17 @@ test('selects a country by name or ISO code', async () => {
 });
 
 test('the button names the field and what it shows, word for word', async () => {
-	// The name replaces the button's text. A name of just "Country code" left a
+	// The name replaces the button's text. A name of just "Country" left a
 	// screen reader with no way to hear which country is set, and one that did not
 	// contain the button's text left a voice-control user unable to say it.
 	const screen = await render(CountryCodeCombobox, { value: 'MA', countries });
-	await expect
-		.element(screen.getByRole('button'))
-		.toHaveAccessibleName('Country code: MA · Morocco');
+	await expect.element(screen.getByRole('button')).toHaveAccessibleName('Country: MA · Morocco');
 
 	await screen.rerender({ value: 'XX' });
-	await expect.element(screen.getByRole('button')).toHaveAccessibleName('Country code: XX');
+	await expect.element(screen.getByRole('button')).toHaveAccessibleName('Country: XX');
 
 	await screen.rerender({ value: '' });
-	await expect
-		.element(screen.getByRole('button'))
-		.toHaveAccessibleName('Country code: Select country');
+	await expect.element(screen.getByRole('button')).toHaveAccessibleName('Country: Select country');
 });
 
 test('ranks exact ISO code matches ahead of generic fuzzy matches', async () => {
@@ -52,7 +48,7 @@ test('ranks exact ISO code matches ahead of generic fuzzy matches', async () => 
 		countries
 	});
 
-	await screen.getByLabelText('Country code').click();
+	await screen.getByLabelText('Country').click();
 	await screen.getByPlaceholder('Search country or code...').fill('IT');
 
 	await expect.element(screen.getByText('Italy')).toBeInTheDocument();
@@ -66,7 +62,7 @@ test('the search input points at a listbox that exists', async () => {
 	// RESOLVES covers both halves — missing attribute and dangling id.
 	const screen = await render(CountryCodeCombobox, { value: '', countries });
 
-	await screen.getByLabelText('Country code').click();
+	await screen.getByLabelText('Country').click();
 	const input = await screen.getByPlaceholder('Search country or code...').element();
 
 	const controls = input.getAttribute('aria-controls');
@@ -79,7 +75,7 @@ test('the no-match line sits outside the list of options', async () => {
 	// count a screen reader reads is one higher than the countries on offer.
 	const screen = await render(CountryCodeCombobox, { value: '', countries });
 
-	await screen.getByLabelText('Country code').click();
+	await screen.getByLabelText('Country').click();
 	const input = screen.getByPlaceholder('Search country or code...');
 
 	// Absent while there ARE options. The old markup made message-and-results
@@ -105,7 +101,7 @@ test('the active option is announced while arrowing through the list', async () 
 	// is the half of the fix that the aria-controls test does not cover.
 	const screen = await render(CountryCodeCombobox, { value: '', countries });
 
-	await screen.getByLabelText('Country code').click();
+	await screen.getByLabelText('Country').click();
 	const input = screen.getByPlaceholder('Search country or code...');
 	await input.fill('it');
 

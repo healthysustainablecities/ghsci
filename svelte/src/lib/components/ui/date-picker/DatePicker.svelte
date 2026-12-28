@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { CalendarDays, ChevronLeft, ChevronRight } from '@lucide/svelte';
-	import { Calendar, Popover } from 'bits-ui';
+	import { Calendar } from 'bits-ui';
 	import type { DateValue } from '@internationalized/date';
 	import { getLocalTimeZone, isSameDay, parseDate, today } from '@internationalized/date';
 	import { cn } from '#lib/utils.js';
@@ -8,6 +8,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import * as Popover from '#lib/components/ui/popover/index.js';
 
 	let {
 		id,
@@ -24,21 +25,15 @@
 	} = $props();
 
 	let open = $state(false);
-	let text = $state('');
-	let selected = $state<DateValue | undefined>(undefined);
-
-	function isoToYyyymmdd(iso: string): string {
-		return iso.replace(/-/g, '');
-	}
-
-	function yyyymmddToIso(yyyymmdd: string): string {
-		return `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
-	}
+	const selected = $derived(parseYyyymmdd(value));
+	/** What the field shows: the date, or what is being typed over it. */
+	let text = $derived(formatDate(parseYyyymmdd(value)));
 
 	function parseYyyymmdd(yyyymmdd: string): DateValue | undefined {
-		if (!/^\d{8}$/.test(yyyymmdd)) return undefined;
+		const [, year, month, day] = /^(\d{4})(\d{2})(\d{2})$/.exec(yyyymmdd) ?? [];
+		if (!year) return undefined;
 		try {
-			return parseDate(yyyymmddToIso(yyyymmdd));
+			return parseDate(`${year}-${month}-${day}`);
 		} catch {
 			return undefined;
 		}
@@ -52,10 +47,8 @@
 
 	// The field order and separators THIS locale's formatter actually emits —
 	// `mm/dd/yyyy` in en-US, `dd/mm/yyyy` in it-IT, `yyyy/mm/dd` in ja-JP. Derived
-	// from `FORMAT` rather than restated, because displaying the locale's order
-	// while parsing a hardcoded dd/mm is how re-typing the date the field itself
-	// had just rendered (`03/05/2026` for 5 March, en-US) silently committed
-	// 3 May — two months off, no error, on the date the whole analysis keys off.
+	// from `FORMAT` rather than restated: with a hardcoded dd/mm, re-typing the date
+	// the field itself rendered (`03/05/2026` for 5 March, en-US) commits 3 May.
 	const PARTS = FORMAT.formatToParts(new Date(2000, 0, 2));
 	const FIELD_ORDER = PARTS.filter(
 		(p) => p.type === 'day' || p.type === 'month' || p.type === 'year'
@@ -97,16 +90,9 @@
 
 	function commit(next: string): void {
 		value = next;
-		selected = parseYyyymmdd(next);
 		text = formatDate(selected);
 		onValueChange?.(next);
 	}
-
-	$effect(() => {
-		const next = parseYyyymmdd(value);
-		selected = next;
-		text = formatDate(next);
-	});
 
 	function handleTextInput(raw: string): void {
 		text = raw;
@@ -122,7 +108,7 @@
 
 	function handleCalendarValue(next: DateValue | undefined): void {
 		if (!next) return;
-		commit(isoToYyyymmdd(next.toString()));
+		commit(next.toString().replaceAll('-', ''));
 		open = false;
 	}
 </script>
@@ -150,85 +136,76 @@
 		</Popover.Trigger>
 	</div>
 
-	<Popover.Portal>
-		<Popover.Content
-			align="end"
-			sideOffset={6}
-			class="bg-popover text-popover-foreground z-50 rounded-lg border p-3 shadow-md outline-hidden"
+	<Popover.Content align="end" sideOffset={6} class="rounded-lg p-3">
+		<Calendar.Root
+			type="single"
+			value={selected}
+			onValueChange={handleCalendarValue}
+			placeholder={selected ?? today(getLocalTimeZone())}
+			weekStartsOn={1}
+			fixedWeeks
+			calendarLabel={m.date_choose()}
+			class="space-y-3"
 		>
-			<Calendar.Root
-				type="single"
-				value={selected}
-				onValueChange={handleCalendarValue}
-				placeholder={selected ?? today(getLocalTimeZone())}
-				weekStartsOn={1}
-				fixedWeeks
-				calendarLabel={m.date_choose()}
-				class="space-y-3"
-			>
-				{#snippet children({ months, weekdays })}
-					<Calendar.Header class="flex items-center justify-between">
-						<Calendar.PrevButton
-							aria-label={m.date_previous_month()}
-							class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))}
-						>
-							<ChevronLeft class="size-4" />
-						</Calendar.PrevButton>
-						<Calendar.Heading class="text-sm font-medium" />
-						<Calendar.NextButton
-							aria-label={m.date_next_month()}
-							class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))}
-						>
-							<ChevronRight class="size-4" />
-						</Calendar.NextButton>
-					</Calendar.Header>
+			{#snippet children({ months, weekdays })}
+				<Calendar.Header class="flex items-center justify-between">
+					<Calendar.PrevButton
+						aria-label={m.date_previous_month()}
+						class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+					>
+						<ChevronLeft class="size-4" />
+					</Calendar.PrevButton>
+					<Calendar.Heading class="text-sm font-medium" />
+					<Calendar.NextButton
+						aria-label={m.date_next_month()}
+						class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+					>
+						<ChevronRight class="size-4" />
+					</Calendar.NextButton>
+				</Calendar.Header>
 
-					{#each months as month (month.value.toString())}
-						<Calendar.Grid class="w-full border-collapse space-y-1">
-							<Calendar.GridHead>
-								<Calendar.GridRow class="flex">
-									<!-- Keyed by INDEX: narrow weekday names are not unique
-										 (en-US `M T W T F S S`, it-IT `L M M G V S D`), and a
-										 duplicate key throws `each_key_duplicate` from inside the
-										 popover content — which mounted nothing and left the
-										 calendar button looking like a dead no-op. -->
-									{#each weekdays as weekday, dayIndex (dayIndex)}
-										<Calendar.HeadCell
-											class="text-muted-foreground flex size-8 items-center justify-center rounded-md text-[0.75rem] font-normal"
-										>
-											{weekday}
-										</Calendar.HeadCell>
+				{#each months as month (month.value.toString())}
+					<Calendar.Grid class="w-full border-collapse space-y-1">
+						<Calendar.GridHead>
+							<Calendar.GridRow class="flex">
+								<!-- Keyed by INDEX: narrow weekday names are not unique
+										 (en-US `M T W T F S S`), and a duplicate key throws, which
+										 leaves the calendar button doing nothing. -->
+								{#each weekdays as weekday, dayIndex (dayIndex)}
+									<Calendar.HeadCell
+										class="text-muted-foreground flex size-8 items-center justify-center rounded-md text-[0.75rem] font-normal"
+									>
+										{weekday}
+									</Calendar.HeadCell>
+								{/each}
+							</Calendar.GridRow>
+						</Calendar.GridHead>
+						<Calendar.GridBody>
+							{#each month.weeks as week, weekIndex (weekIndex)}
+								<Calendar.GridRow class="mt-1 flex">
+									{#each week as date (date.toString())}
+										<Calendar.Cell {date} month={month.value} class="size-8 p-0">
+											{#snippet children({ selected: isSelected, disabled: isDisabled })}
+												<Calendar.Day
+													class={cn(
+														'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring flex size-8 cursor-pointer items-center justify-center rounded-md text-sm outline-hidden focus-visible:ring-2',
+														date.month !== month.value.month && 'text-muted-foreground/40',
+														isSameDay(date, today(getLocalTimeZone())) &&
+															!isSelected &&
+															'bg-muted text-foreground',
+														isSelected && 'bg-primary text-primary-foreground hover:bg-primary/90',
+														isDisabled && 'pointer-events-none opacity-50'
+													)}
+												/>
+											{/snippet}
+										</Calendar.Cell>
 									{/each}
 								</Calendar.GridRow>
-							</Calendar.GridHead>
-							<Calendar.GridBody>
-								{#each month.weeks as week, weekIndex (weekIndex)}
-									<Calendar.GridRow class="mt-1 flex">
-										{#each week as date (date.toString())}
-											<Calendar.Cell {date} month={month.value} class="size-8 p-0">
-												{#snippet children({ selected: isSelected, disabled: isDisabled })}
-													<Calendar.Day
-														class={cn(
-															'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring flex size-8 cursor-pointer items-center justify-center rounded-md text-sm outline-hidden focus-visible:ring-2',
-															date.month !== month.value.month && 'text-muted-foreground/40',
-															isSameDay(date, today(getLocalTimeZone())) &&
-																!isSelected &&
-																'bg-muted text-foreground',
-															isSelected &&
-																'bg-primary text-primary-foreground hover:bg-primary/90',
-															isDisabled && 'pointer-events-none opacity-50'
-														)}
-													/>
-												{/snippet}
-											</Calendar.Cell>
-										{/each}
-									</Calendar.GridRow>
-								{/each}
-							</Calendar.GridBody>
-						</Calendar.Grid>
-					{/each}
-				{/snippet}
-			</Calendar.Root>
-		</Popover.Content>
-	</Popover.Portal>
+							{/each}
+						</Calendar.GridBody>
+					</Calendar.Grid>
+				{/each}
+			{/snippet}
+		</Calendar.Root>
+	</Popover.Content>
 </Popover.Root>

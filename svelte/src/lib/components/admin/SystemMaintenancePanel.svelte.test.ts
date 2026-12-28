@@ -17,7 +17,8 @@ vi.mock('#lib/api/client.js', () => ({
 	api: { GET: mocks.get, POST: mocks.post, DELETE: mocks.del }
 }));
 
-import SystemMaintenancePanelHarness from './SystemMaintenancePanelHarness.svelte';
+import ClientHarness from './ClientHarness.svelte';
+import SystemMaintenancePanel from './SystemMaintenancePanel.svelte';
 
 beforeEach(() => {
 	mocks.get.mockReset().mockResolvedValue({
@@ -29,7 +30,8 @@ beforeEach(() => {
 });
 
 test('factory reset is available without a current project', async () => {
-	const screen = await render(SystemMaintenancePanelHarness, {
+	const screen = await render(ClientHarness, {
+		component: SystemMaintenancePanel,
 		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
 	});
 
@@ -59,7 +61,8 @@ test('clearing downloads names the projects that may need a source update check'
 					error: undefined
 				}
 	);
-	const screen = await render(SystemMaintenancePanelHarness, {
+	const screen = await render(ClientHarness, {
+		component: SystemMaintenancePanel,
 		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
 	});
 
@@ -88,7 +91,8 @@ test('clearing downloads opens without its list when the list cannot be loaded',
 					error: undefined
 				}
 	);
-	const screen = await render(SystemMaintenancePanelHarness, {
+	const screen = await render(ClientHarness, {
+		component: SystemMaintenancePanel,
 		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
 	});
 	const clear = screen.getByRole('button', { name: 'Clear' }).first();
@@ -127,7 +131,8 @@ test('clearing downloads says nothing of projects when none may need it', async 
 					error: undefined
 				}
 	);
-	const screen = await render(SystemMaintenancePanelHarness, {
+	const screen = await render(ClientHarness, {
+		component: SystemMaintenancePanel,
 		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
 	});
 

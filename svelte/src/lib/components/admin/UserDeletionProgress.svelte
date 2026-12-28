@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
 	import { api } from '#lib/api/client.js';
+	import type { components } from '#lib/api/schema.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -20,15 +20,7 @@
 	// `initial` with `follow` off, and this shows where the deletion stood when
 	// the account was signed out.
 
-	type Deletion = {
-		operation_id: string;
-		status: string;
-		error_category?: string | null;
-		detail?: string | null;
-		projects_total: number;
-		projects_deleted: number;
-		cancellable: boolean;
-	};
+	type Deletion = components['schemas']['UserDeletionOut'];
 
 	let {
 		operationId,
@@ -42,8 +34,8 @@
 		onfinished?: () => void;
 	} = $props();
 
-	// The starting value only: polling replaces it.
-	let deletion = $state<Deletion | null>(untrack(() => initial));
+	// Polling replaces it.
+	let deletion = $derived(initial);
 	let error = $state<string | null>(null);
 	let retrying = $state(false);
 
@@ -67,8 +59,8 @@
 			return;
 		}
 		const previous = deletion?.status;
-		deletion = data as Deletion;
-		if (deletion.status === 'done' && previous !== 'done') onfinished?.();
+		deletion = data;
+		if (data.status === 'done' && previous !== 'done') onfinished?.();
 	}
 
 	$effect(() => {
@@ -107,8 +99,10 @@
 
 {#if deletion}
 	<div
-		class="space-y-2 rounded-lg border px-4 py-3 text-sm"
-		class:border-destructive={deletion.status === 'failed'}
+		class={[
+			'space-y-2 rounded-lg border px-4 py-3 text-sm',
+			deletion.status === 'failed' && 'border-destructive'
+		]}
 		role="status"
 		aria-live="polite"
 	>

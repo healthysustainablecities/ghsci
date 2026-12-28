@@ -6,6 +6,7 @@
 	// written on the first edit, never on a visit.
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card } from '#lib/components/ui/card/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -13,14 +14,15 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { REPORT_LANGUAGES } from '#lib/report/languages.js';
+	import { offerUndo, withdrawUndo } from '#lib/settings/undo.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import type {
 		BoundaryLayerKind,
 		ReportingCfg,
 		ReportTextField
 	} from '#lib/stores/project/types.js';
+	import { languageName } from '#lib/utils.js';
 
 	type Photo = 'cover_image' | 'introduction_image';
 
@@ -33,9 +35,6 @@
 	const enabled = $derived((saved?.templates ?? ['spatial']).includes('spatial'));
 	const languages = $derived(saved?.languages ?? { en: {} });
 	const selected = $derived<string[]>(REPORT_LANGUAGES.filter((tag) => tag in languages));
-
-	const languageNames = new Intl.DisplayNames([getLocale()], { type: 'language' });
-	const languageName = (tag: string) => languageNames.of(tag) ?? tag;
 
 	// Each helper assigns, then reads back through the store: `a ??= b` evaluates
 	// to the plain `b`, not the reactive object the store keeps.
@@ -52,34 +51,46 @@
 	let editing = $state('en');
 	const editingTag = $derived(selected.includes(editing) ? editing : selected[0]);
 
-	const TEXT: [ReportTextField, () => string, () => string, boolean][] = [
-		['name', m.report_settings_city_name, m.report_settings_city_name_hint, false],
-		['country', m.report_settings_country, m.report_settings_country_hint, false],
-		['summary_spatial', m.report_settings_summary, m.report_settings_summary_hint, true],
-		['city_context', m.report_settings_city_context, m.report_settings_city_context_hint, true],
+	/** Field, label, hint, and its lines when it takes more than one. */
+	const TEXT: [ReportTextField, () => string, () => string, number?][] = [
+		['name', m.report_settings_city_name, m.report_settings_city_name_hint],
+		['country', m.report_settings_country, m.report_settings_country_hint],
+		['summary_spatial', m.report_settings_summary, m.report_settings_summary_hint, 4],
+		['city_context', m.report_settings_city_context, m.report_settings_city_context_hint, 4],
 		[
 			'demographics_and_health_equity',
 			m.report_settings_demographics,
 			m.report_settings_demographics_hint,
-			true
+			4
 		],
 		[
 			'environmental_disaster_context',
 			m.report_settings_hazards,
 			m.report_settings_hazards_hint,
-			true
+			4
 		],
-		['additional_context', m.report_settings_additional, m.report_settings_additional_hint, true]
+		['additional_context', m.report_settings_additional, m.report_settings_additional_hint, 4]
 	];
 
-	function placeholder(field: ReportTextField, tag: string): string {
+	function placeholder(field: ReportTextField, tag: string): string | undefined {
 		if (field === 'name') return projectStore.config.name;
 		const code = projectStore.config.country?.code;
 		if (field === 'country' && code) {
-			return new Intl.DisplayNames([tag], { type: 'region' }).of(code) ?? '';
+			return new Intl.DisplayNames([tag], { type: 'region' }).of(code);
 		}
-		return '';
 	}
+
+	type TextField = {
+		value: string | null | undefined;
+		set: (value: string) => void;
+		help?: string;
+		/** Its height, for a field of more than one line. */
+		rows?: number;
+		disabled?: boolean;
+		required?: boolean;
+		lang?: string;
+		placeholder?: string;
+	};
 
 	function setText(tag: string, field: ReportTextField, value: string): void {
 		languagesCfg()[tag] ??= {};
@@ -92,7 +103,18 @@
 	let removals = $state({ cover_image: 0, introduction_image: 0, administrative: 0, urban: 0 });
 	const basename = (path: string) => path.split('/').pop() ?? path;
 
+	function removePhoto(which: Photo): void {
+		const removed = $state.snapshot(reporting()[which]);
+		const put = (image: typeof removed) => {
+			reporting()[which] = image;
+			removals[which] += 1;
+		};
+		put(null);
+		offerUndo(m.report_settings_photo_removed(), () => put(removed));
+	}
+
 	function setPhoto(which: Photo, path: string): void {
+		withdrawUndo();
 		const before = reporting()[which];
 		reporting()[which] = {
 			path,
@@ -101,7 +123,19 @@
 		};
 	}
 
+	function removeLayer(kind: BoundaryLayerKind): void {
+		const removed = $state.snapshot(reporting().boundary_layers?.[kind]);
+		delete reporting().boundary_layers?.[kind];
+		removals[kind] += 1;
+		offerUndo(m.report_settings_layer_removed(), () => {
+			reporting().boundary_layers ??= {};
+			reporting().boundary_layers![kind] = removed;
+			removals[kind] += 1;
+		});
+	}
+
 	function setLayer(kind: BoundaryLayerKind, path: string, filename: string): void {
+		withdrawUndo();
 		reporting().boundary_layers ??= {};
 		const layers = reporting().boundary_layers!;
 		const before = layers[kind];
@@ -133,6 +167,22 @@
 	<p {id} class="text-muted-foreground text-xs">{text}</p>
 {/snippet}
 
+{#snippet textField(id: string, label: string, { value, set, help, ...attrs }: TextField)}
+	{@const Field = attrs.rows ? Textarea : Input}
+	<div class="space-y-1.5">
+		<Label for={id}>{label}</Label>
+		<Field
+			{id}
+			aria-describedby={help ? `${id}-hint` : undefined}
+			value={value ?? ''}
+			oninput={(e: Event & { currentTarget: HTMLInputElement | HTMLTextAreaElement }) =>
+				set(e.currentTarget.value)}
+			{...attrs}
+		/>
+		{#if help}{@render hint(`${id}-hint`, help)}{/if}
+	</div>
+{/snippet}
+
 {#snippet photo(which: Photo, label: string)}
 	{@const image = saved?.[which] ?? null}
 	<div class="space-y-3">
@@ -145,41 +195,21 @@
 			/>
 		{/key}
 		<div class="grid gap-3 sm:grid-cols-2">
-			<div class="space-y-1.5">
-				<Label for="report-{which}-credit">{m.report_settings_photo_credit()}</Label>
-				<Input
-					id="report-{which}-credit"
-					aria-describedby="report-{which}-credit-hint"
-					disabled={!image}
-					value={image?.credit ?? ''}
-					oninput={(e) => (reporting()[which]!.credit = e.currentTarget.value)}
-				/>
-				{@render hint(`report-${which}-credit-hint`, m.report_settings_photo_credit_hint())}
-			</div>
-			<div class="space-y-1.5">
-				<Label for="report-{which}-description">{m.report_settings_photo_description()}</Label>
-				<Input
-					id="report-{which}-description"
-					aria-describedby="report-{which}-description-hint"
-					disabled={!image}
-					value={image?.description ?? ''}
-					oninput={(e) => (reporting()[which]!.description = e.currentTarget.value)}
-				/>
-				{@render hint(
-					`report-${which}-description-hint`,
-					m.report_settings_photo_description_hint()
-				)}
-			</div>
+			{@render textField(`report-${which}-credit`, m.report_settings_photo_credit(), {
+				value: image?.credit,
+				set: (value) => (reporting()[which]!.credit = value),
+				help: m.report_settings_photo_credit_hint(),
+				disabled: !image
+			})}
+			{@render textField(`report-${which}-description`, m.report_settings_photo_description(), {
+				value: image?.description,
+				set: (value) => (reporting()[which]!.description = value),
+				help: m.report_settings_photo_description_hint(),
+				disabled: !image
+			})}
 		</div>
 		{#if image}
-			<Button
-				variant="ghost"
-				size="sm"
-				onclick={() => {
-					reporting()[which] = null;
-					removals[which] += 1;
-				}}
-			>
+			<Button variant="ghost" size="sm" onclick={() => removePhoto(which)}>
 				{m.report_settings_photo_remove()}
 			</Button>
 		{/if}
@@ -199,43 +229,23 @@
 		{/key}
 		{#if current}
 			<div class="grid gap-3 sm:grid-cols-2">
-				<div class="space-y-1.5">
-					<Label for="report-{kind}-source">{m.report_settings_layer_source()}</Label>
-					<Input
-						id="report-{kind}-source"
-						required
-						value={current.source}
-						oninput={(e) => (current.source = e.currentTarget.value)}
-					/>
-				</div>
-				<div class="space-y-1.5">
-					<Label for="report-{kind}-where">{m.report_settings_layer_filter()}</Label>
-					<Input
-						id="report-{kind}-where"
-						aria-describedby="report-{kind}-where-hint"
-						value={current.where ?? ''}
-						oninput={(e) => (current.where = e.currentTarget.value || null)}
-					/>
-					{@render hint(`report-${kind}-where-hint`, m.report_settings_layer_filter_hint())}
-				</div>
+				{@render textField(`report-${kind}-source`, m.report_settings_layer_source(), {
+					value: current.source,
+					set: (value) => (current.source = value),
+					required: true
+				})}
+				{@render textField(`report-${kind}-where`, m.report_settings_layer_filter(), {
+					value: current.where,
+					set: (value) => (current.where = value || null),
+					help: m.report_settings_layer_filter_hint()
+				})}
 			</div>
-			<div class="space-y-1.5">
-				<Label for="report-{kind}-citation">{m.report_settings_layer_citation()}</Label>
-				<Textarea
-					id="report-{kind}-citation"
-					rows={2}
-					value={current.citation ?? ''}
-					oninput={(e) => (current.citation = e.currentTarget.value)}
-				/>
-			</div>
-			<Button
-				variant="ghost"
-				size="sm"
-				onclick={() => {
-					delete reporting().boundary_layers?.[kind];
-					removals[kind] += 1;
-				}}
-			>
+			{@render textField(`report-${kind}-citation`, m.report_settings_layer_citation(), {
+				value: current.citation,
+				set: (value) => (current.citation = value),
+				rows: 2
+			})}
+			<Button variant="ghost" size="sm" onclick={() => removeLayer(kind)}>
 				{m.report_settings_layer_remove()}
 			</Button>
 		{/if}
@@ -244,9 +254,7 @@
 
 <ConfigSection title={m.report_settings_title()} description={m.report_settings_description()}>
 	<div class="max-w-2xl space-y-6">
-		<div
-			class="bg-card text-card-foreground flex items-start gap-3 rounded-xl border p-6 shadow-sm"
-		>
+		<Card as="div" class="flex items-start gap-3 space-y-0">
 			<Switch
 				id="report-enabled"
 				aria-labelledby="report-enabled-label"
@@ -260,10 +268,10 @@
 				</Label>
 				{@render hint('report-enabled-hint', m.report_settings_make_hint())}
 			</div>
-		</div>
+		</Card>
 
 		<fieldset disabled={!enabled} class="space-y-6 disabled:opacity-60">
-			<div class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm">
+			<Card as="div" class="space-y-3">
 				<h2 class="text-sm font-semibold tracking-wide">{m.report_settings_languages()}</h2>
 				{@render hint('report-languages-hint', m.report_settings_languages_hint())}
 				<ul class="grid gap-1 sm:grid-cols-2">
@@ -283,9 +291,9 @@
 						</li>
 					{/each}
 				</ul>
-			</div>
+			</Card>
 
-			<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
+			<Card as="div">
 				<h2 class="text-sm font-semibold tracking-wide">{m.report_settings_text()}</h2>
 				{@render hint('report-text-hint', m.report_settings_text_hint())}
 				{#if selected.length > 1}
@@ -306,43 +314,26 @@
 						{/each}
 					</div>
 				{/if}
-				{#each TEXT as [field, label, help, multiline] (field)}
-					{@const id = `report-text-${field}`}
-					{@const value = languages[editingTag]?.[field] ?? ''}
-					<div class="space-y-1.5">
-						<Label for={id}>{label()}</Label>
-						{#if multiline}
-							<Textarea
-								{id}
-								lang={editingTag}
-								rows={4}
-								aria-describedby="{id}-hint"
-								{value}
-								oninput={(e) => setText(editingTag, field, e.currentTarget.value)}
-							/>
-						{:else}
-							<Input
-								{id}
-								lang={editingTag}
-								aria-describedby="{id}-hint"
-								placeholder={placeholder(field, editingTag)}
-								{value}
-								oninput={(e) => setText(editingTag, field, e.currentTarget.value)}
-							/>
-						{/if}
-						{@render hint(`${id}-hint`, help())}
-					</div>
+				{#each TEXT as [field, label, help, rows] (field)}
+					{@render textField(`report-text-${field}`, label(), {
+						value: languages[editingTag]?.[field],
+						set: (value) => setText(editingTag, field, value),
+						help: help(),
+						rows,
+						lang: editingTag,
+						placeholder: placeholder(field, editingTag)
+					})}
 				{/each}
-			</div>
+			</Card>
 
-			<div class="bg-card text-card-foreground space-y-5 rounded-xl border p-6 shadow-sm">
+			<Card as="div" class="space-y-5">
 				<h2 class="text-sm font-semibold tracking-wide">{m.report_settings_photos()}</h2>
 				{@render hint('report-photos-hint', m.report_settings_photos_hint())}
 				{@render photo('cover_image', m.report_settings_cover())}
 				{@render photo('introduction_image', m.report_settings_introduction())}
-			</div>
+			</Card>
 
-			<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
+			<Card as="div">
 				<h2 class="text-sm font-semibold tracking-wide">{m.report_settings_publication()}</h2>
 				<div class="flex items-start gap-3">
 					<Checkbox
@@ -356,49 +347,31 @@
 						{@render hint('report-ready-hint', m.report_settings_ready_hint())}
 					</div>
 				</div>
-				<div class="space-y-1.5">
-					<Label for="report-doi">{m.report_settings_doi()}</Label>
-					<Input
-						id="report-doi"
-						aria-describedby="report-doi-hint"
-						value={saved?.doi ?? ''}
-						oninput={(e) => (reporting().doi = e.currentTarget.value || null)}
-					/>
-					{@render hint('report-doi-hint', m.report_settings_doi_hint())}
-				</div>
-				<div class="space-y-1.5">
-					<Label for="report-authors">{m.report_settings_authors()}</Label>
-					<Textarea
-						id="report-authors"
-						rows={3}
-						aria-describedby="report-authors-hint"
-						value={authors}
-						oninput={(e) => setAuthors(e.currentTarget.value)}
-					/>
-					{@render hint('report-authors-hint', m.report_settings_authors_hint())}
-				</div>
-			</div>
+				{@render textField('report-doi', m.report_settings_doi(), {
+					value: saved?.doi,
+					set: (value) => (reporting().doi = value || null),
+					help: m.report_settings_doi_hint()
+				})}
+				{@render textField('report-authors', m.report_settings_authors(), {
+					value: authors,
+					set: setAuthors,
+					help: m.report_settings_authors_hint(),
+					rows: 3
+				})}
+			</Card>
 
-			<div class="bg-card text-card-foreground space-y-5 rounded-xl border p-6 shadow-sm">
+			<Card as="div" class="space-y-5">
 				<h2 class="text-sm font-semibold tracking-wide">{m.report_settings_map()}</h2>
 				{@render hint('report-map-hint', m.report_settings_map_hint())}
-				<div class="space-y-1.5">
-					<Label for="report-boundary-citation">{m.report_settings_boundary_citation()}</Label>
-					<Textarea
-						id="report-boundary-citation"
-						rows={2}
-						aria-describedby="report-boundary-citation-hint"
-						value={saved?.boundary_citation ?? ''}
-						oninput={(e) => (reporting().boundary_citation = e.currentTarget.value)}
-					/>
-					{@render hint(
-						'report-boundary-citation-hint',
-						m.report_settings_boundary_citation_hint()
-					)}
-				</div>
+				{@render textField('report-boundary-citation', m.report_settings_boundary_citation(), {
+					value: saved?.boundary_citation,
+					set: (value) => (reporting().boundary_citation = value),
+					help: m.report_settings_boundary_citation_hint(),
+					rows: 2
+				})}
 				{@render layer('administrative', m.report_settings_layer_administrative())}
 				{@render layer('urban', m.report_settings_layer_urban())}
-			</div>
+			</Card>
 		</fieldset>
 	</div>
 </ConfigSection>

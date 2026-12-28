@@ -3,7 +3,7 @@
 // The map's own classes hold about the same number of squares each, so counted as
 // bars they would all look alike. The bars are cut in equal steps instead, and only
 // take the map's colours.
-import type { ClassTally } from './legend';
+import { sameBreaks, type ClassTally } from './legend';
 import type { ChoroplethScale } from './scale';
 
 /** Limits asked of the server at most, one fewer than it accepts (`MAX_BREAKS`). */
@@ -68,12 +68,9 @@ export function distributionBars(
 	counts: ClassTally,
 	scale: ChoroplethScale
 ): DistributionBar[] | null | undefined {
+	if (!sameBreaks(counts.breaks, limits)) return undefined;
 	const people = counts.population;
 	const total = people?.reduce((sum, n) => sum + n, 0) ?? 0;
-	const sameLimits =
-		counts.breaks.length === limits.length &&
-		counts.breaks.every((stop, index) => stop === limits[index]);
-	if (!sameLimits) return undefined;
 	if (!people || !(total > 0)) return null;
 	// As the map's `step` paints it: a value at a break is in the class above.
 	const colorOf = (value: number) =>

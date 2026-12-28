@@ -2,12 +2,10 @@
 // the whole city or for one of its areas.
 import type { PublishedMetric } from '#lib/api/metrics.js';
 import type { components } from '#lib/api/schema.js';
-import { cityProfileFirst } from '#lib/components/indicators/families.js';
-import { csvCell } from './compare.js';
+import { byTopic, csvText, type TopicSection } from './compare.js';
 
 export type ChangeFigure = components['schemas']['ChangeFigure'];
 export type ChangeRow = { key: string; label: string; unit: string; figure: ChangeFigure };
-export type ChangeSection = { topic: string; label: string; rows: ChangeRow[] };
 
 /** The areas compared, by name. */
 export const areaNames = (figures: readonly ChangeFigure[]) =>
@@ -18,22 +16,14 @@ export function changeSections(
 	metrics: readonly PublishedMetric[],
 	figures: readonly ChangeFigure[],
 	area: string | null
-): ChangeSection[] {
+): TopicSection<ChangeRow>[] {
 	const bySlug = new Map(figures.filter((f) => f.area === area).map((f) => [f.slug, f]));
-	const sections = new Map<string, ChangeSection>();
-	for (const metric of metrics) {
-		const grain = metric.grains.find((g) => g.grain === (area === null ? 'region' : 'custom_area'));
+	const wanted = area === null ? 'region' : 'custom_area';
+	return byTopic(metrics, ({ key, label, grains }) => {
+		const grain = grains.find((g) => g.grain === wanted);
 		const figure = grain && bySlug.get(grain.slug);
-		if (!figure) continue;
-		const section = sections.get(metric.topic) ?? {
-			topic: metric.topic,
-			label: metric.topic_label,
-			rows: []
-		};
-		section.rows.push({ key: metric.key, label: metric.label, unit: grain.unit_label, figure });
-		sections.set(metric.topic, section);
-	}
-	return cityProfileFirst([...sections.values()]);
+		return figure ? { key, label, unit: grain.unit_label, figure } : null;
+	});
 }
 
 const COLUMNS = [
@@ -67,5 +57,5 @@ export function changeCsv(
 			}
 		}
 	}
-	return lines.map((line) => line.map(csvCell).join(',')).join('\n') + '\n';
+	return csvText(lines);
 }

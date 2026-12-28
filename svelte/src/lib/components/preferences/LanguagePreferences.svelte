@@ -58,7 +58,7 @@
 	title={m.language_title()}
 	description={authStore.user ? m.language_saved_account() : m.language_saved_browser()}
 >
-	<PreferenceSection class="max-w-2xl">
+	<PreferenceSection>
 		<PreferenceRow label={m.language_label()} description={m.language_description()}>
 			<Select
 				bind:value

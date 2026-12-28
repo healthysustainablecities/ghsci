@@ -9,25 +9,20 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '#lib/api/client.js';
 	import { settled } from '#lib/api/submit.js';
+	import { takeFragmentToken } from '#lib/auth/credentials.js';
+	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import AuthFrame from '#lib/components/auth/AuthFrame.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { PasswordInput } from '#lib/components/ui/input/index.js';
-	import { Label } from '#lib/components/ui/label/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
 
-	const INVALID =
-		'This link has expired or was already used. If you already confirmed, sign in with your email and password. Otherwise, create your account again.';
-	// The server answers a wrong password and a dead link alike (one 404).
-	const REFUSED =
-		"The password doesn't match the one you chose, or this link has expired or was already used. If you already confirmed, sign in with your email and password. Otherwise, create your account again.";
-
-	const match = /token=([^&]+)/.exec(window.location.hash);
-	const token = match ? decodeURIComponent(match[1]) : null;
-	history.replaceState(null, '', window.location.pathname + window.location.search);
+	const token = takeFragmentToken();
 
 	let password = $state('');
 	let error = $state<string | null>(null);
+	let passwordError = $state<string | null>(null);
 	let refused = $state(false);
 	let busy = $state(false);
 
@@ -35,10 +30,8 @@
 		event.preventDefault();
 		error = null;
 		refused = false;
-		if (!password) {
-			error = 'Enter your password.';
-			return;
-		}
+		passwordError = password ? null : m.signup_confirm_password_missing();
+		if (passwordError) return;
 		busy = true;
 		const { data, response } = await settled(
 			api.POST('/api/v1/auth/signup/confirm', {
@@ -47,10 +40,10 @@
 		);
 		busy = false;
 		if (!data) {
+			// The server answers a wrong password and a dead link alike (one 404).
 			if (response?.status === 404) refused = true;
-			else if (response?.status === 429)
-				error = 'Too many attempts just now. Please try again a little later.';
-			else error = 'Could not confirm your account. Please try again.';
+			else if (response?.status === 429) error = m.login_too_many_attempts();
+			else error = m.signup_confirm_failed();
 			return;
 		}
 		authStore.setUser(data);
@@ -59,8 +52,8 @@
 			await goto('/login');
 			return;
 		}
-		toast.success('Welcome to GHSCI', {
-			description: `Your account is ready. You're signed in as ${data.email}.`
+		toast.success(m.signup_welcome(), {
+			description: m.signup_welcome_body({ email: data.email })
 		});
 		await goto('/');
 	}
@@ -68,29 +61,27 @@
 
 <svelte:head><title>{m.signup_confirm_page_title()}</title></svelte:head>
 
-<div class="mx-auto w-full max-w-sm space-y-6">
+<AuthFrame
+	title={m.signup_confirm_title()}
+	intro={token === null ? undefined : m.signup_confirm_body()}
+>
 	{#if token === null}
-		<InlineMessage variant="error" title={INVALID} />
+		<InlineMessage variant="error" title={m.signup_confirm_link_invalid()} />
 		{@render links()}
 	{:else}
-		<div class="space-y-1">
-			<h1 class="text-xl font-semibold">{m.signup_confirm_title()}</h1>
-			<p class="text-muted-foreground text-sm">
-				{m.signup_confirm_body()}
-			</p>
-		</div>
 		<form class="space-y-4" onsubmit={confirm} novalidate>
-			<div class="space-y-2">
-				<Label for="confirm-password">{m.signup_confirm_password()}</Label>
-				<PasswordInput
-					id="confirm-password"
-					bind:value={password}
-					autocomplete="current-password"
-					required
-				/>
-			</div>
+			<AuthField id="confirm-password" label={m.signup_confirm_password()} error={passwordError}>
+				{#snippet children(field)}
+					<PasswordInput
+						{...field}
+						bind:value={password}
+						autocomplete="current-password"
+						required
+					/>
+				{/snippet}
+			</AuthField>
 			{#if refused}
-				<InlineMessage variant="error" title={REFUSED} />
+				<InlineMessage variant="error" title={m.signup_confirm_refused()} />
 				{@render links()}
 			{:else if error}
 				<InlineMessage variant="error" title={error} />
@@ -98,7 +89,7 @@
 			<Button type="submit" class="w-full" disabled={busy}>{m.signup_confirm_button()}</Button>
 		</form>
 	{/if}
-</div>
+</AuthFrame>
 
 {#snippet links()}
 	<p class="text-sm">

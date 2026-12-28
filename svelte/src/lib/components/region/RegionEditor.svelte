@@ -8,7 +8,7 @@
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { DEFAULT_REGION_BUFFER_M } from '#lib/stores/project/defaults.js';
 	import { placeRegion } from '#lib/region/place.js';
-	import { regionPreviewable } from '#lib/region/previewable.js';
+	import { placeQuery, regionPreviewable } from '#lib/region/previewable.js';
 	import { formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -32,7 +32,7 @@
 
 	// The place name already applied, so the search field can tell a name it is
 	// merely displaying from one the user typed.
-	const applied = $derived(region?.kind === 'place' ? (region.query ?? '') : '');
+	const applied = $derived(placeQuery(region));
 
 	// A buffer widens something. `ProjectDraftConfig.region` is never absent — a
 	// new project is seeded with a bare `{kind:'place'}` — so `region != null` is
@@ -41,9 +41,6 @@
 	// region, which resolves an empty query and errors.
 	const hasBoundary = $derived(regionPreviewable(region));
 
-	// One-way from the store plus a commit callback: a mirror would have to be
-	// re-seeded on every external change, which is the bug the old editor's
-	// `untrack` guard existed to paper over.
 	const bufferM = $derived(region?.buffer_m ?? DEFAULT_REGION_BUFFER_M);
 
 	// bits-ui fires `onValueCommit` on every arrow-key press, not only on pointer
@@ -110,10 +107,6 @@
 		commitTimer = setTimeout(flushBuffer, COMMIT_MS);
 	}
 
-	function onBufferInput(event: Event): void {
-		typedBuffer = (event.currentTarget as HTMLInputElement).value;
-	}
-
 	/** Typing is not a choice; leaving the field or pressing Enter is. */
 	function commitBufferInput(): void {
 		const next = Number(typedBuffer);
@@ -162,7 +155,7 @@
 				class="w-24"
 				value={inputValue}
 				disabled={busy || !hasBoundary}
-				oninput={onBufferInput}
+				oninput={(event) => (typedBuffer = event.currentTarget.value)}
 				onblur={commitBufferInput}
 				onkeydown={(event) => {
 					if (event.key === 'Enter') commitBufferInput();

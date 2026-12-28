@@ -15,7 +15,7 @@
 </script>
 
 <ConfigSection title={m.appearance_title()} description={m.appearance_description()}>
-	<PreferenceSection class="max-w-2xl">
+	<PreferenceSection>
 		<PreferenceRow label={m.theme_title()} description={m.theme_description()}>
 			<div class="flex items-center">
 				<Segmented

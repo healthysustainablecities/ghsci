@@ -7,8 +7,10 @@
 	import { api } from '#lib/api/client.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
-	import { settingsGuideForConfigPath, type SettingsGuide } from '#lib/settings/readiness.js';
+	import { settingsGuideForConfigPath } from '#lib/settings/readiness.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
 	import { FileDropzone } from '#lib/components/ui/file-dropzone/index.js';
@@ -17,6 +19,7 @@
 		type YamlResult,
 		type YamlIssue
 	} from '#lib/components/ui/yaml-editor/index.js';
+	import { saveFile } from '#lib/saveFile.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	// Edit the whole project draft as YAML — a view over the SAME draft the forms
@@ -52,8 +55,8 @@
 	});
 
 	let parseError = $state<string | null>(null);
-	let schemaErrors = $state<YamlIssue[]>([]);
-	let serverResult = $state<{ ok: boolean; message: string } | null>(null);
+	let schemaErrors = $state.raw<YamlIssue[]>([]);
+	let serverResult = $state.raw<{ ok: boolean; message: string } | null>(null);
 	let uploadError = $state<string | null>(null);
 	let downloading = $state(false);
 	let validating = $state(false);
@@ -120,13 +123,10 @@
 		downloading = true;
 		try {
 			const yamlText = await fetchAnnotated(); // same render the editor shows
-			const blob = new Blob([yamlText], { type: 'application/yaml' });
-			const url = URL.createObjectURL(blob);
-			const anchor = document.createElement('a');
-			anchor.href = url;
-			anchor.download = `${projectStore.config.codename || 'project'}.yaml`;
-			anchor.click();
-			URL.revokeObjectURL(url);
+			saveFile(
+				new Blob([yamlText], { type: 'application/yaml' }),
+				`${projectStore.config.codename || 'project'}.yaml`
+			);
 		} catch (e) {
 			serverResult = {
 				ok: false,
@@ -161,19 +161,12 @@
 		}
 	}
 
-	const sections = $derived.by(() => {
-		const seenKeys: string[] = [];
-		const guides: SettingsGuide[] = [];
-		for (const issue of schemaErrors) {
-			const guide = settingsGuideForConfigPath(issue.path);
-			const key = guide.slug;
-			if (!seenKeys.includes(key)) {
-				seenKeys.push(key);
-				guides.push(guide);
-			}
-		}
-		return guides;
-	});
+	// One line per section, its first issue's.
+	const sections = $derived(
+		schemaErrors
+			.map((issue) => settingsGuideForConfigPath(issue.path))
+			.filter((guide, i, all) => all.findIndex(({ slug }) => slug === guide.slug) === i)
+	);
 
 	const status = $derived.by(() => {
 		if (parseError) return { variant: 'error', label: m.config_invalid_yaml() } as const;
@@ -222,21 +215,16 @@
 		/>
 	{/if}
 
-	{#if parseError}
-		<p class="text-destructive text-sm" role="alert">{parseError}</p>
-	{/if}
+	<FieldError message={parseError} />
 
 	{#if sections.length}
 		<div class="space-y-2 text-sm">
 			<p class="font-medium">{m.config_to_finish()}</p>
 			<ul class="space-y-1.5">
-				{#each sections as g, i (i)}
+				{#each sections as g (g.slug)}
 					<li class="flex flex-wrap items-baseline gap-x-2">
 						<span class="text-foreground font-medium">{g.label}</span>
 						<span class="text-muted-foreground">— {g.hint}</span>
-						<!-- `g.href` is RELATIVE by contract (readiness.ts) — the consumer scopes
-						 it. Raw, the browser resolved it against this page and produced
-						 /projects/{id}/settings/settings/region. -->
 						<a href={projectPath(projectStore.id, g.href)} class="text-primary hover:underline">
 							{m.config_fix()}
 						</a>
@@ -247,19 +235,16 @@
 	{/if}
 
 	{#if serverResult}
-		<p
-			class={serverResult.ok ? 'text-sm text-emerald-600' : 'text-destructive text-sm'}
-			role="status"
-		>
-			{serverResult.message}
-		</p>
+		<InlineMessage variant={serverResult.ok ? 'success' : 'error'} title={serverResult.message} />
 	{/if}
 
 	<div class="space-y-1.5">
 		<p class="text-muted-foreground text-xs font-medium">{m.config_replace()}</p>
-		<FileDropzone accept=".yaml,.yml" hint={m.config_replace_hint()} onselect={uploadFile} />
-		{#if uploadError}
-			<p class="text-destructive text-sm" role="alert">{uploadError}</p>
-		{/if}
+		<FileDropzone
+			accept=".yaml,.yml"
+			hint={m.config_replace_hint()}
+			error={uploadError}
+			onselect={uploadFile}
+		/>
 	</div>
 </ConfigSection>

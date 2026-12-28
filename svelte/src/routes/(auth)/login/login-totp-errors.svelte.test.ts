@@ -33,7 +33,7 @@ beforeEach(() => {
 
 test('a locked-out code step says to wait, not that the code is wrong', async () => {
 	// After 12 wrong codes every further one is a 429 for 30 s, the right code
-	// included. "Invalid authentication code." then sends the administrator to
+	// included. "That code is not valid." then sends the administrator to
 	// re-scan a QR that was fine.
 	authStore.setUser(ADMIN as never);
 	mocks.post.mockImplementation(async (path: string) =>
@@ -43,7 +43,7 @@ test('a locked-out code step says to wait, not that the code is wrong', async ()
 	await screen.getByLabelText('Authentication code').fill('123456');
 	await screen.getByRole('button', { name: 'Verify' }).click();
 	await expect.element(screen.getByText(/Too many attempts/)).toBeVisible();
-	expect(screen.getByText('Invalid authentication code.').elements()).toHaveLength(0);
+	expect(screen.getByText('That code is not valid.').elements()).toHaveLength(0);
 });
 
 test('a code step with no session behind it goes back to the password', async () => {
@@ -81,4 +81,42 @@ test('signing in with a password asks for the authenticator setup once', async (
 	expect(
 		mocks.post.mock.calls.filter(([path]) => path === '/api/v1/auth/totp/enroll')
 	).toHaveLength(1);
+});
+
+test('a wrong recovery code is said at its field', async () => {
+	authStore.setUser(ADMIN as never);
+	mocks.post.mockImplementation(async (path: string) =>
+		path === '/api/v1/auth/totp/enroll' ? ENROLLED : NO_SESSION
+	);
+	const screen = await render(LoginPage);
+	await screen.getByRole('button', { name: 'Use a recovery code instead' }).click();
+	const field = screen.getByLabelText('Recovery code');
+	await field.fill('abcd');
+	await screen.getByRole('button', { name: 'Verify' }).click();
+	await expect.element(field).toHaveAccessibleDescription('That recovery code is not valid.');
+	await expect.element(field).toHaveAttribute('aria-invalid', 'true');
+});
+
+test('going back to the password ends the pending session', async () => {
+	authStore.setUser(ADMIN as never);
+	mocks.post.mockImplementation(async (path: string) =>
+		path === '/api/v1/auth/logout' ? { response: { status: 204 } } : ENROLLED
+	);
+	const screen = await render(LoginPage);
+	await screen.getByRole('button', { name: 'Back to sign in' }).click();
+	await expect.element(screen.getByLabelText('Email')).toBeVisible();
+	expect(mocks.post).toHaveBeenCalledWith('/api/v1/auth/logout', {});
+	expect(authStore.phase).toBe('anonymous');
+});
+
+test('a sign-out that fails stays at the code step and says so', async () => {
+	authStore.setUser(ADMIN as never);
+	mocks.post.mockImplementation(async (path: string) =>
+		path === '/api/v1/auth/logout' ? { error: {}, response: { status: 503 } } : ENROLLED
+	);
+	const screen = await render(LoginPage);
+	await screen.getByRole('button', { name: 'Back to sign in' }).click();
+	await expect.element(screen.getByRole('alert')).toBeVisible();
+	await expect.element(screen.getByLabelText('Authentication code')).toBeVisible();
+	expect(authStore.phase).toBe('pending_mfa');
 });

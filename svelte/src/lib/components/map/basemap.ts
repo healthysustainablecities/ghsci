@@ -8,21 +8,36 @@
 // user-selectable from the map's style menu. MapLibre accepts the style URL
 // string anywhere a StyleSpecification is accepted. Attribution ships inside the
 // hosted style's source definitions.
+import * as m from '#lib/paraglide/messages.js';
+
 type BasemapStyleId = 'dark' | 'positron' | 'bright' | 'liberty' | 'fiord';
 
 /** Where every basemap request goes: style JSON, sprites, glyphs and tiles. */
 export const BASEMAP_ORIGIN = 'https://tiles.openfreemap.org';
 
-export type BasemapStyleOption = {
+type BasemapStyleOption = {
 	id: BasemapStyleId;
 	label: string;
 	url: string;
 };
 
+// Positron, Liberty and Fiord are names, not words.
 export const OPENFREEMAP_STYLES: BasemapStyleOption[] = [
-	{ id: 'dark', label: 'Dark', url: `${BASEMAP_ORIGIN}/styles/dark` },
+	{
+		id: 'dark',
+		get label() {
+			return m.theme_dark();
+		},
+		url: `${BASEMAP_ORIGIN}/styles/dark`
+	},
 	{ id: 'positron', label: 'Positron', url: `${BASEMAP_ORIGIN}/styles/positron` },
-	{ id: 'bright', label: 'Bright', url: `${BASEMAP_ORIGIN}/styles/bright` },
+	{
+		id: 'bright',
+		get label() {
+			return m.map_basemap_bright();
+		},
+		url: `${BASEMAP_ORIGIN}/styles/bright`
+	},
 	{ id: 'liberty', label: 'Liberty', url: `${BASEMAP_ORIGIN}/styles/liberty` },
 	{ id: 'fiord', label: 'Fiord', url: `${BASEMAP_ORIGIN}/styles/fiord` }
 ];

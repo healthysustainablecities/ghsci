@@ -1,3 +1,5 @@
+import * as m from '#lib/paraglide/messages.js';
+
 // The Administration section registry. The shell renders the sidebar from this
 // list; adding a section = one entry here + a route under admin/<slug>/.
 //
@@ -7,7 +9,7 @@ type AdminSection = {
 	/** Empty for the index route, which IS the first section rather than a
 	 *  redirect — `/admin` should show something, not bounce. */
 	slug: string;
-	label: string;
+	label: () => string;
 	/** Pages that belong to this section but live at another path — a user's
 	 *  detail page under `/admin/users/<id>` is still the Users section.
 	 *
@@ -18,10 +20,10 @@ type AdminSection = {
 };
 
 export const adminSections: AdminSection[] = [
-	{ slug: '', label: 'Users', activePrefix: '/admin/users' },
-	{ slug: 'invitations', label: 'Invitations' },
-	{ slug: 'access-requests', label: 'Access requests' },
-	{ slug: 'system', label: 'System' }
+	{ slug: '', label: m.admin_users, activePrefix: '/admin/users' },
+	{ slug: 'invitations', label: m.admin_invitations },
+	{ slug: 'access-requests', label: m.admin_access_requests },
+	{ slug: 'system', label: m.admin_system }
 ];
 
 export function adminHref(slug: string): string {

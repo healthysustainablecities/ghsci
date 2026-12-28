@@ -43,26 +43,24 @@
 	</ul>
 {/snippet}
 
+{#snippet working(title: string, hint: string)}
+	<div class="space-y-1">
+		<div class="flex items-center gap-2 text-sm">
+			<Spinner class={`size-3.5 ${conditionTextClass('busy')}`} aria-hidden="true" />
+			<span class="font-medium">{title}</span>
+		</div>
+		<p class="text-muted-foreground text-2xs">{hint}</p>
+	</div>
+{/snippet}
+
 <div class="min-w-0 space-y-3" data-testid="indicators-panel" data-tour={TOUR_ANCHORS.indicator}>
 	{#if workspace.indicatorProgress && !workspace.metrics.length}
 		<!-- No tally here: the run's status counts the steps. -->
-		<div class="space-y-1">
-			<div class="flex items-center gap-2 text-sm">
-				<Spinner class={`size-3.5 ${conditionTextClass('busy')}`} aria-hidden="true" />
-				<span class="font-medium">Computing</span>
-			</div>
-			<p class="text-muted-foreground text-2xs">These open on the map when all are computed.</p>
-		</div>
-		{@render topicRows('Indicators being computed', false)}
+		{@render working(msg.analysis_computing(), msg.analysis_computing_hint())}
+		{@render topicRows(msg.analysis_computing_label(), false)}
 	{:else if !workspace.metrics.length && workspace.pendingPhases.includes('indicator_computation')}
 		<!-- A run that will compute them, still preparing the data they read. -->
-		<div class="space-y-1">
-			<div class="flex items-center gap-2 text-sm">
-				<Spinner class={`size-3.5 ${conditionTextClass('busy')}`} aria-hidden="true" />
-				<span class="font-medium">{msg.analysis_preparing_data()}</span>
-			</div>
-			<p class="text-muted-foreground text-2xs">{msg.analysis_preparing_data_hint()}</p>
-		</div>
+		{@render working(msg.analysis_preparing_data(), msg.analysis_preparing_data_hint())}
 	{:else if !workspace.metrics.length && workspace.upcomingTopics.length}
 		<!-- Nothing published and nothing computing (never run, setup incomplete):
 			 the catalog, greyed, so the reader sees what a run would give them. -->

@@ -309,6 +309,14 @@ test('creating with nothing filled in says what is missing', async () => {
 
 	await expect.element(screen.getByText('Choose a city or area from the list.')).toBeVisible();
 	await expect.element(screen.getByText('Enter a name for the project.')).toBeVisible();
+	for (const [field, error] of [
+		['City or area', 'Choose a city or area from the list.'],
+		['Project name', 'Enter a name for the project.']
+	]) {
+		const input = screen.getByLabelText(field);
+		await expect.element(input).toHaveAttribute('aria-invalid', 'true');
+		await expect.element(input).toHaveAccessibleDescription(error);
+	}
 	expect(onCreateProject).not.toHaveBeenCalled();
 });
 

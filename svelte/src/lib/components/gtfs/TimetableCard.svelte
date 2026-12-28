@@ -57,10 +57,8 @@
 
 	const name = $derived(feed.metadata.title || feed.params.fetch?.feed_id || '');
 	const fetchSpec = $derived(feed.params.fetch);
-	const fetched = $derived(
-		fetchSpec?.provider === 'mobilitydatabase' || fetchSpec?.provider === 'url'
-	);
 	const linked = $derived(fetchSpec?.provider === 'url');
+	const fetched = $derived(linked || fetchSpec?.provider === 'mobilitydatabase');
 
 	let downloadId = $state<string | null>(null);
 	let starting = $state(false);
@@ -80,11 +78,7 @@
 			const started = await startDownload(
 				projectId,
 				spec.provider === 'url'
-					? {
-							provider: 'url',
-							feed_id: spec.feed_id,
-							url: spec.url ?? null
-						}
+					? { provider: 'url', feed_id: spec.feed_id, url: spec.url ?? null }
 					: {
 							provider: 'mobilitydatabase',
 							feed_id: spec.feed_id,
@@ -281,7 +275,7 @@
 			<div class="mt-1 flex flex-wrap gap-2">
 				{#if failed && !gone}
 					<Button variant="outline" size="sm" onclick={() => void start()}>
-						{m.gtfs_try_again()}
+						{m.try_again()}
 					</Button>
 				{/if}
 				{#if fixed}

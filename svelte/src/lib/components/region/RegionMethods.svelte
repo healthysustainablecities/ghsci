@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { Code, Frame, Upload } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
 	import type { RegionInput } from '#lib/api/queries.js';
 	import { DEFAULT_REGION_BUFFER_M } from '#lib/stores/project/defaults.js';
+	import { regionFileName } from '#lib/region/previewable.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	let {
@@ -28,10 +30,14 @@
 	let panel = $state<HTMLElement | null>(null);
 
 	// Coordinates
-	let minLon = $state<number | null>(null);
-	let minLat = $state<number | null>(null);
-	let maxLon = $state<number | null>(null);
-	let maxLat = $state<number | null>(null);
+	const CORNERS = [
+		{ id: 'region-min-lon', label: m.region_coords_min_lon() },
+		{ id: 'region-min-lat', label: m.region_coords_min_lat() },
+		{ id: 'region-max-lon', label: m.region_coords_max_lon() },
+		{ id: 'region-max-lat', label: m.region_coords_max_lat() }
+	];
+	type Bbox = [number, number, number, number];
+	let bbox = $state<(number | null)[]>([null, null, null, null]);
 	let coordsError = $state<string | null>(null);
 
 	// Paste
@@ -44,18 +50,10 @@
 	const looksLikeGeoJson = $derived(pasted.trim().startsWith('{'));
 
 	const filePath = $derived(region?.kind === 'file' ? (region.path ?? null) : null);
-	const fileName = $derived(
-		region?.kind === 'file' ? (region.original_filename ?? basename(region.path)) : null
-	);
 	// A bundled example lives behind a `package://` locator, not a real upload:
 	// there is no way back to it from this screen once it is replaced.
-	const isBundled = $derived(Boolean(filePath?.startsWith('package://')));
-
-	function basename(path: string | null | undefined): string | null {
-		if (!path) return null;
-		const parts = path.split('/').filter(Boolean);
-		return parts.length ? parts[parts.length - 1] : null;
-	}
+	const isBundled = $derived(filePath?.startsWith('package://'));
+	const buffer = $derived({ buffer_m: region?.buffer_m ?? DEFAULT_REGION_BUFFER_M });
 
 	const METHODS = [
 		{ key: 'upload', label: m.region_method_upload(), icon: Upload },
@@ -68,11 +66,10 @@
 		if (open === null) return;
 		coordsError = null;
 		pasteError = null;
-		// Focus the PANEL, not its first field. Guessing at a field goes wrong twice:
-		// the upload panel's only `<input>` is FileDropzone's sr-only, aria-hidden
-		// file element (focusable, invisible, and absent from the a11y tree), and once
-		// a file is set that panel renders a summary with no field at all — leaving
-		// focus outside the panel, where the Escape handler below can never hear it.
+		// Focus the PANEL, not its first field: the upload panel's only `<input>` is
+		// FileDropzone's sr-only, aria-hidden file element, and once a file is set the
+		// panel has no field at all, which would leave focus out of the Escape
+		// handler's reach.
 		queueMicrotask(() => panel?.focus());
 	}
 
@@ -84,10 +81,9 @@
 	/** The backend's own rule (`roi/_specs.py:require_valid_lonlat_bbox`), checked
 	 *  here so a reversed corner is a sentence under the field rather than a round
 	 *  trip that comes back as a 400. */
-	function validateBbox(): string | null {
-		if (minLon === null || minLat === null || maxLon === null || maxLat === null) {
-			return m.region_coords_incomplete();
-		}
+	function bboxProblem(corners: (number | null)[]): string | null {
+		if (corners.includes(null)) return m.region_coords_incomplete();
+		const [minLon, minLat, maxLon, maxLat] = corners as Bbox;
 		if (!(minLon < maxLon && minLat < maxLat)) return m.region_coords_unordered();
 		if (minLon < -180 || maxLon > 180 || minLat < -90 || maxLat > 90) {
 			return m.region_coords_out_of_range();
@@ -96,13 +92,9 @@
 	}
 
 	function useCoordinates(): void {
-		coordsError = validateBbox();
+		coordsError = bboxProblem(bbox);
 		if (coordsError) return;
-		onregion({
-			kind: 'bounds',
-			bbox: [minLon as number, minLat as number, maxLon as number, maxLat as number],
-			buffer_m: region?.buffer_m ?? DEFAULT_REGION_BUFFER_M
-		});
+		onregion({ kind: 'bounds', bbox: $state.snapshot(bbox) as Bbox, ...buffer });
 	}
 
 	function usePasted(): void {
@@ -112,7 +104,6 @@
 			pasteError = m.region_paste_empty();
 			return;
 		}
-		const buffer = { buffer_m: region?.buffer_m ?? DEFAULT_REGION_BUFFER_M };
 		if (looksLikeGeoJson) {
 			try {
 				onregion({ kind: 'geojson', geojson: JSON.parse(text), ...buffer });
@@ -174,7 +165,7 @@
 					{#key filePath}
 						<FileUploadField
 							kind="region_boundary"
-							initialFilename={fileName}
+							initialFilename={regionFileName(region)}
 							initialSize={region?.kind === 'file' ? (region.size_bytes ?? null) : null}
 							disabled={busy}
 							onuploaded={({ path, filename, sizeBytes }) => {
@@ -183,9 +174,9 @@
 									path,
 									original_filename: filename,
 									size_bytes: sizeBytes,
-									buffer_m: region?.buffer_m ?? DEFAULT_REGION_BUFFER_M
+									...buffer
 								});
-								// The `{#key filePath}` below re-creates FileDropzone's file input —
+								// The `{#key filePath}` re-creates FileDropzone's file input —
 								// the element that had focus — so focus would land on <body>, out of
 								// reach of this panel's Escape handler. Put it back on the panel.
 								queueMicrotask(() => panel?.focus());
@@ -195,26 +186,21 @@
 				</div>
 			{:else if open === 'coordinates'}
 				<div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
-					<div class="space-y-1.5">
-						<Label for="region-min-lon">{m.region_coords_min_lon()}</Label>
-						<Input id="region-min-lon" type="number" step="any" bind:value={minLon} />
-					</div>
-					<div class="space-y-1.5">
-						<Label for="region-min-lat">{m.region_coords_min_lat()}</Label>
-						<Input id="region-min-lat" type="number" step="any" bind:value={minLat} />
-					</div>
-					<div class="space-y-1.5">
-						<Label for="region-max-lon">{m.region_coords_max_lon()}</Label>
-						<Input id="region-max-lon" type="number" step="any" bind:value={maxLon} />
-					</div>
-					<div class="space-y-1.5">
-						<Label for="region-max-lat">{m.region_coords_max_lat()}</Label>
-						<Input id="region-max-lat" type="number" step="any" bind:value={maxLat} />
-					</div>
+					{#each CORNERS as { id, label }, i (id)}
+						<div class="space-y-1.5">
+							<Label for={id}>{label}</Label>
+							<Input
+								{id}
+								type="number"
+								step="any"
+								bind:value={bbox[i]}
+								aria-invalid={coordsError ? true : undefined}
+								aria-describedby={coordsError ? 'region-coords-error' : undefined}
+							/>
+						</div>
+					{/each}
 				</div>
-				{#if coordsError}
-					<p class="text-destructive text-sm" role="alert">{coordsError}</p>
-				{/if}
+				<FieldError id="region-coords-error" message={coordsError} />
 				<Button type="button" size="sm" disabled={busy} onclick={useCoordinates}>
 					{m.region_use_this_area()}
 				</Button>
@@ -226,6 +212,8 @@
 						rows={5}
 						placeholder={m.region_paste_placeholder()}
 						bind:value={pasted}
+						aria-invalid={pasteError ? true : undefined}
+						aria-describedby={pasteError ? 'region-paste-error' : undefined}
 					/>
 				</div>
 				{#if pasted.trim() && !looksLikeGeoJson}
@@ -235,9 +223,7 @@
 						<p class="text-muted-foreground text-xs">{m.region_crs_hint()}</p>
 					</div>
 				{/if}
-				{#if pasteError}
-					<p class="text-destructive text-sm" role="alert">{pasteError}</p>
-				{/if}
+				<FieldError id="region-paste-error" message={pasteError} />
 				<Button type="button" size="sm" disabled={busy} onclick={usePasted}>
 					{m.region_use_this_area()}
 				</Button>

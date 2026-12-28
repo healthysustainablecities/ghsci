@@ -1,4 +1,6 @@
 <script lang="ts">
+	import * as m from '#lib/paraglide/messages.js';
+
 	// `aria-sort` belongs on the ELEMENT WITH THE columnheader ROLE — the <th> —
 	// and nowhere else. On the inner <button> every screen reader ignores it, so
 	// the table would read as unsorted while visibly sorted.
@@ -10,7 +12,6 @@
 		order,
 		numeric = false,
 		class: className = '',
-		scope = 'col',
 		onsort
 	}: {
 		label: string;
@@ -19,7 +20,6 @@
 		order: string;
 		numeric?: boolean;
 		class?: string;
-		scope?: 'col' | 'row' | 'colgroup' | 'rowgroup';
 		onsort: (token: string) => void;
 	} = $props();
 
@@ -27,13 +27,17 @@
 	// The button's accessible name states the ACTION, not just the column: "Role"
 	// alone tells a screen-reader user nothing about what activating it does, or
 	// which way it will go.
-	const nextOrder = $derived(active && order === 'asc' ? 'descending' : 'ascending');
+	const nextOrder = $derived(
+		active && order === 'asc'
+			? m.admin_users_sort_desc({ column: label })
+			: m.admin_users_sort_asc({ column: label })
+	);
 </script>
 
 <th
-	{scope}
+	scope="col"
 	aria-sort={active ? direction : undefined}
-	class="px-2.5 py-2 text-2xs font-semibold tracking-wide whitespace-nowrap uppercase {numeric
+	class="px-2.5 py-2 text-2xs font-medium whitespace-nowrap {numeric
 		? 'text-right'
 		: 'text-left'} {className}"
 >
@@ -42,7 +46,7 @@
 		class="hover:text-foreground focus-visible:ring-ring inline-flex items-center gap-1 rounded-sm outline-hidden focus-visible:ring-2 {active
 			? 'text-foreground'
 			: ''} {numeric ? 'flex-row-reverse' : ''}"
-		aria-label={`Sort by ${label}, ${nextOrder}`}
+		aria-label={nextOrder}
 		onclick={() => onsort(token)}
 	>
 		{label}

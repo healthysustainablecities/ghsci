@@ -1,11 +1,5 @@
-// Shared SSR-guarded localStorage JSON helpers for the store layer.
-//
-// Every store that caches UI/device state in localStorage repeated the same
-// pattern: an SSR guard (this is an `ssr=false` SPA, but the guard keeps the
-// modules import-safe during prerender/SSR), a `getItem` + `JSON.parse` in a
-// try/catch that falls back on any error/missing, and a best-effort `setItem`
-// whose try/catch swallows quota errors (a full/blocked store must never break
-// the app). These two helpers are that single source of truth.
+// localStorage as JSON, for the store layer. The `browser` guards keep the stores
+// importable in Node (unit tests, build analysis), though the app is `ssr=false`.
 import { browser } from '$app/env';
 
 /** Read + JSON.parse a localStorage value, returning `fallback` on SSR, a

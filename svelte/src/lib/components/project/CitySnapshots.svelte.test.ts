@@ -21,7 +21,10 @@ beforeEach(() => {
 	GET.mockResolvedValue({ data: [], error: undefined });
 });
 
-const open = () => render(Harness, { client: new QueryClient() });
+const open = () =>
+	render(Harness, {
+		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
+	});
 
 test('saves the results under the name given and lists the snapshot', async () => {
 	const screen = await open();
@@ -266,4 +269,27 @@ test('says why a re-run did not start, or failed', async () => {
 	});
 	await screen.getByRole('button', { name: 'Run again' }).click();
 	await expect.element(screen.getByText(/a file is damaged/)).toBeVisible();
+});
+
+test('says it is loading, then that nothing is saved yet', async () => {
+	let answer: (value: unknown) => void = () => {};
+	GET.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+	const screen = await open();
+	await expect.element(screen.getByText('Loading snapshots…')).toBeInTheDocument();
+	expect(screen.getByText('No snapshots saved yet.').elements()).toHaveLength(0);
+	answer({ data: [], error: undefined });
+	await expect.element(screen.getByText('No snapshots saved yet.')).toBeVisible();
+});
+
+test('a list or details that failed to load can be asked for again', async () => {
+	const failed = { error: { status: 500 }, response: { status: 500 } };
+	GET.mockResolvedValue(failed);
+	const screen = await open();
+	await expect.element(screen.getByText('Could not load the snapshots.')).toBeVisible();
+
+	GET.mockImplementation(async (path: string) => (path === ROUTE ? { data: [snapshot] } : failed));
+	await screen.getByRole('button', { name: 'Try again' }).click();
+	await screen.getByText('What it was made from').click();
+	await expect.element(screen.getByText('Could not load the details.')).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
 });

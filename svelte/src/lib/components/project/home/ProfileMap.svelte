@@ -1,3 +1,7 @@
+<script module lang="ts">
+	const loadMap = () => import('./ProfileMapImplementation.svelte');
+</script>
+
 <script lang="ts">
 	// The profile's one map: the raster of the measure chosen, in the squares it was
 	// computed in, over the study area, with its legend. MapLibre loads only once it is
@@ -114,35 +118,38 @@
 	});
 </script>
 
-<div class="absolute inset-0">
-	<DeferredComponent
-		load={() => import('./ProfileMapImplementation.svelte')}
-		props={{
-			projectId,
-			region,
-			frame,
-			waiting,
-			next: measureName,
-			pin,
-			credits,
-			padding,
-			wide,
-			name,
-			onShown: (next: MapFrame | null) => (shown = next)
-		}}
-		failureTitle={m.boundary_map_failed()}
-	>
-		{#snippet pending()}
-			<div class="bg-card absolute inset-0">
-				<LoadingState size="over" message={m.map_loading()} />
-			</div>
-		{/snippet}
-	</DeferredComponent>
+<div class="md:absolute md:inset-0">
+	<div class="relative h-[min(26rem,52svh)] md:absolute md:inset-0 md:h-auto">
+		<DeferredComponent
+			load={loadMap}
+			props={{
+				projectId,
+				region,
+				frame,
+				waiting,
+				next: measureName,
+				pin,
+				credits,
+				padding,
+				wide,
+				name,
+				onShown: (next: MapFrame | null) => (shown = next)
+			}}
+			failureTitle={m.boundary_map_failed()}
+		>
+			{#snippet pending()}
+				<div class="bg-card absolute inset-0">
+					<LoadingState size="over" message={m.map_loading()} />
+				</div>
+			{/snippet}
+		</DeferredComponent>
+	</div>
 	{#if measure}
-		<!-- Under the address search, however short the map is. -->
+		<!-- Under the map on a phone, where it would hide the city; else over its corner, and
+			 under the address search however short the map is. -->
 		<div
 			data-testid="profile-legend"
-			class="bg-card text-card-foreground absolute bottom-2 left-2 z-10 max-h-[calc(100%-4.25rem)] w-60 overflow-y-auto rounded-lg border p-2.5 shadow-sm md:bottom-3.5 md:left-14"
+			class="bg-card text-card-foreground border-t px-4 py-2 md:absolute md:bottom-3.5 md:left-14 md:z-10 md:max-h-[calc(100%-4.25rem)] md:w-60 md:overflow-y-auto md:rounded-lg md:border md:p-2.5 md:shadow-sm"
 		>
 			{#if missing}
 				<p class="text-muted-foreground text-xs">{missing}</p>

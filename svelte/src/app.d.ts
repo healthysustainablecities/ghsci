@@ -21,14 +21,10 @@ declare global {
 	};
 
 	namespace App {
-		// interface Error {}
-		// interface Locals {}
-		// interface PageData {}
 		interface PageState {
 			/** The New project dialog is open (shallow routing on `/`): Back closes it. */
 			newProject?: boolean;
 		}
-		// interface Platform {}
 	}
 }
 

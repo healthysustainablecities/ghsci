@@ -554,10 +554,16 @@ const runPanel = (screen: Awaited<ReturnType<typeof render>>) => screen.getByTes
 const pageArea = (screen: Awaited<ReturnType<typeof render>>) =>
 	screen.getByTestId('analysis-page');
 
-test('manifest error → shows a load-failure message', async () => {
+test('manifest error → shows a load-failure message, and Try again loads the page', async () => {
 	wireGet(manifest({}), { layersError: true });
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText(/could not load the results/i)).toBeInTheDocument();
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
+	await screen.getByRole('button', { name: 'Try again' }).click();
+	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 });
 
 test('a failed poll keeps the map and its results, and says it is reconnecting', async () => {
@@ -1067,7 +1073,7 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
 	await expect.poll(distribution).not.toBeNull();
 
-	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('button', { name: 'Custom areas' }).click();
 	await screen.getByRole('combobox').selectOptions('Population density');
 
 	const map = screen.getByTestId('results-map');
@@ -1499,7 +1505,6 @@ test('a metric published at two grains is one entry, and the map paints the grid
 
 	// One picker entry, carrying the editorial label rather than either slug's name.
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Access to a fresh food market');
-	await expect.element(map).toHaveAttribute('data-grain', 'grid_cell');
 	await expect
 		.element(map)
 		.toHaveAttribute('data-raster-url', painted('pct_access_500m_fresh_food_market_score'));
@@ -1673,7 +1678,7 @@ test('the side panel takes the focus with it, there and back', async () => {
 	wireAreas();
 	const screen = await render(Harness, { client: new QueryClient() });
 	const back = screen.getByRole('button', { name: 'Indicators' });
-	for (const name of ['Areas', 'Downloads']) {
+	for (const name of ['Custom areas', 'Downloads']) {
 		await screen.getByRole('button', { name }).click();
 		await expect.element(back).toHaveFocus();
 		await back.click();
@@ -2920,7 +2925,7 @@ test('paints the square map from the view raster_key at the chosen threshold', a
 	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
 	await expect.element(map).toHaveAttribute('data-raster-url', raster);
 	// The city figure at 800 m is the readout.
-	await expect.element(screen.getByRole('button', { name: '80.0 %' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '80.0%' })).toBeVisible();
 	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '800');
 
 	// It speaks of the squares, so it goes when they are hidden.
@@ -2972,7 +2977,7 @@ test('under gradual scoring the areas’ legend keeps the indicator’s own name
 	wireAccess('soft_threshold');
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
-	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('button', { name: 'Custom areas' }).click();
 	await screen.getByRole('combobox').selectOptions('Access to a bar');
 	// The areas' own figures at 500 m are in, not the stored 7.
 	const north = screen.getByRole('row', { name: /North/ });
@@ -2988,7 +2993,7 @@ test('area files follow the threshold', async () => {
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
 
-	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('button', { name: 'Custom areas' }).click();
 	await screen.getByRole('combobox').selectOptions('Access to a bar');
 
 	await expect.poll(viewCalls).toContainEqual({ threshold_m: 800, unit: 'area:f1' });
@@ -3003,7 +3008,7 @@ test('areas coloured by an access metric take the new run’s values', async () 
 	const client = createAppQueryClient();
 	const screen = await render(Harness, { client });
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
-	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('button', { name: 'Custom areas' }).click();
 	await screen.getByRole('combobox').selectOptions('Access to a bar');
 	const north = screen.getByRole('row', { name: /North/ });
 	await expect.element(north.getByRole('cell', { name: '40', exact: true })).toBeVisible();
@@ -3019,7 +3024,7 @@ test('at the published distance the map keeps the published squares', async () =
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
 	const map = screen.getByTestId('results-map');
-	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '50.0%' })).toBeVisible();
 	await expect
 		.element(map)
 		.toHaveAttribute('data-raster-url', '/r/pct_access_500m_bar_score/rs-grid-1.json');
@@ -3061,8 +3066,8 @@ test('under soft scoring the readout explains nothing, as a plain figure', async
 	// "% of residents within X" holds only for binary scoring.
 	wireAccess('soft');
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('50.0 %', { exact: true })).toBeVisible();
-	expect(screen.getByRole('button', { name: '50.0 %' }).query()).toBeNull();
+	await expect.element(screen.getByText('50.0%', { exact: true })).toBeVisible();
+	expect(screen.getByRole('button', { name: '50.0%' }).query()).toBeNull();
 });
 
 // --- access read as a walking distance ----------------------------------------
@@ -3083,7 +3088,7 @@ test('choosing Distance paints the walking distance, and the address says so', a
 	setUrl('/projects/p1/analysis?metric=sp_access_bar_score');
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '50.0%' })).toBeVisible();
 	expect(replaceState).not.toHaveBeenCalled();
 
 	await choice(screen, 'Distance').click();
@@ -3274,7 +3279,7 @@ test('from the areas to the squares under Distance, the ones within 500 m are no
 	const screen = await render(Harness, { client: new QueryClient() });
 	const map = screen.getByTestId('results-map');
 	await expect.element(map).toHaveAttribute('data-raster-url', PUBLISHED);
-	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('button', { name: 'Custom areas' }).click();
 	await screen.getByRole('combobox').selectOptions('Access to a bar');
 	await expect.element(map).toHaveAttribute('data-visible', 'false');
 	// Chosen over the areas: the squares' own distance has not been read.
@@ -3483,7 +3488,7 @@ test('the published raster of an access metric that cannot be read says so', asy
 	pruned('rs-grid');
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const screen = await render(Harness, { client });
-	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '50.0%' })).toBeVisible();
 	await expect.element(screen.getByTestId('map-failed')).toBeVisible();
 });
 
@@ -3521,7 +3526,7 @@ test('the shares follow the slider with the map, not before it', async () => {
 test('picking an indicator within a distance leaves the address alone', async () => {
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '50.0%' })).toBeVisible();
 	await screen.getByRole('option', { name: 'Cafe' }).click();
 	expect(replaceState).not.toHaveBeenCalled();
 });
@@ -3567,7 +3572,7 @@ test('?view=distance on an indicator without a distance shows it as ever', async
 test('while a run holds the project, Distance keeps the present map and then answers', async () => {
 	wireAccess();
 	const screen = await render(Harness, { client: createAppQueryClient() });
-	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '50.0%' })).toBeVisible();
 	const answers = get.getMockImplementation()!;
 	holdWalks({ code: 'pipeline_running', status: 409 });
 	await choice(screen, 'Distance').click();
@@ -3593,7 +3598,7 @@ test('the areas take the walking distance, and a picked measure is in the addres
 	const screen = await render(Harness, { client: new QueryClient() });
 	await choice(screen, 'Distance').click();
 	await screen.getByRole('option', { name: 'Walkability' }).click();
-	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('button', { name: 'Custom areas' }).click();
 	await screen.getByRole('combobox').selectOptions('Access to a bar');
 	expect(written()).toEqual({ metric: 'sp_access_bar_score', view: 'distance' });
 	await expect.poll(viewCalls).toContainEqual({ statistic: 'median_distance', unit: 'area:f1' });

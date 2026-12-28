@@ -6,8 +6,6 @@
 //      technique basemaps use for road widths), so features stay legible from
 //      city-wide to street level instead of being a hairline at every zoom.
 //   2. The SINGLE seam both `GeoJsonLayer` and `MvtLayer` build their paint from.
-//      The per-render-kind paint logic used to be copy-pasted between them; it now
-//      lives here once.
 //
 // Pure module (no Svelte runtime): unit-tested directly and importable anywhere.
 import type {
@@ -93,12 +91,8 @@ export const CIRCLE_SHAPE: ZoomShape = [
  *  so the result stays a clean, diffable literal that svelte-maplibre-gl's RawLayer
  *  applies cleanly via `setPaintProperty`. */
 export function zoomWidth(shape: ZoomShape, px: number): ExpressionSpecification {
-	const pairs: number[] = [];
-	for (const [zoom, ratio] of shape) {
-		pairs.push(zoom, ratio * px);
-	}
-	const expr: unknown[] = ['interpolate', ['linear'], ['zoom'], ...pairs];
-	return expr as ExpressionSpecification;
+	const pairs = shape.flatMap(([zoom, ratio]) => [zoom, ratio * px]);
+	return ['interpolate', ['linear'], ['zoom'], ...pairs] as unknown as ExpressionSpecification;
 }
 
 /** Hover-highlight styling. A hovered feature "lifts" via NON-zoom paint only —
@@ -202,63 +196,41 @@ export function linePaint(
 
 // --- Choropleth render adapters (MapLibre) ----------------------------------
 //
-// A choropleth layer (e.g. grid cells coloured by `population_total`) paints its
-// fill/circle from a per-feature value instead of one flat colour, via a classed
-// `step` over a `ChoroplethScale`. The scale itself (classification + colour ramp)
-// is built by the framework-agnostic `#lib/choropleth/index.js` kit from the per-feature
-// values — these builders only translate that scale into MapLibre paint, and the
-// SAME scale instance feeds the legend, so the two never drift. The render adapters
-// live here (next to the MapLibre paint helpers they depend on); the pure classify +
-// scale code lives in `#lib/choropleth/index.js`.
+// A choropleth layer (the user's areas) paints its fill from a per-feature value
+// instead of one flat colour. The `ChoroplethScale` comes from `#lib/choropleth`; these
+// only translate it into MapLibre paint, and the SAME scale feeds the legend, so the
+// two never drift.
 
 /** Fill for features missing the attribute (no observation) — a faint tint that
  *  reads as "no data", not zero. */
 export const NO_DATA_COLOR = 'rgba(15,23,42,0.06)';
 
-/** The value to classify: the feature's own attribute, in its tile or GeoJSON. */
-export const valueOf = (key: string): ExpressionSpecification =>
-	['to-number', ['get', key]] as unknown as ExpressionSpecification;
-
-/** Whether the feature HAS a value at all — the no-data test. It must be tested
- *  BEFORE any numeric branch, because `['to-number', null]` is 0 and a no-data
- *  feature would otherwise paint as zero. */
-export const presentOf = (key: string): ExpressionSpecification =>
-	['has', key] as unknown as ExpressionSpecification;
-
 /** The value a hover over `feature` reports, or null for "nothing painted here".
  *
- *  It reads the attribute `valueOf` paints from, so the tooltip can never
+ *  It reads the attribute `choroplethColorExpr` paints from, so the tooltip can never
  *  disagree with the colour under the cursor. */
 export function hoverValue(
 	feature: { properties?: unknown } | undefined,
 	key: string
 ): number | null {
-	if (!feature) return null;
-	const raw = (feature.properties as Record<string, unknown> | null | undefined)?.[key];
+	const raw = (feature?.properties as Record<string, unknown> | null | undefined)?.[key];
 	return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
 }
 
-/** The classed colour expression both choropleth paint builders share: a `step`
- *  over the value mapped to the scale's ramp colours, wrapped in a
- *  `case(present → step, NO_DATA_COLOR)` so features with no value read as "no
- *  data". A degenerate (no-break) scale collapses the `step` to its single colour.
- *  Used for BOTH `fill-color` and `circle-color` so the two transports paint
- *  byte-identical colours from one source. */
+/** The classed colour: a `step` over the value, or the one colour of a scale without
+ *  breaks. Whether the feature HAS a value is tested first: `['to-number', null]` is 0,
+ *  and no data would paint as zero. */
 function choroplethColorExpr(attribute: string, scale: ChoroplethScale): ExpressionSpecification {
-	let colorExpr: ExpressionSpecification | string;
-	if (scale.breaks.length === 0) {
-		colorExpr = scale.colors[0];
-	} else {
-		const step: unknown[] = ['step', valueOf(attribute), scale.colors[0]];
-		scale.breaks.forEach((b, i) => step.push(b, scale.colors[i + 1]));
-		colorExpr = step as ExpressionSpecification;
-	}
-	return [
-		'case',
-		presentOf(attribute),
-		colorExpr,
-		NO_DATA_COLOR
-	] as unknown as ExpressionSpecification;
+	const [first, ...rest] = scale.colors;
+	const color = scale.breaks.length
+		? [
+				'step',
+				['to-number', ['get', attribute]],
+				first,
+				...scale.breaks.flatMap((b, i) => [b, rest[i]])
+			]
+		: first;
+	return ['case', ['has', attribute], color, NO_DATA_COLOR] as unknown as ExpressionSpecification;
 }
 
 /** Paint for a choropleth fill layer: a `step` over the attribute value (with a

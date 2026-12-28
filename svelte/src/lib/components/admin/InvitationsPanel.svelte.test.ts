@@ -315,3 +315,51 @@ test('Load more asks for the next page by its page_token', async () => {
 	expect(mocks.get.mock.calls[1][1].params.query).toEqual({ page_token: 'v1.next' });
 	await expect.element(screen.getByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
 });
+
+test('the delivery icon says whether anybody has to act', async () => {
+	mocks.items = [
+		{ ...LIVE, id: 'sent', email: 'sent@example.org', delivery_state: 'relay_sent' },
+		{ ...LIVE, id: 'failed', email: 'failed@example.org', delivery_state: 'relay_failed' }
+	];
+	const screen = await render(InvitationsPanel);
+
+	const icon = (label: string) => screen.getByText(label).element().querySelector('svg');
+	await expect.element(screen.getByText('SMTP relay accepted')).toBeInTheDocument();
+	expect(icon('SMTP relay accepted')).toHaveClass('lucide-mail');
+	expect(icon('SMTP delivery failed')).toHaveClass('lucide-mail-x');
+});
+
+test('a list on its way says so, and never that there are none', async () => {
+	mocks.get.mockReset().mockReturnValue(new Promise(() => {}));
+	const screen = await render(InvitationsPanel);
+
+	await expect.element(screen.getByText('Loading invitations…')).toBeInTheDocument();
+	expect(screen.getByText(/No invitations yet/).elements()).toHaveLength(0);
+});
+
+test('a failed first load offers Try again', async () => {
+	mocks.get.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+	const screen = await render(InvitationsPanel);
+
+	await expect.element(screen.getByText('Could not load invitations.')).toBeInTheDocument();
+	expect(screen.getByText(/No invitations yet/).elements()).toHaveLength(0);
+	await screen.getByRole('button', { name: 'Try again' }).click();
+
+	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
+});
+
+test('revoking asks first, and says what stops working', async () => {
+	const screen = await render(InvitationsPanel);
+	await screen.getByRole('button', { name: 'Revoke' }).click();
+
+	const dialog = screen.getByRole('alertdialog');
+	await expect
+		.element(dialog.getByText('Revoke the invitation for ada@example.org?'))
+		.toBeInTheDocument();
+	await expect.element(dialog.getByText(/link stops working/)).toBeInTheDocument();
+	expect(mocks.del).not.toHaveBeenCalled();
+
+	await dialog.getByRole('button', { name: 'Revoke' }).click();
+	await expect.poll(() => mocks.del.mock.calls.length).toBe(1);
+	expect(mocks.del.mock.calls[0][1].params.path).toEqual({ invite_id: 'i-1' });
+});

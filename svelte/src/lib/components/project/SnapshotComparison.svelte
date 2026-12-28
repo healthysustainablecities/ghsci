@@ -2,8 +2,9 @@
 	// How the city changed between two of its snapshots. The older is computed again
 	// on the terms of the newer, so what the data or the method did is told apart from
 	// the rest.
-	import { browser } from '$app/env';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
+	import type { Snippet } from 'svelte';
+	import { saveFile } from '#lib/saveFile.js';
 	import { api } from '#lib/api/client.js';
 	import { catalogMetricsQuery } from '#lib/api/metrics.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
@@ -45,7 +46,7 @@
 
 	const comparison = createQuery(() => ({
 		queryKey: queryKeys.cityComparison(projectId, pair.older_id, pair.newer_id),
-		enabled: browser && distinct,
+		enabled: distinct,
 		queryFn: async () => {
 			// No answer is an answer: never compared.
 			const { data, error, response } = await api.GET(PATH, { params: { path: pair } });
@@ -157,14 +158,49 @@
 		return /[1-9]/.test(text) ? sign + text : text;
 	};
 
-	function exportCsv() {
-		const link = document.createElement('a');
-		link.href = URL.createObjectURL(new Blob([changeCsv(metrics, figures)], { type: 'text/csv' }));
-		link.download = 'snapshot-comparison.csv';
-		link.click();
-		URL.revokeObjectURL(link.href);
-	}
+	const exportCsv = () =>
+		saveFile(
+			new Blob([changeCsv(metrics, figures)], { type: 'text/csv' }),
+			'snapshot-comparison.csv'
+		);
 </script>
+
+{#snippet side(id: string, label: string, value: string, choose: (id: string) => void)}
+	<div class="space-y-2">
+		<Label for={id}>{label}</Label>
+		<Select {id} bind:value={() => value, choose}>
+			{#each byDate as snapshot (snapshot.id)}
+				<option value={snapshot.id}>{snapshot.label}</option>
+			{/each}
+		</Select>
+	</div>
+{/snippet}
+
+{#snippet table(titleId: string, headings: string[], body: Snippet)}
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scroll area needs the keyboard) -->
+	<div
+		class="overflow-x-auto rounded-lg border"
+		role="region"
+		tabindex="0"
+		aria-labelledby={titleId}
+	>
+		<table class="w-full text-sm" aria-labelledby={titleId}>
+			<thead class="text-xs">
+				<tr>
+					{#each headings as heading, column (column)}
+						<th
+							scope="col"
+							class={['px-3 py-2 font-medium', column === 0 ? 'text-left' : 'text-right']}
+						>
+							{heading}
+						</th>
+					{/each}
+				</tr>
+			</thead>
+			{@render body()}
+		</table>
+	</div>
+{/snippet}
 
 <section class="space-y-4 border-t pt-4" aria-labelledby="compare-snapshots-title">
 	<div>
@@ -175,22 +211,8 @@
 	</div>
 
 	<div class="flex flex-wrap items-end gap-3">
-		<div class="space-y-2">
-			<Label for="compare-from">{m.compare_snapshots_from()}</Label>
-			<Select id="compare-from" bind:value={() => pair.older_id, (id) => (from = id)}>
-				{#each byDate as snapshot (snapshot.id)}
-					<option value={snapshot.id}>{snapshot.label}</option>
-				{/each}
-			</Select>
-		</div>
-		<div class="space-y-2">
-			<Label for="compare-to">{m.compare_snapshots_to()}</Label>
-			<Select id="compare-to" bind:value={() => pair.newer_id, (id) => (to = id)}>
-				{#each byDate as snapshot (snapshot.id)}
-					<option value={snapshot.id}>{snapshot.label}</option>
-				{/each}
-			</Select>
-		</div>
+		{@render side('compare-from', m.compare_snapshots_from(), pair.older_id, (id) => (from = id))}
+		{@render side('compare-to', m.compare_snapshots_to(), pair.newer_id, (id) => (to = id))}
 		{#if result?.status === 'running'}
 			<Button variant="outline" disabled={asking} onclick={() => ask('DELETE')}>
 				{m.compare_snapshots_stop()}
@@ -217,6 +239,8 @@
 				variant="error"
 				title={m.compare_snapshots_load_failed()}
 				description={problemMessage(comparison.error, '')}
+				actionLabel={m.try_again()}
+				onAction={() => void comparison.refetch()}
 			/>
 		{:else if result?.status === 'running'}
 			<p>{m.compare_snapshots_running({ started: formatDateTime(result.started_at) })}</p>
@@ -253,73 +277,57 @@
 				</Select>
 			</div>
 		{/if}
-		<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scroll area needs the keyboard) -->
-		<div
-			class="overflow-x-auto rounded-lg border"
-			role="region"
-			tabindex="0"
-			aria-labelledby="compare-snapshots-title"
-		>
-			<table class="w-full text-sm" aria-labelledby="compare-snapshots-title">
-				<thead class="text-xs">
-					<tr>
-						<th scope="col" class="px-3 py-2 text-left font-medium">
-							{m.compare_snapshots_measure()}
-						</th>
-						<th scope="col" class="px-3 py-2 text-right font-medium">
-							{m.compare_snapshots_published({ label: older.label })}
-						</th>
-						<th scope="col" class="px-3 py-2 text-right font-medium">
-							{m.compare_snapshots_revised({ label: older.label })}
-						</th>
-						<th scope="col" class="px-3 py-2 text-right font-medium">{newer.label}</th>
-						<th scope="col" class="px-3 py-2 text-right font-medium">
-							{m.compare_snapshots_revision()}
-						</th>
-						<th scope="col" class="px-3 py-2 text-right font-medium">
-							{m.compare_snapshots_change()}
+		{#snippet changes()}
+			{#each sections as section (section.topic)}
+				<tbody>
+					<tr class="bg-muted/40 border-t">
+						<th scope="colgroup" colspan="6" class="px-3 py-2 text-left text-xs font-semibold">
+							{section.label}
 						</th>
 					</tr>
-				</thead>
-				{#each sections as section (section.topic)}
-					<tbody>
-						<tr class="bg-muted/40 border-t">
-							<th scope="colgroup" colspan="6" class="px-3 py-2 text-left text-xs font-semibold">
-								{section.label}
+					{#each section.rows as row (row.key)}
+						<tr class="border-t tabular-nums">
+							<th scope="row" class="px-3 py-2 text-left font-normal">
+								{row.label}
+								<span class="text-muted-foreground block text-xs">{row.unit}</span>
 							</th>
-						</tr>
-						{#each section.rows as row (row.key)}
-							<tr class="border-t tabular-nums">
-								<th scope="row" class="px-3 py-2 text-left font-normal">
-									{row.label}
-									<span class="text-muted-foreground block text-xs">{row.unit}</span>
-								</th>
-								<td class="px-3 py-2 text-right">{shown(row, row.figure.older_published)}</td>
-								<td class="px-3 py-2 text-right">{shown(row, row.figure.older)}</td>
-								<td class="px-3 py-2 text-right">{shown(row, row.figure.newer)}</td>
-								<td class="text-muted-foreground px-3 py-2 text-right">
-									{signed(row, row.figure.revision)}
-								</td>
-								<td class="px-3 py-2 text-right">
-									{#if row.figure.broken}
-										<span class="text-muted-foreground">{m.compare_snapshots_break()}</span>
-									{:else}
-										<span class={row.figure.within_revision ? '' : 'font-semibold'}>
-											{signed(row, row.figure.change)}
+							<td class="px-3 py-2 text-right">{shown(row, row.figure.older_published)}</td>
+							<td class="px-3 py-2 text-right">{shown(row, row.figure.older)}</td>
+							<td class="px-3 py-2 text-right">{shown(row, row.figure.newer)}</td>
+							<td class="text-muted-foreground px-3 py-2 text-right">
+								{signed(row, row.figure.revision)}
+							</td>
+							<td class="px-3 py-2 text-right">
+								{#if row.figure.broken}
+									<span class="text-muted-foreground">{m.compare_snapshots_break()}</span>
+								{:else}
+									<span class={row.figure.within_revision ? '' : 'font-semibold'}>
+										{signed(row, row.figure.change)}
+									</span>
+									{#if row.figure.within_revision}
+										<span class="text-muted-foreground block text-xs">
+											{m.compare_snapshots_within_revision()}
 										</span>
-										{#if row.figure.within_revision}
-											<span class="text-muted-foreground block text-xs">
-												{m.compare_snapshots_within_revision()}
-											</span>
-										{/if}
 									{/if}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				{/each}
-			</table>
-		</div>
+								{/if}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			{/each}
+		{/snippet}
+		{@render table(
+			'compare-snapshots-title',
+			[
+				m.compare_snapshots_measure(),
+				m.compare_snapshots_published({ label: older.label }),
+				m.compare_snapshots_revised({ label: older.label }),
+				newer.label,
+				m.compare_snapshots_revision(),
+				m.compare_snapshots_change()
+			],
+			changes
+		)}
 
 		{#if mapped.length}
 			<div>
@@ -328,45 +336,39 @@
 				</h4>
 				<p class="text-muted-foreground text-sm">{m.compare_snapshots_osm_description()}</p>
 			</div>
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scroll area needs the keyboard) -->
-			<div
-				class="overflow-x-auto rounded-lg border"
-				role="region"
-				tabindex="0"
-				aria-labelledby="compare-osm-title"
-			>
-				<table class="w-full text-sm" aria-labelledby="compare-osm-title">
-					<thead class="text-xs">
-						<tr>
-							<th scope="col" class="px-3 py-2 text-left font-medium">
-								{m.compare_snapshots_osm_mapped()}
+			{#snippet mappedRows()}
+				<tbody>
+					{#each mapped as row (row.layer)}
+						<tr class="border-t tabular-nums">
+							<th scope="row" class="px-3 py-2 text-left font-normal">
+								{mappedName(row)}
+								{#if row.unit !== 'count'}
+									<span class="text-muted-foreground block text-xs">{row.unit}</span>
+								{/if}
 							</th>
-							{#each [older.label, m.compare_snapshots_osm_added(), m.compare_snapshots_osm_removed(), m.compare_snapshots_osm_redrawn(), newer.label] as heading, column (column)}
-								<th scope="col" class="px-3 py-2 text-right font-medium">{heading}</th>
-							{/each}
+							<td class="px-3 py-2 text-right">{amount(row, row.older)}</td>
+							<td class="px-3 py-2 text-right">{part(row, row.added, '+')}</td>
+							<td class="px-3 py-2 text-right">{part(row, row.removed, '−')}</td>
+							<td class="text-muted-foreground px-3 py-2 text-right">
+								{row.redrawn === null ? '—' : amount(row, row.redrawn)}
+							</td>
+							<td class="px-3 py-2 text-right">{amount(row, row.newer)}</td>
 						</tr>
-					</thead>
-					<tbody>
-						{#each mapped as row (row.layer)}
-							<tr class="border-t tabular-nums">
-								<th scope="row" class="px-3 py-2 text-left font-normal">
-									{mappedName(row)}
-									{#if row.unit !== 'count'}
-										<span class="text-muted-foreground block text-xs">{row.unit}</span>
-									{/if}
-								</th>
-								<td class="px-3 py-2 text-right">{amount(row, row.older)}</td>
-								<td class="px-3 py-2 text-right">{part(row, row.added, '+')}</td>
-								<td class="px-3 py-2 text-right">{part(row, row.removed, '−')}</td>
-								<td class="text-muted-foreground px-3 py-2 text-right">
-									{row.redrawn === null ? '—' : amount(row, row.redrawn)}
-								</td>
-								<td class="px-3 py-2 text-right">{amount(row, row.newer)}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+					{/each}
+				</tbody>
+			{/snippet}
+			{@render table(
+				'compare-osm-title',
+				[
+					m.compare_snapshots_osm_mapped(),
+					older.label,
+					m.compare_snapshots_osm_added(),
+					m.compare_snapshots_osm_removed(),
+					m.compare_snapshots_osm_redrawn(),
+					newer.label
+				],
+				mappedRows
+			)}
 		{/if}
 	{/if}
 </section>

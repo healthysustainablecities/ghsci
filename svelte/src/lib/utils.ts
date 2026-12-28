@@ -36,6 +36,13 @@ const numberFormats = new Map<string, Intl.NumberFormat>();
 const collators = new Map<string, Intl.Collator>();
 const languageNames = new Map<string, Intl.DisplayNames>();
 
+/** `cache`'s formatter for `key`, made on first use: they are costly to build. */
+function cached<T>(cache: Map<string, T>, key: string, make: () => T): T {
+	let found = cache.get(key);
+	if (!found) cache.set(key, (found = make()));
+	return found;
+}
+
 /** Human-readable byte size (e.g. `2.3 MB`, `11.8 MB`, `—` for nullish). The single
  *  canonical formatter — used by the file-upload UI and the /data inventory alike. */
 export function formatBytes(size: number | null | undefined): string {
@@ -55,27 +62,25 @@ export function formatBytes(size: number | null | undefined): string {
 
 /** Number/date formatting follows the UI locale, not the browser's unrelated
  *  OS locale. This prevents an English interface from silently using Italian
- *  separators and becomes automatically correct when another catalog ships. */
+ *  separators. */
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
 	const locale = getLocale();
-	const key = `${locale}:${JSON.stringify(options ?? {})}`;
-	let formatter = numberFormats.get(key);
-	if (!formatter) {
-		formatter = new Intl.NumberFormat(locale, options);
-		numberFormats.set(key, formatter);
-	}
-	return formatter.format(value);
+	return cached(
+		numberFormats,
+		`${locale}:${JSON.stringify(options ?? {})}`,
+		() => new Intl.NumberFormat(locale, options)
+	).format(value);
 }
 
 /** A language tag's name in the UI locale ("es" -> "Spanish"); the tag itself
  *  when it is not a well-formed one. */
 export function languageName(tag: string): string {
 	const locale = getLocale();
-	let names = languageNames.get(locale);
-	if (!names) {
-		names = new Intl.DisplayNames([locale], { type: 'language' });
-		languageNames.set(locale, names);
-	}
+	const names = cached(
+		languageNames,
+		locale,
+		() => new Intl.DisplayNames([locale], { type: 'language' })
+	);
 	try {
 		return names.of(tag) ?? tag;
 	} catch {
@@ -86,12 +91,19 @@ export function languageName(tag: string): string {
 /** Locale-aware presentation ordering with one cached collator per UI locale. */
 export function compareText(a: string, b: string): number {
 	const locale = getLocale();
-	let collator = collators.get(locale);
-	if (!collator) {
-		collator = new Intl.Collator(locale, { sensitivity: 'base' });
-		collators.set(locale, collator);
-	}
-	return collator.compare(a, b);
+	return cached(
+		collators,
+		locale,
+		() => new Intl.Collator(locale, { sensitivity: 'base' })
+	).compare(a, b);
+}
+
+const DATE: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' };
+
+/** The instant a timestamp names; null for nullish or unparseable. */
+function instant(value: string | null | undefined): Date | null {
+	const parsed = value == null ? null : new Date(value);
+	return parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
 }
 
 /** An instant as a date and a TIME. `—` for nullish or unparseable.
@@ -101,23 +113,15 @@ export function compareText(a: string, b: string): number {
  *  versus "invited five minutes ago"), and a deletion's progress is measured in
  *  minutes. */
 export function formatDateTime(value: string | null | undefined): string {
-	const parsed = value == null ? null : new Date(value);
-	return parsed && !Number.isNaN(parsed.getTime())
-		? parsed.toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' })
-		: '—';
+	return (
+		instant(value)?.toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }) ?? '—'
+	);
 }
 
 /** An instant as a date only — when the time of day is noise (a project's
  *  creation date in the switcher). Same parsing rules as {@link formatDateTime}. */
 export function formatDate(value: string | null | undefined): string {
-	const parsed = value == null ? null : new Date(value);
-	return parsed && !Number.isNaN(parsed.getTime())
-		? parsed.toLocaleDateString(getLocale(), {
-				year: 'numeric',
-				month: 'short',
-				day: 'numeric'
-			})
-		: '—';
+	return instant(value)?.toLocaleDateString(getLocale(), DATE) ?? '—';
 }
 
 /** The TIME of day alone, to sit under a {@link formatDate} in a table cell.
@@ -128,10 +132,7 @@ export function formatDate(value: string | null | undefined): string {
  *  missing value, so the caller renders one dash rather than a dash above a
  *  dash. Same parsing rules as {@link formatDateTime}. */
 export function formatTime(value: string | null | undefined): string {
-	const parsed = value == null ? null : new Date(value);
-	return parsed && !Number.isNaN(parsed.getTime())
-		? parsed.toLocaleTimeString(getLocale(), { timeStyle: 'short' })
-		: '';
+	return instant(value)?.toLocaleTimeString(getLocale(), { timeStyle: 'short' }) ?? '';
 }
 
 /** A CALENDAR date (`1975-01-01`) — not an instant, and that is the whole point.
@@ -141,11 +142,7 @@ export function formatCalendarDate(value: string | null | undefined): string {
 	if (!value) return '—';
 	const [y, m, d] = value.split('-').map(Number);
 	if (!y || !m || !d) return value;
-	return new Date(y, m - 1, d).toLocaleDateString(getLocale(), {
-		year: 'numeric',
-		month: 'short',
-		day: 'numeric'
-	});
+	return new Date(y, m - 1, d).toLocaleDateString(getLocale(), DATE);
 }
 
 /** An indicator value as people read it, wherever it is shown (city summary, comparison,
@@ -187,11 +184,6 @@ export function numberOrNull(value: string): number | null {
 	const trimmed = value.trim();
 	return trimmed === '' ? null : Number(trimmed);
 }
-
-type WithoutChild<T> = T extends { child?: unknown } ? Omit<T, 'child'> : T;
-export type WithoutChildren<T> = T extends { children?: unknown } ? Omit<T, 'children'> : T;
-export type WithoutChildrenOrChild<T> = WithoutChildren<WithoutChild<T>>;
-export type WithElementRef<T, U extends HTMLElement = HTMLElement> = T & { ref?: U | null };
 
 /** The phone/wide split (Tailwind's `sm`), for `new MediaQuery(WIDE_SCREEN)`. */
 export const WIDE_SCREEN = 'min-width: 40rem';

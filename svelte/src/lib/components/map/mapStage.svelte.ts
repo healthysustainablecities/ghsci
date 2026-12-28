@@ -6,7 +6,7 @@ import type { Map as MlMap } from 'maplibre-gl';
 import type { Component, ComponentProps } from 'svelte';
 import type BaseMap from './BaseMap.svelte';
 
-export type StagedMapProps = Omit<ComponentProps<typeof BaseMap>, 'map' | 'place'> & {
+export type StagedMapProps = Omit<ComponentProps<typeof BaseMap>, 'map'> & {
 	/** What the map is of, a project's id: another one has a map of its own. */
 	place: string;
 };

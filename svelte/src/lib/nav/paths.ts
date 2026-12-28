@@ -1,20 +1,14 @@
 // The single place the project-scoped URL shape is encoded.
 //
-// Routes used to be flat (`/analysis`, `/settings/region`) with the open project
-// held only in a store + a localStorage pointer. That made every deep link and
-// every second browser tab ambiguous: two tabs on two projects fought over one
-// pointer, and a pasted URL opened whichever project the store happened to hold.
-// The project id is part of the address now, so a URL means one thing.
+// The project id is part of the address, so a deep link and every browser tab name
+// their own project.
 //
 // Registries (nav sections, settings sections, onboarding steps) hold RELATIVE
-// slugs and prefix at render — otherwise the id would have to be threaded through
-// every literal, which is exactly the ~98-literal sprawl this replaces.
+// slugs and prefix at render, so the id is not threaded through every literal.
 
-/** The project's own root — the Overview. */
-export function projectPath(projectId: string): string;
-/** A section under the project, e.g. `projectPath(id, 'analysis')`. */
-export function projectPath(projectId: string, section: string): string;
-export function projectPath(projectId: string, section?: string): string {
+/** The project's own root (the Overview), or a section under it, e.g.
+ *  `projectPath(id, 'analysis')`. */
+export function projectPath(projectId: string, section = ''): string {
 	// With no project open there is nothing to scope to; the root route shows the
 	// picker, so callers can link there unconditionally.
 	if (!projectId) return '/';

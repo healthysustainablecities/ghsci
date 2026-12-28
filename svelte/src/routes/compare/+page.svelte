@@ -6,7 +6,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Download, Link, Plus, X } from '@lucide/svelte';
-	import { toast } from 'svelte-sonner';
+	import { saveFile } from '#lib/saveFile.js';
 	import { cityCompareQuery } from '#lib/api/citySummary.js';
 	import { catalogMetricsQuery } from '#lib/api/metrics.js';
 	import { projectsQuery } from '#lib/api/queries.js';
@@ -14,9 +14,11 @@
 	import { compareCsv, compareSections } from '#lib/components/compare/compare.js';
 	import { topicIcon } from '#lib/components/indicators/families.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card } from '#lib/components/ui/card/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import { QueryState } from '#lib/components/ui/query-state/index.js';
 	import { projectPath } from '#lib/nav/paths.js';
 	import { formatHeadline } from '#lib/utils.js';
 
@@ -28,7 +30,11 @@
 	const compare = cityCompareQuery(() => ids);
 
 	const names = $derived(new Map((projects.data ?? []).map((p) => [p.project_id, p.name])));
-	const cityNames = $derived(ids.map((id) => names.get(id) ?? 'Unknown project'));
+	const cityNames = $derived(ids.map((id) => names.get(id) ?? m.compare_unknown_project()));
+	// Without the project list no city can be named, so it is waited for like the figures.
+	const reads = $derived(ids.length ? [projects, catalog, compare] : [projects]);
+	const unanswered = $derived(reads.filter((read) => read.isPending));
+	const failed = $derived(reads.filter((read) => read.isLoadingError));
 	const others = $derived((projects.data ?? []).filter((p) => !ids.includes(p.project_id)));
 	// Across projects, so no project's choices apply: the code defaults do.
 	const shownByDefault = $derived(
@@ -49,50 +55,30 @@
 	}
 
 	function exportCsv(): void {
-		const file = new Blob([compareCsv(sections, cityNames)], { type: 'text/csv' });
-		const link = document.createElement('a');
-		link.href = URL.createObjectURL(file);
-		link.download = 'city-comparison.csv';
-		link.click();
-		URL.revokeObjectURL(link.href);
-	}
-
-	async function copyLink(): Promise<void> {
-		try {
-			await navigator.clipboard.writeText(page.url.href);
-			toast.success('Link copied');
-		} catch {
-			toast.error('Could not copy the link');
-		}
+		const csv = compareCsv(sections, cityNames);
+		saveFile(new Blob([csv], { type: 'text/csv' }), 'city-comparison.csv');
 	}
 </script>
 
-<svelte:head><title>GHSCI — Compare cities</title></svelte:head>
+<svelte:head><title>{m.compare_page_title()}</title></svelte:head>
 
 <div class="mx-auto w-full max-w-6xl space-y-5 px-6 py-10">
 	<header class="flex flex-wrap items-start justify-between gap-4">
 		<div>
-			<h1 class="text-2xl font-semibold tracking-tight">Compare cities</h1>
+			<h1 class="text-2xl font-semibold tracking-tight">{m.compare_title()}</h1>
 			<p class="text-muted-foreground mt-1 text-sm">
-				Whole-city figures from each project’s latest results.
+				{m.compare_description()}
 			</p>
 		</div>
 		<div class="flex flex-wrap gap-2">
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger variant="outline" size="sm" disabled={!others.length}>
 					<Plus />
-					Add city
+					{m.compare_add()}
 				</DropdownMenu.Trigger>
-				<DropdownMenu.Content
-					align="end"
-					sideOffset={6}
-					class="bg-popover text-popover-foreground z-50 max-h-80 min-w-[16rem] overflow-y-auto rounded-lg border p-1 shadow-md outline-hidden"
-				>
+				<DropdownMenu.Content>
 					{#each others as project (project.project_id)}
-						<DropdownMenu.Item
-							onSelect={() => choose([...ids, project.project_id])}
-							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground cursor-pointer rounded-md px-2 py-1.5 text-sm"
-						>
+						<DropdownMenu.Item onSelect={() => choose([...ids, project.project_id])}>
 							{project.name}
 						</DropdownMenu.Item>
 					{/each}
@@ -100,31 +86,36 @@
 			</DropdownMenu.Root>
 			<Button variant="outline" size="sm" disabled={!sections.length} onclick={exportCsv}>
 				<Download />
-				Export CSV
+				{m.compare_snapshots_export()}
 			</Button>
-			<Button size="sm" disabled={!ids.length} onclick={copyLink}>
+			<CopyButton variant="default" disabled={!ids.length} text={() => page.url.href}>
 				<Link />
-				Copy link
-			</Button>
+				{m.compare_copy_link()}
+			</CopyButton>
 		</div>
 	</header>
 
 	{#if methods.size > 1}
 		<InlineMessage
 			variant="warning"
-			title="Different methods"
-			description="These cities were computed with different methods, so their figures are not directly comparable."
+			title={m.compare_methods_title()}
+			description={m.compare_methods_body()}
 		/>
 	{/if}
 
-	{#if !ids.length}
-		<p class="text-muted-foreground rounded-xl border border-dashed p-10 text-center text-sm">
-			Add a city to start comparing.
-		</p>
-	{:else if compare.isPending || catalog.isPending}
-		<LoadingState message={m.compare_loading()} />
-	{:else}
-		<div class="bg-card overflow-x-auto rounded-xl border shadow-sm">
+	<QueryState
+		loading={unanswered.length > 0}
+		loadingMessage={m.compare_loading()}
+		failed={failed.length > 0 && m.compare_failed()}
+		onretry={() => failed.forEach((read) => void read.refetch())}
+		empty={!ids.length}
+	>
+		{#snippet emptyState()}
+			<p class="text-muted-foreground rounded-xl border border-dashed p-10 text-center text-sm">
+				{m.compare_empty()}
+			</p>
+		{/snippet}
+		<Card as="div" class="overflow-x-auto p-0">
 			<table
 				class="w-full text-sm"
 				data-testid="city-comparison"
@@ -133,7 +124,7 @@
 				<thead>
 					<tr>
 						<th scope="col" class="text-muted-foreground px-4 py-3 text-left text-xs font-medium">
-							Measure
+							{m.compare_snapshots_measure()}
 						</th>
 						{#each ids as id, index (id)}
 							<th scope="col" class="min-w-48 px-4 py-3 text-left">
@@ -141,16 +132,30 @@
 									<a href={projectPath(id)} class="truncate font-semibold hover:underline">
 										{cityNames[index]}
 									</a>
-									<button
-										type="button"
-										aria-label={`Remove ${cityNames[index]}`}
-										title={`Remove ${cityNames[index]}`}
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										class="text-muted-foreground"
+										aria-label={m.gtfs_remove_named({ name: cityNames[index] })}
+										title={m.gtfs_remove_named({ name: cityNames[index] })}
 										onclick={() => choose(ids.filter((other) => other !== id))}
-										class="text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2"
 									>
-										<X class="size-3.5" />
-									</button>
+										<X />
+									</Button>
 								</div>
+								{#if compare.data?.[index] === null}
+									<p class="text-destructive text-xs font-normal">
+										{m.compare_unread()}
+										<Button
+											variant="link"
+											size="xs"
+											disabled={compare.isFetching}
+											onclick={() => void compare.refetch()}
+										>
+											{m.try_again()}
+										</Button>
+									</p>
+								{/if}
 							</th>
 						{/each}
 					</tr>
@@ -175,7 +180,7 @@
 								{#each row.values as value, index (ids[index])}
 									<td class="px-4 py-2.5">
 										{#if value === null}
-											<span class="text-muted-foreground" aria-label="No value">—</span>
+											<span class="text-muted-foreground" aria-label={m.compare_no_value()}>—</span>
 										{:else}
 											<div class="flex items-center gap-2">
 												<span
@@ -202,18 +207,20 @@
 						{/each}
 					</tbody>
 				{:else}
-					<tbody>
-						<tr>
-							<td colspan={ids.length + 1} class="text-muted-foreground px-4 py-8 text-center">
-								No whole-city results yet for these cities.
-							</td>
-						</tr>
-					</tbody>
+					{#if compare.data?.some(Boolean)}
+						<tbody>
+							<tr>
+								<td colspan={ids.length + 1} class="text-muted-foreground px-4 py-8 text-center">
+									{m.compare_no_results()}
+								</td>
+							</tr>
+						</tbody>
+					{/if}
 				{/each}
 			</table>
-		</div>
-		<p class="text-muted-foreground text-xs">
-			Bold marks the highest share in each row. Bars share one 0–100 scale.
-		</p>
-	{/if}
+		</Card>
+		{#if sections.length}
+			<p class="text-muted-foreground text-xs">{m.compare_legend()}</p>
+		{/if}
+	</QueryState>
 </div>

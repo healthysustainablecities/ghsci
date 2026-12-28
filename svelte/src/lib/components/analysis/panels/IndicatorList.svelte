@@ -3,7 +3,7 @@
 	// a result that needs a look (out of date or failed), a check on the mapped one.
 	// What a metric means is behind the legend's ⓘ, not here.
 	import { Check } from '@lucide/svelte';
-	import { conditionDotClass } from '#lib/components/ui/status-pill/index.js';
+	import { StatusDot } from '#lib/components/ui/status-pill/index.js';
 	import GroupedList from '#lib/components/ui/grouped-list/GroupedList.svelte';
 	import { indicatorGroups, shortLabel } from '#lib/components/analysis/indicatorGroups.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
@@ -37,21 +37,21 @@
 		{@const selected = metric.key === workspace.selectedFamilyKey && !muted}
 		{@const mark = marks.get(metric.key)}
 		<span
-			class="min-w-0 flex-1 truncate"
-			class:font-medium={selected}
-			class:text-muted-foreground={muted}
+			class={[
+				'min-w-0 flex-1 truncate',
+				selected && 'font-medium',
+				muted && 'text-muted-foreground'
+			]}
 			title={metric.summary}
 		>
 			{shortLabel(metric.label)}
 		</span>
 		{#if mark}
-			<span
-				class="size-1.5 shrink-0 rounded-full {conditionDotClass(
-					mark === 'failed' ? 'error' : 'attention'
-				)}"
-				role="img"
-				aria-label={markLabel(mark)}
-			></span>
+			<StatusDot
+				condition={mark === 'failed' ? 'error' : 'attention'}
+				label={markLabel(mark)}
+				class="size-1.5"
+			/>
 		{/if}
 		{#if selected}<Check class="size-4 shrink-0" aria-hidden="true" />{/if}
 	{/snippet}

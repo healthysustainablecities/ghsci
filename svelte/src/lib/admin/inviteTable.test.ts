@@ -1,15 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import {
-	DELIVERY_VARIANTS,
-	OUTCOME_HINT,
-	OUTCOME_LABEL,
-	deliveryHint,
-	deliveryLabel,
+	DELIVERY,
+	deliveryState,
 	emailLabel,
 	inviteState,
 	isDeletedAccount,
 	isLive,
 	mailtoInvite,
+	rateLimitMessage,
 	type Invite
 } from './inviteTable';
 
@@ -32,10 +30,10 @@ function invite(overrides: Partial<Invite> = {}): Invite {
 
 describe('state', () => {
 	test('accepted and revoked win over the clock', () => {
-		expect(inviteState(invite({ accepted_at: '2026-08-02T09:00:00Z' }))).toBe('Accepted');
-		expect(inviteState(invite({ revoked_at: '2026-08-02T09:00:00Z' }))).toBe('Revoked');
-		expect(inviteState(invite({ expires_at: '2000-01-01T00:00:00Z' }))).toBe('Expired');
-		expect(inviteState(invite())).toBe('Pending');
+		expect(inviteState(invite({ accepted_at: '2026-08-02T09:00:00Z' }))).toBe('accepted');
+		expect(inviteState(invite({ revoked_at: '2026-08-02T09:00:00Z' }))).toBe('revoked');
+		expect(inviteState(invite({ expires_at: '2000-01-01T00:00:00Z' }))).toBe('expired');
+		expect(inviteState(invite())).toBe('pending');
 	});
 
 	test('an expired invitation is still LIVE, which is why the cap matters', () => {
@@ -51,77 +49,58 @@ describe('delivery', () => {
 	test('unknown splits on the last attempt, not on a counter', () => {
 		// Rotation zeroes any per-token counter too, so a count could never tell
 		// "nothing tried for this token" from "tried, outcome unrecorded".
-		expect(deliveryLabel(invite({ delivery_state: 'unknown' }))).toBe('Not attempted');
+		expect(deliveryState(invite({ delivery_state: 'unknown' }))).toBe('not_attempted');
 		expect(
-			deliveryLabel(
+			deliveryState(
 				invite({ delivery_state: 'unknown', delivery_last_attempt_at: '2026-08-02T09:00:00Z' })
 			)
-		).toBe('Outcome unknown');
+		).toBe('outcome_unknown');
 	});
 
-	test('a refused recipient keeps its own label', () => {
+	test('a refused recipient keeps its own state', () => {
 		// The only bounce signal a deployment without bounce processing can get.
 		expect(
-			deliveryLabel(invite({ delivery_state: 'relay_failed', delivery_error: 'recipient_refused' }))
-		).toBe('Address rejected');
+			deliveryState(invite({ delivery_state: 'relay_failed', delivery_error: 'recipient_refused' }))
+		).toBe('address_rejected');
 		expect(
-			deliveryLabel(invite({ delivery_state: 'relay_failed', delivery_error: 'timeout' }))
-		).toBe('SMTP delivery failed');
+			deliveryState(invite({ delivery_state: 'relay_failed', delivery_error: 'timeout' }))
+		).toBe('relay_failed');
 	});
 
 	test('relay_sent does not promise the message arrived', () => {
-		const hint = deliveryHint(invite({ delivery_state: 'relay_sent' }));
-		expect(hint).toContain('accepted');
-		expect(hint).toMatch(/no delivery confirmation/i);
+		expect(DELIVERY.relay_sent.hint()).toContain('accepted');
+		expect(DELIVERY.relay_sent.hint()).toMatch(/no delivery confirmation/i);
 	});
 
 	test('nothing claims delivery, and manual never claims an email was sent', () => {
 		// The two overstatements this vocabulary exists to remove. `manual` sends
 		// nothing at all, and no state anywhere may say "delivered".
-		const states: Invite['delivery_state'][] = ['unknown', 'manual', 'relay_sent', 'relay_failed'];
-		for (const state of states) {
-			const row = invite({ delivery_state: state });
-			for (const text of [deliveryLabel(row), deliveryHint(row)]) {
-				expect(text).not.toMatch(/delivered/i);
-			}
+		for (const { label, hint } of Object.values(DELIVERY)) {
+			for (const text of [label(), hint()]) expect(text).not.toMatch(/delivered/i);
 		}
-		expect(deliveryLabel(invite({ delivery_state: 'manual' }))).not.toMatch(/email(ed)?\b/i);
-	});
-
-	test('every label has a badge variant, so none falls through to outline', () => {
-		// A rename that misses `DELIVERY_VARIANTS` is silent: the badge just goes
-		// grey, and the destructive states stop looking destructive.
-		const rows = [
-			invite({ delivery_state: 'unknown' }),
-			invite({ delivery_state: 'unknown', delivery_last_attempt_at: '2026-08-02T09:00:00Z' }),
-			invite({ delivery_state: 'manual' }),
-			invite({ delivery_state: 'relay_sent' }),
-			invite({ delivery_state: 'relay_failed' }),
-			invite({ delivery_state: 'relay_failed', delivery_error: 'recipient_refused' })
-		];
-		for (const row of rows) {
-			expect(DELIVERY_VARIANTS[deliveryLabel(row)]).toBeDefined();
-		}
-	});
-
-	test('the panel copy IS the row copy, so the two cannot drift', () => {
-		// The same six sentences are written out twice — once in the functions a
-		// table row uses, once in the records the issued-link panel uses, which
-		// holds a `DeliveryOutcome` rather than a row. Unifying them costs a
-		// synthetic row and two casts to save nothing, so they stay separate and
-		// this pins them together instead.
-		for (const outcome of ['manual', 'relay_sent', 'relay_failed'] as const) {
-			const row = invite({ delivery_state: outcome });
-			expect(OUTCOME_LABEL[outcome]).toBe(deliveryLabel(row));
-			expect(OUTCOME_HINT[outcome]).toBe(deliveryHint(row));
-		}
+		expect(DELIVERY.manual.label()).not.toMatch(/email(ed)?\b/i);
 	});
 
 	test('the panel sentence says what the mode actually did', () => {
 		// The only positive assertions on these two sentences: the `relay_sent` one
 		// is covered above, and the rest of this block only asserts negatives.
-		expect(OUTCOME_HINT.manual).toMatch(/prepared in your mail application/i);
-		expect(OUTCOME_HINT.relay_failed).toMatch(/still works/i);
+		expect(DELIVERY.manual.hint()).toMatch(/prepared in your mail application/i);
+		expect(DELIVERY.relay_failed.hint()).toMatch(/still works/i);
+	});
+});
+
+describe('rate limit', () => {
+	const refused = (after?: string) =>
+		rateLimitMessage(
+			new Response(null, { status: 429, headers: after ? { 'Retry-After': after } : {} }),
+			'Refused.'
+		);
+
+	test('says how long to wait only when the server did', () => {
+		expect(refused()).toBe('Refused.');
+		expect(refused('30')).toBe('Refused. Try again in a minute.');
+		expect(refused('61')).toBe('Refused. Try again in 2 minutes.');
+		expect(rateLimitMessage(new Response(null, { status: 409 }), 'Refused.')).toBeNull();
 	});
 });
 

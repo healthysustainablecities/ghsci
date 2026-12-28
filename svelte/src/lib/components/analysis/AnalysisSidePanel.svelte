@@ -12,9 +12,8 @@
 	import type { AreasController } from '#lib/analysis/areasController.svelte.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
-	import { buttonVariants } from '#lib/components/ui/button/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as msg from '#lib/paraglide/messages.js';
-	import { cn } from '#lib/utils.js';
 	import type IndicatorsPanel from './panels/IndicatorsPanel.svelte';
 
 	let {
@@ -32,8 +31,11 @@
 		areas: AreasController;
 	} & Pick<ComponentProps<typeof IndicatorsPanel>, 'marks' | 'muted'> = $props();
 
-	let backButton = $state<HTMLElement>();
-	const openers = $state<{ downloads?: HTMLElement; areas?: HTMLElement }>({});
+	let backButton = $state<HTMLElement | null>(null);
+	const openers = $state<{ downloads: HTMLElement | null; areas: HTMLElement | null }>({
+		downloads: null,
+		areas: null
+	});
 	/** The reader's own moves take the focus along: to the way back, and back to where
 	 *  they came from. */
 	async function openView(next: Exclude<SideView, 'indicators'>) {
@@ -66,41 +68,36 @@
 		</div>
 		<div class="border-t p-2">
 			{#if areas.rows.length}
-				<button
-					type="button"
-					bind:this={openers.areas}
+				<Button
+					variant="ghost"
+					bind:ref={openers.areas}
 					onclick={() => openView('areas')}
-					class={cn(buttonVariants({ variant: 'ghost' }), 'w-full justify-start')}
+					class="w-full justify-start"
 				>
 					<Shapes class="size-4" aria-hidden="true" />
-					{msg.analysis_tool_areas()}
-				</button>
+					{msg.settings_section_custom_areas()}
+				</Button>
 			{/if}
 			{#if hasDownloads}
-				<button
-					type="button"
-					bind:this={openers.downloads}
+				<Button
+					variant="ghost"
+					bind:ref={openers.downloads}
 					onclick={() => openView('downloads')}
-					class={cn(buttonVariants({ variant: 'ghost' }), 'w-full justify-start')}
+					class="w-full justify-start"
 				>
 					<Download class="size-4" aria-hidden="true" />
 					{msg.downloads_label()}
-				</button>
+				</Button>
 			{/if}
 		</div>
 	{:else}
 		<div class="flex items-center gap-1 border-b px-2 py-1.5">
-			<button
-				type="button"
-				bind:this={backButton}
-				onclick={backToList}
-				class={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'gap-1.5')}
-			>
+			<Button variant="ghost" size="sm" bind:ref={backButton} onclick={backToList} class="gap-1.5">
 				<ArrowLeft class="size-4" aria-hidden="true" />
 				{msg.indicator_list_label()}
-			</button>
+			</Button>
 			<h2 class="ml-auto pr-2 text-sm font-medium">
-				{view === 'areas' ? msg.analysis_tool_areas() : msg.downloads_label()}
+				{view === 'areas' ? msg.settings_section_custom_areas() : msg.downloads_label()}
 			</h2>
 		</div>
 		<div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">

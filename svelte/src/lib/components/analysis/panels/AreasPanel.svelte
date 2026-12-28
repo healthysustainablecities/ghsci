@@ -8,8 +8,10 @@
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import type { AreasController } from '#lib/analysis/areasController.svelte.js';
 	import type { AreaSummary } from '#lib/api/areaSummary.js';
+	import { saveFile } from '#lib/saveFile.js';
 	import { walkReading } from '#lib/choropleth/index.js';
-	import { formatHeadline, formatNumber } from '#lib/utils.js';
+	import { wholePercent } from '#lib/components/layers/shareText.js';
+	import { formatHeadline } from '#lib/utils.js';
 	import * as msg from '#lib/paraglide/messages.js';
 
 	let { areas }: { areas: AreasController } = $props();
@@ -47,17 +49,8 @@
 			city: people(addUp.city)
 		});
 	});
-	const percent = (share: number) =>
-		formatNumber(share, { style: 'percent', maximumFractionDigits: 0 });
-
-	function download(): void {
-		const file = new Blob([areas.csv()], { type: 'text/csv' });
-		const link = document.createElement('a');
-		link.href = URL.createObjectURL(file);
-		link.download = 'custom-areas.csv';
-		link.click();
-		URL.revokeObjectURL(link.href);
-	}
+	const download = () =>
+		saveFile(new Blob([areas.csv()], { type: 'text/csv' }), 'custom-areas.csv');
 </script>
 
 <div class="min-w-0 space-y-3" data-testid="areas-panel">
@@ -108,7 +101,7 @@
 						{row.name}
 						{#if row.analysedShare < 0.995}
 							<span class="text-muted-foreground block text-2xs">
-								{msg.areas_partly_inside({ share: percent(row.analysedShare) })}
+								{msg.areas_partly_inside({ share: wholePercent(row.analysedShare) })}
 							</span>
 						{/if}
 					</th>

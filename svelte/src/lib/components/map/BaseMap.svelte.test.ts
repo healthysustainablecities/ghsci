@@ -147,3 +147,16 @@ test('a layer that failed says so until it draws, or leaves the map', async () =
 	map.removeSource('poi');
 	await expect.element(message).not.toBeInTheDocument();
 });
+
+test('a basemap that failed is fetched again on Try again', async () => {
+	expectConsoleOutput(/basemap/i);
+	const { getMap } = await mount({});
+	const map = await getMap();
+	await vi.waitUntil(() => map.isStyleLoaded(), { timeout: 10_000 });
+	const url = 'https://tiles.openfreemap.org/planet';
+	map.fire('error', { error: new AJAXError(403, 'Forbidden', url, new Blob([])) });
+	const styles = vi.spyOn(map, 'setStyle');
+	await page.getByRole('button', { name: 'Try again' }).click();
+	await expect.element(page.getByText('The basemap could not be loaded.')).not.toBeInTheDocument();
+	await expect.poll(() => styles.mock.calls.length).toBe(2);
+});

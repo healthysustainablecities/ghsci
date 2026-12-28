@@ -26,8 +26,7 @@
 	import ProjectOverviewHero from '#lib/components/project/home/ProjectOverviewHero.svelte';
 	import ProjectPlaceCard from '#lib/components/project/home/ProjectPlaceCard.svelte';
 	import ProjectStateBlock, {
-		type SetupStep,
-		type StageSummary
+		type SetupStep
 	} from '#lib/components/project/home/ProjectStateBlock.svelte';
 	import { definitions, topicViews, type TopicInput } from '#lib/components/project/home/topics.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -40,38 +39,25 @@
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import { missingResults } from '#lib/workflow/runStatus.js';
-	import { activePhase, progressPct } from '#lib/workflow/phase.js';
-	import { cn, formatNumber } from '#lib/utils.js';
+	import { activePhase } from '#lib/workflow/phase.js';
+	import { formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import {
-		freshnessLabel,
-		phaseActivity,
-		projectStatus,
-		reasonText,
-		runCommandLabel,
-		statusCondition,
-		type Condition
-	} from '#lib/workflow/vocabulary.js';
+	import { phaseActivity, reasonText, runCommandLabel } from '#lib/workflow/vocabulary.js';
 
 	// With results, current or out of date, the Overview is the city's profile. In
-	// every other state it is the project card: the project's single current condition,
-	// the single next action, and the two outputs at a glance. It carries no progress
-	// bar: the run's status owns progress and counts a different denominator per
-	// phase, so a second bar here could only disagree with it.
+	// every other state it is the project card: one sentence on where the project stands
+	// and the single next action. Status and progress are the top bar's: said here too,
+	// they could only repeat it or disagree with it.
 	//
 	// It holds no run CONTROL, and this page sends no request that starts work (the
-	// address lookup only reads). But two of its branches now ISSUE the command, by
-	// linking to `analysis?autorun=1`: a CTA reading "Run analysis" that lands the user on a
-	// page where they must find a second, much smaller button also reading "Run
-	// analysis" asks for one decision twice. Analysis consumes that intent exactly
-	// once and remains the only executor.
+	// address lookup only reads). Two branches, whose button names a run command, ISSUE it
+	// by linking to `analysis?autorun=1`; Analysis consumes that intent exactly once and
+	// remains the only executor.
 	//
-	// The other five branches stay pure navigation, deliberately. `current` would
-	// auto-fire a forced full re-run — a job of many minutes — over results the user
-	// came to read. `failed` needs the diagnosis read before choosing retry versus
-	// rebuild, and the restart phase is picked from state this page never consults.
-	// `running` has no run to start. `!stateKnown` must not name a command it cannot
-	// yet know is the right one.
+	// The other branches stay pure navigation, deliberately. `current` would auto-fire a
+	// forced full re-run, many minutes, over results the user came to read. `failed` needs
+	// the diagnosis read before choosing retry versus rebuild. `running` has no run to
+	// start. An unknown state must not name a command it cannot yet know is the right one.
 	const projectId = () => projectStore.id;
 
 	// Warm shared settings options so setup pages open immediately.
@@ -92,6 +78,23 @@
 	const executingPhase = $derived(activePhase(activeWorkflow?.phases ?? []));
 	const running = $derived(analysis?.overall_status === 'running' || activeWorkflow !== null);
 
+	/** The last value `read()` had, kept while it has none. The page is mounted anew for
+	 *  each project, so it is always the open one's. */
+	function lastSeen<T>(read: () => T | null) {
+		let last: T | null = null;
+		const seen = $derived.by(() => {
+			last = read() ?? last;
+			return last;
+		});
+		// Kept current unread: a value nobody asked for yet is still the last one.
+		$effect.pre(() => void seen);
+		return {
+			get current() {
+				return seen;
+			}
+		};
+	}
+
 	// --- results during a run ---------------------------------------------------
 	// A run keeps the project's database from readers while the data is prepared, and on
 	// DuckDB while the indicators are computed too; the reports are written beside
@@ -108,12 +111,8 @@
 	// The city's figures, once whole-city results are published. Keyed by their
 	// result sets, so a new generation fetches fresh figures.
 	const listedVersion = $derived(cityResultVersion(listing.data));
-	// The page is mounted anew for each project, so this is always the open one's.
-	let lastListed = $state<string | null>(null);
-	$effect(() => {
-		if (listedVersion) lastListed = listedVersion;
-	});
-	const cityVersion = $derived(listedVersion ?? (unsettled ? lastListed : null));
+	const lastListed = lastSeen(() => listedVersion);
+	const cityVersion = $derived(listedVersion ?? (unsettled ? lastListed.current : null));
 	const citySummary = citySummaryQuery(projectId, () => cityVersion);
 	const catalog = projectMetricsQuery(() => ({
 		projectId: projectId(),
@@ -168,11 +167,8 @@
 			sentences: definitions(input, topics)
 		};
 	});
-	let lastTopics = $state.raw<typeof readTopics>(null);
-	$effect(() => {
-		if (readTopics) lastTopics = readTopics;
-	});
-	const below = $derived(readTopics ?? lastTopics);
+	const lastTopics = lastSeen(() => readTopics);
+	const below = $derived(lastTopics.current);
 	const hasProfile = $derived(
 		cityLine.length > 0 ||
 			!!readTopics?.topics.some(({ measures }) => measures.some(({ text }) => text !== null))
@@ -181,9 +177,7 @@
 	const facts = $derived(cityFacts(catalog.data?.items ?? [], citySummary.data?.figures ?? []));
 
 	const readiness = $derived(getProjectReadiness(cfg));
-	// `firstMissingHref` is RELATIVE by contract (readiness.ts) — every registry in
-	// this app holds relative slugs and the consumer scopes them. Three call sites
-	// here used it raw, so "Continue setup" resolved to /projects/settings/region.
+	// `firstMissingHref` is RELATIVE to the project by contract (readiness.ts).
 	const continueHref = $derived(projectPath(projectStore.id, readiness.firstMissingHref));
 	const analysisHref = $derived(projectSectionHref(projectStore.id, 'analysis'));
 	// The two branches whose CTA is a genuine run verb carry the command with them.
@@ -221,10 +215,7 @@
 
 	// --- identity -------------------------------------------------------------
 
-	// This page used to carry a third, STRICTER copy of the predicate (a `place`
-	// also needed osm_type + osm_id), so a region that previews fine on
-	// Settings→Region and on Analysis rendered nothing here. `regionPreviewable`
-	// is the shared lax one — the question is "can we draw it", not "can we run".
+	// The question is "can we draw it", not "can we run": the lax, shared predicate.
 	const dashboardRegion = $derived(regionPreviewable(cfg.region) ? cfg.region : null);
 	const hasRegion = $derived(dashboardRegion != null);
 	const regionPreview = regionPreviewQuery(() => dashboardRegion);
@@ -237,25 +228,21 @@
 		(previewData?.buffer_geojson as GeoJSON.Geometry | null | undefined) ?? null
 	);
 
-	// The response's `bbox` bounds the REGION only, so framing to it clipped the
-	// buffer halo — the study area is the region AND its catchment buffer, and half
-	// of it ran off the top of the hero. Union of what is actually drawn.
+	// The response's `bbox` bounds the REGION only and would clip the buffer halo:
+	// frame the union of what is actually drawn.
 	const heroBbox = $derived(
 		featureCollectionBounds({
 			type: 'FeatureCollection',
 			features: [regionGeometry, bufferGeometry]
 				.filter((g): g is GeoJSON.Geometry => g != null)
 				.map((geometry) => ({ type: 'Feature' as const, geometry, properties: {} }))
-		}) ??
-			(previewData?.bbox as [number, number, number, number] | null) ??
-			null
+		}) ?? (previewData?.bbox as [number, number, number, number] | null)
 	);
 
+	const country = $derived(cfg.country?.code || cfg.region.country_code);
 	const meta = $derived([
 		cfg.region.query || regionKindLabel(cfg.region.kind),
-		...(cfg.country?.code || cfg.region.country_code
-			? [(cfg.country?.code || cfg.region.country_code) as string]
-			: []),
+		...(country ? [country] : []),
 		String(cfg.target_year),
 		// Until the city's facts exist, the study area's size rides the region
 		// preview this page already fetches. The boundary's own area, not
@@ -309,11 +296,8 @@
 		manifest.isPending || publishedRegion.isLoading || (!studyArea && previewLoading)
 	);
 	// The map keeps the last one while the next generation's is read, as the topics do.
-	let lastArea = $state.raw<typeof studyArea>(null);
-	$effect(() => {
-		if (!regionPending && studyArea) lastArea = studyArea;
-	});
-	const mapArea = $derived(regionPending ? lastArea : studyArea);
+	const lastArea = lastSeen(() => (regionPending ? null : studyArea));
+	const mapArea = $derived(regionPending ? lastArea.current : studyArea);
 	const attribution = projectAttributionQuery(
 		projectId,
 		() => (showProfile && manifest.data?.version) || null
@@ -356,28 +340,27 @@
 	// The grid results and their rasters, with the generation of city results they were published
 	// beside. Kept like the figures: a run can empty the workspace while it lasts.
 	type GridRaster = { url: string | null; resultSetId: string };
-	let gridRasters = $state.raw<{ version: string; items: Map<string, GridRaster> } | null>(null);
-	$effect(() => {
+	const gridRasters = lastSeen(() => {
 		const version = resultVersion(workspace.data?.city_indicators.items ?? []);
-		if (version)
-			gridRasters = {
-				version,
-				items: new Map(
-					(workspace.data?.map_indicators.items ?? []).map((item) => [
-						item.slug,
-						{ url: item.raster_url ?? null, resultSetId: item.result_set_id }
-					])
-				)
-			};
+		const items = workspace.data?.map_indicators.items ?? [];
+		return version
+			? {
+					version,
+					items: new Map(
+						items.map((item): [string, GridRaster] => [
+							item.slug,
+							{ url: item.raster_url ?? null, resultSetId: item.result_set_id }
+						])
+					)
+				}
+			: null;
 	});
 	// The input layers' rasters, held through a run: it replaces them before the figures.
-	let layerRasters = $state.raw<Map<string, string | null> | null>(null);
-	$effect(() => {
-		if (!unsettled && manifest.data)
-			layerRasters = new Map(
-				manifest.data.layers.map((layer) => [layer.id, layer.raster_url ?? null])
-			);
-	});
+	const layerRasters = lastSeen(() =>
+		!unsettled && manifest.data
+			? new Map(manifest.data.layers.map((layer) => [layer.id, layer.raster_url ?? null]))
+			: null
+	);
 	/** The raster of the measure on the map, only ever of the figures' own generation. */
 	const raster = $derived.by((): MapRaster => {
 		const known = (url: string | null, state: MapRaster['state'] = 'ready'): MapRaster => ({
@@ -392,11 +375,12 @@
 		if ('access' in source)
 			return walkingMap(projectStore.id, accessView, accessFailure.current, unsettled);
 		if ('layer' in source) {
-			if (!layerRasters) return known(null, unsettled ? 'busy' : 'pending');
-			return known(layerRasters.get(source.layer) ?? null);
+			if (!layerRasters.current) return known(null, unsettled ? 'busy' : 'pending');
+			return known(layerRasters.current.get(source.layer) ?? null);
 		}
-		if (gridRasters && gridRasters.version === below?.version)
-			return { ...known(null), ...gridRasters.items.get(source.grid) };
+		const grids = gridRasters.current;
+		if (grids && grids.version === below?.version)
+			return { ...known(null), ...grids.items.get(source.grid) };
 		const awaited = relisting || (!running && workspace.isFetching);
 		return known(null, awaited ? 'pending' : running ? 'busy' : 'ready');
 	});
@@ -415,167 +399,118 @@
 		}));
 	});
 
-	// --- the two outputs, at a glance ----------------------------------------
+	// --- what the project holds -------------------------------------------------
 
 	const layerCount = $derived(manifest.data?.has_data ? (manifest.data.layers.length ?? 0) : 0);
 	const computedCount = $derived(listing.data?.indicators_computed ?? 0);
 
-	// `undefined` is "not answered yet", distinct from any verdict the server can
-	// send. Without this the page states "Not run" / "Ready to run" during the first
-	// paint — and for as long as the API is unreachable — which is a confident claim
-	// about work that may well exist.
-	const stateKnown = $derived(analysis !== undefined);
-
-	const stages = $derived.by<StageSummary[]>(() => {
-		// A phase that is executing right now reports the run; a settled one reports
-		// whether its output is usable. Same rule the run's status applies.
-		const dataStatus =
-			executingPhase?.phase_key === 'data_preparation' ? 'running' : analysis?.map_layers.status;
-		const indicatorStatus =
-			executingPhase?.phase_key === 'indicator_computation'
-				? 'running'
-				: analysis?.indicators.status;
-		return [
-			{
-				label: 'Prepared data',
-				status: freshnessLabel(dataStatus) || 'Not run',
-				detail: layerCount ? `${layerCount} map layer${layerCount === 1 ? '' : 's'}` : '',
-				href: projectSectionHref(projectStore.id, 'data'),
-				condition: statusCondition(dataStatus)
-			},
-			{
-				label: 'Indicators',
-				status: freshnessLabel(indicatorStatus) || 'Not run',
-				// Gated on what has been COMPUTED, not on how big the catalog is —
-				// "Not run · 0 of 55" put a denominator on work that hasn't started, while
-				// Prepared data next to it said only "Not run". A count appears once there
-				// is one, exactly as `layerCount` does above.
-				detail: computedCount ? `${computedCount} of ${listing.data?.indicators_total}` : '',
-				href: analysisHref,
-				condition: statusCondition(indicatorStatus)
-			}
-		];
-	});
+	const layersText = $derived(
+		layerCount
+			? (layerCount === 1 ? m.overview_map_layers_one : m.overview_map_layers_many)({
+					count: layerCount
+				})
+			: ''
+	);
+	const dataHref = $derived(projectSectionHref(projectStore.id, 'data'));
 
 	// --- the one state machine ------------------------------------------------
 
 	type OverviewState = {
-		condition: Condition;
-		conditionLabel: string;
 		action: { label: string; href?: string; onclick?: () => void };
 		title: string;
 		detail?: string;
 		note?: string;
-		reasons?: string[];
 		steps?: SetupStep[];
-		/** Up to date: the pill says so, and the card lists what the project holds
+		/** Up to date: the top bar says so, and the card lists what the project holds
 		 *  in place of the state block. */
 		links?: { label: string; href: string }[];
 	};
 
+	/** "Out of date: a project setting changed". That a later step follows from an earlier
+	 *  one is said only when it is all there is to say. */
+	function staleTitle(codes: string[]): string {
+		const own = codes.filter((code) => code !== 'upstream_output_changed');
+		const reasons = (own.length ? own : codes)
+			.map(reasonText)
+			.map((reason) => reason.charAt(0).toLowerCase() + reason.slice(1))
+			.join(', ');
+		return reasons ? m.overview_stale_because({ reasons }) : m.overview_stale_title();
+	}
+
 	const overview = $derived.by<OverviewState>(() => {
 		if (!readiness.complete) {
 			return {
-				condition: 'none',
-				conditionLabel: 'Not set up',
 				action: {
-					label: hasRegion ? 'Continue setup' : 'Define the study area',
+					label: hasRegion ? m.overview_continue_setup() : m.overview_define_region(),
 					href: hasRegion ? continueHref : settingsHref(projectStore.id, 'region')
 				},
-				title: 'Set up the project',
-				detail: 'These sections are required before the analysis can run.',
-				note: `${readiness.completedRequiredCount} of ${readiness.requiredCount} required sections complete`,
+				title: m.overview_setup_title(),
+				detail: m.overview_setup_detail(),
+				note: m.overview_setup_count({
+					done: readiness.completedRequiredCount,
+					total: readiness.requiredCount
+				}),
 				steps: setupSteps
 			};
 		}
 
-		if (!stateKnown) {
+		// Not answered yet, or the API is unreachable: no claim ("Not run") about work that
+		// may well exist.
+		if (!analysis) {
 			return {
-				condition: 'none',
-				conditionLabel: '',
-				action: { label: 'Open analysis', href: analysisHref },
-				title: 'Checking the project…',
-				detail: 'Reading the state of the prepared data and the indicator results.'
+				action: { label: m.run_open_analysis(), href: analysisHref },
+				title: m.overview_checking_title(),
+				detail: m.overview_checking_detail()
 			};
 		}
 
-		const { condition, label: conditionLabel } = projectStatus(analysis?.overall_status, !!missing);
+		const status = analysis.overall_status;
 
 		if (running) {
-			const done = executingPhase?.steps_done ?? 0;
-			const total = executingPhase?.steps_total ?? 0;
 			return {
-				condition: 'busy',
-				conditionLabel: 'Running',
-				action: { label: 'Follow progress', href: analysisHref },
-				title: phaseActivity(executingPhase?.phase_key) || 'Running the workflow',
+				action: { label: m.overview_follow(), href: analysisHref },
+				title: phaseActivity(executingPhase?.phase_key) || m.overview_running_title(),
 				detail: withheld
 					? m.profile_results_withheld()
 					: previousResults
 						? m.profile_previous_results()
-						: 'The workflow continues in the background, whether or not this page is open.',
-				// A tally, not a bar. The run's status owns progress and counts a
-				// different denominator per phase; a second bar here could only
-				// disagree with it.
-				note: total ? `${m.run_step({ done, total })} · ${progressPct(done, total)}%` : ''
+						: m.overview_running_detail()
 			};
 		}
 
-		if (analysis?.overall_status === 'current') {
+		if (status === 'current') {
 			return {
-				condition,
-				conditionLabel,
-				action: { label: 'Explore results', href: analysisHref },
-				title: 'Results are up to date',
-				// No state block: "Up to date" is the pill, and the counts are these links.
+				action: { label: m.overview_explore(), href: analysisHref },
+				title: m.overview_current_title(),
 				links: [
-					...(layerCount
-						? [
-								{
-									label: `${layerCount} map layer${layerCount === 1 ? '' : 's'}`,
-									href: projectSectionHref(projectStore.id, 'data')
-								}
-							]
-						: []),
-					...(computedCount
-						? [
-								{
-									label: `${computedCount} indicator${computedCount === 1 ? '' : 's'}`,
-									href: analysisHref
-								}
-							]
-						: [])
-				]
+					{ label: layersText, href: dataHref },
+					{
+						label: computedCount ? m.run_affected_indicators({ count: computedCount }) : '',
+						href: analysisHref
+					}
+				].filter(({ label }) => label)
 			};
 		}
 
-		if (analysis?.overall_status === 'stale' || analysis?.overall_status === 'incomplete') {
+		if (status === 'stale' || status === 'incomplete') {
 			return {
-				condition,
-				conditionLabel,
-				action: { label: runCommandLabel(analysis?.overall_status), href: runHref },
-				title: 'Results are out of date',
-				// The reason list below IS the detail, and the CTA already says where to go.
-				reasons: (analysis.reasons.length ? analysis.reasons : analysis.results.reason_codes).map(
-					reasonText
+				action: { label: runCommandLabel(status), href: runHref },
+				title: staleTitle(
+					analysis.reasons.length ? analysis.reasons : analysis.results.reason_codes
 				)
 			};
 		}
 
-		if (analysis?.overall_status === 'failed' && projectWorkflow.data?.status === 'cancelled') {
+		if (status === 'failed' && projectWorkflow.data?.status === 'cancelled') {
 			return {
-				condition: 'none',
-				conditionLabel: m.status_cancelled(),
 				action: { label: m.run_command_update(), href: runHref },
 				title: m.run_bar_cancelled(),
 				detail: currentRun.current?.seen ?? ''
 			};
 		}
 
-		if (analysis?.overall_status === 'failed') {
+		if (status === 'failed') {
 			return {
-				condition,
-				conditionLabel,
 				action: { label: m.overview_see_failure(), onclick: currentRun.open },
 				title: m.run_bar_stopped(),
 				detail: [currentRun.current?.seen, m.overview_failed_detail()].filter(Boolean).join(' ')
@@ -583,10 +518,9 @@
 		}
 
 		return {
-			condition,
-			conditionLabel,
-			action: { label: runCommandLabel(analysis?.overall_status), href: runHref },
-			title: 'Ready to run'
+			action: { label: runCommandLabel(status), href: runHref },
+			title: m.overview_ready_title(),
+			detail: m.overview_ready_detail()
 		};
 	});
 </script>
@@ -594,31 +528,32 @@
 {#snippet stateBlock()}
 	<ProjectStateBlock
 		title={overview.title}
-		detail={overview.detail ?? ''}
-		note={overview.note ?? ''}
-		reasons={overview.reasons ?? []}
-		steps={overview.steps ?? []}
-		stages={readiness.complete && stateKnown ? stages : []}
+		detail={overview.detail}
+		note={overview.note}
+		steps={overview.steps}
 	/>
 {/snippet}
 
-<svelte:head><title>{cfg.name || 'Project'} — GHSCI</title></svelte:head>
+<svelte:head>
+	<title>{m.overview_page_title({ name: cfg.name || m.project_unnamed() })}</title>
+</svelte:head>
 
 {#if undecided}
 	<LoadingState message={m.project_opening()} />
 {:else if showProfile}
 	<div class="flex h-full flex-col">
-		{#if bannered}
-			<div class="px-4 pt-4 lg:px-6">
-				<div
-					class="bg-card text-card-foreground flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border px-4 py-3"
-				>
-					<ProjectStateBlock
-						title={overview.title}
-						detail={overview.detail ?? ''}
-						note={overview.note ?? ''}
-						reasons={overview.reasons ?? []}
-					/>
+		<!-- One line over the map, whatever there is to say. -->
+		{#if bannered || missing}
+			<div class="flex items-center gap-x-3 border-b px-4 py-2 text-sm lg:px-6">
+				{#if bannered}
+					<section data-testid="project-state" class="min-w-0 max-md:flex-1">
+						<h2 class="inline font-medium">
+							{overview.detail ? `${overview.title}.` : overview.title}
+						</h2>
+						{#if overview.detail}
+							<p class="text-muted-foreground inline">{overview.detail}</p>
+						{/if}
+					</section>
 					<Button
 						href={overview.action.href}
 						onclick={overview.action.onclick}
@@ -628,36 +563,29 @@
 						{overview.action.label}
 						<ArrowRight aria-hidden="true" />
 					</Button>
-				</div>
+				{:else}
+					<TriangleAlert class="text-attention-foreground size-4 shrink-0" aria-hidden="true" />
+					<p>
+						{missing}
+						<button
+							type="button"
+							class="touch-area underline underline-offset-2"
+							onclick={currentRun.open}
+						>
+							{m.overview_see_failure()}
+						</button>
+					</p>
+				{/if}
 			</div>
 		{/if}
-		{#if missing}
-			<p class="flex flex-wrap items-center gap-x-2 px-4 py-2 text-sm lg:px-6">
-				<TriangleAlert class="text-attention-foreground size-4 shrink-0" aria-hidden="true" />
-				{missing}
-				<button
-					type="button"
-					class="touch-area underline underline-offset-2"
-					onclick={currentRun.open}
-				>
-					{m.overview_see_failure()}
-				</button>
-			</p>
-		{/if}
 		<!-- One screen: the map, and the card over it; on a phone the card under it. -->
-		<div
-			class={cn(
-				'relative grid flex-1 grid-rows-[minmax(18rem,1fr)_auto] md:block md:min-h-120',
-				bannered && !missing && 'mt-4',
-				(bannered || missing) && 'border-t'
-			)}
-		>
-			<div class="relative overflow-hidden md:absolute md:inset-0">
+		<div class="relative flex-1 md:min-h-120">
+			<div class="relative min-h-[min(26rem,52svh)] overflow-hidden md:absolute md:inset-0">
 				{#if holding || (regionPending && !mapArea)}
 					<!-- The ground of the map's own curtain, so that one becomes the other. -->
 					<div class="bg-card absolute inset-0"></div>
 				{:else if mapArea}
-					<!-- Room under the city for the closed legend: up to 125 px on a touch screen. -->
+					<!-- Beside the card, room under the city for the closed legend: up to 125 px on touch. -->
 					<ProfileMap
 						projectId={projectStore.id}
 						name={cfg.name}
@@ -670,7 +598,7 @@
 						wide={wide.current}
 						padding={wide.current
 							? { top: 64, left: 64, right: large.current ? 440 : 376, bottom: 140 }
-							: { top: 64, left: 16, right: 56, bottom: 136 }}
+							: { top: 64, left: 16, right: 56, bottom: 24 }}
 					/>
 					<AddressLookup projectId={projectStore.id} city={cfg.name} bind:pin bind:walks />
 				{:else}
@@ -696,7 +624,7 @@
 						facts={below?.facts ?? []}
 						sentences={below?.sentences ?? []}
 						computedAt={below?.computedAt}
-						dataHref={projectSectionHref(projectStore.id, 'data')}
+						{dataHref}
 						generation={manifest.data?.version ?? null}
 					/>
 				{/snippet}
@@ -715,12 +643,10 @@
 			name={cfg.name}
 			{meta}
 			description={cfg.description ?? ''}
-			condition={overview.condition}
-			conditionLabel={overview.conditionLabel}
 			action={overview.action}
 			editHref={settingsHref(projectStore.id, 'region')}
 			{facts}
-			links={overview.links ?? []}
+			links={overview.links}
 			children={overview.links ? undefined : stateBlock}
 			compareId={hasProfile ? projectStore.id : null}
 			reports={workspace.data?.reports}

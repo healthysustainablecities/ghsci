@@ -1,3 +1,5 @@
+import * as m from '#lib/paraglide/messages.js';
+
 /** The RFC 9457 body, carried on the thrown error. Most callers only need the
  *  message, but a `code` the UI can ACT on (rather than print) needs the
  *  `context` the API sent with it — `template_already_instantiated` ships the
@@ -21,7 +23,7 @@ export class ApiProblemError extends Error {
 	readonly status: number | undefined;
 	readonly problem: Problem | undefined;
 
-	constructor(problem?: Problem, status?: number, fallback = 'Request failed.') {
+	constructor(problem?: Problem, status?: number, fallback: string = m.request_failed()) {
 		super(problemMessage(problem, fallback));
 		this.name = 'ApiProblemError';
 		this.status = status ?? problem?.status;
@@ -53,11 +55,14 @@ export async function settled<T extends { response: Response }>(
 	}
 }
 
+/** The options of a request about one project: `api.GET('…/{project_id}/…', forProject(id))`. */
+export const forProject = (project_id: string) => ({ params: { path: { project_id } } });
+
 /** Turn an openapi-fetch `{ data, error }` result into its data, or throw a
  *  human-readable error — the single result contract for queries + mutations. */
 export function unwrap<T>(
 	result: { data?: T; error?: unknown; response?: Response },
-	fallback = 'Request failed.'
+	fallback: string = m.request_failed()
 ): T {
 	if (result.error || result.data == null) {
 		throwApiProblem(result.error, result.response, fallback);
@@ -68,7 +73,7 @@ export function unwrap<T>(
 export function throwApiProblem(
 	error: unknown,
 	response?: Response,
-	fallback = 'Request failed.'
+	fallback: string = m.request_failed()
 ): never {
 	throw new ApiProblemError(asProblem(error), response?.status, fallback);
 }
@@ -76,7 +81,7 @@ export function throwApiProblem(
 /** Parse a failed native-fetch response without losing its RFC 9457 payload. */
 export async function apiProblemFromResponse(
 	response: Response,
-	fallback = `Request failed (HTTP ${response.status}).`
+	fallback: string = m.request_failed_http({ status: response.status })
 ): Promise<ApiProblemError> {
 	let problem: Problem | undefined;
 	try {
@@ -97,7 +102,7 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
 
 // Shared mapping of an RFC 9457 problem+json error (what the GHSCI API returns)
 // into a human message for the UI. Reused by every config section.
-export function problemMessage(error: unknown, fallback = 'Request failed.'): string {
+export function problemMessage(error: unknown, fallback: string = m.request_failed()): string {
 	// A native fetch rejection is a TypeError carrying the browser's own wording
 	// ("Failed to fetch", "NetworkError when attempting to fetch resource"). It is
 	// not an RFC 9457 problem and names nothing the user can act on, so the
@@ -127,29 +132,24 @@ function asProblem(value: unknown): Problem | undefined {
 }
 
 function isAbortError(error: unknown): boolean {
-	return (
-		!!error && typeof error === 'object' && (error as { name?: unknown }).name === 'AbortError'
-	);
+	return (error as { name?: unknown } | null)?.name === 'AbortError';
 }
 
 /** Turn Pydantic's `context.errors` ([{ loc, msg }]) into a deduped,
  *  human-readable list of what to fix (e.g. "region is required; sources is
  *  required"), or `null` when there are none. */
 function fieldErrorMessage(errs: unknown): string | null {
-	if (!Array.isArray(errs) || errs.length === 0) return null;
-	const seen = new Set<string>();
-	const lines: string[] = [];
-	for (const x of errs) {
-		const item = x as { loc?: unknown[]; msg?: string };
+	if (!Array.isArray(errs)) return null;
+	const lines = errs.map((item: { loc?: unknown[]; msg?: string }) => {
 		// Drop the leading "body" segment Pydantic prepends; join the rest as a
 		// dotted field path (e.g. ["body","sources","osm"] → "sources.osm").
 		const loc = Array.isArray(item.loc) ? item.loc.filter((s) => s !== 'body').join('.') : '';
 		const msg = item.msg ?? '';
-		const line = !loc ? msg : msg === 'Field required' ? `${loc} is required` : `${loc}: ${msg}`;
-		if (line && !seen.has(line)) {
-			seen.add(line);
-			lines.push(line);
-		}
-	}
-	return lines.length ? lines.join('; ') : null;
+		return !loc
+			? msg
+			: msg === 'Field required'
+				? m.request_field_required({ field: loc })
+				: `${loc}: ${msg}`;
+	});
+	return [...new Set(lines.filter(Boolean))].join('; ') || null;
 }

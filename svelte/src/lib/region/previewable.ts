@@ -19,6 +19,17 @@ export function regionPreviewable(r: RegionInput | null | undefined): boolean {
 	return false;
 }
 
+/** The place a region is searched by; empty for every other kind. */
+export function placeQuery(region: RegionInput | null | undefined): string {
+	return region?.kind === 'place' ? (region.query ?? '') : '';
+}
+
+/** The boundary file a region reads, by the name it was uploaded with. */
+export function regionFileName(region: RegionInput | null | undefined): string | null {
+	if (region?.kind !== 'file') return null;
+	return region.original_filename ?? (region.path?.split('/').filter(Boolean).pop() || null);
+}
+
 const KIND_LABELS: Record<string, () => string> = {
 	place: m.region_facts_kind_place,
 	file: m.region_facts_kind_file,

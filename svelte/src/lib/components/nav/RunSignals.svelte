@@ -5,6 +5,7 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import type { WorkflowState } from '#lib/api/workflow.js';
+	import { wholePercent } from '#lib/components/layers/shareText.js';
 	import { formatElapsed } from '#lib/components/workflow/model.js';
 	import { projectSectionHref } from '#lib/nav/sections.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -70,7 +71,7 @@
 		}
 		prefixTitle(
 			progress
-				? `(${progress.fraction === null ? m.run_tab_running() : `${Math.round(progress.fraction * 100)}%`}) `
+				? `(${progress.fraction === null ? m.run_tab_running() : wholePercent(progress.fraction)}) `
 				: ended
 					? ended.ok
 						? '✓ '
@@ -145,13 +146,11 @@
 		else runNotify.show(m.run_notify_stopped_title({ project }), m.run_notify_stopped_body());
 	});
 
-	$effect(() => {
-		const onVisible = () => {
-			if (document.hidden || !unseen) return;
-			tell(unseen, true);
-			unseen = null;
-		};
-		document.addEventListener('visibilitychange', onVisible);
-		return () => document.removeEventListener('visibilitychange', onVisible);
-	});
+	function onvisibilitychange(): void {
+		if (document.hidden || !unseen) return;
+		tell(unseen, true);
+		unseen = null;
+	}
 </script>
+
+<svelte:document {onvisibilitychange} />

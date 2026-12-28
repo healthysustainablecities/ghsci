@@ -10,7 +10,6 @@
 	// ceiling makes MapLibre request tiles the archive lacks — so the layer vanishes
 	// on zoom-in instead of overzooming the deepest zoom it actually has.
 	import type { FilterSpecification } from 'maplibre-gl';
-	import { browser } from '$app/env';
 	import {
 		VectorTileSource,
 		FillLayer,
@@ -33,7 +32,7 @@
 		version?: string | null;
 		filter?: FilterSpecification;
 	} = $props();
-	if (browser) ensurePmtilesProtocol();
+	ensurePmtilesProtocol();
 
 	// MapLibre fetches vector tiles in a Web Worker (no document base), so the
 	// tile URL must be ABSOLUTE — a relative `/api/...` URL throws
@@ -41,7 +40,7 @@
 	// ONE `tiles` list, PMTiles archive or dynamic route — never a `url` alongside
 	// it, which MapLibre resolves in favour of the explicit option (see
 	// `tileSourceUrls`).
-	const tiles = $derived(browser ? tileSourceUrls(layer, window.location.origin, version) : []);
+	const tiles = $derived(tileSourceUrls(layer, window.location.origin, version));
 
 	const zoom = $derived(sourceZoomRange(layer));
 	const paint = $derived(layerPaint(layer, prefsStore.prefs, themeStore.resolved));

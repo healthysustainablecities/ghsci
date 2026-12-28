@@ -5,7 +5,7 @@ import { readJson, writeJson } from '../stores/_localStore';
 const KEY = 'ghsci_surface_opacity';
 const clamp = (v: number) => Math.min(1, Math.max(0.1, v));
 
-class SurfaceOpacity {
+export class SurfaceOpacity {
 	#value = $state(0.85);
 	constructor() {
 		const saved = readJson<unknown>(KEY, null);
@@ -22,4 +22,3 @@ class SurfaceOpacity {
 }
 
 export const surfaceOpacity = new SurfaceOpacity();
-export { SurfaceOpacity };

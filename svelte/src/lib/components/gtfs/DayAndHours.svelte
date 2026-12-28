@@ -3,14 +3,17 @@
 	// picked on the server from the timetables themselves (a full weekday week
 	// they all run, near legacy's late-spring window) and the hours are the
 	// methodology's; both can be set here instead.
+	import { Card } from '#lib/components/ui/card/index.js';
 	import ChoiceGroup from '#lib/components/settings/ChoiceGroup.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { DatePicker } from '#lib/components/ui/date-picker/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import {
 		formatPicked,
-		gtfsDate,
+		sameDays,
 		weekdayOf,
+		WEEKDAYS,
 		weekOf,
 		windowDays,
 		type GtfsDays,
@@ -38,7 +41,7 @@
 
 	const first = $derived(feeds[0]?.params);
 	const stated = $derived(
-		first?.representative_date && feeds.every((f) => sameDays(f, feeds[0]))
+		first?.representative_date && sameDays(feeds)
 			? { representative_date: first.representative_date, date_range: first.date_range ?? null }
 			: null
 	);
@@ -57,23 +60,16 @@
 			end: hours.end.slice(0, 5)
 		});
 
-	function sameDays(a: GtfsSource, b: GtfsSource): boolean {
-		return (
-			a.params.representative_date === b.params.representative_date &&
-			String(a.params.date_range) === String(b.params.date_range)
-		);
-	}
+	const defaultHours = $derived(
+		days ? m.gtfs_default_hours({ hours: hoursLabel(days.default_hours) }) : ''
+	);
 
 	function dayNames(names: readonly string[]): string {
+		// 5 Jan 2026 is a Monday.
+		const sample = (name: string) => new Date(2026, 0, 5 + WEEKDAYS.indexOf(name));
 		return names
-			.map((n) => gtfsDate(sampleDate(n)).toLocaleDateString(getLocale(), { weekday: 'long' }))
+			.map((n) => sample(n).toLocaleDateString(getLocale(), { weekday: 'long' }))
 			.join(', ');
-	}
-
-	// A date that falls on the named weekday (5 Jan 2026 is a Monday).
-	function sampleDate(name: string): string {
-		const order = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-		return `202601${String(5 + order.indexOf(name)).padStart(2, '0')}`;
 	}
 
 	let changing = $state(false);
@@ -81,10 +77,7 @@
 	let picked = $state('');
 	// A single day must be one the hours measure (a Sunday is not, on weekdays).
 	const offDay = $derived(
-		kind === 'day' &&
-			picked &&
-			analysed.length &&
-			!(analysed as readonly string[]).includes(weekdayOf(picked))
+		kind === 'day' && picked && analysed.length && !analysed.includes(weekdayOf(picked))
 			? picked
 			: null
 	);
@@ -133,10 +126,7 @@
 	}
 </script>
 
-<section
-	aria-labelledby="gtfs-when"
-	class="bg-card text-card-foreground space-y-5 rounded-xl border p-6 shadow-sm"
->
+<Card aria-labelledby="gtfs-when" class="space-y-5">
 	<h2 id="gtfs-when" class="text-base font-semibold">{m.gtfs_day_and_hours()}</h2>
 
 	{#if feeds.length === 0}
@@ -144,7 +134,7 @@
 			<dt class="text-muted-foreground">{m.gtfs_days_label()}</dt>
 			<dd>{m.gtfs_days_when_added()}</dd>
 			<dt class="text-muted-foreground">{m.gtfs_hours()}</dt>
-			<dd>{days ? m.gtfs_default_hours({ hours: hoursLabel(days.default_hours) }) : ''}</dd>
+			<dd>{defaultHours}</dd>
 		</dl>
 	{:else}
 		<div class="flex flex-wrap items-start justify-between gap-3">
@@ -203,14 +193,13 @@
 				/>
 				<div class="space-y-1.5">
 					<Label for="gtfs-day">{kind === 'week' ? m.gtfs_week_of() : m.gtfs_day()}</Label>
-					<DatePicker id="gtfs-day" bind:value={picked} />
-					{#if offDay}
-						<p class="text-destructive text-sm" role="alert">
-							{m.gtfs_day_not_measured({
+					<DatePicker id="gtfs-day" bind:value={picked} aria-invalid={!!offDay} />
+					<FieldError
+						message={offDay &&
+							m.gtfs_day_not_measured({
 								day: formatPicked({ representative_date: offDay }, analysed)
 							})}
-						</p>
-					{/if}
+					/>
 				</div>
 				<Button size="sm" disabled={!picked || !!offDay} onclick={applyDays}>
 					{m.gtfs_use_these_days()}
@@ -221,9 +210,9 @@
 		<div class="max-w-md">
 			<GtfsAnalysisWindowControl
 				value={first?.time_window as TimeWindow | undefined}
-				defaultLabel={days ? m.gtfs_default_hours({ hours: hoursLabel(days.default_hours) }) : ''}
+				defaultLabel={defaultHours}
 				onchange={setHours}
 			/>
 		</div>
 	{/if}
-</section>
+</Card>

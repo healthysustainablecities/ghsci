@@ -48,7 +48,6 @@ describe('project readiness', () => {
 		expect(readiness.complete).toBe(false);
 		expect(readiness.missingRequired.map((section) => section.slug)).toEqual(['region']);
 		expect(readiness.missingRequired[0]).toMatchObject({
-			severity: 'warning',
 			guidanceTitle: 'Study area required',
 			guidanceMessage: 'Define the study area before building the map.'
 		});
@@ -199,9 +198,6 @@ describe('project readiness', () => {
 		};
 		const readiness = getProjectReadiness(config);
 		expect(readiness.missingRequired.map((section) => section.slug)).toEqual(['population']);
-		expect(readiness.missingRequired[0].message).toBe(
-			'Choose a population source, or upload a raster.'
-		);
 
 		config.sources.population = {
 			loader: 'raster_grid_loader',

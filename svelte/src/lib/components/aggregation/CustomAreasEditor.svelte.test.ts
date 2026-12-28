@@ -10,6 +10,8 @@ const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({
 	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
+const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), dismiss: vi.fn() } }));
+vi.mock('svelte-sonner', () => ({ toast }));
 vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
 	default: (await import('#lib/test/MapPreviewStub.svelte')).default
 }));
@@ -90,6 +92,9 @@ const mount = (props: Record<string, unknown> = { reportByAreas: true }) =>
 			client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
 		}
 	});
+
+/** Press Undo in the last toast. */
+const undo = () => toast.success.mock.lastCall![1].action.onClick();
 
 function saveFile(extra: Record<string, unknown> = {}): void {
 	projectStore.config.custom_areas = {
@@ -326,4 +331,31 @@ test('removing the file clears the section and offers the upload again', async (
 
 	expect(projectStore.config.custom_areas).toBeUndefined();
 	await expect.element(screen.getByText('districts.gpkg')).not.toBeInTheDocument();
+});
+
+test('removed areas come back as they were with Undo', async () => {
+	saveFile({ name_column: 'NOMBRE' });
+	const screen = await mount();
+	await screen.getByRole('button', { name: 'Remove areas' }).click();
+	await expect.element(screen.getByText('districts.gpkg')).not.toBeInTheDocument();
+
+	undo();
+	expect(projectStore.config.custom_areas).toEqual({
+		path: '/uploads/u1/districts.gpkg',
+		original_filename: 'districts.gpkg',
+		name_column: 'NOMBRE',
+		report_by_areas: true
+	});
+	await expect.element(screen.getByText('districts.gpkg')).toBeVisible();
+});
+
+test('Undo does nothing once another project is open', async () => {
+	saveFile();
+	const screen = await mount();
+	await screen.getByRole('button', { name: 'Remove areas' }).click();
+	projectStore.id = 'p-other';
+	projectStore.config = { ...defaultProjectDraft(), name: 'Milan' };
+
+	undo();
+	expect(projectStore.config.custom_areas).toBeUndefined();
 });

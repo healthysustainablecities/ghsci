@@ -5,15 +5,16 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card } from '#lib/components/ui/card/index.js';
 	import { gtfsDaysQuery } from '#lib/api/queries.js';
-	import { linkCitation, storedLink, type Candidate } from '#lib/api/gtfs.js';
+	import { linkCitation, sameDays, storedLink, type Candidate } from '#lib/api/gtfs.js';
+	import { offerUndo, withdrawUndo } from '#lib/settings/undo.js';
 	import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 	import DayAndHours from './DayAndHours.svelte';
 	import TimetableCard from './TimetableCard.svelte';
 	import TimetableFinder from './TimetableFinder.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 
-	const LOADER = 'gtfs_loader';
 	// The knobs every timetable must state alike (`_GTFS_APPLY_WINDOW_KNOBS` in the
 	// resolver): a new one takes the first one's.
 	const SHARED = [
@@ -78,11 +79,28 @@
 	}
 
 	function write(next: GtfsSource[], nextKeys: string[] = keys): void {
+		withdrawUndo(); // Its place and its hours are those of the list as it was.
 		projectStore.config.sources = { ...projectStore.config.sources, gtfs: next };
 		carried = {
 			list: projectStore.config.sources.gtfs ?? [],
 			keys: nextKeys.length === next.length ? nextKeys : keyed(next)
 		};
+	}
+
+	function remove(index: number): void {
+		const before = { list: $state.snapshot(feeds) as GtfsSource[], keys };
+		const removed = before.list[index];
+		write(
+			feeds.filter((_, i) => i !== index),
+			keys.filter((_, i) => i !== index)
+		);
+		// The server drops a pasted link's key with the link, so it could not be put back
+		// as it was.
+		if (removed.params.fetch?.provider === 'url') return;
+		const name = removed.metadata.title || removed.params.fetch?.feed_id || '';
+		offerUndo(m.gtfs_removed({ name }), () =>
+			write((projectStore.config.sources.gtfs ?? []).toSpliced(index, 0, removed), before.keys)
+		);
 	}
 
 	function inherited(): GtfsSource['params'] {
@@ -91,35 +109,36 @@
 		const params: Record<string, unknown> = {};
 		const from = first as Record<string, unknown>;
 		for (const knob of SHARED) if (from[knob] !== undefined) params[knob] = from[knob];
-		const sameDays = feeds.every(
-			(f) =>
-				f.params.representative_date === first.representative_date &&
-				String(f.params.date_range) === String(first.date_range)
-		);
-		if (sameDays && first.representative_date) {
+		if (sameDays(feeds) && first.representative_date) {
 			params.representative_date = first.representative_date;
 			if (first.date_range) params.date_range = first.date_range;
 		}
 		return params as GtfsSource['params'];
 	}
 
-	async function append(entry: GtfsSource): Promise<void> {
-		write([...feeds, entry], [...keys, `added-${made++}`]);
+	/** Closes the finder on the timetable it led to. */
+	async function show(index: number): Promise<void> {
 		finding = false;
 		await tick();
-		document.getElementById(`gtfs-card-${feeds.length - 1}`)?.focus();
+		document.getElementById(`gtfs-card-${index}`)?.focus();
+	}
+
+	function append(entry: Pick<GtfsSource, 'params' | 'metadata'>): void {
+		const next = {
+			loader: 'gtfs_loader',
+			preset: null,
+			...entry,
+			params: { ...inherited(), ...entry.params }
+		};
+		write([...feeds, next], [...keys, `added-${made++}`]);
+		void show(feeds.length - 1);
 	}
 
 	// The latest copy: which one a run reads is the project's source pin, moved
 	// on by "Check for source updates".
 	function addCandidate(candidate: Candidate): void {
-		void append({
-			loader: LOADER,
-			preset: null,
-			params: {
-				...inherited(),
-				fetch: { provider: 'mobilitydatabase', feed_id: candidate.feed_id }
-			},
+		append({
+			params: { fetch: { provider: 'mobilitydatabase', feed_id: candidate.feed_id } },
 			metadata: {
 				title: candidate.operator,
 				attribution: candidate.operator,
@@ -131,10 +150,8 @@
 
 	function addUpload(file: { path: string; filename: string }): void {
 		const title = file.filename.replace(/\.zip$/i, '');
-		void append({
-			loader: LOADER,
-			preset: null,
-			params: { ...inherited(), source_path: file.path },
+		append({
+			params: { source_path: file.path },
 			metadata: {
 				title,
 				attribution: title,
@@ -153,8 +170,7 @@
 		// writer): its card is shown instead.
 		const listed = feeds.findIndex((f) => storedLink(f.params.fetch?.url ?? '') === url);
 		if (listed >= 0) {
-			finding = false;
-			void tick().then(() => document.getElementById(`gtfs-card-${listed}`)?.focus());
+			void show(listed);
 			return true;
 		}
 		const citation = linkCitation(url);
@@ -165,11 +181,8 @@
 		} catch {
 			// A malformed escape: the name as written.
 		}
-		void append({
-			loader: LOADER,
-			preset: null,
+		append({
 			params: {
-				...inherited(),
 				fetch: { provider: 'url', feed_id: `link-${crypto.randomUUID().slice(0, 8)}`, url }
 			},
 			metadata: {
@@ -199,25 +212,18 @@
 
 <div class="space-y-6">
 	{#if feeds.length}
-		<section
-			aria-labelledby="gtfs-yours"
-			class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm"
-		>
+		<Card aria-labelledby="gtfs-yours" class="space-y-3">
 			<h2 id="gtfs-yours" class="text-base font-semibold">{m.gtfs_yours()}</h2>
 			{#each feeds as feed, i (keys[i])}
 				<TimetableCard
-					id={`gtfs-card-${i}`}
+					id="gtfs-card-{i}"
 					{feed}
 					{projectId}
 					ownDays={days.data?.pick?.per_feed?.[i] ?? null}
 					analysed={days.data?.hours.days ?? []}
 					{checkedFor}
 					onchange={(next) => write(feeds.map((f, j) => (j === i ? next : f)))}
-					onremove={() =>
-						write(
-							feeds.filter((_, j) => j !== i),
-							keys.filter((_, j) => j !== i)
-						)}
+					onremove={() => remove(i)}
 					onusedays={() => useOwnDays(i)}
 				/>
 			{/each}
@@ -226,7 +232,7 @@
 					<Plus aria-hidden="true" />{m.gtfs_add_another()}
 				</Button>
 			{/if}
-		</section>
+		</Card>
 	{/if}
 
 	{#if showFinder}

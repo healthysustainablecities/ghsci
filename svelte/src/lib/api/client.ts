@@ -60,11 +60,6 @@ export function applyAuthStatus(status: number, requestUrl: string | URL): void 
 	}
 }
 
-function applyAuthPolicy(response: Response, requestUrl: string | URL): Response {
-	applyAuthStatus(response.status, requestUrl);
-	return response;
-}
-
 // Every request says which language the app is in, so the server answers in it
 // (indicator names, errors) and can pick documents' language.
 api.use({
@@ -73,7 +68,7 @@ api.use({
 		return request;
 	},
 	onResponse({ response, request }) {
-		return applyAuthPolicy(response, request.url);
+		applyAuthStatus(response.status, request.url);
 	}
 });
 
@@ -84,6 +79,6 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 	const headers = new Headers(init?.headers);
 	headers.set('Accept-Language', getLocale());
 	const response = await fetch(input, { ...init, headers });
-	const requestUrl = input instanceof Request ? input.url : input;
-	return applyAuthPolicy(response, requestUrl);
+	applyAuthStatus(response.status, input instanceof Request ? input.url : input);
+	return response;
 }

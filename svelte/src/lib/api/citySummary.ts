@@ -1,10 +1,9 @@
 // The city's whole-city figures (`GET …/city-summary`): every published
 // region-grain result with the 25-city reference the spatial report uses.
-import { browser } from '$app/env';
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { forProject, unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 
 export type CitySummary = components['schemas']['CitySummaryResponse'];
@@ -18,18 +17,14 @@ export function citySummaryOptions(projectId: string, version: string | null) {
 		queryKey: queryKeys.citySummary(projectId, version ?? ''),
 		staleTime: Infinity,
 		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/city-summary', {
-					params: { path: { project_id: projectId } }
-				})
-			)
+			unwrap(await api.GET('/api/v1/projects/{project_id}/city-summary', forProject(projectId)))
 	});
 }
 
 export function citySummaryQuery(projectId: () => string, version: () => string | null) {
 	return createQuery(() => ({
 		...citySummaryOptions(projectId(), version()),
-		enabled: browser && !!projectId() && !!version()
+		enabled: !!projectId() && !!version()
 	}));
 }
 
@@ -39,16 +34,13 @@ export function citySummaryQuery(projectId: () => string, version: () => string 
 export function cityCompareQuery(projectIds: () => string[]) {
 	return createQuery(() => ({
 		queryKey: queryKeys.cityCompare(projectIds()),
-		enabled: browser && projectIds().length > 0,
+		enabled: projectIds().length > 0,
 		queryFn: () =>
 			Promise.all(
 				projectIds().map(
 					async (projectId) =>
-						((
-							await api.GET('/api/v1/projects/{project_id}/city-summary', {
-								params: { path: { project_id: projectId } }
-							})
-						).data ?? null) as CitySummary | null
+						((await api.GET('/api/v1/projects/{project_id}/city-summary', forProject(projectId)))
+							.data ?? null) as CitySummary | null
 				)
 			)
 	}));

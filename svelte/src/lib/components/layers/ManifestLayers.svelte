@@ -15,14 +15,9 @@
 	import { topSurface, UNDER_VECTORS } from './surfaces';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
 	import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
-	import type { LayerManifestEntry } from '#lib/api/layers.js';
+	import type { VisibleLayer } from '#lib/analysis/workspace.js';
 	import type { SvelteMap } from 'svelte/reactivity';
 
-	type VisibleLayer = LayerManifestEntry & {
-		visible: boolean;
-		shownAt?: number;
-		hiddenCategories?: string[];
-	};
 	const hiddenFilter = (layer: VisibleLayer) =>
 		poiFilter(new Set(layer.hiddenCategories)) ?? undefined;
 
@@ -37,14 +32,11 @@
 		projectId: string;
 		layers: VisibleLayer[];
 		version?: string | null;
-		/** Forwarded to the region's AoiLayer. False while a subprocess holds the
-		 *  project DB: the geojson endpoint 409s then, and this is the path that
-		 *  actually asks for it during a rebuild — the manifest still serves the
-		 *  PREVIOUS generation's entries, so the region layer is mounted and fetching
-		 *  while the answer cannot be anything but a 409. */
+		/** The region's `AoiLayer` `enabled`. This is the path that asks during a rebuild:
+		 *  the manifest still serves the PREVIOUS generation's entries, so the region is
+		 *  mounted while its geojson can only be a 409. */
 		regionFetchable?: boolean;
-		/** Forwarded to the region's AoiLayer — the boundary to draw when the fetch
-		 *  above is off, so a rebuild does not blank the study area. */
+		/** Its `fallbackGeometry`, so a rebuild does not blank the study area. */
 		regionFallbackGeometry?: GeoJSON.Geometry | null;
 		/** The map's hover registrations, which a raster layer joins. */
 		hover?: SvelteMap<string, HoverLayer>;

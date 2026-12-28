@@ -1,6 +1,7 @@
 // Surfaces: the layers that paint the whole city (Population, a satellite
 // band, a heat input). Of those that are on only one can be seen, so only one is drawn:
 // the one switched on last. The panel opens no legend for the others.
+import { greatest } from 'd3-array';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 
 export type SurfaceLayer = Pick<LayerManifestEntry, 'id' | 'surface' | 'z_index'> & {
@@ -20,15 +21,10 @@ export const nextShown = (): number => (clock += 1);
 /** The surface that is drawn: the visible one switched on last; among saved
  *  choices, the one the registry draws highest. `null` with none visible. */
 export function topSurface(layers: readonly SurfaceLayer[]): string | null {
-	let top: SurfaceLayer | null = null;
-	for (const layer of layers) {
-		if (!layer.surface || !layer.visible) continue;
-		const later =
-			!top ||
-			(layer.shownAt ?? 0) > (top.shownAt ?? 0) ||
-			((layer.shownAt ?? 0) === (top.shownAt ?? 0) && layer.z_index > top.z_index);
-		if (later) top = layer;
-	}
+	const top = greatest(
+		layers.filter((layer) => layer.surface && layer.visible),
+		(a, b) => (a.shownAt ?? 0) - (b.shownAt ?? 0) || a.z_index - b.z_index
+	);
 	return top?.id ?? null;
 }
 

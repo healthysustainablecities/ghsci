@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { debounced } from '#lib/async/debounced.svelte.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import ChoiceGroup, { type Choice } from '#lib/components/settings/ChoiceGroup.svelte';
@@ -25,14 +27,13 @@
 		regionGridEstimateQuery,
 		type RegionInput
 	} from '#lib/api/queries.js';
-	import { gridEstimateInput, type GridLattice } from '#lib/region/gridEstimate.js';
+	import { gridEstimateInput, gridLattices } from '#lib/region/gridEstimate.js';
 	import { around } from '#lib/i18n/around.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	// The aggregation support — the analysis lattice every grid-grain result
 	// reports on (backend: project_config.aggregation, a discriminated union on
-	// `method`). Moved out of the Population editor: the lattice is a project
-	// choice independent of any source; population is allocated onto it.
+	// `method`), independent of any source: population is allocated onto it.
 	//
 	// Wording is for someone who has never heard of a lattice, a CRS or a fishnet:
 	// each choice says what it is and when to pick it, in the choice itself (a
@@ -86,32 +87,22 @@
 	const agg = $derived(projectStore.config.aggregation);
 	const region = $derived(projectStore.config.region as RegionInput | null | undefined);
 
-	// The registered canonical lattices — the resolution ladder the Standard
-	// grid renders (the grid registry is the single source of truth). The
-	// endpoint serves a plain payload (no generated response model), so this
-	// is the one documented boundary type for it.
+	// The registered canonical lattices: the cell sizes the worldwide grid offers.
 	const grids = catalogGridsQuery();
-	const gridItems = $derived(
-		((grids.data as { items?: GridLattice[] } | undefined)?.items ?? []) as GridLattice[]
-	);
+	const gridItems = $derived(gridLattices(grids.data));
 	const selectedGrid = $derived(gridItems.find((g) => g.name === agg?.active_grid_name) ?? null);
 
 	// Debounce the fishnet grain so keystrokes don't fire a request per digit;
 	// the server caches per (region, size) anyway.
-	let debouncedSize = $state<number | null>(null);
-	$effect(() => {
-		const size = agg?.method === 'metric_regular' ? (agg.grid_size_m ?? null) : null;
-		const t = setTimeout(() => (debouncedSize = size), 300);
-		return () => clearTimeout(t);
-	});
-
-	// The region×grain ceiling check, shared with the Region tab so both quote the
-	// same number. This tab passes the DEBOUNCED grain because its grain is a live
-	// text field.
-	const estimateInput = $derived(
-		gridEstimateInput(region, agg ?? null, debouncedSize, selectedGrid)
+	const settledSize = debounced<number | null>(
+		() => (agg?.method === 'metric_regular' ? (agg.grid_size_m ?? null) : null),
+		300,
+		null
 	);
-	const estimate = regionGridEstimateQuery(() => estimateInput);
+
+	const estimate = regionGridEstimateQuery(() =>
+		gridEstimateInput(region, agg ?? null, settledSize.current, selectedGrid)
+	);
 
 	// The grid also decides the method (backend: project_config.methodology, one
 	// switch resolved to a frozen MethodologyPolicy; each method's results are kept
@@ -195,9 +186,13 @@
 	// goes back to the last good size when you leave it. An empty field is
 	// mid-edit, not an error.
 	let sizeError = $state(false);
-	function onSizeInput(text: string) {
+	function cellSize(text: string): number | null {
 		const n = numberOrNull(text);
-		if (agg && agg.method === 'metric_regular' && n !== null && Number.isFinite(n) && n > 0) {
+		return n !== null && Number.isFinite(n) && n > 0 ? n : null;
+	}
+	function onSizeInput(text: string) {
+		const n = cellSize(text);
+		if (agg?.method === 'metric_regular' && n !== null) {
 			agg.grid_size_m = n;
 			sizeError = false;
 		} else {
@@ -205,10 +200,7 @@
 		}
 	}
 	function onSizeBlur(input: HTMLInputElement) {
-		const n = numberOrNull(input.value);
-		if (n === null || !Number.isFinite(n) || n <= 0) {
-			input.value = String(agg?.grid_size_m ?? '');
-		}
+		if (cellSize(input.value) === null) input.value = String(agg?.grid_size_m ?? '');
 		sizeError = false;
 	}
 </script>
@@ -268,11 +260,7 @@
 					oninput={(e) => onSizeInput(e.currentTarget.value)}
 					onblur={(e) => onSizeBlur(e.currentTarget)}
 				/>
-				{#if sizeError}
-					<p id="{uid}-size-error" class="text-destructive text-xs">
-						{m.aggregation_cell_size_error()}
-					</p>
-				{/if}
+				<FieldError id="{uid}-size-error" message={sizeError && m.aggregation_cell_size_error()} />
 				<p id="{uid}-size-help" class="text-muted-foreground text-xs">
 					{m.aggregation_cell_size_hint()}
 				</p>

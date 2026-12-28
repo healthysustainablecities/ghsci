@@ -13,19 +13,4 @@ const GroupHeading = DropdownMenuPrimitive.GroupHeading;
 const RadioGroup = DropdownMenuPrimitive.RadioGroup;
 const RadioItem = DropdownMenuPrimitive.RadioItem;
 
-export {
-	Root,
-	Group,
-	GroupHeading,
-	Trigger,
-	Content,
-	Item,
-	RadioGroup,
-	RadioItem,
-	Separator,
-	//
-	Root as DropdownMenu,
-	Trigger as DropdownMenuTrigger,
-	Content as DropdownMenuContent,
-	Item as DropdownMenuItem
-};
+export { Root, Group, GroupHeading, Trigger, Content, Item, RadioGroup, RadioItem, Separator };

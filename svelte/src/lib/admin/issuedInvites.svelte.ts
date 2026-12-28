@@ -1,11 +1,7 @@
 // The links minted while this SPA has been open, shared by both admin panels.
 //
 // An invitation URL is a credential and the server keeps only its SHA-256, so
-// the raw link exists exactly once — in the response to the request that minted
-// it. Two panels mint them (Invitations and Access requests) and both used to
-// drop the link on the floor: one showed it in a box that the next action
-// replaced, the other wrote it to the clipboard unasked and announced that in a
-// toast. This is the one place that holds them instead.
+// the raw link exists exactly once: in the response to the request that minted it.
 //
 // NOTHING here is persisted. Not `sessionStorage`, not `localStorage`. A reload
 // deliberately loses the links, which keeps the property the database already
@@ -40,15 +36,13 @@ const MAX_ENTRIES = 10;
 const LIFETIME_MS = 60 * 60 * 1000;
 
 class IssuedInvites {
-	#entries = $state<IssuedInvite[]>([]);
+	#entries = $state.raw<IssuedInvite[]>([]);
 	/** Whose links these are. `undefined` means "not yet established" and does
 	 *  NOT clear — only an actual change of identity does. */
 	#identity: string | undefined = undefined;
 	readonly #now: () => number;
 
-	/** Injectable clock, exactly as `SmtpInvitationDelivery` takes one: the
-	 *  lifetime is the thing worth asserting, and a test that asserts it by
-	 *  waiting an hour asserts the wall clock instead. */
+	/** The clock is injectable so that a test can let the hour pass. */
 	constructor(now: () => number = Date.now) {
 		this.#now = now;
 	}
@@ -76,20 +70,14 @@ class IssuedInvites {
 	}
 
 	/** Drop anything whose hour is up, whose invitation has already expired, or
-	 *  that the server now reports accepted or revoked.
-	 *
-	 *  The invitations list is the only thing that knows the last of those, so
-	 *  the expiry timer — which has no list to consult — calls this with no
-	 *  argument. That is the whole difference, and it does not need its own
-	 *  method: an empty list simply contributes nothing to `dead`. */
+	 *  that the server now reports accepted or revoked — which only the invitations
+	 *  list knows, so the expiry timer passes none. */
 	prune(invites: Invite[] = []): void {
 		const now = this.#now();
-		// A plain object, not a Set: `svelte/prefer-svelte-reactivity` is right
-		// that a mutable built-in collection is a trap here, and this one is a
-		// transient local anyway. `InvitationsPanel` makes the same call.
-		const dead: Record<string, true> = {};
-		for (const invite of invites) if (!isLive(invite)) dead[invite.id] = true;
-		this.#entries = this.#entries.filter((held) => this.#alive(held, now) && !dead[held.id]);
+		const dead = invites.filter((invite) => !isLive(invite)).map((invite) => invite.id);
+		this.#entries = this.#entries.filter(
+			(held) => this.#alive(held, now) && !dead.includes(held.id)
+		);
 	}
 
 	/** Clear if these links belong to somebody else. Called with the signed-in

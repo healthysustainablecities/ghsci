@@ -1,9 +1,7 @@
 // Single source of truth for TanStack Query keys. Every query factory in
 // `lib/api/*` and every `invalidateQueries` / `setQueryData` / `fetchQuery` call
 // site builds its key here, so renaming a key can't silently break invalidation
-// in some other file. (Before this, each key was a bare string-array literal
-// duplicated across ~14 factories + ~20 call sites with no type link between
-// them — a rename in one place left the others stale with no compiler error.)
+// in some other file.
 //
 // Per-entity helpers come in two grains where call sites need both: the specific
 // key (e.g. `layers(projectId)`) and the broader PREFIX that `invalidateQueries`

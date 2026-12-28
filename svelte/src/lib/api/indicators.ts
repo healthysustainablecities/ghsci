@@ -1,9 +1,8 @@
 // TanStack Query factory for a project's indicator catalog and computed status.
-import { browser } from '$app/env';
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { forProject, unwrap } from '#lib/api/submit.js';
 import { resultVersion } from '#lib/api/workspace.js';
 import type { components } from '#lib/api/schema.js';
 
@@ -18,17 +17,14 @@ type IndicatorList = components['schemas']['IndicatorListResponse'];
  *  `staleTime: Infinity` so a fetch while a run holds the DB (computed reads
  *  false) can't clobber the last-known state.
  *
- *  It does NOT poll during a compute, deliberately. It used to, at 1.5 s, to track
- *  committed result sets live — but this listing is a per-slug frontier, not the
- *  published phase output, so watching it meant rows flipping one at a time, the
- *  computed ratio ticking, and a selected metric's values changing under the user
- *  mid-run. Nothing consumes a half-replaced generation any more, so there is
- *  nothing to poll FOR: the top bar (`AppTopBar`) invalidates this key when the
- *  workflow reaches a terminal state. */
+ *  It does NOT poll during a compute, deliberately: this listing is a per-slug
+ *  frontier, not the published phase output, so a selected metric's values would
+ *  change under the user mid-run. The top bar (`AppTopBar`) invalidates this key as
+ *  each phase ends. */
 export function projectIndicatorsQuery(projectId: () => string) {
 	return createQuery(() => ({
 		...projectIndicatorsOptions(projectId()),
-		enabled: browser && !!projectId()
+		enabled: !!projectId()
 	}));
 }
 
@@ -39,9 +35,7 @@ export function projectIndicatorsOptions(projectId: string) {
 		retry: false,
 		queryFn: async () =>
 			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/indicators', {
-					params: { path: { project_id: projectId } }
-				})
+				await api.GET('/api/v1/projects/{project_id}/indicators', forProject(projectId))
 			) as IndicatorList
 	});
 }

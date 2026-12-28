@@ -1,14 +1,11 @@
-// One command replaces browser-owned chaining.
-//
-// The page used to POST, watch for the run to finish, then POST again — which
-// meant closing the tab between the two left the project half-built with
-// nobody to resume it. The server now owns the sequence: this sends what the
-// user wants and the workflow decides which phases that implies.
+// The server owns a run's sequence, so closing the tab never leaves a project
+// half-built: this sends what the user wants and the workflow decides which phases
+// that implies.
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { pollInterval } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { problemMessage, settled, throwApiProblem } from '#lib/api/submit.js';
+import { forProject, problemMessage, settled, throwApiProblem } from '#lib/api/submit.js';
 import * as m from '#lib/paraglide/messages.js';
 import { toast } from 'svelte-sonner';
 import type { components } from '#lib/api/schema.js';
@@ -25,9 +22,6 @@ export type WorkflowStartRequest = {
 	stop_after_phase?: boolean;
 };
 
-// Generated types are the contract: hand-mirrored copies had already drifted
-// (they lacked scope/target_phase), and every future route change now fails
-// svelte-check instead of silently disagreeing.
 export type WorkflowState = components['schemas']['WorkflowStateResponse'];
 export type WorkflowPhase = components['schemas']['PhaseSummary'];
 
@@ -67,17 +61,13 @@ export async function startWorkflow(projectId: string, body: WorkflowStartReques
 	);
 }
 
-export async function cancelWorkflow(workflowRunId: string) {
-	return settled(
+/** Cancel a run, toasting the server's reason when it refuses. */
+export async function cancelRun(workflowRunId: string): Promise<void> {
+	const { error } = await settled(
 		api.POST('/api/v1/workflow-runs/{workflow_run_id}/cancel', {
 			params: { path: { workflow_run_id: workflowRunId } }
 		})
 	);
-}
-
-/** Cancel a run, toasting the server's reason when it refuses. */
-export async function cancelRun(workflowRunId: string): Promise<void> {
-	const { error } = await cancelWorkflow(workflowRunId);
 	if (error) toast.error(problemMessage(error, m.run_cancel_failed()));
 }
 
@@ -88,9 +78,7 @@ export async function removeRuns(projectId: string, workflowRunId?: string): Pro
 			? api.DELETE('/api/v1/workflow-runs/{workflow_run_id}', {
 					params: { path: { workflow_run_id: workflowRunId } }
 				})
-			: api.DELETE('/api/v1/projects/{project_id}/workflow-runs', {
-					params: { path: { project_id: projectId } }
-				})
+			: api.DELETE('/api/v1/projects/{project_id}/workflow-runs', forProject(projectId))
 	);
 	if (error) toast.error(problemMessage(error, m.run_remove_failed()));
 	return !error;
@@ -129,7 +117,7 @@ export function projectWorkflowStateOptions(projectId: string) {
 		queryFn: async (): Promise<WorkflowState | null> => {
 			const { data, error, response } = await api.GET(
 				'/api/v1/projects/{project_id}/workflow-state',
-				{ params: { path: { project_id: projectId } } }
+				forProject(projectId)
 			);
 			if (error) throwApiProblem(error, response);
 			return data ?? null;

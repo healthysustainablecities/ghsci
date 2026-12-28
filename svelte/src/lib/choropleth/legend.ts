@@ -11,7 +11,7 @@ export interface ClassTally {
 	population: readonly number[] | null;
 }
 
-export interface LegendClass {
+interface LegendClass {
 	color: string;
 	/** The range the class spans: from its lower break (inclusive, as the map's
 	 *  `step` paints it) to the next, or to the scale's ends. On whole numbers it
@@ -28,14 +28,12 @@ export interface LegendClass {
 	share: number | null;
 }
 
+export const sameBreaks = (a: readonly number[], b: readonly number[]): boolean =>
+	a.length === b.length && a.every((stop, index) => stop === b[index]);
+
 /** The scale's classes, low to high, with `tally` when it counts these breaks. */
 export function legendClasses(scale: ChoroplethScale, tally: ClassTally | null): LegendClass[] {
-	const counted =
-		tally &&
-		tally.breaks.length === scale.breaks.length &&
-		tally.breaks.every((stop, index) => stop === scale.breaks[index])
-			? tally
-			: null;
+	const counted = tally && sameBreaks(tally.breaks, scale.breaks) ? tally : null;
 	const cells = counted?.cells.reduce((sum, n) => sum + n, 0) ?? 0;
 	const people = counted?.population?.reduce((sum, n) => sum + n, 0) ?? 0;
 	const last = scale.colors.length - 1;

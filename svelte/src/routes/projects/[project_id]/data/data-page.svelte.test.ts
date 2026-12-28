@@ -137,7 +137,9 @@ test('a citation is copied with its credit line, alone or with all the others', 
 	await screen.getByRole('button', { name: /WorldPop/ }).click();
 	await screen.getByRole('button', { name: 'Copy citation' }).click();
 	expect(writeText).toHaveBeenLastCalledWith('Bondarenko M. (2025). Estimates.\n© WorldPop');
-	await expect.element(screen.getByRole('status').first()).toHaveTextContent('Copied');
+	await expect
+		.element(screen.getByRole('status').filter({ hasText: 'Copied' }))
+		.toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Copy all citations' }).click();
 	expect(writeText).toHaveBeenLastCalledWith(

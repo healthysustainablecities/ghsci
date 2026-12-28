@@ -5,9 +5,13 @@
 	import { rateLimitMessage } from '#lib/admin/inviteTable.js';
 	import { formatDateTime } from '#lib/utils.js';
 	import { api } from '#lib/api/client.js';
-	import { problemMessage } from '#lib/api/submit.js';
+	import type { components } from '#lib/api/schema.js';
+	import { problemMessage, settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { QueryState } from '#lib/components/ui/query-state/index.js';
+	import { Segmented } from '#lib/components/ui/segmented/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import IssuedInviteLinks from './IssuedInviteLinks.svelte';
 
 	// The queue behind the public "request access" form.
@@ -16,50 +20,54 @@
 	// through while it is being read, and an offset skips or repeats rows
 	// exactly when that happens.
 
-	type AccessRequest = {
-		id: string;
-		email: string;
-		note: string | null;
-		status: string;
-		created_at: string;
-		handled_at: string | null;
-	};
+	type AccessRequest = components['schemas']['AccessRequestOut'];
 
-	let requests = $state<AccessRequest[]>([]);
+	const FILTERS = {
+		pending: { label: m.admin_requests_pending, none: m.admin_requests_none_pending },
+		invited: { label: m.admin_requests_invited, none: m.admin_requests_none_invited },
+		dismissed: { label: m.admin_requests_dismissed, none: m.admin_requests_none_dismissed }
+	};
+	type Filter = keyof typeof FILTERS;
+
+	/** `null` until the chosen filter's list has been read. */
+	let requests = $state.raw<AccessRequest[] | null>(null);
 	let pageToken = $state<string | null>(null);
-	let filter = $state<'pending' | 'invited' | 'dismissed'>('pending');
+	let filter = $state<Filter>('pending');
 	let error = $state<string | null>(null);
+	let loadFailed = $state<string | null>(null);
 	let busy = $state<string | null>(null);
 
-	// Two fast tab clicks are two overlapping requests, and the network decides
-	// which lands last — which is how the "dismissed" tab ends up showing the
-	// pending rows. Every load takes a ticket; only the newest one may write.
+	// Two fast filter changes are two overlapping requests, and the network decides
+	// which lands last. Every load takes a ticket; only the newest one may write.
 	let generation = 0;
 
-	async function load(append = false, status: typeof filter = filter) {
+	async function load(append = false) {
 		const ticket = ++generation;
-		const { data, error: err } = await api.GET('/api/v1/admin/access-requests', {
-			params: {
-				query: { status, ...(append && pageToken ? { page_token: pageToken } : {}) }
-			}
-		});
+		loadFailed = null;
+		const { data, error: err } = await settled(
+			api.GET('/api/v1/admin/access-requests', {
+				params: {
+					query: { status: filter, ...(append && pageToken ? { page_token: pageToken } : {}) }
+				}
+			})
+		);
 		if (ticket !== generation) return; // a newer load already owns the panel
-		if (err) {
-			error = problemMessage(err, 'Could not load access requests.');
+		if (err || !data) {
+			const message = problemMessage(err, m.admin_requests_load_failed());
+			if (requests) error = message;
+			else loadFailed = message;
 			return;
 		}
-		const page = data as { items: AccessRequest[]; next_page_token: string | null };
-		requests = append ? [...requests, ...page.items] : page.items;
-		pageToken = page.next_page_token;
+		requests = append && requests ? [...requests, ...data.items] : data.items;
+		pageToken = data.next_page_token ?? null;
 	}
 
+	// Again when `filter`, which `load` reads, changes: the other filter's page
+	// token must not carry over, nor its rows under this one's name.
 	$effect(() => {
-		// Reading `filter` is what registers the dependency, so the panel reloads
-		// when the tab changes. A filter switch starts a new page run, so the
-		// page token from the previous filter must not carry over.
-		const active = filter;
 		pageToken = null;
-		void load(false, active);
+		requests = null;
+		void load();
 	});
 
 	async function invite(request: AccessRequest) {
@@ -78,23 +86,18 @@
 		busy = null;
 		if (err || !data) {
 			// 409 when another administrator got there first — the server says so.
-			// 429 is new: converting MINTS an invite, so it is charged against the
-			// same per-address limiter as the invitations panel, and without this
-			// the refusal reads as a permission problem instead of a wait.
+			// 429 because converting mints an invite, which is limited per address.
 			error =
-				rateLimitMessage(response, 'that invitation') ??
-				problemMessage(err, 'Could not invite that person.');
+				rateLimitMessage(response, m.admin_invites_limited()) ??
+				problemMessage(err, m.admin_requests_invite_failed());
 			await load();
 			return;
 		}
-		// The link goes to the shared panel, NOT to the clipboard. Writing a
-		// credential to the clipboard unasked is invisible and unverifiable, and
-		// the old toast said "copied — send it yourself" for a hard SMTP rejection
-		// just as cheerfully as for a deployment that sends no mail at all.
+		// The link goes to the shared panel, NOT to the clipboard: a credential
+		// written there unasked is invisible and unverifiable.
 		//
-		// `role` is 'member' because the conversion route hardcodes it
-		// (routes/admin/access_requests.py); `AccessRequestInvited` does not carry
-		// it back, so this mirrors that decision rather than reading it.
+		// `role` mirrors the conversion route (routes/admin/access_requests.py),
+		// which hardcodes it and does not send it back.
 		issuedInvites.add({
 			id: data.invite_id,
 			email: request.email,
@@ -107,8 +110,8 @@
 		});
 		toast.success(
 			data.delivery === 'relay_sent'
-				? `Invitation for ${request.email} submitted to the relay.`
-				: `Invitation link for ${request.email} is ready above.`
+				? m.admin_requests_sent({ email: request.email })
+				: m.admin_requests_link_ready({ email: request.email })
 		);
 		await load();
 	}
@@ -121,33 +124,13 @@
 			body: { status: 'dismissed' }
 		});
 		busy = null;
-		if (err) {
-			error = problemMessage(err, 'Could not dismiss that request.');
-			await load();
-			return;
-		}
+		if (err) error = problemMessage(err, m.admin_requests_dismiss_failed());
 		await load();
 	}
 </script>
 
 <section class="space-y-4">
-	<div class="flex items-baseline justify-between gap-4">
-		<h2 class="text-lg font-medium">Access requests</h2>
-		<div class="flex gap-1 text-sm">
-			{#each ['pending', 'invited', 'dismissed'] as value (value)}
-				<button
-					type="button"
-					class={filter === value
-						? 'bg-accent text-accent-foreground rounded-md px-2.5 py-1 font-medium capitalize'
-						: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground rounded-md px-2.5 py-1 capitalize'}
-					aria-pressed={filter === value}
-					onclick={() => (filter = value as typeof filter)}
-				>
-					{value}
-				</button>
-			{/each}
-		</div>
-	</div>
+	<h2 class="text-lg font-medium">{m.admin_access_requests()}</h2>
 
 	{#if error}
 		<InlineMessage variant="error" title={error} />
@@ -155,10 +138,34 @@
 
 	<IssuedInviteLinks />
 
-	{#if requests.length === 0}
-		<p class="text-muted-foreground text-sm">Nothing {filter}.</p>
-	{:else}
-		<ul class="divide-y rounded-md border">
+	<div class="flex flex-wrap items-center gap-2">
+		<Segmented
+			label={m.admin_requests_filter_label()}
+			value={filter}
+			onValueChange={(value) => (filter = value)}
+			options={(Object.keys(FILTERS) as Filter[]).map((value) => ({
+				value,
+				label: FILTERS[value].label()
+			}))}
+		/>
+		{#if requests}
+			<span class="text-muted-foreground ms-auto text-xs">
+				{m.admin_shown({ count: requests.length })}
+			</span>
+		{/if}
+	</div>
+
+	<QueryState
+		loading={!requests}
+		loadingMessage={m.admin_requests_loading()}
+		failed={loadFailed}
+		onretry={() => void load()}
+		empty={requests?.length === 0}
+	>
+		{#snippet emptyState()}
+			<p class="text-muted-foreground text-sm">{FILTERS[filter].none()}</p>
+		{/snippet}
+		<ul class="divide-y rounded-lg border">
 			{#each requests as request (request.id)}
 				<li class="flex items-start justify-between gap-4 px-3 py-3">
 					<div class="min-w-0 space-y-0.5">
@@ -167,15 +174,18 @@
 							<p class="text-muted-foreground text-sm">{request.note}</p>
 						{/if}
 						<p class="text-muted-foreground text-xs">
-							{formatDateTime(request.created_at)}{request.handled_at
-								? ` · handled ${formatDateTime(request.handled_at)}`
-								: ''}
+							{request.handled_at
+								? m.admin_requests_handled({
+										created: formatDateTime(request.created_at),
+										handled: formatDateTime(request.handled_at)
+									})
+								: formatDateTime(request.created_at)}
 						</p>
 					</div>
 					{#if request.status === 'pending'}
 						<div class="flex shrink-0 gap-1">
 							<Button size="sm" disabled={busy === request.id} onclick={() => invite(request)}>
-								Invite
+								{m.admin_requests_invite()}
 							</Button>
 							<Button
 								variant="ghost"
@@ -184,16 +194,16 @@
 								disabled={busy === request.id}
 								onclick={() => dismiss(request)}
 							>
-								Dismiss
+								{m.message_dismiss()}
 							</Button>
 						</div>
 					{/if}
 				</li>
 			{/each}
 		</ul>
-	{/if}
+	</QueryState>
 
 	{#if pageToken}
-		<Button variant="outline" size="sm" onclick={() => load(true)}>Load more</Button>
+		<Button variant="outline" size="sm" onclick={() => load(true)}>{m.admin_load_more()}</Button>
 	{/if}
 </section>

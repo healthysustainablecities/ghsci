@@ -3,7 +3,7 @@
 // map): the real analysis boundary as a SOLID sky-blue line, and the
 // `region.buffer_m` acquisition halo (when present) as a DASHED lighter line of
 // the same hue. <AoiLayer> (the published region) and <AoiGeometry> (a draft's
-// geometry) both build their paint from here, so the maps stay pixel-consistent. Pure module (no Svelte runtime) — unit-testable.
+// geometry) both build their paint from here, so the maps stay pixel-consistent.
 import type { ExpressionSpecification, LineLayerSpecification } from 'maplibre-gl';
 import {
 	linePaint,
@@ -43,6 +43,14 @@ export function aoiBounds(
 		: fc.features.filter((f) => !(f.properties as Record<string, unknown> | null)?.[BUFFER_PROP]);
 	return featureCollectionBounds({ type: 'FeatureCollection', features });
 }
+
+/** One geometry, or none, as a source's data. */
+export const geometryCollection = (
+	geometry: GeoJSON.Geometry | null
+): GeoJSON.FeatureCollection => ({
+	type: 'FeatureCollection',
+	features: geometry ? [{ type: 'Feature', geometry, properties: {} }] : []
+});
 
 type LinePaint = NonNullable<LineLayerSpecification['paint']>;
 

@@ -78,13 +78,11 @@ test('signup=true offers Create account instead of Request access', async () => 
 	} as never);
 	current.url = new URL('http://localhost/login');
 	const screen = await render(LoginPage);
+	await expect.element(screen.getByRole('radio', { name: 'Create account' })).toBeVisible();
 	await expect
-		.element(screen.getByRole('button', { name: 'Create account' }).first())
-		.toBeVisible();
-	await expect
-		.element(screen.getByRole('button', { name: 'Request access' }))
+		.element(screen.getByRole('radio', { name: 'Request access' }))
 		.not.toBeInTheDocument();
-	await expect.element(screen.getByRole('button', { name: 'Sign in' }).first()).toBeVisible();
+	await expect.element(screen.getByRole('radio', { name: 'Sign in' })).toBeVisible();
 });
 
 test('signup=false (or a failed lookup) keeps Request access', async () => {
@@ -92,9 +90,9 @@ test('signup=false (or a failed lookup) keeps Request access', async () => {
 	vi.mocked(api.GET).mockResolvedValue({ error: {} } as never);
 	current.url = new URL('http://localhost/login');
 	const screen = await render(LoginPage);
-	await expect.element(screen.getByRole('button', { name: 'Request access' })).toBeVisible();
+	await expect.element(screen.getByRole('radio', { name: 'Request access' })).toBeVisible();
 	await expect
-		.element(screen.getByRole('button', { name: 'Create account' }))
+		.element(screen.getByRole('radio', { name: 'Create account' }))
 		.not.toBeInTheDocument();
 });
 
@@ -104,7 +102,7 @@ test('the second tab clicked before the lookup resolves follows the answer', asy
 	vi.mocked(api.GET).mockReturnValue(new Promise((resolve) => (answer = resolve)) as never);
 	current.url = new URL('http://localhost/login');
 	const screen = await render(LoginPage);
-	await screen.getByRole('button', { name: 'Request access' }).click();
+	await screen.getByRole('radio', { name: 'Request access' }).click();
 
 	answer({ data: { providers: [], signup: true } });
 
@@ -134,6 +132,6 @@ test('a refused sign-in points at the confirmation email and the reset page', as
 	await expect.element(screen.getByText('Incorrect email or password.')).toBeVisible();
 	await expect.element(screen.getByText(/First open the confirmation email/)).toBeVisible();
 
-	await screen.getByRole('button', { name: 'Create account' }).click();
+	await screen.getByRole('radio', { name: 'Create account' }).click();
 	await expect.element(screen.getByText('Incorrect email or password.')).not.toBeInTheDocument();
 });

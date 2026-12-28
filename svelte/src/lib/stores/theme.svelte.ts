@@ -114,28 +114,19 @@ export class ThemeStore {
 		};
 		media.addEventListener('change', onSystemChange);
 
-		// Multi-tab sync. Order matters: `key === null` (another tab called
-		// clear()) must be handled BEFORE the key filter would swallow it, and
-		// every other key must be ignored — without that guard an unrelated write
-		// (ghsci_map_prefs, ghsci_ui_language, …) would fall through and silently
+		// Multi-tab sync. `key === null` is another tab's clear(), back to the default;
+		// every other key is ignored, or an unrelated write (ghsci_map_prefs, …) would
 		// reset an explicit theme choice. Never writes back.
 		const onStorage = (e: StorageEvent): void => {
 			if (e.storageArea && e.storageArea !== localStorage) return;
-			if (e.key === null) {
-				this.#mode = 'light';
-			} else if (e.key !== THEME_KEY) {
-				return;
-			} else if (e.newValue === null) {
-				this.#mode = 'light';
-			} else {
-				let parsed: unknown = null;
-				try {
-					parsed = JSON.parse(e.newValue);
-				} catch {
-					/* another tab wrote something unreadable; fall back below */
-				}
-				this.#mode = isThemeMode(parsed) ? parsed : 'light';
+			if (e.key !== null && e.key !== THEME_KEY) return;
+			let mode: unknown;
+			try {
+				mode = JSON.parse(e.newValue ?? 'null');
+			} catch {
+				/* another tab wrote something unreadable; fall back below */
 			}
+			this.#mode = isThemeMode(mode) ? mode : 'light';
 			this.apply();
 		};
 		window.addEventListener('storage', onStorage);

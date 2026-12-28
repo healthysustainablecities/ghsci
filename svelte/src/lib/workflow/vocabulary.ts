@@ -1,6 +1,6 @@
 // The one place any workflow enum meets a user.
 //
-// Three tables had grown over TWO axes that were being crushed into one:
+// Two axes, each with its own table:
 //
 //   run status  — what an execution did:  not_started · pending · blocked · ready ·
 //                 running · cancelling · succeeded · failed · cancelled · skipped
@@ -8,11 +8,8 @@
 //                 stale · blocked, plus the component-level running · failed ·
 //                 incomplete carried by AnalysisComponentState
 //
-// Because both were labelled from one table, `current` had to be laundered into
-// the run-status space to get a word at all — that was `settledPhaseStatus`, a
-// third table whose only job was translation, and it is gone. Each caller now
-// labels the axis it actually holds. The axes deliberately keep different words
-// where they mean different things: a task that `succeeded` is "Completed" (an
+// Each caller labels the axis it actually holds. They deliberately keep different
+// words where they mean different things: a task that `succeeded` is "Completed" (an
 // event finished), while an output that is `current` is "Up to date" (a property
 // that can later stop being true).
 import type { components } from '#lib/api/schema.js';
@@ -21,9 +18,8 @@ import * as m from '#lib/paraglide/messages.js';
 
 export type Condition = 'none' | 'ok' | 'busy' | 'attention' | 'error';
 
-/** Phase keys as users hear them. The noun and the gerund derive from ONE record
- *  so they cannot drift — three spellings of "compute indicators" is how the
- *  vocabularies multiplied in the first place. */
+/** Phase keys as users hear them, the noun and the gerund in ONE record so that they
+ *  cannot drift. */
 const PHASES: Record<string, { name: () => string; active: () => string }> = {
 	data_preparation: { name: m.phase_prepare, active: m.phase_prepare_active },
 	indicator_computation: { name: m.phase_compute, active: m.phase_compute_active },
@@ -35,8 +31,7 @@ export function phaseName(phaseKey: string | null | undefined): string {
 }
 
 /** What a phase is doing right now. '' when nothing maps — callers that need a
- *  fallback use `|| '…'` (NOT `??`: '' is not nullish, and that bug once rendered
- *  a blank detail line under "Running…"). */
+ *  fallback use `|| '…'` (NOT `??`: '' is not nullish). */
 export function phaseActivity(phaseKey: string | null | undefined): string {
 	return PHASES[phaseKey ?? '']?.active() ?? '';
 }
@@ -129,9 +124,8 @@ export function loaderStepName(nodeRef: string): string {
 	return STEPS[role]?.() ?? sentenceCase(role);
 }
 
-/** `raster_grid` → `Raster grid`. Sentence case, not the CSS `capitalize` the
- *  inspector used: that title-cases every word AND cannot restore a lost
- *  capital, which is how "OpenStreetMap" would come back as "Openstreetmap". */
+/** `raster_grid` → `Raster grid`. Not the CSS `capitalize`, which title-cases every
+ *  word. */
 export function sentenceCase(value: string): string {
 	const words = value.replaceAll('_', ' ').replaceAll('-', ' ').trim();
 	return words ? words[0].toUpperCase() + words.slice(1) : value;
@@ -145,8 +139,7 @@ const RUN_LABELS: Record<string, () => string> = {
 	running: m.status_running,
 	cancelling: m.status_cancelling,
 	succeeded: m.status_completed,
-	// "Stopped", not "Failed" — the toast and the failure banner on Analysis have
-	// always said stopped, while the table beside them said failed.
+	// "Stopped", not "Failed", as the end-of-run message says it.
 	failed: m.status_stopped,
 	cancelled: m.status_cancelled,
 	skipped: m.status_skipped
@@ -220,8 +213,7 @@ const CONDITIONS: Record<string, Condition> = {
 	unavailable: 'none'
 };
 
-/** The semantic colour bucket for any member of either axis. The one replacement
- *  for the three hand-rolled status-dot implementations. */
+/** The semantic colour bucket for any member of either axis. */
 export function statusCondition(status: string | null | undefined): Condition {
 	if (!status) return 'none';
 	return CONDITIONS[status] ?? 'none';
@@ -247,8 +239,7 @@ export function projectStatus(
 
 export type ReasonCode = components['schemas']['AnalysisComponentState']['reason_codes'][number];
 
-/** Why an output stopped being up to date. The API has always sent these; nothing
- *  rendered them, so "Out of date" was a verdict with no cause attached. */
+/** Why an output stopped being up to date. */
 export const REASONS: Record<ReasonCode, () => string> = {
 	missing_map_layers: m.reason_map_layers,
 	missing_indicator_results: m.reason_results,

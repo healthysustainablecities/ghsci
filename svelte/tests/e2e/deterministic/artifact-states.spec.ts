@@ -605,7 +605,7 @@ test("a pinned card being updated keeps its own unit, not the new metric's", asy
 	await expect(live).toHaveText(`${FRESH_FOOD}. Value: ${value}. ${updating}`);
 	release();
 	await expect(card).toContainText(TRANSIT);
-	await expect(card.locator('dd')).toHaveText(/^\d+\.\d % with access$/);
+	await expect(card.locator('dd')).toHaveText(/^\d+\.\d% with access$/);
 });
 
 test("a pinned card closes when the new metric's raster cannot be had", async ({ page }) => {
@@ -1106,7 +1106,7 @@ test.describe('the app language', () => {
 		await spanish(ARTIFACT_SCENARIOS.current_without_map_results);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
 		await expect(page.getByRole('button', { name: 'Sobre estas cifras' })).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Explorar en Análisis' }).first()).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Explorar los resultados' }).first()).toBeVisible();
 
 		// Analysis: the tools' names and the page's title.
 		// The newer routes win; the older stay for the tiles the Overview still asks for.

@@ -1,35 +1,49 @@
 <script lang="ts">
-	// Just-in-time contextual help: a small info icon that opens a short text
-	// popover. Drop it beside a section heading or a tricky field. Copy comes from
-	// the inlang messages (pass the resolved string), so it's translatable.
+	// ⓘ beside a name or a heading: the words that explain it, on demand, so the page can
+	// stay short.
 	import { Info } from '@lucide/svelte';
-	import { Popover } from 'bits-ui';
+	import type { Snippet } from 'svelte';
+	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { cn } from '#lib/utils.js';
 
-	let { content, title }: { content: string; title?: string } = $props();
-
-	let open = $state(false);
+	let {
+		content,
+		title,
+		label = m.help_more_information(),
+		children,
+		class: className,
+		...rest
+	}: {
+		content: string;
+		title?: string;
+		/** What the button is called. */
+		label?: string;
+		/** Finer print under the text. */
+		children?: Snippet;
+		class?: string;
+		[key: string]: unknown;
+	} = $props();
 </script>
 
-<Popover.Root bind:open>
+<Popover.Root>
 	<Popover.Trigger
 		type="button"
-		aria-label={m.help_more_information()}
-		title={m.help_more_information()}
-		class="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-5 items-center justify-center rounded-full outline-hidden focus-visible:ring-2"
+		aria-label={label}
+		title={label}
+		class={cn(
+			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2 pointer-coarse:size-11',
+			className
+		)}
+		{...rest}
 	>
-		<Info class="size-3.5" />
+		<Info class="size-3.5" aria-hidden="true" />
 	</Popover.Trigger>
-	<Popover.Portal>
-		<Popover.Content
-			align="start"
-			sideOffset={6}
-			class="bg-popover text-popover-foreground z-50 w-72 rounded-lg border p-3 text-sm shadow-md outline-hidden"
-		>
-			{#if title}
-				<p class="mb-1 font-medium">{title}</p>
-			{/if}
-			<p class="text-muted-foreground leading-relaxed">{content}</p>
-		</Popover.Content>
-	</Popover.Portal>
+	<Popover.Content align="start" sideOffset={6} class="w-72 space-y-1.5 p-3 text-sm">
+		{#if title}
+			<p class="font-medium">{title}</p>
+		{/if}
+		<p class="text-muted-foreground leading-relaxed">{content}</p>
+		{@render children?.()}
+	</Popover.Content>
 </Popover.Root>

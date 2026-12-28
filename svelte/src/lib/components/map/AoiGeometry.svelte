@@ -9,7 +9,8 @@
 	import {
 		aoiBufferLinePaint,
 		aoiRegionFillPaint,
-		aoiRegionLinePaint
+		aoiRegionLinePaint,
+		geometryCollection
 	} from '#lib/components/map/aoi.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
@@ -23,19 +24,12 @@
 	} = $props();
 
 	const regionStyle = $derived(resolveLayerStyle('region', undefined, prefsStore.prefs));
-
-	function collection(geometry: GeoJSON.Geometry | null): GeoJSON.FeatureCollection {
-		return {
-			type: 'FeatureCollection',
-			features: geometry ? [{ type: 'Feature', geometry, properties: {} }] : []
-		};
-	}
 </script>
 
-<GeoJSONSource id="aoi-buffer" data={collection(bufferGeometry)}>
+<GeoJSONSource id="aoi-buffer" data={geometryCollection(bufferGeometry)}>
 	<LineLayer id="aoi-buffer:line" paint={aoiBufferLinePaint(regionStyle, themeStore.resolved)} />
 </GeoJSONSource>
-<GeoJSONSource id="aoi-region" data={collection(regionGeometry)}>
+<GeoJSONSource id="aoi-region" data={geometryCollection(regionGeometry)}>
 	<FillLayer id="aoi-region:fill" paint={aoiRegionFillPaint()} />
 	<LineLayer id="aoi-region:line" paint={aoiRegionLinePaint(regionStyle, themeStore.resolved)} />
 </GeoJSONSource>

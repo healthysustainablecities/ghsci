@@ -19,7 +19,6 @@
 	// `params` carries ONLY OsmLoaderParams fields (the loader is extra="forbid");
 	// `aoi_bbox` is derived from the region at apply, so it is never written here.
 
-	const LOADER = 'osm_loader';
 	const DEFAULT_PROVIDER: OsmExtractSource = 'Geofabrik';
 
 	const osm = $derived(projectStore.config.sources.osm ?? null);
@@ -54,7 +53,12 @@
 	// `metadata` defaults to the fixed constant; the upload path passes a copy
 	// carrying the original filename in `short_name`.
 	function setOsmParams(params: OsmSource['params'], metadata: OsmMetadata = OSM_METADATA): void {
-		projectStore.config.sources.osm = { loader: LOADER, preset: null, params, metadata };
+		projectStore.config.sources.osm = {
+			loader: 'osm_loader',
+			preset: null,
+			params,
+			metadata
+		};
 	}
 
 	function setMode(next: 'download' | 'upload'): void {
@@ -67,10 +71,6 @@
 			// (source_path) lands once the dropzone reports a successful upload.
 			setOsmParams({});
 		}
-	}
-
-	function setProvider(next: OsmExtractSource): void {
-		setOsmParams({ osm_extract_source: next });
 	}
 
 	const MODES = [
@@ -101,7 +101,7 @@
 			label={m.osm_provider()}
 			value={provider}
 			options={PROVIDERS}
-			onvalue={setProvider}
+			onvalue={(next) => setOsmParams({ osm_extract_source: next })}
 			description={m.osm_provider_hint()}
 		/>
 	{:else}

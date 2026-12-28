@@ -4,7 +4,9 @@
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { CountryCodeCombobox, type CountryOption } from '#lib/components/country/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card } from '#lib/components/ui/card/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
@@ -13,31 +15,27 @@
 	import * as m from '#lib/paraglide/messages.js';
 
 	const enumsQuery = catalogEnumsQuery();
-	let countryCode = $state(projectStore.config.country?.code ?? '');
+	const countryCode = $derived((projectStore.config.country?.code ?? '').trim().toUpperCase());
 	const countries = $derived(
-		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
-			[]) as CountryOption[]
+		(enumsQuery.data as { countries?: CountryOption[] } | undefined)?.countries ?? []
 	);
-	const normalizedCountry = $derived(countryCode.trim().toUpperCase());
-	const selectedCountry = $derived(
-		countries.find((country) => country.code.toUpperCase() === normalizedCountry)
+	const countriesFailed = $derived(!enumsQuery.data && enumsQuery.isError);
+	// Whether the list has the country is not known before the list is.
+	const countriesNotice = $derived(
+		enumsQuery.data
+			? null
+			: countriesFailed
+				? m.general_countries_failed()
+				: m.general_countries_loading()
 	);
-	const countryIsValid = $derived(/^[A-Z]{2}$/.test(normalizedCountry) && Boolean(selectedCountry));
+	const countryKnown = $derived(countries.some(({ code }) => code.toUpperCase() === countryCode));
 
-	function normalizeCountryCode(value: string): string {
-		return value
-			.trim()
-			.toUpperCase()
-			.replace(/[^A-Z]/g, '')
-			.slice(0, 2);
+	function chooseCountry(code: string): void {
+		if (code === countryCode) return;
+		projectStore.config.country = { code };
+		const { region } = projectStore.config;
+		if (region.kind === 'place') region.country_code = code;
 	}
-
-	$effect(() => {
-		const storeCode = projectStore.config.country?.code ?? '';
-		if (storeCode.toUpperCase() !== countryCode.toUpperCase()) {
-			countryCode = storeCode;
-		}
-	});
 
 	const grid =
 		NEW_PROJECT_GRID === 'legacy_grid' ? m.aggregation_standard() : m.aggregation_custom();
@@ -46,16 +44,6 @@
 		restoreDefaultSettings(projectStore.config);
 		toast.success(m.general_defaults_restored());
 	}
-
-	$effect(() => {
-		const code = normalizeCountryCode(countryCode);
-		const storeCode = projectStore.config.country?.code ?? '';
-		if (code === storeCode.toUpperCase()) return;
-		projectStore.config.country = code ? { code } : null;
-		if (projectStore.config.region.kind === 'place') {
-			projectStore.config.region.country_code = code || undefined;
-		}
-	});
 </script>
 
 <svelte:head>
@@ -64,7 +52,7 @@
 
 <ConfigSection title={m.settings_section_general()} description={m.general_description()}>
 	<div class="max-w-2xl space-y-6">
-		<div class="bg-card text-card-foreground space-y-6 rounded-xl border p-6 shadow-sm">
+		<Card as="div" class="space-y-6">
 			<div class="space-y-2">
 				<Label for="project-name" class="text-sm font-semibold tracking-wide">
 					{m.general_name_label()}
@@ -74,42 +62,51 @@
 					type="text"
 					bind:value={projectStore.config.name}
 					aria-invalid={!projectStore.config.name}
-					aria-describedby="project-name-hint"
+					aria-describedby={projectStore.config.name ? 'project-name-hint' : 'project-name-error'}
 					placeholder={m.general_name_placeholder()}
 					class="transition-all duration-200"
 				/>
-				<p id="project-name-hint" class="text-muted-foreground text-xs">
-					{#if projectStore.config.name}
+				{#if projectStore.config.name}
+					<p id="project-name-hint" class="text-muted-foreground text-xs">
 						{m.general_name_hint()}
-					{:else}
-						<span class="text-destructive">{m.general_name_missing()}</span>
-					{/if}
-				</p>
+					</p>
+				{:else}
+					<FieldError id="project-name-error" message={m.general_name_missing()} />
+				{/if}
 			</div>
 
 			<div class="grid gap-4 sm:grid-cols-2">
 				<div class="space-y-2">
 					<Label for="project-country" class="text-sm font-semibold tracking-wide">
-						{m.general_country_label()}
+						{m.create_country_label()}
 					</Label>
 					<CountryCodeCombobox
 						id="project-country"
-						bind:value={countryCode}
+						value={countryCode}
+						onchange={chooseCountry}
 						{countries}
+						notice={countriesNotice}
 						aria-describedby="project-country-hint"
 					/>
-					<p id="project-country-hint" class="text-muted-foreground text-xs">
+					<div id="project-country-hint" class="text-muted-foreground text-xs">
 						<!-- Nothing for the resolved case: the control itself already reads
 							 "IT · Italy", and repeating the half of it under the field says
 							 the same thing twice. The slot still earns its place for the two
 							 states the control CANNOT show — a code that matches no country,
 							 and an empty field that needs to say what belongs in it. -->
-						{#if normalizedCountry && !countryIsValid}
-							<span class="text-destructive">{m.general_country_invalid()}</span>
-						{:else if !selectedCountry}
+						{#if countriesFailed}
+							<FieldError message={countriesNotice} />
+							<Button variant="link" size="xs" class="px-0" onclick={() => enumsQuery.refetch()}>
+								{m.try_again()}
+							</Button>
+						{:else if countriesNotice}
+							{countriesNotice}
+						{:else if countryCode && !countryKnown}
+							<FieldError message={m.create_country_required()} />
+						{:else if !countryCode}
 							{m.general_country_required()}
 						{/if}
-					</p>
+					</div>
 				</div>
 
 				<div class="space-y-2">
@@ -141,9 +138,9 @@
 					class="resize-none transition-all duration-200"
 				/>
 			</div>
-		</div>
+		</Card>
 
-		<div class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm">
+		<Card as="div" class="space-y-3">
 			<p class="text-sm font-semibold tracking-wide">{m.general_defaults_title()}</p>
 			<p class="text-muted-foreground text-sm">
 				{m.general_defaults_description({ grid })}
@@ -151,7 +148,7 @@
 			<Button variant="outline" size="sm" onclick={() => (restoreOpen = true)}>
 				{m.general_defaults_button()}
 			</Button>
-		</div>
+		</Card>
 	</div>
 </ConfigSection>
 

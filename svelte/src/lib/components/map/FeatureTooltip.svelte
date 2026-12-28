@@ -39,7 +39,7 @@
 			{#if onclose}
 				<button
 					type="button"
-					class="text-muted-foreground hover:text-foreground focus-visible:ring-ring -mt-0.5 -mr-1 rounded-sm outline-hidden focus-visible:ring-2"
+					class="text-muted-foreground hover:text-foreground focus-visible:ring-ring touch-area pointer-coarse:after:-inset-4 -mt-0.5 -mr-1 rounded-sm outline-hidden focus-visible:ring-2"
 					aria-label={m.card_close()}
 					onclick={onclose}
 				>

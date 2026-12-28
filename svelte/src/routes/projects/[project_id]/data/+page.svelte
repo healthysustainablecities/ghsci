@@ -4,15 +4,14 @@
 	// recorded is left out. Below, the snapshots saved of the city.
 	import { goto } from '$app/navigation';
 	import { ChevronRight, Copy, ExternalLink } from '@lucide/svelte';
-	import { onDestroy } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { toast } from 'svelte-sonner';
 	import * as m from '#lib/paraglide/messages.js';
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { projectSourcesQuery, type DataSource } from '#lib/api/sources.js';
 	import CitySnapshots from '#lib/components/project/CitySnapshots.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { projectPath } from '#lib/nav/paths.js';
@@ -73,41 +72,11 @@
 	const citation = ({ citations, credit }: DataSource) =>
 		[...citations, credit].filter(Boolean).join('\n');
 
-	let copied = $state<number | 'all' | null>(null);
-	let forget: ReturnType<typeof setTimeout> | undefined;
-	onDestroy(() => clearTimeout(forget));
-	async function copy(what: number | 'all') {
-		const text =
-			what === 'all' ? sources.map(citation).filter(Boolean).join('\n\n') : citation(sources[what]);
-		try {
-			await navigator.clipboard.writeText(text);
-		} catch {
-			toast.error(m.data_copy_failed());
-			return;
-		}
-		copied = what;
-		clearTimeout(forget);
-		forget = setTimeout(() => (copied = null), 1500);
-	}
-
 	const COLUMNS =
 		'grid grid-cols-2 gap-x-5 px-4 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.62fr)] md:items-center';
 	/** Under the name of its row, past the chevron. */
 	const INDENT = 'pl-6';
 </script>
-
-{#snippet copyButton(what: number | 'all', label: string)}
-	<!-- Both words hold their room, so that the button keeps its size. -->
-	<Button variant="outline" onclick={() => copy(what)}>
-		<Copy aria-hidden="true" />
-		<span class="grid">
-			<span class={cn('col-start-1 row-start-1', copied === what && 'invisible')}>{label}</span>
-			<span class={cn('col-start-1 row-start-1', copied !== what && 'invisible')}>
-				{m.data_copied()}
-			</span>
-		</span>
-	</Button>
-{/snippet}
 
 {#snippet away(href: string, text: string)}
 	<a
@@ -130,7 +99,7 @@
 	{/if}
 {/snippet}
 
-{#snippet details(source: DataSource, index: number)}
+{#snippet details(source: DataSource)}
 	<div class="grid gap-x-10 gap-y-5 pt-1 pr-4 pb-5 pl-10 text-sm md:grid-cols-[1.15fr_1fr]">
 		{#if citation(source) || source.page_url}
 			<div class="min-w-0 space-y-3">
@@ -147,7 +116,12 @@
 					</div>
 				{/if}
 				<div class="flex flex-wrap gap-2">
-					{#if citation(source)}{@render copyButton(index, m.data_copy())}{/if}
+					{#if citation(source)}
+						<CopyButton size="default" text={citation(source)}>
+							<Copy aria-hidden="true" />
+							{m.data_copy()}
+						</CopyButton>
+					{/if}
 					{#if source.page_url}
 						<Button
 							variant="outline"
@@ -217,9 +191,13 @@
 				<p class="text-muted-foreground mt-1 text-sm">{m.data_lead({ count: sources.length })}</p>
 			{/if}
 		</div>
-		{#if sources.length}{@render copyButton('all', m.data_copy_all())}{/if}
+		{#if sources.length}
+			<CopyButton size="default" text={() => sources.map(citation).filter(Boolean).join('\n\n')}>
+				<Copy aria-hidden="true" />
+				{m.data_copy_all()}
+			</CopyButton>
+		{/if}
 	</header>
-	<p class="sr-only" role="status">{copied === null ? '' : m.data_copied()}</p>
 
 	{#if listing.data?.prepared_at}
 		{#if changedSince && sources.length}
@@ -281,7 +259,7 @@
 						</div>
 						{#if shown}
 							<div role="row" id="source-{index}">
-								<div role="cell" aria-colspan={3}>{@render details(source, index)}</div>
+								<div role="cell" aria-colspan={3}>{@render details(source)}</div>
 							</div>
 						{/if}
 					</div>

@@ -1,10 +1,9 @@
 // What the Data page reads: the sources behind the project's results, and the
 // snapshots saved of its city.
-import { browser } from '$app/env';
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { forProject, unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 
 export type DataSource = components['schemas']['DataSource'];
@@ -15,18 +14,14 @@ export function projectSourcesOptions(projectId: string) {
 		queryKey: queryKeys.projectSources(projectId),
 		staleTime: 30_000,
 		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/sources', {
-					params: { path: { project_id: projectId } }
-				})
-			)
+			unwrap(await api.GET('/api/v1/projects/{project_id}/sources', forProject(projectId)))
 	});
 }
 
 export function projectSourcesQuery(projectId: () => string) {
 	return createQuery(() => ({
 		...projectSourcesOptions(projectId()),
-		enabled: browser && !!projectId()
+		enabled: !!projectId()
 	}));
 }
 
@@ -35,10 +30,6 @@ export function citySnapshotsOptions(projectId: string) {
 	return queryOptions({
 		queryKey: queryKeys.citySnapshots(projectId),
 		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/city-snapshots', {
-					params: { path: { project_id: projectId } }
-				})
-			)
+			unwrap(await api.GET('/api/v1/projects/{project_id}/city-snapshots', forProject(projectId)))
 	});
 }

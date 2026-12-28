@@ -1,7 +1,5 @@
-// Config TYPE definitions for the project store's draft document, extracted from
-// project.svelte.ts so the reactive class file stays focused on coordination.
-// Re-exported wholesale from #lib/stores/project.svelte so existing consumers'
-// imports are unchanged.
+// The types of the project store's draft document. The ones other areas use are
+// re-exported from #lib/stores/project.svelte.
 
 /** Outcome of opening/creating a project. A discriminated union so callers can
  *  branch on success (close the selector) vs. failure (keep it open + show why)
@@ -13,7 +11,7 @@ export type ProjectOpenResult =
 	| { ok: false; message: string; unsaved?: boolean };
 
 // The current project's draft config — a single runes-backed document, authored
-// incrementally (general + region now; population/OSM later). It is a
+// incrementally. It is a
 // *partial draft*: persisted permissively to the backend via `PUT …/draft`
 // and only validated as a complete ProjectConfig at apply. See
 // docs/architecture/04_CONFIGURATION_MANAGEMENT.md "Draft vs snapshot".
@@ -22,8 +20,7 @@ export type ProjectOpenResult =
 //   - backend draft → source of truth (survives reload / other machines)
 //   - localStorage  → offline cache (instant paint) + a pointer to the
 //                     current project id (resume-on-open)
-// Writes ship the whole document (PUT-replace); last-write-wins is fine at
-// single-user/single-machine scale (the upgrade is RFC 7386 merge-patch).
+// Writes ship the whole document (PUT-replace), naming the version it was made on.
 //
 // A `type` (not `interface`) so it gets TypeScript's implicit index signature
 // and stays assignable to the generated `DraftBody` request type (`{ name,
@@ -123,9 +120,6 @@ export type ProjectDraftConfig = {
 	documentation?: DocumentationCfg;
 };
 
-// Internal helper types for ProjectDraftConfig's sections. Only StreetNetwork
-// (and its unions) are exported — StreetNetworkEditor consumes them; the rest
-// have no external consumers.
 type NetworkProfile = 'ghsci_pedestrian' | 'walking' | 'cycling' | 'driving';
 type PedestrianSampleModel = 'network' | 'grid';
 
@@ -200,7 +194,7 @@ export interface AggregationCfg {
 }
 // The report's settings (backend settings.reporting). Text left out falls back
 // to the report's standard wording in that language.
-export interface ReportImageCfg {
+interface ReportImageCfg {
 	path: string;
 	credit?: string;
 	description?: string;
@@ -213,9 +207,9 @@ export type ReportTextField =
 	| 'demographics_and_health_equity'
 	| 'environmental_disaster_context'
 	| 'additional_context';
-export type ReportLanguageCfg = Partial<Record<ReportTextField, string | null>>;
+type ReportLanguageCfg = Partial<Record<ReportTextField, string | null>>;
 export type BoundaryLayerKind = 'administrative' | 'urban';
-export interface BoundaryLayerCfg {
+interface BoundaryLayerCfg {
 	path: string;
 	where?: string | null;
 	source: string;
@@ -310,7 +304,7 @@ export interface OsmSource {
 // for a preset-less (custom) source — `SourceSelection` requires title +
 // attribution + license + at least one citation. Unlike OSM there's no universal
 // constant: transit provenance is per-operator, supplied per feed by the user.
-export interface GtfsMetadata {
+interface GtfsMetadata {
 	title: string;
 	attribution: string;
 	license: string;

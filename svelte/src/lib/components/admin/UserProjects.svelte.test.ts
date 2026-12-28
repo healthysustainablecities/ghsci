@@ -4,6 +4,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	projects: [{ id: 'p1', codename: 'it_turin_2026_prj', name: 'Turin' }],
 	candidates: [{ id: 'u-bob', email: 'bob@example.org', status: 'active' }],
+	usersFail: false,
 	post: vi.fn()
 }));
 
@@ -11,9 +12,11 @@ vi.mock('#lib/api/client.js', () => ({
 	api: {
 		GET: (path: string) =>
 			Promise.resolve(
-				path === '/api/v1/admin/users'
-					? { data: { items: mocks.candidates }, error: undefined }
-					: { data: mocks.projects, error: undefined }
+				path === '/api/v1/admin/users' && mocks.usersFail
+					? { data: undefined, error: {} }
+					: path === '/api/v1/admin/users'
+						? { data: { items: mocks.candidates }, error: undefined }
+						: { data: mocks.projects, error: undefined }
 			),
 		POST: mocks.post
 	}
@@ -75,4 +78,20 @@ test('a transfer is confirmed before it happens, then sent once with a key stabl
 	expect(mocks.post.mock.calls[0][1].params.header).toEqual({
 		'Idempotency-Key': 'admin-transfer:p1:u-bob'
 	});
+});
+
+test('recipients that could not be read are said so, and asked for again', async () => {
+	mocks.usersFail = true;
+	const screen = await render(UserProjects, { props: { userId: 'u-ada' } });
+	const select = screen.getByLabelText('Transfer to').element() as HTMLSelectElement;
+	select.focus();
+	await expect
+		.element(screen.getByText('Could not load the accounts to transfer to.'))
+		.toBeInTheDocument();
+
+	mocks.usersFail = false;
+	select.blur();
+	select.focus();
+	await expect.poll(() => select.options.length).toBeGreaterThan(1);
+	expect(screen.getByText(/Could not load the accounts/).elements()).toHaveLength(0);
 });

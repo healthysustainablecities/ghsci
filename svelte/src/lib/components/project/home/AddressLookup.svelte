@@ -27,8 +27,8 @@
 	} = $props();
 
 	let address = $state('');
-	let pending = $state<AbortController | null>(null);
-	let result = $state<AddressLookupResponse | null>(null);
+	let pending = $state.raw<AbortController | null>(null);
+	let result = $state.raw<AddressLookupResponse | null>(null);
 	let problem = $state('');
 	let field = $state<HTMLInputElement | null>(null);
 	let heading = $state<HTMLElement | null>(null);

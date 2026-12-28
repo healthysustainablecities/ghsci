@@ -13,7 +13,6 @@
 	// API call; a refusal reaches BaseMap as the source's error, which sends a 401
 	// to sign in.
 	import type { FilterSpecification, GeoJSONSource as MaplibreGeoJSONSource } from 'maplibre-gl';
-	import { browser } from '$app/env';
 	import { GeoJSONSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
 	import { layersManifestQuery, type LayerManifestEntry } from '#lib/api/layers.js';
 	import { shouldRetryQuery } from '#lib/api/submit.js';
@@ -44,7 +43,7 @@
 	// The manifest's own URL, versioned by the generation it describes. Absolute,
 	// as the worker has no document to resolve a relative one against.
 	const url = $derived(
-		browser && layer.geojson_url && !manifest.data?.pipeline_running
+		layer.geojson_url && !manifest.data?.pipeline_running
 			? new URL(layer.geojson_url, window.location.origin).href
 			: null
 	);

@@ -3,7 +3,7 @@
 	import { ArrowRight, Copy, Ellipsis, ExternalLink, Pencil, Trash2 } from '@lucide/svelte';
 	import type { components } from '#lib/api/schema.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
+	import { conditionTextClass, StatusDot } from '#lib/components/ui/status-pill/index.js';
 	import { projectPath } from '#lib/nav/paths.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatDate, formatNumber } from '#lib/utils.js';
@@ -106,14 +106,10 @@
 					conditionTextClass(status.condition)
 				)}
 			>
-				<span
-					aria-hidden="true"
-					class={cn(
-						'size-2 rounded-full',
-						conditionDotClass(status.condition),
-						status.condition === 'busy' && 'animate-pulse'
-					)}
-				></span>
+				<StatusDot
+					condition={status.condition}
+					class={status.condition === 'busy' ? 'animate-pulse' : ''}
+				/>
 				{status.label}
 			</span>
 			<span class="text-muted-foreground tabular-nums">{when}</span>
