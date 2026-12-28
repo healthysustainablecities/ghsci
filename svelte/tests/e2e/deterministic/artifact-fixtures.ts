@@ -57,6 +57,8 @@ export type ArtifactScenario = {
 	transitUnit?: string;
 	/** The year's NDVI as a raster input layer over the study area. */
 	satellite?: boolean;
+	/** Healthcare is read by walking distance too. */
+	walkingAccess?: boolean;
 	/** The workspace's rendered reports; none by default. */
 	reports?: { status: 'absent' | 'available' | 'updating' | 'stale' | 'failed'; items: unknown[] };
 	/** How the project card states the condition: the state block's title, or for
@@ -890,7 +892,8 @@ export async function installArtifactFixture(
 									slug: HEALTHCARE.slug,
 									name: HEALTHCARE.name,
 									description: HEALTHCARE.summary,
-									result_set_id: HEALTHCARE.resultSetId
+									result_set_id: HEALTHCARE.resultSetId,
+									access_key: scenario.walkingAccess ? 'healthcare' : null
 								}
 							].map((item) => ({ ...item, raster_url: GRID_RASTER_URLS[item.result_set_id] }))
 						: []
@@ -1138,7 +1141,7 @@ export async function installArtifactFixture(
 					scoring: 'binary',
 					statistic: 'share_within'
 				},
-				exploratory: false,
+				exploratory: url.searchParams.get('statistic') === 'median_distance',
 				horizon_m: 2000,
 				area_files: [],
 				groups: [],

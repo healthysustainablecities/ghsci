@@ -49,7 +49,7 @@ vi.mock('#lib/components/results/ResultsMap.svelte', async () => ({
 
 import Harness from './AnalysisPageTestHarness.svelte';
 import { scaleColours } from '#lib/colours/index.js';
-import { setUrl } from '../pageMock.svelte';
+import { setShallowUrl, setUrl } from '../pageMock.svelte';
 import { createAppQueryClient } from '#lib/api/queryClient.js';
 import { ApiProblemError } from '#lib/api/submit.js';
 import { currentRun } from '#lib/workflow/currentRun.svelte.js';
@@ -509,6 +509,7 @@ beforeEach(() => {
 	});
 	goto.mockReset();
 	replaceState.mockReset();
+	replaceState.mockImplementation(setShallowUrl);
 	// No intent by default — every test that wants one opts in.
 	setUrl('/projects/p1/analysis');
 	currentRun.panelOpen = false;
@@ -3086,6 +3087,31 @@ test('picking an indicator within a distance leaves the address alone', async ()
 	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
 	await screen.getByRole('option', { name: 'Cafe' }).click();
 	expect(replaceState).not.toHaveBeenCalled();
+});
+
+test('Back opens the map the address names, not the one it was first opened on', async () => {
+	// The router gives the entry's first address as `page.url`.
+	setUrl('/projects/p1/analysis?layer=population');
+	setShallowUrl('/projects/p1/analysis?metric=cafe&view=distance');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(choice(screen, 'Distance')).toBeChecked();
+	await expect.poll(() => mapped(screen.getByRole('option', { name: 'Cafe' }))).toBe(true);
+	// The layer the address no longer names does not hide it.
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'true');
+	// A later link is another address.
+	setUrl('/projects/p1/analysis?metric=sp_access_bar_score');
+	await expect.poll(() => mapped(screen.getByRole('option', { name: 'Bar' }))).toBe(true);
+});
+
+test('an address that names an indicator names the one picked, back on Within too', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await choice(screen, 'Distance').click();
+	await choice(screen, 'Within').click();
+	expect(written()).toEqual({ metric: 'sp_access_bar_score' });
+	await screen.getByRole('option', { name: 'Cafe' }).click();
+	expect(written()).toEqual({ metric: 'cafe' });
 });
 
 test('?view=distance on an indicator without a distance shows it as ever', async () => {

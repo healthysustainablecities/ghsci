@@ -8,4 +8,11 @@ export { choroplethScale, type ChoroplethScale } from './scale';
 export { emptyBelowFor, fixedScaleFor, isCount, PERCENT_BREAKS } from './fixedScales';
 export { legendClasses, type ClassTally, type LegendClass } from './legend';
 export { distributionBars, distributionLimits, type DistributionBar } from './distribution';
-export { foldClasses, kilometres, walkingBars, walkingScale, walkingText } from './walking';
+export {
+	exactDistance,
+	foldClasses,
+	kilometres,
+	walkingBars,
+	walkingScale,
+	walkingText
+} from './walking';

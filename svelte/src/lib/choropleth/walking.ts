@@ -53,8 +53,17 @@ export function foldClasses(tally: ClassTally, breaks: readonly number[]): Class
 /** A limit as a scale in km writes it: 0.25, 1.5, 2. */
 export const kilometres = (metres: number): string => formatNumber(metres / 1000);
 
-/** A measured walk, no finer than it is known: 350 m, 1.4 km. */
-export const walkingText = (metres: number): string =>
+const distanceText = (metres: number, digits: number): string =>
 	Math.round(metres) < 1000
 		? formatNumber(Math.round(metres), { style: 'unit', unit: 'meter' })
-		: formatNumber(metres / 1000, { style: 'unit', unit: 'kilometer', maximumFractionDigits: 1 });
+		: formatNumber(metres / 1000, {
+				style: 'unit',
+				unit: 'kilometer',
+				maximumFractionDigits: digits
+			});
+
+/** A measured walk, no finer than it is known: 350 m, 1.4 km. */
+export const walkingText = (metres: number): string => distanceText(metres, 1);
+
+/** A distance someone set, such as how far a walk is searched, to the metre: 700 m, 1.25 km. */
+export const exactDistance = (metres: number): string => distanceText(metres, 3);

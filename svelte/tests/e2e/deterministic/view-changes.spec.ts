@@ -63,3 +63,23 @@ test('the map fills the page, with nothing to scroll to under it', async ({ page
 	const main = page.locator('#main-content');
 	expect(await main.evaluate((one) => one.scrollHeight - one.clientHeight)).toBe(0);
 });
+
+test('Back to Analysis opens the map its address names', async ({ page }) => {
+	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+	await page.goto(`${OVERVIEW}/analysis`);
+	// Not the indicator the page opens on by itself.
+	const healthcare = page.getByRole('option', { name: 'Healthcare' });
+	await healthcare.click();
+	const distance = page.getByRole('radio', { name: 'Distance' });
+	await distance.click();
+	const address = /\/analysis\?metric=healthcare_access&view=distance$/;
+	await expect(page).toHaveURL(address);
+
+	await page.locator(`header a[href="${OVERVIEW}"]`).click();
+	await expect(page).toHaveURL(new RegExp(`${OVERVIEW}$`));
+	await expect(distance).toHaveCount(0);
+	await page.goBack();
+	await expect(page).toHaveURL(address);
+	await expect(distance).toBeChecked();
+	await expect(healthcare).toHaveAttribute('aria-checked', 'true');
+});

@@ -58,13 +58,20 @@
 	const queryClient = useQueryClient();
 	const projectId = () => projectStore.id;
 	const projectWorkspace = projectWorkspaceQuery(projectId);
+	/** The address on screen. After `replaceState`, and on Back to an entry it changed,
+	 *  `page.url` is still the address from before the change. */
+	const visibleUrl = () => page.shallow?.url ?? page.url;
+	// What the page is asked to open on: the address it arrived at, then each later link's,
+	// never what the page itself writes there.
+	const arrival = { from: page.url.href, url: visibleUrl() };
+	const requested = () => (page.url.href === arrival.from ? arrival.url : page.url).searchParams;
 	const results = createAnalysisResultsController(
 		projectId,
 		() =>
 			projectWorkspace.isError && projectWorkspace.data?.indicator_reads_paused
 				? undefined
 				: projectWorkspace.data,
-		() => page.url.searchParams.get('metric')
+		() => requested().get('metric')
 	);
 	const layerState = createAnalysisLayersController(
 		projectId,
@@ -88,7 +95,7 @@
 	let layersOpen = $state(false);
 	let openedLayer: string | null = null;
 	$effect(() => {
-		const id = page.url.searchParams.get('layer');
+		const id = requested().get('layer');
 		const layer = id === openedLayer ? null : layerState.layers.find((one) => one.id === id);
 		if (!layer) return;
 		openedLayer = id;
@@ -138,8 +145,7 @@
 		() => ({
 			projectId: projectId(),
 			workspace: projectWorkspace.data,
-			opens:
-				!!projectStore.config?.custom_areas?.report_by_areas && !page.url.searchParams.has('layer'),
+			opens: !!projectStore.config?.custom_areas?.report_by_areas && !requested().has('layer'),
 			// Read late: the two controllers read each other.
 			get access() {
 				return access;
@@ -147,21 +153,21 @@
 		}),
 		() => (sideView = 'areas'),
 		() => {
-			if (accessMode === 'distance') writeView();
+			if (accessMode === 'distance' || visibleUrl().searchParams.has('metric')) writeView();
 		}
 	);
 	const areaFrame = $derived(areas.frame);
 	/** The result on the map: the areas' or the grid's. An access one is read at the
 	 *  distance the control holds. */
 	const shownItem = $derived(areas.published ?? results.frame?.item ?? null);
-	// Read once: `replaceState` leaves `page.url` as it was. It stays from one access
-	// metric to the next, and says nothing of a metric without a distance.
+	// Read once. It stays from one access metric to the next, and says nothing of a metric
+	// without a distance.
 	let accessMode = $state<AccessMode>(
-		page.url.searchParams.get('view') === 'distance' ? 'distance' : 'within'
+		requested().get('view') === 'distance' ? 'distance' : 'within'
 	);
 	/** The address opens the map on screen: its metric, and how its access is read. */
 	function writeView() {
-		const url = new SvelteURL(page.url.href);
+		const url = new SvelteURL(visibleUrl().href);
 		const metric = areas.measure?.key ?? results.selectedFamilyKey;
 		if (metric) url.searchParams.set('metric', metric);
 		if (accessMode === 'distance') url.searchParams.set('view', accessMode);

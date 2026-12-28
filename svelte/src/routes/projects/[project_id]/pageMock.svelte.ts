@@ -12,10 +12,15 @@ import { SvelteURL } from 'svelte/reactivity';
 const ORIGIN = 'http://localhost';
 
 const url = new SvelteURL('/projects/p1', ORIGIN);
+let shallow = $state.raw<{ url: URL } | null>(null);
 
 export const page = {
 	get url(): URL {
 		return url;
+	},
+	/** The address on screen where `replaceState` changed it: `url` stays as it was. */
+	get shallow(): { url: URL } | null {
+		return shallow;
 	},
 	get params(): { project_id?: string } {
 		const parts = url.pathname.split('/');
@@ -27,4 +32,10 @@ export const page = {
  *  root-relative URL, with or without a query string. */
 export function setUrl(next: string): void {
 	url.href = next.startsWith(ORIGIN) ? next : `${ORIGIN}${next}`;
+	shallow = null;
+}
+
+/** What `replaceState` does, and what Back to an entry it changed gives. */
+export function setShallowUrl(next: string | URL): void {
+	shallow = { url: new SvelteURL(next, ORIGIN) };
 }

@@ -94,6 +94,16 @@ test('by walking distance each area reads its walk, and the city none', async ()
 	expect(screen.getByText(/whole city/i).query()).toBeNull();
 });
 
+test.each([
+	[700, 'More than 700 m'],
+	[1250, 'More than 1.25 km']
+])('a search of %i m is named as it is, not rounded', async (horizon, text) => {
+	const screen = await render(AreasPanel, {
+		areas: areas({ measure, horizon, rows: [{ ...row('Coast', null), beyond: true }] })
+	});
+	await expect.element(screen.getByRole('cell', { name: text, exact: true })).toBeVisible();
+});
+
 test('overlapping areas say why the map shows outlines', async () => {
 	const screen = await render(AreasPanel, {
 		areas: areas({ measure, overlap: true })
