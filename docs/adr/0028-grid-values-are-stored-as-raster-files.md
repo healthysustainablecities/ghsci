@@ -72,6 +72,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
 6. **When the grid changes, every layer of the old grid stops being readable.** The input rows go in the grid loader's transaction, and a result set whose `grid_digest` is not the current one has no values. Readers treat it as decision 12 says, and the project shows its indicators as needing a run.
    - **A run in which an indicator fails** publishes what it computed, and the failed indicator is "not computed". When every indicator fails, nothing is published and the previous results stay.
    - **Amended 2026-12-22 (owner's decision).** Until then such a run published only when no result of the current grid was served; otherwise the previous results stayed, so that a complete set was never replaced by a part of it. The phase still counted as done, so those older results were marked current for the new settings, and one indicator that always fails kept every new result of its project from being shown.
+   - **Added 2026-12-28.** What a run published cannot change. So when a run is taken up again after a restart, an indicator that had failed stays failed and is not tried again; the next run computes it.
 
 7. **A step is up to date only if its layers are.** A loader is skipped when the digests in its manifest match what is stored. For the grid those digests are the layers':
    - the manifest records the digest of every grid key the step wrote, and the absence of every key it retired;

@@ -41,7 +41,7 @@ import graphlib
 import logging
 import time
 from collections import deque
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -157,6 +157,7 @@ class Orchestrator:
         envelope_factory: FailureEnvelopeFactory | None = None,
         on_project_database_invalidated: Callable[[], None] | None = None,
         completed_task_keys: set[str] | None = None,
+        failed_indicators: Mapping[str, str] | None = None,
     ) -> None:
         self._envelope_factory = envelope_factory or FailureEnvelopeFactory(
             redactor=Redactor(scratch_dir),
@@ -182,6 +183,10 @@ class Orchestrator:
         """node_refs of tasks a previous attempt durably completed. A resumed
         task's row is immutable here: it re-executes only to rebuild in-memory
         state, and no dispatch outcome may rewrite it."""
+        self._failed_indicators = dict(failed_indicators or {})
+        """Indicators that failed on a previous attempt of this run, with the reason.
+        They stay failed: the results may already be published without them, and what
+        a run published cannot change."""
         self._resumed_task_ids: set[TaskId] = set()
         """Task ids of ``_completed_task_keys``, resolved once the plan exists.
         The single filter every terminal write path checks."""
@@ -1347,6 +1352,13 @@ class Orchestrator:
                 ready.extend(sorter.get_ready())
                 while ready and len(in_flight) < max_workers:
                     slug = ready.popleft()
+                    if slug in self._failed_indicators:
+                        any_failed = True
+                        failed_slugs.add(slug)
+                        terminal.add(slug)
+                        self._failures.append((slug, self._failed_indicators[slug]))
+                        sorter.done(slug)
+                        continue
                     if slug in self._completed_task_keys:
                         task = self._global.task.get(tid_by_slug[slug])
                         if task.indicator_result_set_id is None:

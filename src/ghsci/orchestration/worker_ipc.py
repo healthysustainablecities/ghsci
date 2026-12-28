@@ -103,6 +103,8 @@ class WorkerJob(BaseModel):
     """Tasks already succeeded before a restart."""
     completed_tasks: list[TaskRow] = []
     """Durable completed rows, including outputs the resumed executor adopts."""
+    failed_indicators: dict[str, str] = {}
+    """Indicators that failed before a restart, with the reason; not tried again."""
     pmtiles_data_generation: str | None = None
     """Serving-tiles directory key for an ``indicator_computation`` job — the
     current data-preparation phase run id the map client fetches

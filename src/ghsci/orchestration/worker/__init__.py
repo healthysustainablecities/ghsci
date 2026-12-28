@@ -434,6 +434,7 @@ def _run_job(job: WorkerJob) -> int:
             lineage_emitter=build_lineage_emitter(deployment, strict=False),
             cleanup_paths_on_terminal=[Path(p) for p in job.staged_paths],
             completed_task_keys=set(job.completed_task_keys),
+            failed_indicators=job.failed_indicators,
         )
         # prepare() emits tasks_planned + run_running; dispatch() emits per-task +
         # run_complete. The orchestrator never raises out of dispatch() (it marks
