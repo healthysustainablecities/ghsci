@@ -93,7 +93,7 @@ from ghsci.loaders.builtins._gtfs_fetch import (
     link_cache_scope,
 )
 from ghsci.loaders.builtins._mdb_api import Dataset
-from ghsci.loaders.builtins.gtfs import GtfsLoaderParams
+from ghsci.loaders.builtins.gtfs import SERVICE_REVISION, GtfsLoaderParams
 from ghsci.loaders.taxonomies.gtfs_vocab import (
     DayOfWeek,
     TimeWindow,
@@ -723,6 +723,7 @@ def _check_inputs(project: _Project) -> str:
             project.entries,
             project.window,
             project.days,
+            SERVICE_REVISION,
             project.headway_model,
             project.interpolate,
             project.routes.key(),
@@ -926,6 +927,7 @@ def _loader_params(
         return None
     return GtfsLoaderParams(
         feature_type_id="check",
+        service_revision=SERVICE_REVISION,
         feed_paths=[str(path)],
         time_window=project.window,
         service_days=first.get("service_days"),

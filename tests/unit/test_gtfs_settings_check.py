@@ -92,6 +92,7 @@ def test_a_timetable_with_days_of_its_own_is_checked_on_them(tmp_path: Path) -> 
         project,
         _REQUEST,
     )
+    assert checked.served_stops_in_area == 2  # S3 is the terminal.
     assert (checked.representative_date, checked.date_range) == (
         MARCH["representative_date"],
         tuple(MARCH["date_range"]),

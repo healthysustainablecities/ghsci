@@ -154,6 +154,10 @@ def _wait_until_deleted(client: TestClient) -> None:
 def test_a_snapshot_runs_again_offline_and_touches_nothing_of_the_project(
     client: TestClient, pid: str, tmp_path: Path, offline: list[Any]
 ) -> None:
+    output = _output(client, pid, "data_preparation")
+    inputs = (output.artifact_manifest_json or {})["provenance"]["inputs"]
+    gtfs = next(entry for entry in inputs if entry["role"] == "gtfs")
+    assert gtfs["parameters"]["service_revision"] == "boarding_2026"
     saved = _save(client, pid)
     held = client.get(f"{_url(pid)}/{saved['id']}").json()
     assert held["rerun"] is None

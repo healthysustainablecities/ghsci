@@ -15,9 +15,8 @@ applies no frequency cutoff — see below.)
 
 Workflow (linear, no cascade):
 1. Read each operator-supplied GTFS .zip via ``gtfs_kit.read_feed``.
-2. ``compute_stop_stats(dates=analysis_dates(params), headway_start,
-   headway_end, split_directions=...)`` — gtfs-kit replaces ~240 LOC
-   of legacy custom headway math. ``analysis_dates`` is
+2. Count ordinary boardings in [start, end) and compute the existing
+   per-day statistic. Historical inputs replay the original counters. ``analysis_dates`` is
    ``[representative_date]`` by default, or every ``service_days`` date
    in ``date_range`` when set (the published GHSCI v0 temporal
    reduction); multi-date runs then average the per-date headways per
@@ -136,6 +135,9 @@ def _owner_slot(
             (p.identity_sha256 for p in mine if p.project_id == project_id), None
         )
     return link_cache_scope(catalog.project_owner(project_id)), pinned_sha256
+
+
+SERVICE_REVISION: Literal["boarding_2026"] = "boarding_2026"
 
 
 class GtfsLoaderParams(BaseModel):
@@ -295,6 +297,11 @@ class GtfsLoaderParams(BaseModel):
     'direction_id']).mean()`` then ``min``), so pooling counts a stop's two
     directions together and reports a shorter headway than legacy on a bidirectional
     route. The default ``False`` follows Conveyal R5 / OpenTripPlanner and legacy."""
+
+    service_revision: Literal["boarding_2026"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """Resolved by apply and full check. Missing on historical loader inputs."""
 
     headway_model: Literal["gtfs_kit", "legacy", "legacy_corrected"] = Field(
         default="gtfs_kit",
@@ -1083,7 +1090,7 @@ class GtfsLoader:
             artifact_kind="gtfs_stop_statistics",
             producer="ghsci.loaders.gtfs",
             # "3": feed_id is the zip's content hash, not its file name.
-            producer_version="3",
+            producer_version="4" if params.service_revision else "3",
             input_manifest={"loader_input_fingerprint": ctx.input_fingerprint},
             force=ctx.force_refresh,
         )
@@ -1131,6 +1138,11 @@ class GtfsLoader:
                     name=None,
                     source_record_ref=source_record_ref,
                     attributes_json={
+                        **(
+                            {"service_revision": params.service_revision}
+                            if params.service_revision
+                            else {}
+                        ),
                         "stop_id": rec.raw_stop_id,
                         "namespaced_stop_id": rec.namespaced_stop_id,
                         "feed_id": rec.feed_id,
@@ -1355,7 +1367,9 @@ class GtfsLoader:
         # with pandas, the headway engine with gtfs-kit's stricter grammar. Stops served
         # only by rows the engine cannot read are emitted with a null headway and read as
         # "no frequent service". We keep them — but we say so rather than failing quietly.
-        unparseable = engine_unparseable_times(feed.stop_times)
+        unparseable = (
+            0 if params.service_revision else engine_unparseable_times(feed.stop_times)
+        )
         if unparseable:
             _LOG.warning(
                 "GTFS feed %s: %d stop_times rows have a departure_time the headway "
@@ -1388,18 +1402,48 @@ class GtfsLoader:
         if not in_span:
             return
         dates = in_span
+        from ghsci.loaders.builtins._gtfs_boarding import (
+            boarding_days,
+            legacy_boarding_feed,
+        )
+
+        gaps = params.headway_model == "gtfs_kit"
+        if params.service_revision:
+            split_directions = (
+                _split_directions(feed, feed_path, params, dates)
+                if gaps
+                else not params.legacy_no_direction_split
+            )
+            per_date, in_window_counts, served_days = boarding_days(
+                expanded, dates, time_start, time_end, gaps=gaps, split=split_directions
+            )
+            if not in_window_counts:
+                return
+        else:
+            # Snapshots from before the boarding revision used inclusive counts.
+            in_window_counts, served_days = _in_window_counts_and_days(
+                feed=expanded, dates=dates, time_start=time_start, time_end=time_end
+            )
+            if gaps:
+                per_date, split_directions = _gtfs_kit_stats(
+                    feed, feed_path, params, dates, time_start, time_end
+                )
         if params.headway_model != "gtfs_kit":
             # Legacy always splits by direction (a missing direction_id is a direction
             # of its own; ``legacy_corrected`` takes the next stop), unless the project
             # pools them.
             split_directions = not params.legacy_no_direction_split
             stats = legacy_stop_stats(
-                feed,
+                legacy_boarding_feed(feed, expanded)
+                if params.service_revision
+                else feed,
                 dates=dates,
                 time_start=time_start,
                 time_end=time_end,
                 split_directions=split_directions,
-                corrected=params.headway_model == "legacy_corrected",
+                numeric_times=bool(params.service_revision),
+                corrected=params.headway_model == "legacy_corrected"
+                and not params.service_revision,
             )
             if split_directions and "directions_labelled" in stats.columns:
                 pooled = int((~stats["directions_labelled"]).sum())
@@ -1415,30 +1459,6 @@ class GtfsLoader:
                         len(stats),
                     )
         else:
-            per_date, split_directions = _gtfs_kit_stats(
-                feed, feed_path, params, dates, time_start, time_end
-            )
-
-        # Codex M9 review round 2 #1 (MEDIUM): gtfs-kit's
-        # ``num_trips`` from compute_stop_stats counts all-day
-        # trips, NOT trips within the headway window. So a stop
-        # with only midday service would get num_trips > 0 but
-        # mean_headway=None — the served_stops gate must NOT
-        # rely on that count or it leaks out-of-window-only stops
-        # back into the curated layer. Compute the in-window count
-        # ourselves: stop_times rows whose trip is active on the
-        # representative_date AND whose departure_time falls within
-        # the configured window. This becomes BOTH the served_stops
-        # gate AND the emitted ``num_trips`` value (the indicator-
-        # relevant count, not gtfs-kit's all-day reading).
-        in_window_counts, served_days = _in_window_counts_and_days(
-            feed=expanded,
-            dates=dates,
-            time_start=time_start,
-            time_end=time_end,
-        )
-        # gtfs-kit's rows, one per stop.
-        if params.headway_model == "gtfs_kit":
             stats = reduce_stop_stats(
                 per_date, dates=dates, split_directions=split_directions
             )
@@ -1533,17 +1553,9 @@ class GtfsLoader:
             )
 
 
-def _gtfs_kit_stats(
-    feed: Any,
-    feed_path: Path,
-    params: GtfsLoaderParams,
-    dates: list[str],
-    time_start: str,
-    time_end: str,
-) -> tuple[Any, bool]:
-    """gtfs-kit's per-stop statistics (a row per stop, direction when split, and date),
-    and whether they were split by direction. ``reduce_stop_stats`` makes them one row
-    per stop, once the in-window days it may take the coverage from are counted."""
+def _split_directions(
+    feed: Any, feed_path: Path, params: GtfsLoaderParams, dates: list[str]
+) -> bool:
     # Probe EVERY analysis date, not just representative_date: gtfs-kit raises for any
     # single date whose active trips all have a blank direction_id, so a verdict taken
     # on one date and applied to a 43-date range crashes the entire ingest the first
@@ -1566,6 +1578,21 @@ def _gtfs_kit_stats(
             len(dates),
             params.representative_date,
         )
+    return split_directions
+
+
+def _gtfs_kit_stats(
+    feed: Any,
+    feed_path: Path,
+    params: GtfsLoaderParams,
+    dates: list[str],
+    time_start: str,
+    time_end: str,
+) -> tuple[Any, bool]:
+    """gtfs-kit's per-stop statistics (a row per stop, direction when split, and date),
+    and whether they were split by direction. ``reduce_stop_stats`` makes them one row
+    per stop, once the in-window days it may take the coverage from are counted."""
+    split_directions = _split_directions(feed, feed_path, params, dates)
     timed = copy.copy(_timed_trips_only(feed))
     # gtfs-kit maps this column to seconds and sorts them. Mapped from ``string``,
     # pandas 3.1 keeps a blank as pd.NA, which no sort can compare; from ``object``

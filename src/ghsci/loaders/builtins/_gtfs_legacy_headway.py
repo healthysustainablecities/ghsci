@@ -68,6 +68,7 @@ def legacy_stop_stats(
     time_end: str,
     split_directions: bool,
     corrected: bool = False,
+    numeric_times: bool = False,
 ) -> pd.DataFrame:
     """``stop_id, mean_headway, headway_p85, service_coverage`` for every stop with a
     departure in the window, one row per stop (the shape ``reduce_stop_stats`` returns).
@@ -114,7 +115,7 @@ def legacy_stop_stats(
         mode_times = stop_times[stop_times["trip_id"].isin(running["trip_id"])]
         departure = mode_times["departure_time"]
         in_window: Any  # an array when the times are read as seconds, a Series as text
-        if corrected:
+        if corrected or numeric_times:
             seconds = _departure_seconds(departure)
             in_window = (seconds >= _seconds(time_start)) & (
                 seconds < _seconds(time_end)

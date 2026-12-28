@@ -235,6 +235,10 @@ def _layer_facts(inputs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]
     over from an earlier run was not made for these results."""
     facts: dict[str, dict[str, Any]] = {}
     fresh = {role: e["details"] for role, e in inputs.items() if not e["carried_over"]}
+    if "gtfs" in inputs:
+        revision = inputs["gtfs"]["parameters"].get("service_revision")
+        if revision is not None:
+            facts["gtfs"] = {"service_revision": revision}
     if ndvi := fresh.get("ndvi_year"):
         year = int(ndvi["year"])
         facts["ndvi_year"] = {
