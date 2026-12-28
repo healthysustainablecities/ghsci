@@ -2,7 +2,12 @@
 // that distance itself. The first is kept per project and destination in localStorage
 // (never in the config), starting at the published threshold. Every figure is the access
 // view's and carries what it was read at, so an old share is never shown for a new distance.
-import { accessAnswerQuery, type AccessAnswer, type AccessMode } from '#lib/api/access.js';
+import {
+	accessAnswerQuery,
+	rasterUrl,
+	type AccessAnswer,
+	type AccessMode
+} from '#lib/api/access.js';
 import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
 import { useRasterTileJson } from '#lib/api/layers.js';
@@ -148,17 +153,19 @@ export function createAccessController(
 		// At the published distance the view's squares are the published ones.
 		if (!answer || areas || !answer.view.exploratory) return null;
 		const { raster_key, distance_raster_key, no_result_raster_key, horizon_m } = answer.view;
-		const url = (key: string | null) =>
-			key ? `/api/v1/projects/${projectId}/rasters/${key}.json` : null;
 		return answer.mode === 'distance'
 			? {
-					rasterUrl: url(distance_raster_key),
-					noneUrl: url(no_result_raster_key),
+					rasterUrl: rasterUrl(projectId, distance_raster_key),
+					noneUrl: rasterUrl(projectId, no_result_raster_key),
 					scale: walkingScale(horizon_m),
 					transparentBelow: null,
 					format: walkReading(horizon_m)
 				}
-			: { rasterUrl: url(raster_key), scale: SHARE_SCALE, transparentBelow: null };
+			: {
+					rasterUrl: rasterUrl(projectId, raster_key),
+					scale: SHARE_SCALE,
+					transparentBelow: null
+				};
 	}
 	// The server prunes old view rasters: a view whose raster is gone is no answer. It is
 	// read again, which writes the raster, and only then is the raster asked for again:

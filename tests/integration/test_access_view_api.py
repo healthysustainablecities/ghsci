@@ -794,7 +794,7 @@ def test_the_residents_of_a_class_are_those_of_its_squares(city: City) -> None:
     horizon = _ok(city, SHORT)["horizon_m"]
     medians = _medians(city, SHORT)
     people = city.project.grid_layers.values("population_total")
-    last = {fid for fid, m in medians.items() if m is None or m > horizon or m >= 500}
+    last = {fid for fid, m in medians.items() if m is None or m >= 500}
     past = {fid for fid in last if (m := medians[fid]) is None or m > horizon}
     counts = _ok(city, SHORT, statistic="median_distance", breaks=[250, 500])["classes"]
     assert sum(counts["population"]) == pytest.approx(sum(people[f] for f in medians))
@@ -834,8 +834,11 @@ def test_the_squares_counted_are_the_squares_coloured(city: City) -> None:
     """Those of the distance raster and of the no-result one together."""
     body = _ok(city, SHORT, statistic="median_distance", breaks=[250, 500])
     drawn: list[set[Any]] = []
-    for name in ("distance_raster_key", "no_result_raster_key"):
-        assert body[name] is not None, name
+    for raster in ("distance", "no_result"):
+        name = f"{raster}_raster_key"
+        assert body[name] is not None, (
+            f"no {raster} raster: the city has no such square"
+        )
         files = rasters.raster_files(city.root, body[name])
         assert files is not None, name
         # A tile colours a value inside the reporting scope only.

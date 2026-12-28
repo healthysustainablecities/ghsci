@@ -34,6 +34,10 @@ async function fetchAccessView(
 	return unwrap(result);
 }
 
+/** The address of the value raster `key` of a project; null for none. */
+export const rasterUrl = (projectId: string, key: string | null | undefined) =>
+	key ? `/api/v1/projects/${projectId}/rasters/${key}.json` : null;
+
 type AccessGroup = AccessView['groups'][number];
 
 /** How a reader sees the access to a destination: the residents within a distance of it,
@@ -153,11 +157,9 @@ export function walkingMap(
 	unsettled: boolean
 ) {
 	const { data } = view;
-	const url = (key: string | null | undefined) =>
-		key ? `/api/v1/projects/${projectId}/rasters/${key}.json` : null;
 	return {
-		url: url(data?.distance_raster_key),
-		none: url(data?.no_result_raster_key),
+		url: rasterUrl(projectId, data?.distance_raster_key),
+		none: rasterUrl(projectId, data?.no_result_raster_key),
 		walk: data ?? null,
 		tally: data?.classes ? foldClasses(data.classes, walkingScale(data.horizon_m).breaks) : null,
 		resultSetId: null,
