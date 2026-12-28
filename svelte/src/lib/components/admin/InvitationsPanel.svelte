@@ -257,9 +257,9 @@
 									variant={DELIVERY_VARIANTS[delivery] ?? 'outline'}
 									title={deliveryHint(invite)}
 								>
-									{#if delivery === 'Emailed'}
+									{#if DELIVERY_VARIANTS[delivery] === 'ok'}
 										<Mail aria-hidden="true" />
-									{:else if delivery === 'Not delivered' || delivery === 'Address rejected'}
+									{:else if DELIVERY_VARIANTS[delivery] === 'destructive'}
 										<MailX aria-hidden="true" />
 									{:else}
 										<MailQuestion aria-hidden="true" />

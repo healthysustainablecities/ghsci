@@ -43,7 +43,8 @@
 	}
 </script>
 
-<AlertDialog.Root bind:open={recentMfa.open}>
+<!-- Escape closes it too, and is a cancel: the action waits on the answer. -->
+<AlertDialog.Root bind:open={() => recentMfa.open, (open) => !open && cancel()}>
 	<AlertDialog.Overlay />
 	<AlertDialog.Content class="max-w-sm">
 		<AlertDialog.Title>Confirm it is you</AlertDialog.Title>

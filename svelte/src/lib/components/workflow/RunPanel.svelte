@@ -231,7 +231,7 @@
 			{answer.answer}
 		</h2>
 		{#if about}<p class="text-muted-foreground text-xs tabular-nums">{about}</p>{/if}
-		{#if progress?.fraction != null}
+		{#if progress && status.percent !== null}
 			<div class="bg-muted my-2 h-1 overflow-hidden rounded-full" aria-hidden="true">
 				<div
 					class="bg-busy-foreground/70 h-full transition-[width] duration-500"

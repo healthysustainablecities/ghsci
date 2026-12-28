@@ -315,3 +315,16 @@ test('Load more asks for the next page by its page_token', async () => {
 	expect(mocks.get.mock.calls[1][1].params.query).toEqual({ page_token: 'v1.next' });
 	await expect.element(screen.getByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
 });
+
+test('the delivery icon says whether anybody has to act', async () => {
+	mocks.items = [
+		{ ...LIVE, id: 'sent', email: 'sent@example.org', delivery_state: 'relay_sent' },
+		{ ...LIVE, id: 'failed', email: 'failed@example.org', delivery_state: 'relay_failed' }
+	];
+	const screen = await render(InvitationsPanel);
+
+	const icon = (label: string) => screen.getByText(label).element().querySelector('svg');
+	await expect.element(screen.getByText('SMTP relay accepted')).toBeInTheDocument();
+	expect(icon('SMTP relay accepted')).toHaveClass('lucide-mail');
+	expect(icon('SMTP delivery failed')).toHaveClass('lucide-mail-x');
+});

@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Three small faults corrected. Pressing Escape on "Confirm it is you" now cancels the action that was waiting, where it used to leave its buttons disabled. The invitations table shows the right icon for a sent and a failed email. A run waiting for a free slot no longer draws a full progress bar.
 - Analysis: a map of access to a destination can be read in two ways, chosen in the bar over the map. **Within** is the map as before: the share of each square's street points within the walking distance the slider holds. **Distance** colours the squares, or your own areas, by the walk itself, in kilometres, and a small chart shows how residents are spread over the walking distances. The page's address keeps the choice. On a phone the choice stands above the slider, which is longer and easier to set. "Daily living amenities nearby", a count, has no Distance.
 - One compact legend for the maps in colour classes, on Analysis and the Overview: a short title with its unit, and one bar of the colours with the limits under it. **Show classes** opens the full name and each class's share of the squares and of the residents and starts closed, so more of the map shows. On Analysis the map's buttons are now on the right, clear of it.
 - Overview: the walking maps use the same limits as Analysis, 0.25, 0.5, 1, 1.5 and 2 km, up to the distance searched. They used to follow the distance the access figures are counted at.

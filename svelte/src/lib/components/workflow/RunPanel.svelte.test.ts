@@ -295,6 +295,16 @@ test('offline: it says so and offers nothing', async () => {
 	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();
 });
 
+test('a run waiting for its turn draws no progress bar', async () => {
+	await open({
+		running: true,
+		notice: { kind: 'capacity', text: '' },
+		action: { label: 'Cancel', kind: 'cancel' }
+	});
+	await expect.element(heading()).toHaveTextContent('Waiting for a free slot');
+	expect(document.querySelector('.h-1.overflow-hidden')).toBeNull();
+});
+
 test('Escape closes it', async () => {
 	await open();
 	await expect.element(heading()).toHaveFocus();
