@@ -1232,35 +1232,11 @@ async function preserveDrawing(page: Page): Promise<void> {
 	});
 }
 
-test('the Data page lists a satellite dataset as a source, with what was read', async ({
+test('the Data page lists the sources of the results, and opens each on how to cite it', async ({
 	page
 }) => {
-	// Ends on the open card, so the end-of-test audit covers it as well.
+	// Ends on open rows, so the end-of-test audit covers them as well.
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
-	const read = (layer: string, dataset: string, found: number) => ({
-		layer,
-		dataset,
-		provider: `${dataset} publisher`,
-		attribution: `${dataset} attribution`,
-		license: `${dataset} terms`,
-		source_url: 'https://example.org/dataset',
-		period_from: '2025-05-01',
-		period_to: '2025-08-31',
-		scenes_found: found,
-		ingest: null
-	});
-	await page.route('**/api/v1/projects/*/assets*', (route) =>
-		route.fulfill({
-			json: {
-				items: [],
-				reads: [
-					read('ndvi_year', 'Sentinel-2 L2A', 279),
-					read('landsat_hot_season', 'Landsat Collection 2 Level-2', 54),
-					read('s2_hot_season', 'Sentinel-2 L2A', 120)
-				]
-			}
-		})
-	);
 	const snapshot = {
 		id: '01a1110f-0000-7000-8000-000000000001',
 		label: 'City in 2026',
@@ -1327,14 +1303,31 @@ test('the Data page lists a satellite dataset as a source, with what was read', 
 	);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/data`);
 
-	await expect(page.getByText('2 of 2 sources')).toBeVisible();
+	await expect(page.getByText("The 3 sources behind this city's results.")).toBeVisible();
+	// The three columns side by side: an ignore rule that matches this folder makes
+	// Tailwind skip it, and the classes only this page uses are then never made.
+	const tops = await page
+		.getByRole('columnheader')
+		.evaluateAll((cells) => cells.map((cell) => Math.round(cell.getBoundingClientRect().top)));
+	expect(tops).toEqual([tops[0], tops[0], tops[0]]);
 	await expect(page.getByText('City in 2026', { exact: true })).toBeVisible();
 	await page.getByText('What it was made from').click();
 	await expect(page.getByText(/2025 \(projection\) · R2023A · retrieved/)).toBeVisible();
-	await page.getByRole('button', { name: /Sentinel-2 L2A/ }).click();
-	await expect(page.getByText('NDVI, year')).toBeVisible();
-	await expect(page.getByText('120 scenes')).toBeVisible();
-	await expect(page.getByText(/no file is kept/)).toBeVisible();
+	await page.getByRole('button', { name: /WorldPop/ }).click();
+	await expect(page.getByText('worldpop_2025.tif')).toBeVisible();
+	// anywhere on the row: the button covers it, so the click is meant to land there
+	await page.getByText('Access, green space, urban heat').click({ force: true });
+	await expect(page.getByText('399 satellite scenes')).toBeVisible();
+	await expect(page.getByText('Contains modified Copernicus Sentinel data')).toBeVisible();
+});
+
+test('a project without data has no Data page', async ({ page }) => {
+	const scenario = Object.values(ARTIFACT_SCENARIOS).find((s) => s.mapLayers === 'missing')!;
+	await installArtifactFixture(page, scenario);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/data`);
+	await expect(page).toHaveURL(`/projects/${FIXTURE_PROJECT_ID}`);
+	const tabs = page.getByRole('navigation', { name: 'Project pages' }).getByRole('link');
+	await expect(tabs).toHaveText(['Overview', 'Analysis']);
 });
 
 test('a satellite layer is drawn from its values, keyed, read and covered', async ({ page }) => {

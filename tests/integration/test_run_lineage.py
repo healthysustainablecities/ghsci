@@ -88,7 +88,7 @@ def _ingestion_runs(
         if task.ingestion_run_id is not None
     ]
     assert ids, "the chain's loaders record their ingestion runs"
-    return list(project_backend.ingestion_run.list_by_ids(ids))
+    return [project_backend.ingestion_run.get(run_id) for run_id in ids]
 
 
 @pytest.mark.integration

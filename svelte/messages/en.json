@@ -386,35 +386,51 @@
 	],
 	"custom_areas_where": "Only the rows where",
 	"custom_areas_where_hint": "A condition on the file's columns, such as type == 'district'.",
-	"data_loading": "Loading the data inventory…",
-	"data_read_attribution": "Attribution",
-	"data_read_dataset": "Dataset",
-	"data_read_for": "Read for",
-	"data_read_layers": [
+	"data_changed_since": "These sources belong to the last completed run. The settings have changed since.",
+	"data_checksum": "SHA-256 {checksum}",
+	"data_cite": "Cite",
+	"data_copied": "Copied",
+	"data_copy": "Copy citation",
+	"data_copy_all": "Copy all citations",
+	"data_copy_failed": "Your browser did not allow copying. Select the text and copy it instead.",
+	"data_credit": "Credit line",
+	"data_fact_crs": "Coordinates",
+	"data_fact_file": "File",
+	"data_fact_period": "Data from",
+	"data_fact_publisher": "Publisher",
+	"data_fact_release": "Version",
+	"data_fact_resolution": "Resolution",
+	"data_fact_retrieved": "Retrieved",
+	"data_fact_size": "Size",
+	"data_fact_through": "Read through",
+	"data_failed": "The sources could not be loaded",
+	"data_failed_hint": "Nothing is lost. Check your connection and try again.",
+	"data_hot_season": "{period} (hot season)",
+	"data_lead": [
 		{
 			"declarations": ["input count", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "{count} use",
-				"countPlural=other": "{count} uses"
+				"countPlural=one": "The source behind this city's results.",
+				"countPlural=other": "The {count} sources behind this city's results."
 			}
 		}
 	],
-	"data_read_license": "License",
-	"data_read_no_scene": "No scene found",
-	"data_read_note": "Scenes are read from the provider as they are needed: no file is kept.",
-	"data_read_provider": "Provider",
-	"data_read_scenes": [
-		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
-			"match": {
-				"countPlural=one": "{count} scene",
-				"countPlural=other": "{count} scenes"
-			}
-		}
-	],
-	"data_read_when": "read {when}",
+	"data_licence": "Licence",
+	"data_loading": "Loading the sources…",
+	"data_page": "Dataset page",
+	"data_page_title": "Data — GHSCI",
+	"data_paper": "Paper",
+	"data_source": "Source",
+	"data_topic_access": "access",
+	"data_topic_city_profile": "city profile",
+	"data_topic_density": "density",
+	"data_topic_green_space": "green space",
+	"data_topic_urban_heat": "urban heat",
+	"data_topic_walkability": "walkability",
+	"data_unrecorded": "The sources of these results were not recorded",
+	"data_unrecorded_hint": "They were made before GHSCI kept this record. Run the analysis again to list them.",
+	"data_used_for": "Used for",
 	"date_choose": "Choose date",
 	"date_field_day": "dd",
 	"date_field_month": "mm",

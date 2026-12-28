@@ -70,7 +70,7 @@ is how they are read, allocated and used. This is the contract, and what each pr
    dataset's certification, its citation and DOI included, is in the registry and, on the
    canonical grid, copied into the allocation manifest. The year the project asked for is the project's own target year and
    is not recorded on a run (a run is reused whenever the same product recurs, so it would
-   go stale): the Data page sets the vintage used against it, and cites only a dataset
+   go stale). The Data page says which vintage was used, and cites only a dataset
    the file is proven to be.
 
 ## How population is used

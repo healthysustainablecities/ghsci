@@ -287,12 +287,6 @@ const LOADER_NOUNS: Record<string, () => string> = {
 	sample_points: m.map_layer_sample_point
 };
 
-/** A raster layer by what it holds: the picture, as the map's layer list names it
- *  (the workflow panel names the images it is made from, `STEPS`). */
-export function layerName(role: string): string {
-	return LOADER_NOUNS[role]?.() ?? sentenceCase(role);
-}
-
 /** What a run would do, in one line: what it updates, then what it only checks
  *  (each of those keeps its result unless what it reads came out different).
  *  Indicators are counted, not named: a line cannot hold them. '' when nothing is named. */

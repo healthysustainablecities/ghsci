@@ -47,7 +47,7 @@ GHSCI's frontend, generated TypeScript SDK, Python notebooks, external dashboard
 - **(a) multi-step geometry / external-IO orchestration** — e.g. `region_service` (ROI resolve → buffer → reverse-geocode → disk cache → temp-file staging);
 - **(b) response assembly that joins multiple repositories or computes derived values** — e.g. `layers_service` (feature-count ∩ indicator-registry join → server-side choropleth quantiles → transport-layer promotion).
 
-Otherwise the route reads repositories directly: a single `repo.method()` + Pydantic mapping is **not** a service (projects list/draft/delete, assets inventory, current-region read, indicators list all do this). Do **not** wrap a trivial read in a service module for symmetry — that's the over-abstraction this rule guards against. The split is the *amount of domain work*, not a per-resource convention.
+Otherwise the route reads repositories directly: a single `repo.method()` + Pydantic mapping is **not** a service (projects list/draft/delete, current-region read, indicators list all do this). Do **not** wrap a trivial read in a service module for symmetry — that's the over-abstraction this rule guards against. The split is the *amount of domain work*, not a per-resource convention.
 
 ## Versioning policy
 
@@ -80,7 +80,7 @@ POST   /api/v1/projects/{project_id}/gtfs/downloads    # download and check a fe
 GET    /api/v1/projects/{project_id}/gtfs/downloads/{download_id}  # where it stands; the full check once ready
 GET    /api/v1/projects/{project_id}/snapshots        # (+ /{snapshot_id})
 GET    /api/v1/projects/{project_id}/runs
-GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
+GET    /api/v1/projects/{project_id}/sources          # the sources behind the results (Data page)
 GET    /api/v1/projects/{project_id}/rasters/{key}.json  # a value raster's TileJSON (ADR 0027)
 GET    /api/v1/projects/{project_id}/rasters/{key}/{z}/{x}/{y}.png  # its value tiles
 GET    /api/v1/projects/{project_id}/attribution      # the published figures' data credits (the map's attribution)
@@ -366,7 +366,7 @@ Cache-Control directives per endpoint class:
 | Catalog reads (`/indicators`, `/indicators/{slug}`, `/feature-types`, `/data-sources`, `/loaders`, `/reports`) | `public, max-age=300, must-revalidate` (5 min) |
 | Run / task state during a run (`/runs/{run_id}`, `/runs/{id}/tasks`) | `private, no-cache` (always revalidate; running state is volatile) |
 | Run / task state after terminal status | `private, max-age=86400, immutable` (24 h, immutable once succeeded/failed/cancelled) |
-| Indicator results (`/values`), and project reads any apply can change (layers manifest, assets, attribution, current region, workspace) | `private, max-age=0, must-revalidate` (the ETag still lets a 304 skip the body; `/values` is filtered through the current reporting scope, which is not yet part of its URL) |
+| Indicator results (`/values`), and project reads any apply can change (layers manifest, sources, attribution, current region, workspace) | `private, max-age=0, must-revalidate` (the ETag still lets a 304 skip the body; `/values` is filtered through the current reporting scope, which is not yet part of its URL) |
 | File-asset downloads | `private, max-age=2592000, immutable` (30 d, content-addressed so immutable) |
 | Map tiles and archives addressed by the current generation (`?v=`) | `private, max-age=31536000, immutable` (the URL names the bytes) |
 | SSE streams (`/events`) | `no-store` (real-time; no caching meaningful) |
@@ -811,7 +811,7 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `GET` | `/api/v1/projects/{id}/gtfs/downloads/{download_id}` | `specs/loaders/gtfs.md` (state, bytes so far and the full check: SHA-256, dates, modes, stops in the study area and the stops the run will measure; 404 once the server has forgotten it, and the client starts it again) |
 | `GET` | `/api/v1/projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets` | `specs/loaders/gtfs.md` (a feed's earlier copies from the Mobility Database API, newest first, each with its service dates; `available: false` and no request when the deployment has no token; cached 6 h) |
 | `GET` | `/api/v1/projects/{id}/gtfs/days` | `specs/loaders/gtfs.md` (the draft's hours, or the methodology's default ones, and the days picked from its timetables' calendars as the loader picks them: one week for all, or one per timetable when they share none) |
-| `GET` | `/api/v1/projects/{id}/assets` | `05_DATA_PIPELINE.md` (raw-data inventory powering the Data page) |
+| `GET` | `/api/v1/projects/{id}/sources` | `05_DATA_PIPELINE.md` (the sources behind the results on show, for the Data page; `prepared_at: null` before the first data preparation, `sources: null` for one that kept no record of them) |
 | `GET` | `/api/v1/projects/{id}/attribution` | `13_REPORTS.md` (the credits of the data the published figures were computed from, from the one attribution registry the report and the downloads print too: OpenStreetMap with the ODbL notice, the population dataset with its DOI, each timetable with its licence or `licence not stated`; the results map's attribution control reads it; 409 while a run holds the project DB) |
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
 | `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |

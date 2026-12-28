@@ -681,6 +681,27 @@ def test_changed_input_invalidation_cannot_be_restored(
     assert current is not None and current.stale_since is not None
 
 
+def test_a_reset_is_said_of_an_output_that_was_stale_already(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    phase = _phase(plane, _workflow(plane, project).id)
+    plane.phase_output.publish(
+        _output(plane, project, phase.id), invalidates=[], now=NOW
+    )
+    later = NOW + timedelta(hours=1)
+    for now, reason in (
+        (NOW, "partial_apply"),
+        (later, "project_reset"),
+        (later, "partial_apply"),
+    ):
+        plane.phase_output.invalidate_current(
+            project, "", "data_preparation", now=now, reason=reason
+        )
+    current = plane.phase_output.get_current(project, "", "data_preparation")
+    assert current is not None
+    assert (current.stale_since, current.invalidation_reason) == (NOW, "project_reset")
+
+
 # --- Phase lifecycle --------------------------------------------------
 
 

@@ -112,7 +112,7 @@ export const queryKeys = {
 		['city-snapshot', projectId, snapshotId] as const,
 	cityComparison: (projectId: string, olderId: string, newerId: string) =>
 		['city-comparison', projectId, olderId, newerId] as const,
-	projectAssets: (projectId: string) => ['project-assets', projectId] as const,
+	projectSources: (projectId: string) => ['project-sources', projectId] as const,
 	// `generation` names the published map whose data the credits are of.
 	projectAttributions: (projectId: string) => ['project-attribution', projectId] as const,
 	projectAttribution: (projectId: string, generation: string) =>

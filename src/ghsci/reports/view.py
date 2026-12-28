@@ -39,6 +39,7 @@ from typing import Any
 import yaml
 
 from ghsci.catalog.attribution import Credit
+from ghsci.catalog.data_sources import THRESHOLDS_CITATION, WALKABILITY_CITATION
 from ghsci.i18n import BASE_LOCALE, Catalogue
 from ghsci.reports import figures as F
 from ghsci.reports.context import (
@@ -57,19 +58,6 @@ TEMPLATE = "spatial"
 # its order: the series site, the spatial indicators study, the thresholds
 # study, the software. References, so never translated.
 _SITE = "https://www.healthysustainablecities.org"
-_SPATIAL_CITATION = (
-    "Boeing G, Higgs C, Liu S, Giles-Corti B, Sallis JF, Cerin E, et al. Using open "
-    "data and open-source software to develop spatial indicators of urban design and "
-    "transport features for achieving healthy and sustainable cities. The Lancet "
-    "Global Health. 2022;10(6):e907-e18. https://doi.org/10.1016/S2214-109X(22)00072-9."
-)
-_THRESHOLDS_CITATION = (
-    "Cerin E, Sallis JF, Salvo D, Hinckson E, Conway TL, Owen N, et al. Determining "
-    "thresholds for spatial urban design and transport features that support walking "
-    "to create healthy and sustainable cities: findings from the IPEN Adult study. "
-    "The Lancet Global Health. 2022;10(6):e895-e906. "
-    "https://doi.org/10.1016/S2214-109X(22)00068-7 "
-)
 _SOFTWARE_CITATION = (
     "Higgs C, Lowe M, Giles-Corti B, Boeing G, Delclòs-Alió X, Puig-Ribera A, et al. "
     "Global Healthy and Sustainable City Indicators: Collaborative development of an "
@@ -821,7 +809,7 @@ def _stat_sentences(
 def _citations(cat: Catalogue, context: ReportContext, words: dict[str, str]) -> str:
     """The credits page (:2612-2671 with ghsci.py :3744)."""
     study = "\n\n".join(
-        [_SITE, _SPATIAL_CITATION, _THRESHOLDS_CITATION, _SOFTWARE_CITATION]
+        [_SITE, WALKABILITY_CITATION, THRESHOLDS_CITATION, _SOFTWARE_CITATION]
     )
     c = context.citations
     block = (

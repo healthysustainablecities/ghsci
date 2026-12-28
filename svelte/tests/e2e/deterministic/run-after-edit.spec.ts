@@ -86,6 +86,7 @@ test('the top bar offers a run after a saved edit made the results stale', async
 		return route.fulfill({
 			json: {
 				project_id: FIXTURE_PROJECT_ID,
+				has_data: true,
 				map_layers: part(status),
 				indicators: part(status),
 				results: part(status),

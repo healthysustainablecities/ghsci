@@ -6764,14 +6764,14 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/assets": {
+    "/api/v1/projects/{project_id}/sources": {
       "get": {
         "tags": [
-          "assets"
+          "sources"
         ],
-        "summary": "List Assets",
-        "description": "The project's file-asset inventory, newest-first, and what it read with no\nfile recorded (``reads``). ``zone`` filters to one medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
-        "operationId": "list_assets",
+        "summary": "List Sources",
+        "description": "The sources of the results the project publishes now, one row each.",
+        "operationId": "list_sources",
         "security": [
           {
             "APIKeyCookie": []
@@ -6792,29 +6792,6 @@
               "format": "uuid",
               "title": "Project Id"
             }
-          },
-          {
-            "name": "zone",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "raw",
-                    "standardized",
-                    "curated",
-                    "serving",
-                    "report"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Zone"
-            }
           }
         ],
         "responses": {
@@ -6823,7 +6800,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AssetListResponse"
+                  "$ref": "#/components/schemas/DataSourcesResponse"
                 }
               }
             }
@@ -6842,9 +6819,6 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -9818,6 +9792,10 @@
             "type": "string",
             "title": "Project Id"
           },
+          "has_data": {
+            "type": "boolean",
+            "title": "Has Data"
+          },
           "map_layers": {
             "$ref": "#/components/schemas/AnalysisComponentState"
           },
@@ -9900,6 +9878,7 @@
         "type": "object",
         "required": [
           "project_id",
+          "has_data",
           "map_layers",
           "indicators",
           "results",
@@ -10150,668 +10129,6 @@
           "features"
         ],
         "title": "AreaSummaryResponse"
-      },
-      "AssetIngest": {
-        "properties": {
-          "run_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Run Id"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "running",
-              "succeeded",
-              "failed",
-              "cancelled"
-            ],
-            "title": "Status"
-          },
-          "started_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Started At"
-          },
-          "completed_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Completed At"
-          },
-          "code_version": {
-            "type": "string",
-            "title": "Code Version"
-          },
-          "source_content_sha256": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Content Sha256"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "run_id",
-          "status",
-          "started_at",
-          "code_version"
-        ],
-        "title": "AssetIngest",
-        "description": "The ``catalog.ingestion_run`` that produced this file.\n\nIts ``error`` is left out: it is the exception's own text, which can name a path\non the server.\n\nSix small facts only \u2014 ``parameters_json`` / ``details_json`` carry the\nfull allocation manifest (candidate rows, audit trail) and would inflate\nevery row of a list response."
-      },
-      "AssetItem": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "zone": {
-            "type": "string",
-            "enum": [
-              "raw",
-              "standardized",
-              "curated",
-              "serving",
-              "report"
-            ],
-            "title": "Zone"
-          },
-          "file_name": {
-            "type": "string",
-            "title": "File Name"
-          },
-          "format": {
-            "type": "string",
-            "title": "Format"
-          },
-          "sha256": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sha256"
-          },
-          "size_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Size Bytes"
-          },
-          "retrieved_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Retrieved At"
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
-          "license": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "License"
-          },
-          "attribution": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Attribution"
-          },
-          "source_slot": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Slot"
-          },
-          "ingestion_run_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ingestion Run Id"
-          },
-          "metadata": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Metadata",
-            "default": {}
-          },
-          "source": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AssetSource"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "spatial": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AssetSpatial"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "ingest": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AssetIngest"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "vintage": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AssetVintage"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "id",
-          "zone",
-          "file_name",
-          "format",
-          "retrieved_at"
-        ],
-        "title": "AssetItem",
-        "description": "One file asset + its source's citation block."
-      },
-      "AssetListResponse": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/AssetItem"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "reads": {
-            "items": {
-              "$ref": "#/components/schemas/AssetRead"
-            },
-            "type": "array",
-            "title": "Reads",
-            "default": []
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "title": "AssetListResponse"
-      },
-      "AssetRead": {
-        "properties": {
-          "layer": {
-            "type": "string",
-            "title": "Layer"
-          },
-          "dataset": {
-            "type": "string",
-            "title": "Dataset"
-          },
-          "provider": {
-            "type": "string",
-            "title": "Provider"
-          },
-          "attribution": {
-            "type": "string",
-            "title": "Attribution"
-          },
-          "license": {
-            "type": "string",
-            "title": "License"
-          },
-          "source_url": {
-            "type": "string",
-            "maxLength": 2083,
-            "minLength": 1,
-            "format": "uri",
-            "title": "Source Url"
-          },
-          "period_from": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Period From"
-          },
-          "period_to": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Period To"
-          },
-          "scenes_found": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scenes Found"
-          },
-          "release": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Release"
-          },
-          "ingest": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AssetIngest"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "layer",
-          "dataset",
-          "provider",
-          "attribution",
-          "license",
-          "source_url"
-        ],
-        "title": "AssetRead",
-        "description": "A dataset one step read without a file of it being recorded.\n\nA satellite scene is read by window from its provider: no file is kept, so the\nfile inventory says nothing of it, and the layer's one feature says what was\nread. The other data urban heat reads is fetched inside its step, which the\nfile recorder does not see; its run says what it read."
-      },
-      "AssetSource": {
-        "properties": {
-          "slot": {
-            "type": "string",
-            "title": "Slot"
-          },
-          "integration_role": {
-            "type": "string",
-            "enum": [
-              "population",
-              "osm",
-              "gtfs",
-              "region",
-              "reference_benchmark",
-              "custom"
-            ],
-            "title": "Integration Role"
-          },
-          "storage_type": {
-            "type": "string",
-            "enum": [
-              "raster",
-              "vector",
-              "tabular",
-              "network",
-              "gtfs"
-            ],
-            "title": "Storage Type"
-          },
-          "loader": {
-            "type": "string",
-            "title": "Loader"
-          },
-          "preset_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Preset Id"
-          },
-          "short_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Short Name"
-          },
-          "citations": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Citations",
-            "default": []
-          },
-          "methodology_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Methodology Url"
-          },
-          "source_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Url"
-          },
-          "coverage_spatial": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Coverage Spatial"
-          },
-          "coverage_temporal_from": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Coverage Temporal From"
-          },
-          "coverage_temporal_to": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Coverage Temporal To"
-          },
-          "upstream_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Upstream Version"
-          },
-          "last_known_upstream_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Known Upstream Version"
-          },
-          "expected_update_frequency": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "continuous",
-                  "daily",
-                  "weekly",
-                  "monthly",
-                  "annual",
-                  "irregular",
-                  "static"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Update Frequency"
-          },
-          "freshness": {
-            "type": "string",
-            "enum": [
-              "current",
-              "due",
-              "upstream_changed",
-              "unknown"
-            ],
-            "title": "Freshness"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "slot",
-          "integration_role",
-          "storage_type",
-          "loader",
-          "freshness"
-        ],
-        "title": "AssetSource",
-        "description": "The ``catalog.data_source`` row behind this asset, plus freshness.\n\nColumn names are kept verbatim (``coverage_temporal_from`` rather than\nSTAC's ``start_datetime``): this block IS the catalog row, and STAC names\non a column mirror would invent a third vocabulary. The STAC template is\nscoped to ``metadata_json`` \u2014 see ``AssetSpatial``."
-      },
-      "AssetSpatial": {
-        "properties": {
-          "bbox": {
-            "anyOf": [
-              {
-                "prefixItems": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "number"
-                  }
-                ],
-                "type": "array",
-                "maxItems": 4,
-                "minItems": 4
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bbox"
-          },
-          "crs": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Crs"
-          },
-          "gsd": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gsd"
-          },
-          "resolution": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Resolution"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "AssetSpatial",
-        "description": "Footprint of the file, STAC-shaped per ``05_DATA_PIPELINE.md``.\n\n``bbox`` is EPSG:4326 (the STAC contract, and the only thing a web map can\ndraw). ``crs`` is the file's own CRS \u2014 STAC's ``proj:epsg`` analogue, kept\nas a string because not every CRS has an EPSG code."
-      },
-      "AssetVintage": {
-        "properties": {
-          "year": {
-            "type": "integer",
-            "title": "Year"
-          },
-          "projection": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Projection"
-          },
-          "release": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Release"
-          },
-          "warnings": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Warnings",
-            "default": []
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "year"
-        ],
-        "title": "AssetVintage",
-        "description": "Which vintage of a fetched product the run actually read.\n\nThe project asks for a year; the product has the vintages it has (GHSL's 5-year\nepochs, WorldPop's 2015 to 2030), so the two can differ, and the\nsource's ``coverage_temporal_*`` only says what the product spans. The year asked\nfor is not recorded here (a run is reused when the same product recurs, so it would\ngo stale): the page compares ``year`` with the project's own target year.\n\n``projection`` is ``None`` when the publisher does not say."
       },
       "AttributionResponse": {
         "properties": {
@@ -12233,6 +11550,207 @@
           "audit_log"
         ],
         "title": "DataExport"
+      },
+      "DataSource": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "topics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Topics",
+            "description": "What it is used for: the keys of the metrics' topics, the city profile first."
+          },
+          "licences": {
+            "items": {
+              "$ref": "#/components/schemas/SourceLicence"
+            },
+            "type": "array",
+            "title": "Licences",
+            "default": []
+          },
+          "citations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Citations",
+            "default": []
+          },
+          "credit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit",
+            "description": "The line its licence asks a map or a figure to carry."
+          },
+          "page_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Url",
+            "description": "The dataset's own page, or the paper a reference is from."
+          },
+          "paper": {
+            "type": "boolean",
+            "title": "Paper",
+            "description": "The page is a paper, not a dataset.",
+            "default": false
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "read_through": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Through",
+            "description": "The service it was read through, when not its publisher's own."
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/SourcePeriod"
+            },
+            "type": "array",
+            "title": "Periods",
+            "default": []
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
+          "resolution_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution M"
+          },
+          "retrieved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieved At"
+          },
+          "scenes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenes",
+            "description": "How many satellite images were read."
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SourceFile"
+            },
+            "type": "array",
+            "title": "Files",
+            "default": []
+          },
+          "crs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "topics"
+        ],
+        "title": "DataSource",
+        "description": "One source behind the project's results. What is not known is null or empty."
+      },
+      "DataSourcesResponse": {
+        "properties": {
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared At",
+            "description": "When the data were last prepared; null before they ever were."
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DataSource"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources",
+            "description": "Null when the data were prepared before runs recorded what they read."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DataSourcesResponse"
       },
       "Dataset": {
         "properties": {
@@ -17869,6 +17387,113 @@
         ],
         "title": "SnapshotSummary",
         "description": "Trimmed snapshot row for list endpoints \u2014 omits ``config_json``."
+      },
+      "SourceFile": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SourceFile",
+        "description": "A file of a source, as the run read it."
+      },
+      "SourceLicence": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "Where it is published."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "SourceLicence",
+        "description": "One licence of a source."
+      },
+      "SourcePeriod": {
+        "properties": {
+          "describes": {
+            "type": "string",
+            "title": "Describes",
+            "description": "In ISO 8601: a year, a day, or the first and the last of several\n(``2026-05-01/2026-08-31``)."
+          },
+          "projection": {
+            "type": "boolean",
+            "title": "Projection",
+            "description": "The publisher projected that year; nobody measured it.",
+            "default": false
+          },
+          "hot_season": {
+            "type": "boolean",
+            "title": "Hot Season",
+            "description": "The warm months only.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "describes"
+        ],
+        "title": "SourcePeriod",
+        "description": "A time a source is about."
       },
       "StorageBreakdown": {
         "properties": {

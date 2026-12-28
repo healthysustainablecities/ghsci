@@ -5,7 +5,7 @@
 	import { Download, Trash2 } from '@lucide/svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
-	import { citySnapshotsOptions } from '#lib/api/assets.js';
+	import { citySnapshotsOptions } from '#lib/api/sources.js';
 	import { api } from '#lib/api/client.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	import type { components } from '#lib/api/schema.js';

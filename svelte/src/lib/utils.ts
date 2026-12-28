@@ -36,20 +36,6 @@ const numberFormats = new Map<string, Intl.NumberFormat>();
 const collators = new Map<string, Intl.Collator>();
 const languageNames = new Map<string, Intl.DisplayNames>();
 
-/** The vintage of a fetched population product (e.g. `2025 (projection) · target year
- *  2026`). The project has a target year; the product has the vintages it has. The year
- *  asked for is the project's own, not something recorded on the run (a run is reused
- *  when the same product recurs, so a recorded request would go stale). */
-export function formatVintage(
-	vintage: { year: number; projection?: boolean | null },
-	targetYear?: number | null
-): string {
-	const used = vintage.projection ? `${vintage.year} (projection)` : String(vintage.year);
-	return targetYear != null && targetYear !== vintage.year
-		? `${used} · target year ${targetYear}`
-		: used;
-}
-
 /** Human-readable byte size (e.g. `2.3 MB`, `11.8 MB`, `—` for nullish). The single
  *  canonical formatter — used by the file-upload UI and the /data inventory alike. */
 export function formatBytes(size: number | null | undefined): string {
@@ -200,13 +186,6 @@ export function compact(n: number): string {
 export function numberOrNull(value: string): number | null {
 	const trimmed = value.trim();
 	return trimmed === '' ? null : Number(trimmed);
-}
-
-/** Rank `key` by its position in a declarative display order; unknown keys sort
- *  last (stable), as the data page orders its asset roles (`ROLE_ORDER`). */
-export function rankIn(order: readonly string[], key: string): number {
-	const i = order.indexOf(key);
-	return i === -1 ? order.length : i;
 }
 
 type WithoutChild<T> = T extends { child?: unknown } ? Omit<T, 'child'> : T;

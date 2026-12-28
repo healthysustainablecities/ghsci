@@ -5,7 +5,9 @@
 	// project open it shows only the brand and the utilities.
 	import { goto } from '$app/navigation';
 	import { navigating, page } from '$app/state';
+	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { refreshAfterPhases } from '#lib/api/afterPhase.svelte.js';
+	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { projectsQuery } from '#lib/api/queries.js';
 	import { projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import HelpMenu from '#lib/components/nav/HelpMenu.svelte';
@@ -68,6 +70,13 @@
 		() => projectWorkflow.data
 	);
 
+	// A project without data has no Data page. Until that is known its tab only holds its
+	// place. The run's owner makes this read on every page: here it is not a second one.
+	const analysis = analysisStateQuery(() => projectStore.id);
+	const analysisFailure = lastFailure(analysis);
+	const hasData = $derived(analysis.data?.has_data ?? (analysisFailure.current ? true : null));
+	const shownTabs = $derived(projectTabs.filter(({ id }) => id !== 'data' || hasData !== false));
+
 	const activeSection = $derived(activeProjectSection(page.url.pathname, route.projectId));
 	const tabsBeside = new MediaQuery('min-width: 64rem', true);
 	// The run's signals load the first time a run is seen, and they stay: they
@@ -87,11 +96,14 @@
 		aria-label={m.topbar_project_pages()}
 		class="flex h-12 shrink-0 max-lg:h-[calc(--spacing(11)+1px)] max-lg:border-t"
 	>
-		{#each projectTabs as { id, label } (id)}
+		{#each shownTabs as { id, label } (id)}
 			<a
 				href={projectSectionHref(projectStore.id, id)}
 				aria-current={activeSection === id ? 'page' : undefined}
-				class="text-muted-foreground hover:text-foreground aria-[current=page]:text-foreground aria-[current=page]:border-foreground focus-visible:ring-ring flex items-center justify-center border-y-2 border-transparent px-3 text-sm font-medium outline-hidden focus-visible:ring-2 focus-visible:ring-inset aria-[current=page]:border-t-transparent max-lg:flex-1"
+				class={cn(
+					'text-muted-foreground hover:text-foreground aria-[current=page]:text-foreground aria-[current=page]:border-foreground focus-visible:ring-ring flex items-center justify-center border-y-2 border-transparent px-3 text-sm font-medium outline-hidden focus-visible:ring-2 focus-visible:ring-inset aria-[current=page]:border-t-transparent max-lg:flex-1',
+					id === 'data' && hasData === null && 'invisible'
+				)}
 			>
 				{label()}
 			</a>

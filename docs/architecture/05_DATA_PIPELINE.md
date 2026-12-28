@@ -160,30 +160,30 @@ taxonomy:
 
 Registration happens only on a fresh ingestion run (`reused=False`) and is
 idempotent on `storage_uri`, so durable cache paths dedupe across applies.
-`GET /api/v1/projects/{id}/assets?zone=raw` serves the inventory (each row
-joined with its `catalog.data_source` citation block) and the web "Data"
-page renders it. The inventory is **provenance metadata**: rows may outlive
+The inventory is **provenance metadata**: rows may outlive
 their `storage_uri` (staged upload copies are TTL-cleaned), which is
 accepted — the name/sha256/size/license record is the deliverable, not the
 bytes. Standardized/serving/report-zone registration remains a target-design
 follow-up.
 
 Satellite scenes are read by window from their provider and no file is kept,
-so they have no row in this inventory. The same route lists them as `reads`:
-one per layer loader with a current feature (dataset, provider, licence, the
-period read and the scenes found), built from that feature, its ingestion run
-and the table that names each layer's dataset; nothing is stored for it. The
-Data page groups the reads by dataset, one card each. The composite a layer
-builds from the scenes is a processed product and is not listed.
+so they have no row in this inventory.
+
+The web "Data" page does not read the inventory. `GET /api/v1/projects/{id}/sources`
+lists the sources behind the results on show from the record the data preparation
+published with them (`provenance` in its output's manifest, `catalog/provenance.py`),
+in the control plane: the project database is not opened, so the page works during a
+run. `catalog/data_sources.py` turns that record into one row per dataset: what it is
+used for, its licences, citations and credit, and what was read (period, release,
+files with their SHA-256, number of scenes). One dataset read by several steps is one
+row; each timetable is its own. What is not known is null, and the page leaves it out.
+A preparation from before that record existed has `sources: null`.
 
 Urban heat's chain is `heat_season` (MODIS: the hot season's window, year and
 metric CRS, decided once), then the two hot-season composites on that window, then
 `urban_heat`, under the project's `urban_heat.method` (`legacy_ee` or
-`legacy_open`). The other data it uses is listed the same way, since it is fetched
-inside the steps, where the file recorder does not see it: MODIS as the read of
-`heat_season`, and the map of local climate zones, WorldPop's age structure, GRDI
-or the GUHVI assets, and the water polygons as reads of `urban_heat`, each when
-the run's `inputs` say it was read.
+`legacy_open`). The other data it uses is fetched inside the steps, where the file
+recorder does not see it, and is listed from the same record.
 
 Raw-zone rows also carry the STAC-aligned footprint keys (`crs`, `bbox`,
 `gsd`, `resolution`) on `metadata_json` where the loader can read them —
@@ -192,7 +192,7 @@ auto-fetch path records `aoi_bbox`. The typed `file_asset.crs` /
 `resolution` / `bounds_json` **columns** stay empty for raw-zone rows: the
 footprint lives in `metadata_json` per "Per-asset metadata (STAC alignment)"
 below, and writing both would be duplication. The columns are used by the
-serving-zone PMTiles builder; the assets API reads either.
+serving-zone PMTiles builder.
 
 ## Reprojection policy
 
@@ -896,7 +896,7 @@ Loaders write only base `feature_relationship` rows — transitive descendants/a
 
 > **Status (v1): partially wired.** Raw-zone registration ships (the runner's
 > `RawAssetRecorder` + the `external_file_reports` loader hook — see
-> "Raw-zone inventory"; consumed by `GET …/assets` and the web Data page).
+> "Raw-zone inventory").
 > A batch-carried `asset_registrations` field for **Standardized/serving**
 > files is still target design — deferred until a consumer reads those zones.
 > Durable Standardized reuse is provided by on-disk content-addressing today
@@ -1039,7 +1039,7 @@ A source record should answer:
 - Where is the durable source or canonical asset?
 - What is the expected update cadence (annual, monthly, static)?
 
-The `expected_update_frequency` and `last_known_upstream_version` columns on `catalog.data_source` (see `06_CANONICAL_DATA_MODEL.md`) drive the UI freshness indicator.
+The `expected_update_frequency` and `last_known_upstream_version` columns on `catalog.data_source` (see `06_CANONICAL_DATA_MODEL.md`) record that cadence; nothing in the app checks for a newer upstream version.
 
 ## Asset registration
 

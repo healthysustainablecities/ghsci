@@ -83,13 +83,13 @@ class MapGeneration:
 
 
 def published_snapshot(
-    plane: SqliteControlPlane, project_id: Any
+    plane: SqliteControlPlane, project_id: Any, phase_key: str = "data_preparation"
 ) -> tuple[CurrentPublication, ConfigSnapshot] | None:
-    """The current data-preparation publication and the snapshot its workflow
+    """The phase's current publication and the snapshot its workflow
     pinned, or ``None`` before one is published (or when that snapshot is gone).
     Reads the control plane only."""
     published = current_publication(
-        plane.phase_output, plane.workflow, str(project_id), "data_preparation"
+        plane.phase_output, plane.workflow, str(project_id), phase_key
     )
     if published is None or published.workflow.config_snapshot_id is None:
         return None

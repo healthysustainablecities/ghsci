@@ -101,7 +101,7 @@ def _heat_credit(name: str, method: Any) -> dict[str, Any]:
     return {}
 
 
-def _timetables(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def timetables(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Each timetable's metadata by its source part, as the GTFS loader names the
     parts."""
     named: dict[str, dict[str, Any]] = {}
@@ -114,6 +114,23 @@ def _timetables(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
             part, uploads = f"upload:{uploads}", uploads + 1
         named[part] = feed.get("metadata") or {}
     return named
+
+
+def population_metadata(
+    settings: dict[str, Any], details: dict[str, Any]
+) -> dict[str, Any]:
+    """What the settings say of the population raster a run read. Empty for an upload
+    under a product's preset that was not proven to be that product: the preset's words
+    are the product's, not the file's."""
+    from ghsci.loaders.builtins._population_dataset_registry import (
+        population_certification,
+    )
+
+    source = settings.get("population") or {}
+    fetched = (details.get("population_source") or {}).get("fetch")
+    if source.get("preset") and not fetched and not population_certification(details):
+        return {}
+    return source.get("metadata") or {}
 
 
 def _specific(
@@ -134,13 +151,15 @@ def _specific(
         }
     if role == "raster_grid":
         fetch = (details.get("population_source") or {}).get("fetch") or {}
-        configured = (settings.get("population") or {}).get("metadata") or {}
+        configured = population_metadata(settings, details)
         certified = population_certification(details)
         declared = certified.get("certification_kind") == "operator_declared"
         return {
-            "title": certified.get("title")
+            # A raster declared by whoever uploaded it goes by the name they gave it.
+            "title": (declared and configured.get("title"))
+            or certified.get("title")
             or configured.get("title")
-            or entry["dataset"]["title"],
+            or "Uploaded population raster",
             **_credit(configured if declared or not certified else certified),
             "describes": str(fetch["year"]) if fetch.get("year") else None,
             "projection": bool(fetch.get("projection")),
@@ -148,7 +167,7 @@ def _specific(
         }
     if role == "gtfs":
         days = entry["parameters"].get("date_range")
-        feed = _timetables(settings).get(part, {})
+        feed = timetables(settings).get(part, {})
         return {
             "title": feed.get("title") or dataset_name(role, part),
             **_credit(feed),
@@ -196,35 +215,59 @@ def _specific(
     }
 
 
-def _of(entry: dict[str, Any], settings: dict[str, Any]) -> Iterator[InputVintage]:
+def _of(
+    entry: dict[str, Any], settings: dict[str, Any]
+) -> Iterator[tuple[str, InputVintage]]:
+    """Each source part of ``entry``, and its dates."""
     role, title = entry["role"], entry["dataset"]["title"]
     if role in SHAPE_ROLES:
-        yield InputVintage(
-            role=role,
-            title=title,
-            retrieved_at=entry["completed_at"],
-            sha256=next((file["sha256"] for file in entry["files"]), None),
+        yield (
+            "",
+            InputVintage(
+                role=role,
+                title=title,
+                retrieved_at=entry["completed_at"],
+                sha256=next((file["sha256"] for file in entry["files"]), None),
+            ),
         )
         return
     if entry["sources"] is None:  # kept from a run that left no record
-        yield InputVintage(role=role, title=title, **_credit(entry["dataset"]))
+        kept: dict[str, Any] = {"title": title, **_credit(entry["dataset"])}
+        if role == "raster_grid":  # its catalogue row stands for whatever raster
+            kept |= _specific(entry, "", {"metadata": {}}, settings) or {}
+        yield "", InputVintage.model_validate({"role": role} | kept)
         return
     for part, source in sorted(entry["sources"].items()):
         uri = str(source.get("source_uri") or "")
         said = _specific(entry, part, source, settings)
         if said is not None:
-            yield InputVintage.model_validate(
-                {
-                    "role": role,
-                    "title": title,
-                    **_credit(entry["dataset"]),
-                    "retrieved_at": source.get("resolved_at"),
-                    # Not a path of the server's.
-                    "url": uri if uri.startswith("https://") else None,
-                    "sha256": source.get("content_sha256"),
-                }
-                | said
+            yield (
+                part,
+                InputVintage.model_validate(
+                    {
+                        "role": role,
+                        "title": title,
+                        **_credit(entry["dataset"]),
+                        "retrieved_at": source.get("resolved_at"),
+                        # Not a path of the server's.
+                        "url": uri if uri.startswith("https://") else None,
+                        "sha256": source.get("content_sha256"),
+                    }
+                    | said
+                ),
             )
+
+
+def vintages_by_entry(
+    record: dict[str, Any], settings: dict[str, Any]
+) -> Iterator[tuple[dict[str, Any], str, InputVintage]]:
+    """:func:`input_vintages`, each with its entry in the ``record`` and the name of
+    its source part there."""
+    entries = [entry for entry in record["inputs"] if entry["role"] in _ROLES]
+    entries.sort(key=lambda entry: _ROLES.index(entry["role"]))
+    for entry in entries:
+        for part, vintage in _of(entry, settings):
+            yield entry, part, vintage
 
 
 def input_vintages(
@@ -233,9 +276,13 @@ def input_vintages(
     """The inputs in the ``record`` of a data preparation. ``settings`` are the
     project's sources as resolved for it (``resolve_project_sources_json``), which
     name an uploaded population raster and the timetables."""
-    entries = [entry for entry in record["inputs"] if entry["role"] in _ROLES]
-    entries.sort(key=lambda entry: _ROLES.index(entry["role"]))
-    return [vintage for entry in entries for vintage in _of(entry, settings)]
+    return [vintage for _, _, vintage in vintages_by_entry(record, settings)]
 
 
-__all__ = ["SHAPE_ROLES", "InputVintage", "input_vintages"]
+__all__ = [
+    "SHAPE_ROLES",
+    "InputVintage",
+    "input_vintages",
+    "timetables",
+    "vintages_by_entry",
+]

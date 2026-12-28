@@ -347,35 +347,51 @@
 	],
 	"custom_areas_where": "Solo las filas donde",
 	"custom_areas_where_hint": "Una condición sobre las columnas del archivo, como tipo == 'distrito'.",
-	"data_loading": "Cargando el inventario de datos…",
-	"data_read_attribution": "Atribución",
-	"data_read_dataset": "Conjunto de datos",
-	"data_read_for": "Leído para",
-	"data_read_layers": [
+	"data_changed_since": "Estas fuentes son de la última ejecución completada. La configuración ha cambiado desde entonces.",
+	"data_checksum": "SHA-256 {checksum}",
+	"data_cite": "Citar",
+	"data_copied": "Copiado",
+	"data_copy": "Copiar cita",
+	"data_copy_all": "Copiar todas las citas",
+	"data_copy_failed": "El navegador no ha permitido copiar. Selecciona el texto y cópialo.",
+	"data_credit": "Atribución",
+	"data_fact_crs": "Coordenadas",
+	"data_fact_file": "Archivo",
+	"data_fact_period": "Datos de",
+	"data_fact_publisher": "Editor",
+	"data_fact_release": "Versión",
+	"data_fact_resolution": "Resolución",
+	"data_fact_retrieved": "Obtenido",
+	"data_fact_size": "Tamaño",
+	"data_fact_through": "Leído a través de",
+	"data_failed": "No se pudieron cargar las fuentes",
+	"data_failed_hint": "No se ha perdido nada. Comprueba la conexión e inténtalo de nuevo.",
+	"data_hot_season": "{period} (temporada cálida)",
+	"data_lead": [
 		{
 			"declarations": ["input count", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "{count} uso",
-				"countPlural=other": "{count} usos"
+				"countPlural=one": "La fuente de los resultados de esta ciudad.",
+				"countPlural=other": "Las {count} fuentes de los resultados de esta ciudad."
 			}
 		}
 	],
-	"data_read_license": "Licencia",
-	"data_read_no_scene": "No se encontró ninguna escena",
-	"data_read_note": "Las escenas se leen del proveedor a medida que se necesitan: no se guarda ningún archivo.",
-	"data_read_provider": "Proveedor",
-	"data_read_scenes": [
-		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
-			"match": {
-				"countPlural=one": "{count} escena",
-				"countPlural=other": "{count} escenas"
-			}
-		}
-	],
-	"data_read_when": "leídas el {when}",
+	"data_licence": "Licencia",
+	"data_loading": "Cargando las fuentes…",
+	"data_page": "Página del conjunto de datos",
+	"data_page_title": "Datos — GHSCI",
+	"data_paper": "Artículo",
+	"data_source": "Fuente",
+	"data_topic_access": "acceso",
+	"data_topic_city_profile": "perfil de la ciudad",
+	"data_topic_density": "densidad",
+	"data_topic_green_space": "espacios verdes",
+	"data_topic_urban_heat": "calor urbano",
+	"data_topic_walkability": "caminabilidad",
+	"data_unrecorded": "No se registraron las fuentes de estos resultados",
+	"data_unrecorded_hint": "Se hicieron antes de que GHSCI guardara este registro. Vuelve a ejecutar el análisis para verlas.",
+	"data_used_for": "Se usa para",
 	"date_choose": "Elegir la fecha",
 	"date_field_day": "dd",
 	"date_field_month": "mm",

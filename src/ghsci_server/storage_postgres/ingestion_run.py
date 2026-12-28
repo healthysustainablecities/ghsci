@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -209,17 +208,6 @@ class PostgresIngestionRunRepository:
             f"WHERE project_id = %s AND source_id = %s {clause}"
             "ORDER BY started_at DESC",
             tuple(params),
-        )
-
-    def list_by_ids(self, run_ids: Sequence[IngestionRunId]) -> list[IngestionRunRow]:
-        if not run_ids:
-            return []
-        # `= ANY(%s)` takes the list as one parameter, where the baseline builds
-        # a placeholder string sized to the batch. Same safety, one bind.
-        return self._all(
-            f"SELECT {_COLUMNS} FROM ingestion_run "
-            "WHERE project_id = %s AND id = ANY(%s) ORDER BY started_at DESC",
-            (self._project_id, list(run_ids)),
         )
 
     def reconcile_orphaned(self) -> int:

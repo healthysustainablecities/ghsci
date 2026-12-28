@@ -123,9 +123,8 @@ def _provenance(meta: DatasetMetadata | None) -> dict[str, Any]:
     """Source-catalog ``provenance`` dict from dataset metadata.
 
     ``expected_update_frequency`` is renamed from ``update_frequency`` across
-    this boundary (the DCAT ``accrualPeriodicity`` value the Data page's
-    freshness indicator reads, per ``05_DATA_PIPELINE.md`` "Source
-    registration checklist"). ``last_known_upstream_version`` stays unset —
+    this boundary (the DCAT ``accrualPeriodicity`` value of
+    ``05_DATA_PIPELINE.md``, "Source registration checklist"). ``last_known_upstream_version`` stays unset —
     nothing performs the conditional upstream re-check that would fill it yet.
     """
     if meta is None:

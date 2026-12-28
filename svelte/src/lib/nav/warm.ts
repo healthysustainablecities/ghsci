@@ -4,7 +4,7 @@
 import type { FetchQueryOptions, QueryClient, QueryKey } from '@tanstack/svelte-query';
 import { analysisStateOptions } from '#lib/api/analysis.js';
 import { areaSummaryOptions } from '#lib/api/areaSummary.js';
-import { citySnapshotsOptions, projectAssetsOptions } from '#lib/api/assets.js';
+import { citySnapshotsOptions, projectSourcesOptions } from '#lib/api/sources.js';
 import { citySummaryOptions } from '#lib/api/citySummary.js';
 import { cityResultVersion, projectIndicatorsOptions } from '#lib/api/indicators.js';
 import { layerGeojsonOptions, layersManifestOptions } from '#lib/api/layers.js';
@@ -79,7 +79,7 @@ export async function warmPage(
 			metrics()
 		);
 	} else if (page === 'data') {
-		reads.push(read(projectAssetsOptions(projectId)), read(citySnapshotsOptions(projectId)));
+		reads.push(read(projectSourcesOptions(projectId)), read(citySnapshotsOptions(projectId)));
 	} else {
 		reads.push(read(configSchemaOptions()));
 		if (section === 'settings/indicators')

@@ -26,6 +26,7 @@ let workflowResponse: unknown = null;
 let analysisResponse: unknown;
 const component = (status: string) => ({ status, affected: [] });
 const STALE_ANALYSIS = {
+	has_data: true,
 	map_layers: component('current'),
 	indicators: component('stale'),
 	reports: component('unavailable'),
@@ -143,6 +144,7 @@ test('the project’s pages are always in the bar, and the current one is marked
 		pageState.url.pathname = path;
 		const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 		const links = screen.getByRole('navigation', { name: 'Project pages' }).getByRole('link');
+		await expect.element(links.nth(2)).toBeVisible();
 		expect(
 			links.elements().map((link) => [link.textContent?.trim(), link.getAttribute('href')])
 		).toEqual([
@@ -159,6 +161,37 @@ test('the project’s pages are always in the bar, and the current one is marked
 		await screen.unmount();
 	}
 	await page.viewport(1280, 844);
+});
+
+test('a project without data has no link to Data, and the link holds its place until that is known', async () => {
+	let answer: (value: unknown) => void = () => {};
+	const listed = get.getMockImplementation()!;
+	get.mockImplementation((url: string) =>
+		url.endsWith('/analysis/state') ? new Promise((resolve) => (answer = resolve)) : listed(url)
+	);
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	const names = () =>
+		[...screen.getByRole('navigation', { name: 'Project pages' }).element().children].map(
+			(link) => [link.textContent?.trim(), link.classList.contains('invisible')]
+		);
+	const [overview, analysis] = [
+		['Overview', false],
+		['Analysis', false]
+	];
+	expect(names()).toEqual([overview, analysis, ['Data', true]]);
+	answer({ data: { ...CURRENT_ANALYSIS, has_data: false }, error: undefined });
+	await expect.poll(names).toEqual([overview, analysis]);
+});
+
+test('a read that fails takes no link away', async () => {
+	const listed = get.getMockImplementation()!;
+	get.mockImplementation((url: string) =>
+		url.endsWith('/analysis/state') ? Promise.reject(new TypeError('down')) : listed(url)
+	);
+	const screen = await render(AppTopBarHarness, {
+		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
+	});
+	await expect.element(screen.getByRole('link', { name: 'Data' })).toBeVisible();
 });
 
 test('the project switcher opens and lists the other projects', async () => {

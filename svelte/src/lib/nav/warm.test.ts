@@ -23,7 +23,7 @@ test('a read that fails is asked once and does not stop the others', async () =>
 	get.mockRejectedValue(new Error('down'));
 	await warmPage(new QueryClient(), 'p', 'data', Promise.resolve(null));
 	expect(asked()).toEqual([...new Set(asked())]);
-	expect(asked()).toContain('city-snapshots');
+	expect(asked()).toEqual(expect.arrayContaining(['sources', 'city-snapshots']));
 });
 
 test('the areas are read ahead only for a project that opens on them', async () => {

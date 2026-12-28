@@ -659,6 +659,57 @@ function json(route: Route, body: unknown, status = 200) {
 	return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 }
 
+const DATED = { describes: '2025', projection: true, hot_season: false };
+export const FIXTURE_SOURCES: components['schemas']['DataSource'][] = [
+	{
+		name: 'WorldPop population, 100 m',
+		topics: ['city_profile', 'access', 'walkability', 'density'],
+		licences: [{ name: 'CC BY 4.0', url: 'https://creativecommons.org/licenses/by/4.0/' }],
+		citations: [
+			'Bondarenko M., Priyatikanto R., Tejedor Garavito N. (2025). Constrained estimates of 2015-2030 total number of people per grid square. https://doi.org/10.5258/SOTON/WP00839'
+		],
+		credit: '© WorldPop',
+		page_url: 'https://doi.org/10.5258/SOTON/WP00839',
+		paper: false,
+		publisher: 'WorldPop, University of Southampton',
+		periods: [DATED],
+		release: 'R2025A',
+		resolution_m: 100,
+		retrieved_at: '2026-01-01T00:00:00Z',
+		files: [
+			{ name: 'worldpop_2025.tif', format: 'GeoTIFF', size_bytes: 56_000, sha256: 'ab'.repeat(32) }
+		],
+		crs: 'EPSG:4326'
+	},
+	{
+		name: 'Sentinel-2 L2A',
+		topics: ['access', 'green_space', 'urban_heat'],
+		licences: [{ name: 'Copernicus Sentinel terms', url: 'https://example.org/terms' }],
+		citations: [],
+		credit: 'Contains modified Copernicus Sentinel data',
+		page_url: 'https://example.org/dataset',
+		paper: false,
+		publisher: 'ESA Copernicus',
+		read_through: 'Google Earth Engine',
+		periods: [
+			{ describes: '2025', projection: false, hot_season: false },
+			{ describes: '2025-05-01/2025-08-31', projection: false, hot_season: true }
+		],
+		resolution_m: 10,
+		scenes: 399,
+		files: []
+	},
+	{
+		name: 'City census',
+		topics: ['density'],
+		licences: [],
+		citations: [],
+		paper: false,
+		periods: [],
+		files: []
+	}
+];
+
 /** Replace the same-origin API and remote basemap with bounded deterministic
  * responses while leaving routing, stores, queries and components untouched. */
 export async function installArtifactFixture(
@@ -746,6 +797,7 @@ export async function installArtifactFixture(
 		if (path.endsWith('/analysis/state')) {
 			return json(route, {
 				project_id: FIXTURE_PROJECT_ID,
+				has_data: scenario.mapLayers !== 'missing',
 				map_layers: component(scenario.mapLayers, scenario.reasons),
 				indicators: component(scenario.indicators, scenario.reasons),
 				// A run dates the results it replaces.
@@ -759,7 +811,13 @@ export async function installArtifactFixture(
 		if (path.endsWith('/workflow-state')) return json(route, null);
 		// The run history behind the run panel; the fixtures have no earlier runs.
 		if (path.endsWith('/workflow-runs')) return json(route, { items: [] });
-		if (path.endsWith('/assets')) return json(route, { items: [], reads: [] });
+		if (path.endsWith('/sources')) {
+			const has = scenario.mapLayers !== 'missing';
+			return json(route, {
+				prepared_at: has ? '2026-01-02T00:00:00Z' : null,
+				sources: has ? FIXTURE_SOURCES : null
+			} satisfies components['schemas']['DataSourcesResponse']);
+		}
 		if (path.endsWith('/city-snapshots')) return json(route, []);
 		if (path.endsWith('/workspace')) {
 			const artifactStatus = (status: Status) =>

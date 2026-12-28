@@ -321,6 +321,11 @@ class CurrentPublication(NamedTuple):
     workflow: WorkflowRunRow
 
 
+def data_reset(state: ProjectPhaseStateRow) -> bool:
+    """Whether what this phase published was deleted by a project reset."""
+    return state.invalidation_reason == "project_reset"
+
+
 def current_publication(
     outputs: PhaseOutputRepository,
     workflows: WorkflowRepository,
@@ -356,5 +361,6 @@ __all__ = [
     "MarkerRepositoryFor",
     "PhasePublisher",
     "current_publication",
+    "data_reset",
     "validate_required_tasks",
 ]

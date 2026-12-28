@@ -47,7 +47,7 @@ from ghsci.workflow.freshness import (
     desired_fingerprints,
     fingerprint_for,
 )
-from ghsci.workflow.publication import current_publication
+from ghsci.workflow.publication import current_publication, data_reset
 from ghsci.workflow.registry import PhaseRegistry
 
 if TYPE_CHECKING:
@@ -162,6 +162,9 @@ class AnalysisState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
+    #: Whether a data preparation has finished and its data are still there, in or out
+    #: of date: what the Data page needs to have anything to say.
+    has_data: bool
     map_layers: AnalysisComponentState
     indicators: AnalysisComponentState
     #: Whether a consumable indicator-result generation exists. Historical result
@@ -426,6 +429,11 @@ class AnalysisStateService:
         project_key = str(project_id)
         active = workflows.find_active_workflow(project_key, "")
         latest = active or workflows.get_latest_workflow(project_key, "")
+        stored = {
+            state.phase_key: state for state in outputs.list_current(project_key, "")
+        }
+        prepared = stored.get(_MAP_PHASE)
+        has_data = prepared is not None and not data_reset(prepared)
 
         config: ProjectConfig | None
         try:
@@ -438,6 +446,7 @@ class AnalysisStateService:
             incomplete = _component("incomplete")
             return AnalysisState(
                 project_id=project_key,
+                has_data=has_data,
                 map_layers=incomplete,
                 indicators=incomplete,
                 results=incomplete,
@@ -460,9 +469,6 @@ class AnalysisStateService:
             desired=desired,
             lifecycle=self._backend.project_lifecycle,
         )
-        stored = {
-            state.phase_key: state for state in outputs.list_current(project_key, "")
-        }
 
         def published_component(phase_key: str) -> AnalysisComponentState:
             """One phase's verdict, read from the freshness oracle directly.
@@ -666,6 +672,7 @@ class AnalysisStateService:
         )
         return AnalysisState(
             project_id=project_key,
+            has_data=has_data,
             map_layers=map_state,
             indicators=indicator_state,
             results=results_state,
