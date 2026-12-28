@@ -19,9 +19,10 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Header, Request, Response, status
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from ghsci._hashing import canonical_digest
 from ghsci._time import as_utc
 from ghsci.api.analysis_state import AnalysisStatus
 from ghsci.api.auth_dependencies import request_owner_id
@@ -41,6 +42,7 @@ from ghsci.api.errors import (
     ProjectIdTakenError,
     ProtectedProjectError,
 )
+from ghsci.api.etag import tag_value
 from ghsci.api.maintenance_service import (
     CuratedIntegrityAudit,
     audit_curated_integrity,
@@ -63,6 +65,7 @@ from ghsci.api.routes.project_deletions import (
     project_deletion_out,
 )
 from ghsci.launch.gtfs_link_keys import GtfsLinkKeys, LinkKeysNotKept
+from ghsci.settings.draft import normalize_draft
 from ghsci.settings.examples import is_builtin_fixture
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.errors import NotFoundError
@@ -266,7 +269,7 @@ def _latest_activity(card: ProjectCard) -> datetime:
 @router.put(
     "/{project_id}/draft",
     status_code=status.HTTP_200_OK,
-    responses=problem_responses(404, 409, 422),
+    responses=problem_responses(404, 409, 412, 422),
 )
 async def save_draft(
     project_id: UUID,
@@ -275,7 +278,9 @@ async def save_draft(
     repo: ProjectConfigRepoDep,
     gate: DbGateDep,
     link_keys: GtfsLinkKeysDep,
+    response: Response,
     create_if_absent: bool = False,
+    if_match: Annotated[str | None, Header()] = None,
 ) -> ProjectSummary:
     """Persist the project's work-in-progress draft config.
 
@@ -301,6 +306,11 @@ async def save_draft(
     instead — an existing project owned by someone else is 404 (fail-closed),
     and a create stamps the authenticated owner on INSERT.
 
+    ``If-Match`` with the ``ETag`` of the draft the change was made on refuses
+    (412 ``draft_changed``) to replace a draft saved by someone else since, so
+    two tabs open on one project cannot undo each other. Without it the save
+    replaces whatever is stored. The answer carries the new ``ETag``.
+
     Not quite verbatim: a pasted timetable link is stored without its query
     string, which may hold its key. The query is sealed in the project's store
     first (``GtfsLinkKeys.keep``), and the keys of links the draft no longer
@@ -310,8 +320,8 @@ async def save_draft(
     owner_id = request_owner_id(request)
     anchor = get_maintenance_backend(request).project_anchor
 
-    def _save() -> ProjectSummary:
-        record = _store_draft(
+    def _save() -> tuple[ProjectSummary, str]:
+        record, stored = _store_draft(
             repo,
             anchor,
             link_keys,
@@ -319,10 +329,14 @@ async def save_draft(
             draft.model_dump(),
             owner_id=owner_id,
             create_if_absent=create_if_absent,
+            replaces=if_match and tag_value(if_match),
         )
-        return ProjectSummary.from_record(record)
+        return ProjectSummary.from_record(record), _draft_etag(stored)
 
-    return await gate.run(_save, label="projects:save-draft")
+    summary, response.headers["ETag"] = await gate.run(
+        _save, label="projects:save-draft"
+    )
+    return summary
 
 
 class DuplicateBody(BaseModel):
@@ -364,7 +378,7 @@ async def duplicate_project(
         settings = {**(repo.get_draft(source) or {}), "name": body.name}
         existing = _owned_or_absent(repo, target, owner_id)
         if existing is None:
-            record = _store_draft(
+            record, _ = _store_draft(
                 repo,
                 anchor,
                 link_keys,
@@ -406,9 +420,11 @@ def _store_draft(
     *,
     owner_id: str | None,
     create_if_absent: bool,
-) -> ProjectRecord:
+    replaces: str | None = None,
+) -> tuple[ProjectRecord, dict[str, object]]:
     """Save ``draft`` as the caller's project ``project_id``: each pasted link's
-    key sealed apart first, and the keys of links it no longer has dropped.
+    key sealed apart first, and the keys of links it no longer has dropped. Returns
+    the draft as it now reads too: the store may keep another codename.
 
     The Postgres anchor follows the plane row (spec D3) when the save creates it.
     An anchor that cannot be made takes the new row with it: the caller is told
@@ -428,6 +444,7 @@ def _store_draft(
             config=config,
             create_if_absent=create_if_absent,
             owner_id=owner_id,
+            replaces=replaces,
         )
     except NotFoundError as exc:
         # The answer someone else's project gets, so the two cannot be told apart.
@@ -440,7 +457,11 @@ def _store_draft(
             link_keys.forget_removed(project_id, {})
             raise
     link_keys.forget_removed(project_id, config)
-    return record
+    return record, normalize_draft({**config, "codename": record.codename})
+
+
+def _draft_etag(draft: Mapping[str, object]) -> str:
+    return f'"{canonical_digest(draft)}"'
 
 
 def _without_codename(draft: Mapping[str, object] | None) -> dict[str, object]:
@@ -453,8 +474,10 @@ async def get_draft(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
     gate: DbGateDep,
+    response: Response,
 ) -> dict[str, Any]:
-    """The project's current draft config. 404s distinguish an unknown
+    """The project's current draft config, with the ``ETag`` a save of a change
+    to it sends back in ``If-Match``. 404s distinguish an unknown
     project (``not_found``) from a project that has no draft yet
     (``no_draft``); the web store hydrates from defaults on either.
 
@@ -468,7 +491,9 @@ async def get_draft(
             raise DraftNotFoundError(str(project_id))
         return draft
 
-    return await gate.run(_get, label="projects:get-draft")
+    draft = await gate.run(_get, label="projects:get-draft")
+    response.headers["ETag"] = _draft_etag(draft)
+    return draft
 
 
 @router.delete(

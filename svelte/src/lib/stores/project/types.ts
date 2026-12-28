@@ -6,7 +6,11 @@
 /** Outcome of opening/creating a project. A discriminated union so callers can
  *  branch on success (close the selector) vs. failure (keep it open + show why)
  *  instead of guessing from swallowed errors. */
-export type ProjectOpenResult = { ok: true } | { ok: false; message: string };
+export type ProjectOpenResult =
+	| { ok: true }
+	/** `unsaved`: the open project has settings the server did not take. They are lost by
+	 *  leaving it, so it stays open until the person gives them up (`reload`). */
+	| { ok: false; message: string; unsaved?: boolean };
 
 // The current project's draft config — a single runes-backed document, authored
 // incrementally (general + region now; population/OSM later). It is a

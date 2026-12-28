@@ -284,6 +284,7 @@ class ProjectConfigRepository(Protocol):
         config: dict[str, object],
         create_if_absent: bool = False,
         owner_id: str | None = None,
+        replaces: str | None = None,
     ) -> ProjectRecord:
         """Save the project's **work-in-progress draft** config.
 
@@ -309,7 +310,12 @@ class ProjectConfigRepository(Protocol):
         a tab left open across a delete brought back an "Untitled
         project". Creation is an intent, not a fallback — only the
         create path passes True; autosave and adopt-existing must not,
-        and get ``NotFoundError`` when the row is gone."""
+        and get ``NotFoundError`` when the row is gone.
+
+        ``replaces`` is the ``canonical_digest`` of the draft the caller read:
+        a stored draft that is neither that one nor already ``config`` (a retry
+        whose first answer was lost) raises ``DraftChangedError``. ``None``
+        replaces whatever is stored."""
         ...
 
     def create_rerun(

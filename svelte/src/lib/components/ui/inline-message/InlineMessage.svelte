@@ -66,6 +66,7 @@
 		onAction,
 		actionDisabled = false,
 		onDismiss,
+		children,
 		class: className,
 		...restProps
 	}: InlineMessageProps = $props();
@@ -111,6 +112,9 @@
 			<p class={styles.description()}>{description}</p>
 		{/if}
 	</div>
+	{#if children}
+		<div class="text-foreground col-start-2">{@render children()}</div>
+	{/if}
 	{#if actionHref && actionLabel}
 		<a href={actionHref} class={styles.action()}>
 			{actionLabel}

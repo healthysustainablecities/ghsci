@@ -23,7 +23,8 @@
 	// and re-opened it — undoing the switch — while the follower sat blocked on
 	// `opening`. The switcher navigates now; one direction, no cycle to arbitrate.
 	import { page } from '$app/state';
-	import { projectRouteOf } from '#lib/nav/paths.js';
+	import { toast } from 'svelte-sonner';
+	import { projectRouteOf, settingsHref } from '#lib/nav/paths.js';
 	import { atMost, warmPage } from '#lib/nav/warm.js';
 	import { projectsQueryOptions } from '#lib/api/queries.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
@@ -38,6 +39,10 @@
 
 	let opening = $state(false);
 	let failed = $state<string | null>(null);
+	/** The project left has settings the server did not take: `failed` says so, and it
+	 *  stays open until the reader chooses. */
+	let unsaved = $state(false);
+	let attempts = $state(0);
 	// Non-reactive on purpose: writing it must never re-run the effect that owns it.
 	// Cleared when the request settles — a sticky "have I ever asked for this id"
 	// sentinel is what made the old code stop reacting after one open.
@@ -64,6 +69,7 @@
 		inFlight = null;
 		opened = id;
 		failed = 'This project is no longer available.';
+		unsaved = false;
 		projectStore.close();
 		queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey.includes(id) });
 		queryClient.removeQueries({ queryKey: projectsQueryOptions().queryKey });
@@ -84,7 +90,10 @@
 	// in the very frame its page appears.
 	$effect.pre(() => {
 		const id = routeProjectId;
+		void attempts;
 		if (!id) return;
+		// The settings on hand are an old copy until the server's arrive.
+		if (projectStore.resuming && id === projectStore.id) return;
 		const stood = id !== projectStore.id && projectStore.openStanding(id);
 		if (stood || id === projectStore.id) {
 			if (id === inFlight) return; // `settle` is still to come
@@ -93,6 +102,7 @@
 			inFlight = null;
 			opening = false;
 			failed = null;
+			unsaved = false;
 			if (!opened && !stood) void settle(id); // The first page after a reload.
 			opened = id;
 			return;
@@ -107,6 +117,7 @@
 		if (!projectStore.id && opened === id) return;
 		inFlight = id;
 		failed = null;
+		unsaved = false;
 		opening = true;
 		// Resolve the row BEFORE opening, and fetch the list if it isn't cached yet.
 		//
@@ -164,17 +175,54 @@
 			// A bad id in the URL is a dead end, not a blank workspace: say so and
 			// offer the picker rather than rendering a project that isn't open.
 			failed = res.message;
+			unsaved = res.unsaved ?? false;
 		})();
 	});
+
+	/** Give up the settings the server did not take, and go on. */
+	async function discard() {
+		if (await projectStore.reload()) tryAgain();
+		else toast.error(m.settings_outdated_load_failed());
+	}
+
+	function tryAgain() {
+		failed = null;
+		attempts += 1;
+	}
 </script>
 
 {#if failed}
 	<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
 		<p class="text-foreground text-sm font-medium">Could not open this project</p>
 		<p class="text-muted-foreground max-w-md text-xs">{failed}</p>
-		<a href="/" class="text-foreground text-xs font-medium underline">Choose a project</a>
+		<div class="flex flex-wrap justify-center gap-4">
+			{#if unsaved}
+				<a
+					href={settingsHref(projectStore.id, 'general')}
+					class="text-foreground text-xs font-medium underline"
+				>
+					{m.project_unsaved_back()}
+				</a>
+				<button
+					type="button"
+					class="text-foreground text-xs font-medium underline"
+					onclick={discard}
+				>
+					{m.project_unsaved_discard()}
+				</button>
+			{:else}
+				<a href="/" class="text-foreground text-xs font-medium underline">Choose a project</a>
+			{/if}
+			<button
+				type="button"
+				class="text-foreground text-xs font-medium underline"
+				onclick={tryAgain}
+			>
+				{m.try_again()}
+			</button>
+		</div>
 	</div>
-{:else if opening || projectStore.id !== routeProjectId}
+{:else if opening || projectStore.resuming || projectStore.id !== routeProjectId}
 	<LoadingState message={m.project_opening()} />
 {:else}
 	<!-- Remount on a switch: page state seeded once at init (Settings → Config's

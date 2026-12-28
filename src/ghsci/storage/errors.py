@@ -181,6 +181,16 @@ class PreconditionFailedError(StorageError):
     status = 409
 
 
+class DraftChangedError(StorageError):
+    """A draft save that would replace settings its sender has not seen.
+
+    Raised by ``ProjectConfigRepository.save_draft`` when the stored draft is not
+    the one the save says it replaces: another tab or person saved in between."""
+
+    code = "draft_changed"
+    status = 412
+
+
 class ProjectDbUnavailableError(StorageError):
     """Another process owns the project database right now; ask again shortly.
 
@@ -316,6 +326,7 @@ __all__ = [
     "DatabaseInvalidatedError",
     "DbConnectionClosedError",
     "DbLockedError",
+    "DraftChangedError",
     "DuplicateIngestionError",
     "DuplicateRunError",
     "ExpectationSuiteFailed",

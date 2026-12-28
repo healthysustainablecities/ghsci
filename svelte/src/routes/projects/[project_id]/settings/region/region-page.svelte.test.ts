@@ -144,6 +144,26 @@ test('a buffer change does not go back to the geocoder', async () => {
 	expect(callsTo('/api/v1/regions/place/resolve')).toBe(resolvesBefore);
 });
 
+test('a place still being looked up is waited for before all is said to be saved', async () => {
+	let answer: (value: unknown) => void = () => {};
+	routePost({ resolve: new Promise((resolve) => (answer = resolve)) });
+	const screen = await mount();
+	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
+	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
+	await expect.poll(() => callsTo('/api/v1/regions/place/resolve')).toBe(1);
+
+	let done = false;
+	const saved = projectStore.saved().then(() => (done = true));
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	expect(done).toBe(false);
+	answer({
+		data: summary({ osm_type: 'relation', osm_id: 6543210, region: { kind: 'place' } }),
+		error: undefined
+	});
+	await saved;
+	expect(projectStore.config.region.osm_id).toBe(6543210);
+});
+
 test('a failed apply leaves the saved region alone', async () => {
 	routePost({
 		resolve: {
