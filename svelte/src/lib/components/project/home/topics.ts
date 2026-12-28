@@ -28,6 +28,7 @@ import { windowDays, type TimeWindow } from '#lib/api/gtfs.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
 import {
 	classedScale,
+	exactDistance,
 	fixedScaleFor,
 	percentText,
 	type ChoroplethScale
@@ -37,7 +38,7 @@ import * as m from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { formatNumber } from '#lib/utils.js';
-import { distance, share, visibleFigures } from './profile.js';
+import { share, visibleFigures } from './profile.js';
 
 export type MeasureMap = {
 	/** Where its raster comes from: a destination's access view, a grid result, or an
@@ -130,7 +131,7 @@ function walkTo(
 		score: (walk) => !!walk?.gradual,
 		statement: (_, walk) => {
 			const within = new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(
-				distancesOf(walk).map(distance)
+				distancesOf(walk).map(exactDistance)
 			);
 			const words = { place: place(), distance: within };
 			return walk?.gradual ? m.measure_walk_gradual(words) : m.measure_walk_statement(words);
