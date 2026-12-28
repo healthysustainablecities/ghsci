@@ -15,6 +15,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { REPORT_LANGUAGES } from '#lib/report/languages.js';
+	import { offerUndo, withdrawUndo } from '#lib/settings/undo.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import type {
 		BoundaryLayerKind,
@@ -102,7 +103,18 @@
 	let removals = $state({ cover_image: 0, introduction_image: 0, administrative: 0, urban: 0 });
 	const basename = (path: string) => path.split('/').pop() ?? path;
 
+	function removePhoto(which: Photo): void {
+		const removed = $state.snapshot(reporting()[which]);
+		const put = (image: typeof removed) => {
+			reporting()[which] = image;
+			removals[which] += 1;
+		};
+		put(null);
+		offerUndo(m.report_settings_photo_removed(), () => put(removed));
+	}
+
 	function setPhoto(which: Photo, path: string): void {
+		withdrawUndo();
 		const before = reporting()[which];
 		reporting()[which] = {
 			path,
@@ -111,7 +123,19 @@
 		};
 	}
 
+	function removeLayer(kind: BoundaryLayerKind): void {
+		const removed = $state.snapshot(reporting().boundary_layers?.[kind]);
+		delete reporting().boundary_layers?.[kind];
+		removals[kind] += 1;
+		offerUndo(m.report_settings_layer_removed(), () => {
+			reporting().boundary_layers ??= {};
+			reporting().boundary_layers![kind] = removed;
+			removals[kind] += 1;
+		});
+	}
+
 	function setLayer(kind: BoundaryLayerKind, path: string, filename: string): void {
+		withdrawUndo();
 		reporting().boundary_layers ??= {};
 		const layers = reporting().boundary_layers!;
 		const before = layers[kind];
@@ -185,14 +209,7 @@
 			})}
 		</div>
 		{#if image}
-			<Button
-				variant="ghost"
-				size="sm"
-				onclick={() => {
-					reporting()[which] = null;
-					removals[which] += 1;
-				}}
-			>
+			<Button variant="ghost" size="sm" onclick={() => removePhoto(which)}>
 				{m.report_settings_photo_remove()}
 			</Button>
 		{/if}
@@ -228,14 +245,7 @@
 				set: (value) => (current.citation = value),
 				rows: 2
 			})}
-			<Button
-				variant="ghost"
-				size="sm"
-				onclick={() => {
-					delete reporting().boundary_layers?.[kind];
-					removals[kind] += 1;
-				}}
-			>
+			<Button variant="ghost" size="sm" onclick={() => removeLayer(kind)}>
 				{m.report_settings_layer_remove()}
 			</Button>
 		{/if}

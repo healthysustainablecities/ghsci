@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
@@ -45,9 +46,7 @@
 		oninput={(e) => onCrsInput(e.currentTarget.value)}
 		onblur={() => (draft = null)}
 	/>
-	{#if crsError}
-		<p id="{uid}-crs-error" class="text-destructive text-xs">{m.region_projection_invalid()}</p>
-	{/if}
+	<FieldError id="{uid}-crs-error" message={crsError && m.region_projection_invalid()} />
 	<p id="{uid}-crs-help" class="text-muted-foreground text-xs">
 		{utmCrs ? m.region_projection_hint_zone({ zone: utmCrs }) : m.region_projection_hint()}
 	</p>

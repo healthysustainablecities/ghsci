@@ -435,7 +435,7 @@ test('results up to date: the city profile over its one map', async () => {
 	await expect.element(map).toHaveAttribute('data-region', JSON.stringify(square(7)));
 	await expect.element(map).toHaveAttribute('data-credits', String(CREDITS.length));
 
-	expect(cta()?.textContent?.trim()).toBe('Explore in Analysis');
+	expect(cta()?.textContent?.trim()).toBe('Explore results');
 	expect(cta()?.getAttribute('href')).toBe('/projects/p1/analysis');
 	expect(screen.getByTestId('project-state').query()).toBeNull();
 	expectOneWayForward();
@@ -509,7 +509,7 @@ test('results out of date: a banner says why, over the profile', async () => {
 	expect(cta()?.textContent?.trim()).toMatch(/^update analysis$/i);
 	expect(cta()?.getAttribute('href')).toBe('/projects/p1/analysis?autorun=1');
 	await expect
-		.element(screen.getByRole('link', { name: 'Explore in Analysis' }).first())
+		.element(screen.getByRole('link', { name: 'Explore results' }).first())
 		.toBeInTheDocument();
 	expectOneWayForward();
 });

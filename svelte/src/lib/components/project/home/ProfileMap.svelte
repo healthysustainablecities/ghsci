@@ -1,3 +1,7 @@
+<script module lang="ts">
+	const loadMap = () => import('./ProfileMapImplementation.svelte');
+</script>
+
 <script lang="ts">
 	// The profile's one map: the raster of the measure chosen, in the squares it was
 	// computed in, over the study area, with its legend. MapLibre loads only once it is
@@ -116,7 +120,7 @@
 
 <div class="absolute inset-0">
 	<DeferredComponent
-		load={() => import('./ProfileMapImplementation.svelte')}
+		load={loadMap}
 		props={{
 			projectId,
 			region,

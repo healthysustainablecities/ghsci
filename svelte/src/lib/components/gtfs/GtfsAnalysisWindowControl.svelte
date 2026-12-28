@@ -8,6 +8,7 @@
 	// by construction ("Saturday daytime" means Saturday), so the backend derives the
 	// service days from the window. A redundant day picker would only let the two
 	// disagree.
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
@@ -51,8 +52,11 @@
 	const selected = $derived(typeof value === 'object' ? CUSTOM : (value ?? DEFAULT));
 
 	// How to write a band, with its times as code samples.
-	const BAND_SAMPLES = { format: 'HH:MM:SS', from: '22:00:00', to: '30:00:00' } as const;
+	const BAND_SAMPLES = { format: 'HH:MM', from: '22:00', to: '30:00' } as const;
 	const bandHint = slots((marks) => m.gtfs_window_band_hint(marks), ['format', 'from', 'to']);
+
+	/** Whole minutes without their seconds, as the hint asks for them. */
+	const brief = (time: string) => time.replace(/^(\d+:\d\d):00$/, '$1');
 
 	function pick(id: string): void {
 		typed = null;
@@ -65,7 +69,7 @@
 	// change is saved to the draft and asks the server for the days again. Only a
 	// band the backend can measure is saved; until then the field says what is wrong.
 	let typed = $state<{ start: string; end: string } | null>(null);
-	const shown = $derived(typed ?? band);
+	const shown = $derived(typed ?? (band && { start: brief(band.start), end: brief(band.end) }));
 	const problem = $derived(shown ? bandProblem(shown.start, shown.end) : null);
 
 	function setBand(part: 'start' | 'end', next: string): void {
@@ -87,7 +91,7 @@
 		<div class="flex items-center gap-2">
 			<Input
 				aria-label={m.gtfs_window_start()}
-				placeholder="07:00:00"
+				placeholder="07:00"
 				value={shown.start}
 				aria-invalid={problem ? true : undefined}
 				aria-describedby={problem ? 'gtfs-window-problem' : undefined}
@@ -96,18 +100,18 @@
 			<span class="text-muted-foreground text-sm">{m.gtfs_window_to()}</span>
 			<Input
 				aria-label={m.gtfs_window_end()}
-				placeholder="19:00:00"
+				placeholder="19:00"
 				value={shown.end}
 				aria-invalid={problem ? true : undefined}
 				aria-describedby={problem ? 'gtfs-window-problem' : undefined}
 				onchange={(e) => setBand('end', e.currentTarget.value)}
 			/>
 		</div>
-		{#if problem}
-			<p id="gtfs-window-problem" class="text-destructive text-sm" role="alert">
-				{problem === 'time' ? m.gtfs_window_bad_time() : m.gtfs_window_end_before_start()}
-			</p>
-		{/if}
+		<FieldError
+			id="gtfs-window-problem"
+			message={problem &&
+				(problem === 'time' ? m.gtfs_window_bad_time() : m.gtfs_window_end_before_start())}
+		/>
 		<p class="text-muted-foreground text-xs">
 			{#each bandHint as part, i (i)}{#if typeof part === 'string'}{part}{:else}<code>
 						{BAND_SAMPLES[part.slot]}

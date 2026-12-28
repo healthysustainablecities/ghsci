@@ -3,6 +3,7 @@
 	import { CountryCodeCombobox, type CountryOption } from '#lib/components/country/index.js';
 	import PlaceSearch, { type PlaceCandidate } from '#lib/components/region/PlaceSearch.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -141,10 +142,10 @@
 					label={m.create_place_label()}
 					bind:value={placeText}
 					onselect={onPick}
+					aria-invalid={placeError || undefined}
+					aria-describedby={placeError ? `${uid}-place-error` : undefined}
 				/>
-				{#if placeError}
-					<p class="text-destructive text-xs" role="alert">{m.create_place_required()}</p>
-				{/if}
+				<FieldError id="{uid}-place-error" message={placeError && m.create_place_required()} />
 				{@render otherWay(m.create_draw_instead())}
 			</div>
 		{/if}
@@ -161,9 +162,7 @@
 					aria-invalid={nameError || undefined}
 					aria-describedby={nameError ? `${uid}-name-error` : undefined}
 				/>
-				{#if nameError}
-					<p id="{uid}-name-error" class="text-destructive text-xs">{m.create_name_required()}</p>
-				{/if}
+				<FieldError id="{uid}-name-error" message={nameError && m.create_name_required()} />
 			</div>
 			<div class="space-y-2">
 				<Label for="{uid}-year">{m.create_year_label()}</Label>
@@ -179,9 +178,7 @@
 					aria-invalid={yearError || undefined}
 					aria-describedby={yearError ? `${uid}-year-error` : undefined}
 				/>
-				{#if yearError}
-					<p id="{uid}-year-error" class="text-destructive text-xs">{m.create_year_invalid()}</p>
-				{/if}
+				<FieldError id="{uid}-year-error" message={yearError && m.create_year_invalid()} />
 			</div>
 		</div>
 
@@ -194,18 +191,15 @@
 					{countries}
 					aria-describedby={countryError ? `${uid}-country-error` : undefined}
 				/>
-				{#if countryError}
-					<p id="{uid}-country-error" class="text-destructive text-xs">
-						{m.create_country_required()}
-					</p>
-				{/if}
+				<FieldError
+					id="{uid}-country-error"
+					message={countryError && m.create_country_required()}
+				/>
 			</div>
 			{@render otherWay(m.create_search_instead())}
 		{/if}
 
-		{#if failure}
-			<p class="text-destructive text-sm" role="alert">{failure}</p>
-		{/if}
+		<FieldError message={failure} />
 	</div>
 
 	<div class={cn('flex justify-end', chrome === 'card' ? 'border-t px-5 py-3' : 'pt-5')}>

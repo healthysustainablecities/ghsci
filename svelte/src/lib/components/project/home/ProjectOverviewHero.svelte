@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { innerWidth } from 'svelte/reactivity/window';
 	import { MapPin } from '@lucide/svelte';
+	import * as m from '#lib/paraglide/messages.js';
 	import ProjectRegionPreview from './ProjectRegionPreview.svelte';
 
 	// The dashboard's hero: the study area itself, with the project card (identity,
@@ -54,7 +55,7 @@
 	);
 </script>
 
-<section class="relative isolate lg:min-h-[600px]" aria-label="Study area">
+<section class="relative isolate lg:min-h-[600px]" aria-label={m.region_facts_study_area()}>
 	<div class={HEIGHT}>
 		{#if hasRegion || loading}
 			<ProjectRegionPreview
@@ -78,7 +79,7 @@
 					repeating-linear-gradient(to bottom, color-mix(in oklch, var(--border) 65%, transparent) 0 1px, transparent 1px 64px);"
 			>
 				<MapPin class="size-6 opacity-60" aria-hidden="true" />
-				<p class="text-sm">No study area yet</p>
+				<p class="text-sm">{m.region_status_idle()}</p>
 			</div>
 		{/if}
 		<!-- The fade resolves to --background in whatever theme is active. It starts

@@ -26,8 +26,13 @@
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { Progress } from '#lib/components/ui/progress/index.js';
 	import * as m from '#lib/paraglide/messages.js';
+
+	/** On touch, drawn as small as with a mouse: the bar has no room for more. */
+	const UTILITY = 'touch-area pointer-coarse:min-h-7 pointer-coarse:min-w-7';
 
 	const projects = projectsQuery();
 	const projectName = $derived(projectStore.config.name || m.project_unnamed());
@@ -127,27 +132,17 @@
 					<span class="max-w-[14rem] truncate">{projectName}</span>
 					<ChevronDown class="text-muted-foreground size-3.5 shrink-0" />
 				</DropdownMenu.Trigger>
-				<DropdownMenu.Content
-					align="start"
-					sideOffset={6}
-					class="min-w-[16rem] rounded-lg outline-hidden"
-				>
+				<DropdownMenu.Content align="start" class="min-w-[16rem]">
 					{#each projects.data ?? [] as p (p.project_id)}
 						<DropdownMenu.Item
 							onSelect={() => switchTo(p.project_id)}
-							class={cn(
-								'cursor-pointer rounded-md',
-								p.project_id === projectStore.id && 'font-semibold'
-							)}
+							class={p.project_id === projectStore.id ? 'font-semibold' : undefined}
 						>
 							<span class="truncate">{p.name}</span>
 						</DropdownMenu.Item>
 					{/each}
 					<DropdownMenu.Separator />
-					<DropdownMenu.Item
-						onSelect={() => goto('/?projects')}
-						class="text-muted-foreground cursor-pointer rounded-md"
-					>
+					<DropdownMenu.Item onSelect={() => goto('/?projects')} class="text-muted-foreground">
 						<FolderOpen class="size-3.5" />
 						<span>{m.topbar_all_projects()}</span>
 					</DropdownMenu.Item>
@@ -158,7 +153,7 @@
 							// Not saved: the settings say why, and what can be done.
 							await goto((await projectStore.leave()) ? '/' : settingsHref(id, 'general'));
 						}}
-						class="text-muted-foreground cursor-pointer rounded-md"
+						class="text-muted-foreground"
 					>
 						<X class="size-3.5" />
 						<span>{m.topbar_close_project()}</span>
@@ -190,33 +185,32 @@
 		 surface that owns them. -->
 		<div class="ml-auto flex items-center gap-3" data-testid="utility-actions">
 			{#if projectStore.id}
-				<a
+				<Button
+					variant={activeSection === 'settings' ? 'default' : 'ghost'}
+					size="icon-sm"
 					href={projectSectionHref(projectStore.id, 'settings')}
 					aria-label={m.topbar_settings()}
 					title={m.topbar_project_settings()}
 					aria-current={activeSection === 'settings' ? 'page' : undefined}
-					class={cn(
-						'touch-area inline-flex size-7 items-center justify-center rounded-md',
-						activeSection === 'settings'
-							? 'bg-primary text-primary-foreground'
-							: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
-					)}
+					class={[UTILITY, activeSection !== 'settings' && 'text-muted-foreground']}
 				>
-					<Settings class="size-4" />
-				</a>
+					<Settings />
+				</Button>
 			{/if}
 			<!-- Outside the project guard: preferences are app/device settings (theme,
 			 map display), so they must stay reachable with no project open — in a
 			 disabled-auth deployment this is the only route to the theme switcher. -->
-			<a
+			<Button
+				variant="ghost"
+				size="icon-sm"
 				href="/preferences"
 				aria-label={m.preferences_title()}
 				title={m.preferences_title()}
 				aria-current={page.url.pathname.startsWith('/preferences') ? 'page' : undefined}
-				class="text-muted-foreground hover:bg-accent hover:text-accent-foreground touch-area inline-flex size-7 items-center justify-center rounded-md"
+				class={[UTILITY, 'text-muted-foreground']}
 			>
-				<SlidersHorizontal class="size-4" />
-			</a>
+				<SlidersHorizontal />
+			</Button>
 			<HelpMenu />
 			<AccountMenu />
 		</div>
@@ -224,13 +218,11 @@
 	{#if projectStore.id && !tabsBeside.current}{@render tabs()}{/if}
 	{#if navigating.to}
 		<!-- The next page is being read; this one stays until it is ready. -->
-		<div class="appear-late absolute inset-x-0 -bottom-px z-10 h-0.5 overflow-hidden">
-			<div
-				role="progressbar"
-				aria-label={m.app_loading()}
-				class="bg-primary animate-progress-indeterminate absolute inset-y-0 w-2/5"
-			></div>
-		</div>
+		<Progress
+			value={null}
+			aria-label={m.app_loading()}
+			class="appear-late absolute inset-x-0 -bottom-px z-10 h-0.5 rounded-none bg-transparent"
+		/>
 	{/if}
 </header>
 {#if signals}

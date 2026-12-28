@@ -181,6 +181,27 @@ test('a distance that cannot be read goes back to the answered one', async () =>
 	expect(store.failed).toBe(false);
 });
 
+test('a distance that could not be read is read on Try again', async () => {
+	const { store } = await open();
+	await vi.waitFor(() => expect(store.current).not.toBeNull());
+	get.mockRejectedValue(new Error('down'));
+	store.set(900);
+	await vi.waitFor(() => expect(store.failed).toBe(true));
+	expect(store.value).toBe(500);
+	get.mockImplementation(answers);
+	store.retry();
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(900));
+	expect(store.failed).toBe(false);
+
+	get.mockRejectedValue(new Error('down'));
+	change({ mode: 'distance' });
+	await vi.waitFor(() => expect(store.failed).toBe(true));
+	get.mockImplementation(answers);
+	store.retry();
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
+	expect(store.failed).toBe(false);
+});
+
 test('new results whose first read fails go to their published distance, and say so', async () => {
 	const { store } = await open();
 	await vi.waitFor(() => expect(store.current).not.toBeNull());

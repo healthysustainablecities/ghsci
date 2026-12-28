@@ -1,3 +1,7 @@
+<script lang="ts" module>
+	const load = () => import('./ProjectCreateFormImplementation.svelte');
+</script>
+
 <script lang="ts">
 	import { type ComponentProps } from 'svelte';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
@@ -12,11 +16,7 @@
 	let props: Props = $props();
 </script>
 
-<DeferredComponent
-	load={() => import('./ProjectCreateFormImplementation.svelte')}
-	{props}
-	failureTitle={m.create_form_failed()}
->
+<DeferredComponent {load} {props} failureTitle={m.create_form_failed()}>
 	{#snippet pending()}
 		<div
 			aria-busy="true"

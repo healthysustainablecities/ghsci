@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto, pushState, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Plus, Search } from '@lucide/svelte';
+	import { Plus } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
@@ -19,9 +19,11 @@
 	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
 	import { ConfirmedAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { SearchField } from '#lib/components/ui/search-field/index.js';
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { projectPath } from '#lib/nav/paths.js';
@@ -374,20 +376,13 @@
 				options={filters}
 				label={m.projects_filter_label()}
 			/>
-			<div class="relative w-full sm:w-76">
-				<Search
-					class="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4"
-					aria-hidden="true"
-				/>
-				<Input
-					bind:ref={searchInput}
-					type="search"
-					bind:value={query}
-					placeholder={m.projects_search_placeholder()}
-					aria-label={m.projects_search_label()}
-					class="pl-8"
-				/>
-			</div>
+			<SearchField
+				bind:ref={searchInput}
+				bind:value={query}
+				label={m.projects_search_label()}
+				placeholder={m.projects_search_placeholder()}
+				class="w-full sm:w-76"
+			/>
 		</div>
 
 		{#if shown.length === 0}
@@ -457,15 +452,13 @@
 					aria-invalid={renameError ? true : undefined}
 					aria-describedby={renameError ? 'rename-project-error' : undefined}
 				/>
-				{#if renameError}
-					<p id="rename-project-error" class="text-destructive text-xs">{renameError}</p>
-				{/if}
+				<FieldError id="rename-project-error" message={renameError} />
 			</div>
 			<div class="flex justify-end gap-2">
 				<Button type="button" variant="outline" onclick={() => (renameTarget = null)}>
 					{m.confirm_cancel()}
 				</Button>
-				<Button type="submit" disabled={renaming} aria-busy={renaming}>
+				<Button type="submit" disabled={renaming} loading={renaming}>
 					{m.project_rename_submit()}
 				</Button>
 			</div>

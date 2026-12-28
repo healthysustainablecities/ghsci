@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { type ComponentProps } from 'svelte';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
+	import * as m from '#lib/paraglide/messages.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import type GraduatedLegendImplementation from './GraduatedLegendImplementation.svelte';
 
@@ -12,6 +13,6 @@
 	let props: Props = $props();
 </script>
 
-<DeferredComponent load={loadLegend} {props} failureTitle="Legend failed to load">
+<DeferredComponent load={loadLegend} {props} failureTitle={m.legend_load_failed()}>
 	{#snippet pending()}<Skeleton class="h-16 w-full rounded-md" />{/snippet}
 </DeferredComponent>

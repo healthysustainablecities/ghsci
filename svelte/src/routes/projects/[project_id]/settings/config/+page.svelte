@@ -9,6 +9,8 @@
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { settingsGuideForConfigPath } from '#lib/settings/readiness.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
 	import { FileDropzone } from '#lib/components/ui/file-dropzone/index.js';
@@ -213,9 +215,7 @@
 		/>
 	{/if}
 
-	{#if parseError}
-		<p class="text-destructive text-sm" role="alert">{parseError}</p>
-	{/if}
+	<FieldError message={parseError} />
 
 	{#if sections.length}
 		<div class="space-y-2 text-sm">
@@ -235,19 +235,16 @@
 	{/if}
 
 	{#if serverResult}
-		<p
-			class={serverResult.ok ? 'text-sm text-emerald-600' : 'text-destructive text-sm'}
-			role="status"
-		>
-			{serverResult.message}
-		</p>
+		<InlineMessage variant={serverResult.ok ? 'success' : 'error'} title={serverResult.message} />
 	{/if}
 
 	<div class="space-y-1.5">
 		<p class="text-muted-foreground text-xs font-medium">{m.config_replace()}</p>
-		<FileDropzone accept=".yaml,.yml" hint={m.config_replace_hint()} onselect={uploadFile} />
-		{#if uploadError}
-			<p class="text-destructive text-sm" role="alert">{uploadError}</p>
-		{/if}
+		<FileDropzone
+			accept=".yaml,.yml"
+			hint={m.config_replace_hint()}
+			error={uploadError}
+			onselect={uploadFile}
+		/>
 	</div>
 </ConfigSection>

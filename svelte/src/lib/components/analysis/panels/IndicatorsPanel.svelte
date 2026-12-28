@@ -56,8 +56,8 @@
 <div class="min-w-0 space-y-3" data-testid="indicators-panel" data-tour={TOUR_ANCHORS.indicator}>
 	{#if workspace.indicatorProgress && !workspace.metrics.length}
 		<!-- No tally here: the run's status counts the steps. -->
-		{@render working('Computing', 'These open on the map when all are computed.')}
-		{@render topicRows('Indicators being computed', false)}
+		{@render working(msg.analysis_computing(), msg.analysis_computing_hint())}
+		{@render topicRows(msg.analysis_computing_label(), false)}
 	{:else if !workspace.metrics.length && workspace.pendingPhases.includes('indicator_computation')}
 		<!-- A run that will compute them, still preparing the data they read. -->
 		{@render working(msg.analysis_preparing_data(), msg.analysis_preparing_data_hint())}

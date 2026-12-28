@@ -7,6 +7,7 @@
 	import ChoiceGroup from '#lib/components/settings/ChoiceGroup.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { DatePicker } from '#lib/components/ui/date-picker/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import {
 		formatPicked,
@@ -192,14 +193,13 @@
 				/>
 				<div class="space-y-1.5">
 					<Label for="gtfs-day">{kind === 'week' ? m.gtfs_week_of() : m.gtfs_day()}</Label>
-					<DatePicker id="gtfs-day" bind:value={picked} />
-					{#if offDay}
-						<p class="text-destructive text-sm" role="alert">
-							{m.gtfs_day_not_measured({
+					<DatePicker id="gtfs-day" bind:value={picked} aria-invalid={!!offDay} />
+					<FieldError
+						message={offDay &&
+							m.gtfs_day_not_measured({
 								day: formatPicked({ representative_date: offDay }, analysed)
 							})}
-						</p>
-					{/if}
+					/>
 				</div>
 				<Button size="sm" disabled={!picked || !!offDay} onclick={applyDays}>
 					{m.gtfs_use_these_days()}

@@ -12,16 +12,16 @@
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
 	import { mapRasters } from '#lib/choropleth/index.js';
 	import { hoverValue } from '#lib/components/layers/paint.js';
-	import { manifestHoverLayers, resolveLayerStyle } from '#lib/components/layers/layerCatalog.js';
+	import { manifestHoverLayers } from '#lib/components/layers/layerCatalog.js';
 	import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
 	import type { AreaFrame } from '#lib/components/analysis/areaModel.js';
 	import AreaChoroplethLayer, { AREA_FILL } from './AreaChoroplethLayer.svelte';
-	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { formatHeadline } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import MapHover from '#lib/components/map/MapHover.svelte';
 	import ValueRasterLayer from '#lib/components/map/ValueRasterLayer.svelte';
 	import ManifestLayers from '#lib/components/layers/ManifestLayers.svelte';
+	import { withUnit } from '#lib/components/layers/shareText.js';
 	import { UNDER_VECTORS } from '#lib/components/layers/surfaces.js';
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
 	import { creditHtml, projectAttributionQuery } from '#lib/api/attribution.js';
@@ -33,7 +33,6 @@
 		frame,
 		staged = null,
 		onTilesReady,
-		grain,
 		waiting = null,
 		metricLabel = m.map_tooltip_value(),
 		metricUnit = '',
@@ -57,7 +56,6 @@
 		staged?: PaintFrame | null;
 		/** The staged raster, by its URL, can be shown. */
 		onTilesReady?: (url: string) => void;
-		grain: 'grid_cell';
 		/** What the map waits for, said over it (`BaseMap`); the committed frame stays. */
 		waiting?: string | null;
 		metricLabel?: string;
@@ -112,11 +110,6 @@
 		)
 	);
 
-	// The indicator surface covers the input layer of the same grain, so both read the
-	// same style entry: else styling that layer would seem to do nothing. OPACITY only:
-	// a flat colour would erase the metric.
-	const grainStyle = $derived(resolveLayerStyle(grain, undefined, prefsStore.prefs));
-
 	const rastersOf = (of: PaintFrame | null) =>
 		of
 			? mapRasters(of.rasterUrl, of.noneUrl, of.scale).map((raster) => ({
@@ -152,8 +145,7 @@
 					label: m.map_tooltip_value(),
 					format: (value) => {
 						if (reading) return reading(Number(value));
-						const formatted = formatHeadline(Number(value), unit);
-						return unit ? `${formatted} ${unit}` : formatted;
+						return withUnit(Number(value), unit);
 					}
 				}
 			]
@@ -180,9 +172,7 @@
 							{
 								key: ATTR,
 								label,
-								format: (value) =>
-									format?.(Number(value)) ??
-									`${formatHeadline(Number(value), unitLabel)} ${unitLabel}`
+								format: (value) => format?.(Number(value)) ?? withUnit(Number(value), unitLabel)
 							},
 							{
 								key: 'area_population',
@@ -244,7 +234,7 @@
 			url={raster.url}
 			scale={raster.scale}
 			transparentBelow={raster.transparentBelow}
-			opacity={raster.shown ? grainStyle.opacity * layerOpacity : 0}
+			opacity={raster.shown ? layerOpacity : 0}
 			hoverSlot={raster.slot}
 			beforeId={RESULT_SURFACE}
 			{visible}

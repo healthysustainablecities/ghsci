@@ -24,11 +24,12 @@
 		type DistributionBar
 	} from '#lib/choropleth/index.js';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
+	import { headlinePercent } from '#lib/components/layers/shareText.js';
 	import MapControlBar from '#lib/components/map/MapControlBar.svelte';
 	import MapRangeControl from '#lib/components/map/MapRangeControl.svelte';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import * as msg from '#lib/paraglide/messages.js';
-	import { cn, formatHeadline, formatNumber } from '#lib/utils.js';
+	import { cn, formatNumber } from '#lib/utils.js';
 
 	let {
 		access,
@@ -56,7 +57,6 @@
 	const roomy = new MediaQuery('min-width: 64rem', true);
 
 	const share = $derived(access.current?.view.groups[0]?.value);
-	const percent = (figure: number) => `${formatHeadline(figure, '%')} %`;
 	const metres = (distance: number) => `${formatNumber(distance)} m`;
 	const minutes = (distance: number) => Math.round(distance / 80);
 
@@ -144,12 +144,12 @@
 		step={ACCESS_STEP_M}
 		stops={[400, 800, 1200, 1600, 2000]}
 		format={(v) => (roomy.current ? `${metres(v)} · ${minutes(v)} min` : metres(v))}
-		readout={share === undefined ? null : share === null ? '—' : percent(share)}
-		widestReadout={percent(100)}
+		readout={share === undefined ? null : share === null ? '—' : headlinePercent(share)}
+		widestReadout={headlinePercent(100)}
 		explanation={share == null || view.published.scoring !== 'binary'
 			? null
 			: msg.access_threshold_explanation({
-					share: `<b>${percent(share)}</b>`,
+					share: `<b>${headlinePercent(share)}</b>`,
 					distance: `<b>${metres(value)}</b>`,
 					minutes: minutes(value),
 					destination: view.destination

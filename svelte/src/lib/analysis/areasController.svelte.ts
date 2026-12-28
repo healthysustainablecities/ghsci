@@ -21,9 +21,9 @@ import {
 } from '#lib/components/analysis/areaModel.js';
 import { walkingScale, walkReading } from '#lib/choropleth/index.js';
 import { rangeOfMetric, scaleColours, scaleOfMetric } from '#lib/colours/index.js';
+import { withUnit } from '#lib/components/layers/shareText.js';
 import * as msg from '#lib/paraglide/messages.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
-import { formatHeadline } from '#lib/utils.js';
 
 export interface AreasController {
 	/** The measures an area can be read by, in catalog order. */
@@ -167,8 +167,7 @@ export function createAreasController(
 		},
 		get reference() {
 			if (measure?.cityValue == null) return null;
-			const value = formatHeadline(measure.cityValue, measure.unitLabel);
-			return msg.legend_city_reference({ value: `${value} ${measure.unitLabel}` });
+			return msg.legend_city_reference({ value: withUnit(measure.cityValue, measure.unitLabel) });
 		},
 		get overlap() {
 			return summaryQuery.data?.file_overlaps ?? false;

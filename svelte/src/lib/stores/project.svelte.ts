@@ -275,7 +275,7 @@ export class ProjectStore {
 			try {
 				config = await seedFromLatestSnapshot(id);
 			} catch (e) {
-				return { ok: false, message: problemMessage(e, 'Could not open the project.') };
+				return { ok: false, message: problemMessage(e, m.store_open_failed()) };
 			}
 			if (opening !== this.openings) return { ok: false, message: '' };
 			await this.adoptAndSave(id, config ?? { ...defaultProjectDraft(), ...(identity ?? {}) });
@@ -283,7 +283,7 @@ export class ProjectStore {
 		}
 
 		// Transient error (network/backend down): leave the previous project intact.
-		return { ok: false, message: problemMessage(error, 'Could not open the project.') };
+		return { ok: false, message: problemMessage(error, m.store_open_failed()) };
 	}
 
 	/** The reader went back to the open project: one still being opened stays closed. */
@@ -393,7 +393,7 @@ export class ProjectStore {
 			} catch (error) {
 				return {
 					ok: false,
-					message: error instanceof Error ? error.message : 'Invalid project details.'
+					message: error instanceof Error ? error.message : m.store_details_invalid()
 				};
 			}
 			const countryCode = normalized.countryCode;
@@ -558,11 +558,11 @@ export class ProjectStore {
 			if (!error) return { ok: true, version: versionOf(response) };
 			return {
 				ok: false,
-				message: problemMessage(error, 'Could not save the project.')
+				message: problemMessage(error, m.store_save_failed())
 			};
 		} catch (err) {
 			console.error('Failed to save initial project draft:', err);
-			return { ok: false, message: 'Could not save the project.' };
+			return { ok: false, message: m.store_save_failed() };
 		}
 	}
 

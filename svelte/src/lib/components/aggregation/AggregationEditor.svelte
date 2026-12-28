@@ -2,6 +2,7 @@
 	import { debounced } from '#lib/async/debounced.svelte.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import ChoiceGroup, { type Choice } from '#lib/components/settings/ChoiceGroup.svelte';
@@ -259,11 +260,7 @@
 					oninput={(e) => onSizeInput(e.currentTarget.value)}
 					onblur={(e) => onSizeBlur(e.currentTarget)}
 				/>
-				{#if sizeError}
-					<p id="{uid}-size-error" class="text-destructive text-xs">
-						{m.aggregation_cell_size_error()}
-					</p>
-				{/if}
+				<FieldError id="{uid}-size-error" message={sizeError && m.aggregation_cell_size_error()} />
 				<p id="{uid}-size-help" class="text-muted-foreground text-xs">
 					{m.aggregation_cell_size_hint()}
 				</p>

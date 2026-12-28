@@ -60,9 +60,10 @@ test('a reset asks again whether the project has data, and which', async () => {
 	client.setQueryData(queryKeys.projectSources('p1'), { sources: [] });
 	const screen = await render(Harness, { page: MaintenancePage, client });
 
-	await screen.getByRole('button', { name: /^Reset current project/ }).click();
-	await screen.getByRole('textbox').fill('Turin');
 	await screen.getByRole('button', { name: 'Reset project data' }).click();
+	const dialog = screen.getByRole('alertdialog');
+	await dialog.getByRole('textbox').fill('Turin');
+	await dialog.getByRole('button', { name: 'Reset project data' }).click();
 	await expect
 		.poll(() => client.getQueryState(queryKeys.projectSources('p1'))?.isInvalidated)
 		.toBe(true);

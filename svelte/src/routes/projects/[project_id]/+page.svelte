@@ -14,6 +14,7 @@
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import { catalogEnumsQuery, regionPreviewQuery } from '#lib/api/queries.js';
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
+	import { wholePercent } from '#lib/components/layers/shareText.js';
 	import { BUFFER_PROP } from '#lib/components/map/aoi.js';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
 	import AboutFigures from '#lib/components/project/home/AboutFigures.svelte';
@@ -40,7 +41,7 @@
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import { missingResults } from '#lib/workflow/runStatus.js';
-	import { activePhase, progressPct } from '#lib/workflow/phase.js';
+	import { activePhase } from '#lib/workflow/phase.js';
 	import { cn, formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import {
@@ -415,7 +416,11 @@
 	const computedCount = $derived(listing.data?.indicators_computed ?? 0);
 
 	const layersText = $derived(
-		layerCount ? `${layerCount} map layer${layerCount === 1 ? '' : 's'}` : ''
+		layerCount
+			? (layerCount === 1 ? m.overview_map_layers_one : m.overview_map_layers_many)({
+					count: layerCount
+				})
+			: ''
 	);
 	const dataHref = $derived(projectSectionHref(projectStore.id, 'data'));
 
@@ -430,17 +435,22 @@
 				: analysis?.indicators.status;
 		return [
 			{
-				label: 'Prepared data',
-				status: freshnessLabel(dataStatus) || 'Not run',
+				label: m.overview_prepared_data(),
+				status: freshnessLabel(dataStatus) || m.status_not_run(),
 				detail: layersText,
 				href: dataHref,
 				condition: statusCondition(dataStatus)
 			},
 			{
-				label: 'Indicators',
-				status: freshnessLabel(indicatorStatus) || 'Not run',
+				label: m.indicator_list_label(),
+				status: freshnessLabel(indicatorStatus) || m.status_not_run(),
 				// A count appears once there is one: no "0 of 55" on work not started.
-				detail: computedCount ? `${computedCount} of ${listing.data?.indicators_total}` : '',
+				detail: computedCount
+					? m.overview_count_of({
+							count: computedCount,
+							total: listing.data?.indicators_total ?? 0
+						})
+					: '',
 				href: analysisHref,
 				condition: statusCondition(indicatorStatus)
 			}
@@ -467,14 +477,17 @@
 		if (!readiness.complete) {
 			return {
 				condition: 'none',
-				conditionLabel: 'Not set up',
+				conditionLabel: m.status_not_set_up(),
 				action: {
-					label: hasRegion ? 'Continue setup' : 'Define the study area',
+					label: hasRegion ? m.overview_continue_setup() : m.overview_define_region(),
 					href: hasRegion ? continueHref : settingsHref(projectStore.id, 'region')
 				},
-				title: 'Set up the project',
-				detail: 'These sections are required before the analysis can run.',
-				note: `${readiness.completedRequiredCount} of ${readiness.requiredCount} required sections complete`,
+				title: m.overview_setup_title(),
+				detail: m.overview_setup_detail(),
+				note: m.overview_setup_count({
+					done: readiness.completedRequiredCount,
+					total: readiness.requiredCount
+				}),
 				steps: setupSteps
 			};
 		}
@@ -485,9 +498,9 @@
 			return {
 				condition: 'none',
 				conditionLabel: '',
-				action: { label: 'Open analysis', href: analysisHref },
-				title: 'Checking the project…',
-				detail: 'Reading the state of the prepared data and the indicator results.'
+				action: { label: m.run_open_analysis(), href: analysisHref },
+				title: m.overview_checking_title(),
+				detail: m.overview_checking_detail()
 			};
 		}
 
@@ -499,16 +512,16 @@
 			const total = executingPhase?.steps_total ?? 0;
 			return {
 				condition: 'busy',
-				conditionLabel: 'Running',
-				action: { label: 'Follow progress', href: analysisHref },
-				title: phaseActivity(executingPhase?.phase_key) || 'Running the workflow',
+				conditionLabel: m.status_running(),
+				action: { label: m.overview_follow(), href: analysisHref },
+				title: phaseActivity(executingPhase?.phase_key) || m.overview_running_title(),
 				detail: withheld
 					? m.profile_results_withheld()
 					: previousResults
 						? m.profile_previous_results()
-						: 'The workflow continues in the background, whether or not this page is open.',
+						: m.overview_running_detail(),
 				// A tally, not a bar: the run's status owns progress.
-				note: total ? `${m.run_step({ done, total })} · ${progressPct(done, total)}%` : ''
+				note: total ? `${m.run_step({ done, total })} · ${wholePercent(done / total)}` : ''
 			};
 		}
 
@@ -516,15 +529,13 @@
 			return {
 				condition,
 				conditionLabel,
-				action: { label: 'Explore results', href: analysisHref },
-				title: 'Results are up to date',
+				action: { label: m.overview_explore(), href: analysisHref },
+				title: m.overview_current_title(),
 				// No state block: "Up to date" is the pill, and the counts are these links.
 				links: [
 					{ label: layersText, href: dataHref },
 					{
-						label: computedCount
-							? `${computedCount} indicator${computedCount === 1 ? '' : 's'}`
-							: '',
+						label: computedCount ? m.run_affected_indicators({ count: computedCount }) : '',
 						href: analysisHref
 					}
 				].filter(({ label }) => label)
@@ -536,7 +547,7 @@
 				condition,
 				conditionLabel,
 				action: { label: runCommandLabel(status), href: runHref },
-				title: 'Results are out of date',
+				title: m.overview_stale_title(),
 				// The reason list below IS the detail, and the CTA already says where to go.
 				reasons: (analysis.reasons.length ? analysis.reasons : analysis.results.reason_codes).map(
 					reasonText
@@ -568,7 +579,7 @@
 			condition,
 			conditionLabel,
 			action: { label: runCommandLabel(status), href: runHref },
-			title: 'Ready to run'
+			title: m.overview_ready_title()
 		};
 	});
 </script>
@@ -584,7 +595,9 @@
 	/>
 {/snippet}
 
-<svelte:head><title>{cfg.name || 'Project'} — GHSCI</title></svelte:head>
+<svelte:head>
+	<title>{m.overview_page_title({ name: cfg.name || m.project_unnamed() })}</title>
+</svelte:head>
 
 {#if undecided}
 	<LoadingState message={m.project_opening()} />

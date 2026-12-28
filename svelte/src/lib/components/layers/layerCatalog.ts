@@ -234,18 +234,25 @@ export function layerSizeSpec(renderAs: RenderKind): {
 	min: number;
 	max: number;
 	step: number;
-	/** What the colour and size actually paint. */
-	target: string;
-	/** "width" for strokes, "size" for points. */
-	unit: string;
+	/** What the editor calls the colour and the size: they paint a line, a border or a point. */
+	color: () => string;
+	size: () => string;
 } {
-	if (renderAs === 'circle') return { min: 1, max: 16, step: 1, target: 'Point', unit: 'size' };
+	if (renderAs === 'circle')
+		return {
+			min: 1,
+			max: 16,
+			step: 1,
+			color: m.layer_style_point_color,
+			size: m.layer_style_point_size
+		};
 	return {
 		min: 0.25,
 		max: 8,
 		step: 0.25,
-		target: renderAs === 'line' ? 'Line' : 'Border',
-		unit: 'width'
+		...(renderAs === 'line'
+			? { color: m.layer_style_line_color, size: m.layer_style_line_width }
+			: { color: m.layer_style_border_color, size: m.layer_style_border_width })
 	};
 }
 

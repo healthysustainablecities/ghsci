@@ -55,7 +55,7 @@
 			return;
 		inFlight = null;
 		opened = id;
-		failed = 'This project is no longer available.';
+		failed = m.project_open_unavailable();
 		unsaved = false;
 		projectStore.close();
 		queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey.includes(id) });
@@ -133,13 +133,13 @@
 				// The list is unreachable (offline, API down). Opening blind risks the
 				// upsert; refusing is recoverable, and the message says to retry.
 				if (inFlight !== id) return;
-				refuse('Could not reach the server to confirm this project. Check your connection.');
+				refuse(m.project_open_unreachable());
 				return;
 			}
 			if (inFlight !== id) return; // superseded by a newer switch
 
 			if (!row) {
-				refuse('This project no longer exists. It may have been deleted.');
+				refuse(m.project_open_gone());
 				// Drop the resume pointer when it is the thing that sent us here, or
 				// `/` bounces straight back to this dead id on every visit.
 				if (projectStore.id === id) projectStore.close();
@@ -171,7 +171,7 @@
 
 {#if failed}
 	<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-		<p class="text-foreground text-sm font-medium">Could not open this project</p>
+		<p class="text-foreground text-sm font-medium">{m.project_open_failed_title()}</p>
 		<p class="text-muted-foreground max-w-md text-xs">{failed}</p>
 		<div class="flex flex-wrap justify-center gap-4">
 			{#if unsaved}
@@ -189,7 +189,9 @@
 					{m.project_unsaved_discard()}
 				</button>
 			{:else}
-				<a href="/" class="text-foreground text-xs font-medium underline">Choose a project</a>
+				<a href="/" class="text-foreground text-xs font-medium underline">
+					{m.project_open_choose()}
+				</a>
 			{/if}
 			<button
 				type="button"

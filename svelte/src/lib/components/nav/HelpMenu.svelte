@@ -52,29 +52,26 @@
 	<DropdownMenu.Trigger
 		aria-label={m.help_menu()}
 		title={m.help_menu()}
-		class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring inline-flex size-7 items-center justify-center rounded-md outline-hidden touch-area pointer-coarse:min-h-7 pointer-coarse:min-w-7 focus-visible:ring-2"
+		class="text-muted-foreground touch-area pointer-coarse:min-h-7 pointer-coarse:min-w-7"
 	>
 		<CircleHelp class="size-4" />
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Content align="end" sideOffset={6} class="min-w-[14rem] rounded-lg outline-hidden">
+	<DropdownMenu.Content align="end">
 		{#if tourRoute}
-			<DropdownMenu.Item onSelect={tourThisPage} class="cursor-pointer rounded-md">
+			<DropdownMenu.Item onSelect={tourThisPage}>
 				<Compass class="size-3.5" />
 				<span>{onboardingStore.analysisTourSeen ? m.help_tour_replay() : m.help_tour_page()}</span>
 			</DropdownMenu.Item>
 		{/if}
-		<DropdownMenu.Item onSelect={() => report(emailReportUrl)} class="cursor-pointer rounded-md">
+		<DropdownMenu.Item onSelect={() => report(emailReportUrl)}>
 			<Bug class="size-3.5" />
 			<span>{m.help_report_problem()}</span>
 		</DropdownMenu.Item>
-		<DropdownMenu.Item onSelect={() => report(betaReportUrl)} class="cursor-pointer rounded-md">
+		<DropdownMenu.Item onSelect={() => report(betaReportUrl)}>
 			<ExternalLink class="size-3.5" />
 			<span>{m.help_report_github()}</span>
 		</DropdownMenu.Item>
-		<DropdownMenu.Item
-			onSelect={() => void goto('/accessibility')}
-			class="cursor-pointer rounded-md"
-		>
+		<DropdownMenu.Item onSelect={() => void goto('/accessibility')}>
 			<Accessibility class="size-3.5" />
 			<span>{m.a11y_title()}</span>
 		</DropdownMenu.Item>

@@ -6,6 +6,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Card } from '#lib/components/ui/card/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
@@ -17,6 +18,15 @@
 	const countryCode = $derived((projectStore.config.country?.code ?? '').trim().toUpperCase());
 	const countries = $derived(
 		(enumsQuery.data as { countries?: CountryOption[] } | undefined)?.countries ?? []
+	);
+	const countriesFailed = $derived(!enumsQuery.data && enumsQuery.isError);
+	// Whether the list has the country is not known before the list is.
+	const countriesNotice = $derived(
+		enumsQuery.data
+			? null
+			: countriesFailed
+				? m.general_countries_failed()
+				: m.general_countries_loading()
 	);
 	const countryKnown = $derived(countries.some(({ code }) => code.toUpperCase() === countryCode));
 
@@ -52,43 +62,51 @@
 					type="text"
 					bind:value={projectStore.config.name}
 					aria-invalid={!projectStore.config.name}
-					aria-describedby="project-name-hint"
+					aria-describedby={projectStore.config.name ? 'project-name-hint' : 'project-name-error'}
 					placeholder={m.general_name_placeholder()}
 					class="transition-all duration-200"
 				/>
-				<p id="project-name-hint" class="text-muted-foreground text-xs">
-					{#if projectStore.config.name}
+				{#if projectStore.config.name}
+					<p id="project-name-hint" class="text-muted-foreground text-xs">
 						{m.general_name_hint()}
-					{:else}
-						<span class="text-destructive">{m.general_name_missing()}</span>
-					{/if}
-				</p>
+					</p>
+				{:else}
+					<FieldError id="project-name-error" message={m.general_name_missing()} />
+				{/if}
 			</div>
 
 			<div class="grid gap-4 sm:grid-cols-2">
 				<div class="space-y-2">
 					<Label for="project-country" class="text-sm font-semibold tracking-wide">
-						{m.general_country_label()}
+						{m.create_country_label()}
 					</Label>
 					<CountryCodeCombobox
 						id="project-country"
 						value={countryCode}
 						onchange={chooseCountry}
 						{countries}
+						notice={countriesNotice}
 						aria-describedby="project-country-hint"
 					/>
-					<p id="project-country-hint" class="text-muted-foreground text-xs">
+					<div id="project-country-hint" class="text-muted-foreground text-xs">
 						<!-- Nothing for the resolved case: the control itself already reads
 							 "IT · Italy", and repeating the half of it under the field says
 							 the same thing twice. The slot still earns its place for the two
 							 states the control CANNOT show — a code that matches no country,
 							 and an empty field that needs to say what belongs in it. -->
-						{#if countryCode && !countryKnown}
-							<span class="text-destructive">{m.general_country_invalid()}</span>
+						{#if countriesFailed}
+							<FieldError message={countriesNotice} />
+							<Button variant="link" size="xs" class="px-0" onclick={() => enumsQuery.refetch()}>
+								{m.try_again()}
+							</Button>
+						{:else if countriesNotice}
+							{countriesNotice}
+						{:else if countryCode && !countryKnown}
+							<FieldError message={m.create_country_required()} />
 						{:else if !countryCode}
 							{m.general_country_required()}
 						{/if}
-					</p>
+					</div>
 				</div>
 
 				<div class="space-y-2">

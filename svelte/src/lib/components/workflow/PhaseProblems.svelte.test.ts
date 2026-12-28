@@ -209,7 +209,10 @@ test('the raw error is folded away, with a way to pass it on', async () => {
 	await expect.element(raw).not.toBeVisible();
 	await page.getByText('Technical details').click();
 	await expect.element(raw).toBeVisible();
-	await expect.element(page.getByRole('button', { name: 'Copy details' })).toBeVisible();
+	const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+	await page.getByRole('button', { name: 'Copy details' }).click();
+	expect(write).toHaveBeenCalledWith(expect.stringContaining('ExpectationSuiteFailed'));
+	await expect.element(page.getByText('Copied')).toBeVisible();
 });
 
 test('an earlier run is explained, with nothing to press about it', async () => {

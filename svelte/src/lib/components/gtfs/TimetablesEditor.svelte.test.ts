@@ -4,6 +4,8 @@ import { QueryClient } from '@tanstack/svelte-query';
 
 const { get, post, put } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get, POST: post, PUT: put } }));
+const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), dismiss: vi.fn() } }));
+vi.mock('svelte-sonner', () => ({ toast }));
 vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
 	default: (await import('#lib/test/MapPreviewStub.svelte')).default
 }));
@@ -12,6 +14,8 @@ import Harness from '#lib/test/EditorQueryHarness.svelte';
 import TimetablesEditor from './TimetablesEditor.svelte';
 import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 
+/** Press Undo in the last toast. */
+const undo = () => toast.success.mock.lastCall![1].action.onClick();
 const gtfs = () => projectStore.config.sources.gtfs ?? [];
 type ProjectBody = { sources?: { gtfs?: GtfsSource[] } };
 
@@ -499,4 +503,36 @@ test('a feed whose server sends it whole says it is checked when added', async (
 	await expect.element(fold.getByText('Checked when you add it.')).toBeVisible();
 	await expect.element(screen.getByRole('button', { name: 'Add Trenord' })).toBeEnabled();
 	expect(fold.getByText("Couldn't check it.").elements()).toHaveLength(0);
+});
+
+const listed = (title: string, fetch: GtfsSource['params']['fetch']): GtfsSource => ({
+	loader: 'gtfs_loader',
+	preset: null,
+	params: { fetch },
+	metadata: { title, attribution: title, license: 'Unknown', citations: [title] }
+});
+
+test('a removed timetable returns to its place with Undo', async () => {
+	const feeds = ['ATM', 'Trenord', 'STAV'].map((title) =>
+		listed(title, { provider: 'mobilitydatabase', feed_id: title })
+	);
+	projectStore.config.sources.gtfs = feeds;
+	const screen = await mount();
+	await screen.getByRole('button', { name: 'Remove Trenord' }).click();
+	expect(gtfs().map((f) => f.metadata.title)).toEqual(['ATM', 'STAV']);
+
+	undo();
+	expect(gtfs()).toEqual(feeds);
+	await expect.element(screen.getByRole('article', { name: 'Trenord' })).toBeVisible();
+});
+
+test('a removed link is not offered back: the server dropped its key with it', async () => {
+	toast.success.mockClear();
+	projectStore.config.sources.gtfs = [
+		listed('Feed', { provider: 'url', feed_id: 'link-1', url: 'https://example.org/feed.zip' })
+	];
+	const screen = await mount();
+	await screen.getByRole('button', { name: 'Remove Feed' }).click();
+	expect(gtfs()).toEqual([]);
+	expect(toast.success).not.toHaveBeenCalled();
 });

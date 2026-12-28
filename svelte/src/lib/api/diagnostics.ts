@@ -46,49 +46,49 @@ export type FailurePresentation = {
 };
 
 /** A refusal the user fixes in one settings section. */
-type SettingsFailure = { title: string; message: string; section: string; label: string };
+type SettingsFailure = {
+	title: () => string;
+	message: () => string;
+	section: string;
+	label: () => string;
+};
 
 const OSM_EXTRACT: SettingsFailure = {
-	title: 'The OpenStreetMap data cannot be used for this study area',
-	message:
-		'The OpenStreetMap extract does not cover the whole study area, or the file is missing, incomplete or not sorted. Under OSM Data, choose an extract that covers your study area, or let GHSCI download one, then run the analysis again.',
+	title: m.run_failure_osm_title,
+	message: m.run_failure_osm_message,
 	section: 'osm',
-	label: 'Edit OSM data'
+	label: m.run_failure_edit_osm
 };
 
 const NO_STREETS: SettingsFailure = {
-	title: 'No streets found in the study area',
-	message:
-		'OpenStreetMap has no streets for the chosen travel mode inside the study area. Check the study area under Region and the travel mode under Street network, then run the analysis again.',
+	title: m.run_failure_streets_title,
+	message: m.run_failure_streets_message,
 	section: 'region',
-	label: 'Edit study area'
+	label: m.run_failure_edit_region
 };
 
 /** Keyed by `error_subtype`, the code the backend names the cause with. None of
  *  these offers Retry: the same configuration fails the same way. */
 const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 	metric_crs_invalid: {
-		title: 'The map projection does not fit this study area',
-		message:
-			"The map projection set under Region cannot measure this study area in metres: it is in degrees or feet, made for another part of the world, or stretches distances there, as Web Mercator does away from the equator. Choose a projection made for your area, or leave it empty to use your area's UTM zone, then run the analysis again.",
+		title: m.run_failure_projection_title,
+		message: m.run_failure_projection_message,
 		section: 'region',
-		label: 'Edit map projection'
+		label: m.run_failure_edit_projection
 	},
 	region_source_invalid: {
-		title: 'The study area cannot be used',
-		message:
-			'The study area could not be read: its file is missing, too large or in an unsupported format, or the place was chosen without its OpenStreetMap boundary. Under Region, set the study area again, then run the analysis again.',
+		title: m.run_failure_region_title,
+		message: m.run_failure_region_message,
 		section: 'region',
-		label: 'Edit study area'
+		label: m.run_failure_edit_region
 	},
 	osm_network_filter_empty: NO_STREETS,
 	osm_network_graph_empty: NO_STREETS,
 	population_source_invalid: {
-		title: 'The population data cannot be used',
-		message:
-			'This project has no population data yet, or its population raster does not cover the study area or cannot be used with the chosen grid. Under Population, upload a raster that covers your study area or choose a dataset to download, then run the analysis again.',
+		title: m.run_failure_population_title,
+		message: m.run_failure_population_message,
 		section: 'population',
-		label: 'Edit population'
+		label: m.run_failure_edit_population
 	},
 	osm_source_invalid: OSM_EXTRACT,
 	osm_source_coverage_insufficient: OSM_EXTRACT,
@@ -96,81 +96,65 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 	osm_source_unsorted: OSM_EXTRACT,
 	osm_pbf_unsorted: OSM_EXTRACT,
 	osm_incomplete_way_references: OSM_EXTRACT,
-	// Messages, read when shown: the entries above predate the catalogue.
 	custom_areas_source_invalid: {
-		get title() {
-			return m.run_failure_custom_areas_title();
-		},
-		get message() {
-			return m.run_failure_custom_areas_message();
-		},
+		title: m.run_failure_custom_areas_title,
+		message: m.run_failure_custom_areas_message,
 		section: 'aggregation',
-		get label() {
-			return m.run_failure_edit_custom_areas();
-		}
+		label: m.run_failure_edit_custom_areas
 	},
 	directed_network_profile: {
-		title: 'Indicators need a walking street network',
-		message:
-			'Cycling and driving networks keep one-way streets, which the indicator routing cannot follow yet, so they can be prepared but not used for indicators. Under Street network, set the travel mode to GHSCI pedestrian or Walking, then run the analysis again.',
+		title: m.run_failure_network_title,
+		message: m.run_failure_network_message,
 		section: 'network',
-		label: 'Edit street network'
+		label: m.run_failure_edit_network
 	},
 	gtfs_source_invalid: {
-		title: 'A public transport feed cannot be used',
-		message:
-			'A public transport feed is missing, too large or not a GTFS .zip file. Under Public transport, upload it again or choose a feed to download, then run the analysis again.',
+		title: m.run_failure_gtfs_title,
+		message: m.run_failure_gtfs_message,
 		section: 'gtfs',
-		label: 'Edit public transport'
+		label: m.run_failure_edit_gtfs
 	},
 	gtfs_feed_unreadable: {
-		title: 'A timetable cannot be read',
-		message:
-			'The departures of a timetable this project uses could not be worked out from its file. Under Public transport, use another copy of it or another timetable, then run the analysis again.',
+		title: m.run_failure_timetable_title,
+		message: m.run_failure_timetable_message,
 		section: 'gtfs',
-		label: 'Edit public transport'
+		label: m.run_failure_edit_gtfs
 	},
 	gtfs_no_stops_in_area: {
-		title: 'No public transport in the chosen days and hours',
-		message:
-			'No stop in the study area has a departure in the chosen hours on the chosen days. Under Public transport, pick other days or hours, or another timetable, then run the analysis again.',
+		title: m.run_failure_no_stops_title,
+		message: m.run_failure_no_stops_message,
 		section: 'gtfs',
-		label: 'Edit public transport'
+		label: m.run_failure_edit_gtfs
 	},
 	gtfs_service_day_invalid: {
-		title: 'Public transport needs one representative service date',
-		message:
-			'Public transport is missing its representative service date, or its feeds name different ones. Choose one representative service date under Public transport, then run the analysis again.',
+		title: m.run_failure_service_day_title,
+		message: m.run_failure_service_day_message,
 		section: 'gtfs',
-		label: 'Edit public transport'
+		label: m.run_failure_edit_gtfs
 	},
 	no_schedulable_indicators: {
-		title: 'No indicator can be computed',
-		message:
-			'No indicator is set to be computed, or the ones that are need data this project does not have (public transport, for instance). Under Indicators, choose at least one indicator to compute, then run the analysis again.',
+		title: m.run_failure_no_indicators_title,
+		message: m.run_failure_no_indicators_message,
 		section: 'indicators',
-		label: 'Edit indicators'
+		label: m.run_failure_edit_indicators
 	},
 	indicator_settings_invalid: {
-		title: 'Some indicator settings cannot be used',
-		message:
-			'The indicator settings name indicators this project cannot compute, or give them settings they do not take. Under Indicators, review your choices, then run the analysis again.',
+		title: m.run_failure_indicators_title,
+		message: m.run_failure_indicators_message,
 		section: 'indicators',
-		label: 'Edit indicators'
+		label: m.run_failure_edit_indicators
 	},
 	project_identity_changed: {
-		title: "This project's name no longer matches",
-		message:
-			"This project's name or code name changed after its data was first prepared, and both stay fixed once a project exists. Put the original name back under General, or create a new project.",
+		title: m.run_failure_identity_title,
+		message: m.run_failure_identity_message,
 		section: 'general',
-		label: 'Edit project name'
+		label: m.run_failure_edit_identity
 	},
 	custom_data_unsupported: {
-		title: 'Custom data cannot be used yet',
-		message:
-			"Custom data sources cannot be used in a run yet. Remove them from the project's configuration, then run the analysis again.",
+		title: m.run_failure_custom_data_title,
+		message: m.run_failure_custom_data_message,
 		section: 'config',
-		label: 'Edit configuration'
+		label: m.problem_edit_config
 	}
 };
 
@@ -211,8 +195,8 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		return {
 			title:
 				step.error_code === 'db_invalidated_consequence'
-					? 'Step stopped with the storage failure'
-					: 'Project storage stopped safely',
+					? m.run_failure_storage_consequence()
+					: m.run_failure_storage(),
 			message,
 			action: 'rebuild',
 			showRetry: false
@@ -223,10 +207,10 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		return {
 			title:
 				step.error_code === 'worker_process_crash'
-					? 'The build stopped unexpectedly'
+					? m.run_failure_crash()
 					: step.error_code === 'runtime_incompatible'
-						? 'Server needs attention'
-						: 'Internal error',
+						? m.run_failure_server()
+						: m.run_failure_internal(),
 			message,
 			action: 'operator',
 			showRetry: true
@@ -249,17 +233,17 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 	const fix = settingsFailure(step.error_subtype);
 	if (fix) {
 		return {
-			title: fix.title,
-			message: fix.message,
+			title: fix.title(),
+			message: fix.message(),
 			action: 'settings',
 			showRetry: false,
-			settings: { section: fix.section, label: fix.label }
+			settings: { section: fix.section, label: fix.label() }
 		};
 	}
 
 	if (step.error_code === 'unresolvable_config') {
 		return {
-			title: 'Configuration incomplete',
+			title: m.run_failure_config(),
 			message,
 			action: 'settings',
 			showRetry: false
@@ -268,7 +252,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 
 	if (step.error_code === 'expectation_failure') {
 		return {
-			title: 'A data check did not pass',
+			title: m.run_failure_check(),
 			message,
 			action: 'settings',
 			showRetry: true
@@ -277,7 +261,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 
 	if (step.error_code === 'db_locked') {
 		return {
-			title: 'Busy — try again',
+			title: m.run_failure_busy(),
 			message,
 			action: 'retry',
 			showRetry: true
@@ -288,7 +272,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 	// findings, so nothing here is known about the database.
 	if (step.incident_id === null) {
 		return {
-			title: 'The analysis stopped',
+			title: m.run_failure_stopped(),
 			message,
 			action: 'operator',
 			showRetry: true
@@ -296,7 +280,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 	}
 
 	return {
-		title: 'The analysis stopped',
+		title: m.run_failure_stopped(),
 		message,
 		action: 'retry',
 		showRetry: true
@@ -357,7 +341,8 @@ export function byCause(steps: readonly FailedStep[]): FailedStep[][] {
 	return [...causes.values()];
 }
 
-/** Technical-details lines for the collapsed disclosure panel + copy action.
+/** Technical-details lines for the collapsed disclosure panel + copy action. In English
+ *  whatever the reader's language: they are for whoever repairs the server.
  *  Never a traceback — `technical_summary` is a redacted one-liner by
  *  construction, and these endpoints are unauthenticated. */
 export function technicalDetails(step: FailedStep, incident: Incident | null): string[] {

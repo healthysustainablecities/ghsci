@@ -225,7 +225,7 @@
 			data-role={nextAction ? 'next-action' : undefined}
 		>
 			<MapIcon class="md:max-lg:hidden" aria-hidden="true" />
-			{m.topic_explore()}
+			{m.overview_explore()}
 			<ArrowRight class="ml-auto max-[23.75rem]:hidden md:max-lg:hidden" aria-hidden="true" />
 		</Button>
 		{#if !pending && reports?.items?.length}

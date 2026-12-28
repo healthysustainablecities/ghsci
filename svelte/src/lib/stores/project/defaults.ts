@@ -1,6 +1,7 @@
 // Codename + default-factory helpers for the project store. Everything here is pure
 // (no reactive state, no I/O).
 
+import * as m from '#lib/paraglide/messages.js';
 import { OSM_METADATA } from './types';
 import { populationIsUpload } from './population';
 import type {
@@ -74,10 +75,10 @@ export function normalizeCreateInput(input: ProjectCreateInput): ProjectCreateIn
 	const name = input.name.trim();
 	const countryCode = input.countryCode.trim().toUpperCase();
 	const targetYear = Number(input.targetYear);
-	if (!name) throw new Error('Project name is required.');
-	if (!/^[A-Z]{2}$/.test(countryCode)) throw new Error('Country code must be two letters.');
+	if (!name) throw new Error(m.store_name_required());
+	if (!/^[A-Z]{2}$/.test(countryCode)) throw new Error(m.store_country_invalid());
 	if (!Number.isInteger(targetYear) || targetYear < 1900 || targetYear > 2100) {
-		throw new Error('Target year must be a whole year between 1900 and 2100.');
+		throw new Error(m.store_year_invalid());
 	}
 	return {
 		name,

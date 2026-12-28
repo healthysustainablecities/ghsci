@@ -2,6 +2,7 @@
 // #lib/components/ui/status-pill; this module owns only the view types and the
 // one rule for WHICH axis a phase row is showing.
 import type { TopicCard } from '#lib/components/indicators/families.js';
+import { wholePercent } from '#lib/components/layers/shareText.js';
 import * as m from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
 import {
@@ -149,7 +150,7 @@ export function taskStatus(
 		const amount = downloadAmount(arriving);
 		return {
 			icon: 'download',
-			text: percent === null ? amount : `${amount} · ${percent}%`,
+			text: percent === null ? amount : `${amount} · ${wholePercent(percent / 100)}`,
 			percent
 		};
 	}

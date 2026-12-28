@@ -75,7 +75,7 @@
 					class="w-full justify-start"
 				>
 					<Shapes class="size-4" aria-hidden="true" />
-					{msg.analysis_tool_areas()}
+					{msg.settings_section_custom_areas()}
 				</Button>
 			{/if}
 			{#if hasDownloads}
@@ -97,7 +97,7 @@
 				{msg.indicator_list_label()}
 			</Button>
 			<h2 class="ml-auto pr-2 text-sm font-medium">
-				{view === 'areas' ? msg.analysis_tool_areas() : msg.downloads_label()}
+				{view === 'areas' ? msg.settings_section_custom_areas() : msg.downloads_label()}
 			</h2>
 		</div>
 		<div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">

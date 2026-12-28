@@ -7,7 +7,7 @@
 	import { ArrowRight, Columns3 } from '@lucide/svelte';
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
+	import { conditionTextClass, StatusDot } from '#lib/components/ui/status-pill/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatNumber } from '#lib/utils.js';
 	import type { Condition } from '#lib/workflow/vocabulary.js';
@@ -58,10 +58,7 @@
 			 claim rather than a report. -->
 		{#if conditionLabel}
 			<span class="bg-muted inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs">
-				<span
-					class={cn('size-2 shrink-0 rounded-full', conditionDotClass(condition))}
-					aria-hidden="true"
-				></span>
+				<StatusDot {condition} />
 				<span class={cn('font-semibold', conditionTextClass(condition))}>{conditionLabel}</span>
 			</span>
 		{:else}

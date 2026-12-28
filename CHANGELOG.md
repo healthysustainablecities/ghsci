@@ -10,6 +10,13 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The app is now in Spanish throughout, as drafts for review: the project list, Overview states, map controls, run problems, sign-in, Compare and administration used to stay in English.
+- Loading, failed and empty are told apart. A list no longer says it is empty, nor Compare "Unknown project", while it loads or after it failed; what failed offers **Try again**, the background map included.
+- Safer removals. Revoking an invitation asks first. Removing a custom area, a report photograph, a map layer or a timetable offers **Undo** for ten seconds (not for a timetable added by link, whose key is deleted with it). The project's delete buttons say what they delete.
+- Sign-in, Create account, invitations and password reset share one frame, with each error under its field. The two-step code page has a way back to the password.
+- One look for the same job: search boxes, filters, copy buttons (they say "Copied" where you press), status dots and notices over maps. Fields and filters are 44 px high on touch screens, and red text reads better on its tint.
+- Service hours for public transport can be typed as `7:00`; seconds are no longer needed. Percentages follow the language: "80.5%" in English, "80,5 %" in Spanish.
+- Access tokens: a new token no longer disappears if the list fails to reload just after it was made. On a phone, the report's Languages card no longer runs off the screen.
 - Three small faults corrected. Pressing Escape on "Confirm it is you" now cancels the action that was waiting, where it used to leave its buttons disabled. The invitations table shows the right icon for a sent and a failed email. A run waiting for a free slot no longer draws a full progress bar.
 - Analysis: a map of access to a destination can be read in two ways, chosen in the bar over the map. **Within** is the map as before: the share of each square's street points within the walking distance the slider holds. **Distance** colours the squares, or your own areas, by the walk itself, in kilometres, and a small chart shows how residents are spread over the walking distances. The page's address keeps the choice. On a phone the choice stands above the slider, which is longer and easier to set. "Daily living amenities nearby", a count, has no Distance.
 - One compact legend for the maps in colour classes, on Analysis and the Overview: a short title with its unit, and one bar of the colours with the limits under it. **Show classes** opens the full name and each class's share of the squares and of the residents and starts closed, so more of the map shows. On Analysis the map's buttons are now on the right, clear of it.

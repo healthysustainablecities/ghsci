@@ -8,22 +8,25 @@ vi.mock('#lib/api/client.js', () => ({
 		GET: vi.fn().mockResolvedValue({ data: undefined, error: undefined, response: { status: 200 } })
 	}
 }));
-vi.mock('#lib/api/queries.js', () => ({
-	catalogEnumsQuery: () => ({
-		data: {
-			countries: [
-				{ code: 'IT', name: 'Italy' },
-				{ code: 'ES', name: 'Spain' }
-			]
-		}
-	})
+const COUNTRIES = {
+	countries: [
+		{ code: 'IT', name: 'Italy' },
+		{ code: 'ES', name: 'Spain' }
+	]
+};
+const enums = vi.hoisted(() => ({
+	data: undefined as unknown,
+	isError: false,
+	refetch: vi.fn()
 }));
+vi.mock('#lib/api/queries.js', () => ({ catalogEnumsQuery: () => enums }));
 
 import GeneralSettingsPage from './+page.svelte';
 import { defaultStreetNetwork, projectStore } from '#lib/stores/project.svelte.js';
 import { defaultProjectDraft, gridFilters } from '#lib/stores/project/defaults.js';
 
 beforeEach(() => {
+	Object.assign(enums, { data: COUNTRIES, isError: false });
 	projectStore.id = 'project-1';
 	projectStore.config = {
 		...projectStore.config,
@@ -37,10 +40,10 @@ beforeEach(() => {
 test('general settings does not expose the internal codename', async () => {
 	const screen = await render(GeneralSettingsPage);
 	await expect.element(screen.getByLabelText('Project name')).toBeInTheDocument();
-	await expect.element(screen.getByLabelText('Country code')).toBeInTheDocument();
+	await expect.element(screen.getByLabelText('Country')).toBeInTheDocument();
 	// The country is named ONCE, by the control itself. It used to be repeated in
 	// a helper line underneath, which said half of what the control already said.
-	await expect.element(screen.getByLabelText('Country code')).toHaveTextContent('IT · Italy');
+	await expect.element(screen.getByLabelText('Country')).toHaveTextContent('IT · Italy');
 	expect(screen.getByText('Italy', { exact: true }).query()).toBeNull();
 	await expect.element(screen.getByText(/codename/i)).not.toBeInTheDocument();
 	await expect.element(screen.getByText('it_turin_mobility_2026_prj')).not.toBeInTheDocument();
@@ -123,4 +126,21 @@ test('Restore default settings puts every option back and keeps what describes t
 		metric_crs: { id: 'EPSG:5635' },
 		sources
 	});
+});
+
+test('the country is not called wrong while the list is on its way', async () => {
+	enums.data = undefined;
+	const screen = await render(GeneralSettingsPage);
+	await expect.element(screen.getByText('Loading the countries…')).toBeVisible();
+	expect(screen.getByRole('alert').query()).toBeNull();
+});
+
+test('a country list that could not be loaded can be asked for again', async () => {
+	Object.assign(enums, { data: undefined, isError: true });
+	const screen = await render(GeneralSettingsPage);
+	await expect
+		.element(screen.getByRole('alert'))
+		.toHaveTextContent('Could not load the countries.');
+	await screen.getByRole('button', { name: 'Try again' }).click();
+	expect(enums.refetch).toHaveBeenCalledOnce();
 });

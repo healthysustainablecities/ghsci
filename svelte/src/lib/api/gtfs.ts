@@ -29,10 +29,12 @@ export const TCQSM_TIME_WINDOWS = [
 export type TimeWindow = (typeof TCQSM_TIME_WINDOWS)[number] | { start: string; end: string };
 
 /** A band time as the backend reads it (GTFS `Time`): `HH:MM:SS`, hours past 23
- *  for after midnight, a one-digit hour padded; null when it is not one. */
+ *  for after midnight. Taken with no seconds and a one-digit hour too; null when it
+ *  is not a time. */
 export function bandTime(text: string): string | null {
-	const time = /^\d:[0-5]\d:[0-5]\d$/.test(text.trim()) ? `0${text.trim()}` : text.trim();
-	return /^\d{2,}:[0-5]\d:[0-5]\d$/.test(time) ? time : null;
+	const [, hour, minute, second = '00'] =
+		/^(\d+):([0-5]\d)(?::([0-5]\d))?$/.exec(text.trim()) ?? [];
+	return hour ? `${hour.padStart(2, '0')}:${minute}:${second}` : null;
 }
 
 function seconds(time: string): number {
@@ -40,7 +42,7 @@ function seconds(time: string): number {
 	return h * 3600 + m * 60 + s;
 }
 
-/** What is wrong with a band, or null: a time that is not `HH:MM:SS`, or an end
+/** What is wrong with a band, or null: a time that cannot be read, or an end
  *  not after the start (a band past midnight is written 22:00:00–30:00:00). */
 export function bandProblem(start: string, end: string): 'time' | 'order' | null {
 	const from = bandTime(start);

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Code, Frame, Upload } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
@@ -188,13 +189,18 @@
 					{#each CORNERS as { id, label }, i (id)}
 						<div class="space-y-1.5">
 							<Label for={id}>{label}</Label>
-							<Input {id} type="number" step="any" bind:value={bbox[i]} />
+							<Input
+								{id}
+								type="number"
+								step="any"
+								bind:value={bbox[i]}
+								aria-invalid={coordsError ? true : undefined}
+								aria-describedby={coordsError ? 'region-coords-error' : undefined}
+							/>
 						</div>
 					{/each}
 				</div>
-				{#if coordsError}
-					<p class="text-destructive text-sm" role="alert">{coordsError}</p>
-				{/if}
+				<FieldError id="region-coords-error" message={coordsError} />
 				<Button type="button" size="sm" disabled={busy} onclick={useCoordinates}>
 					{m.region_use_this_area()}
 				</Button>
@@ -206,6 +212,8 @@
 						rows={5}
 						placeholder={m.region_paste_placeholder()}
 						bind:value={pasted}
+						aria-invalid={pasteError ? true : undefined}
+						aria-describedby={pasteError ? 'region-paste-error' : undefined}
 					/>
 				</div>
 				{#if pasted.trim() && !looksLikeGeoJson}
@@ -215,9 +223,7 @@
 						<p class="text-muted-foreground text-xs">{m.region_crs_hint()}</p>
 					</div>
 				{/if}
-				{#if pasteError}
-					<p class="text-destructive text-sm" role="alert">{pasteError}</p>
-				{/if}
+				<FieldError id="region-paste-error" message={pasteError} />
 				<Button type="button" size="sm" disabled={busy} onclick={usePasted}>
 					{m.region_use_this_area()}
 				</Button>

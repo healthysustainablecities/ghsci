@@ -12,11 +12,9 @@ export type ReadinessSection = {
 	label: string;
 	href: string;
 	status: ReadinessStatus;
-	severity: 'none' | 'warning';
 	guidanceTitle: string;
 	guidanceMessage: string;
 	required: boolean;
-	message: string;
 };
 
 type SettingsGuide = {
@@ -143,19 +141,16 @@ function populationSourceComplete(source: Source): boolean {
 	return hasText(params.source_path);
 }
 
-function gtfsStatus(config: ProjectDraftConfig): Pick<ReadinessSection, 'status' | 'message'> {
+function gtfsStatus(config: ProjectDraftConfig): ReadinessStatus {
 	const feeds = config.sources.gtfs ?? [];
-	if (feeds.length === 0) {
-		return { status: 'optional', message: m.settings_ready_gtfs_none() };
-	}
+	if (feeds.length === 0) return 'optional';
 	// A timetable needs its file or its catalogue feed; the days and hours are picked
 	// or checked on the server (an unset day is picked from the timetables).
 	const invalid = feeds.some((feed) => {
 		const params = feed.params ?? {};
 		return !(hasText(params.source_path) || !!params.fetch?.feed_id);
 	});
-	if (invalid) return { status: 'warning', message: m.settings_ready_gtfs_check() };
-	return { status: 'complete', message: m.settings_ready_gtfs_done() };
+	return invalid ? 'warning' : 'complete';
 }
 
 // What a section that needs work says above its form.
@@ -174,67 +169,36 @@ const GUIDANCE: Record<string, { title: () => string; message: () => string }> =
 function guidanceFor(
 	slug: string,
 	status: ReadinessStatus
-): Pick<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity'> {
+): Pick<ReadinessSection, 'guidanceTitle' | 'guidanceMessage'> {
 	if (status === 'complete' || status === 'optional') {
-		return { guidanceTitle: '', guidanceMessage: '', severity: 'none' };
+		return { guidanceTitle: '', guidanceMessage: '' };
 	}
 	const guidance = GUIDANCE[slug] ?? GUIDANCE.other;
-	return {
-		severity: 'warning',
-		guidanceTitle: guidance.title(),
-		guidanceMessage: guidance.message()
-	};
+	return { guidanceTitle: guidance.title(), guidanceMessage: guidance.message() };
 }
 
 export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadiness {
 	const generalComplete =
 		hasText(config.name) && validCountry(config.country?.code) && validYear(config.target_year);
 
-	const needed = (
-		slug: SectionSlug,
-		complete: boolean,
-		done: () => string,
-		missing: () => string
-	) => ({
+	const needed = (slug: SectionSlug, complete: boolean) => ({
 		slug,
 		required: true,
-		status: complete ? ('complete' as const) : ('missing' as const),
-		message: complete ? done() : missing()
+		status: complete ? ('complete' as const) : ('missing' as const)
 	});
 	const withDefaults = (slug: SectionSlug) => ({
 		slug,
 		required: false,
-		status: 'complete' as const,
-		message: m.settings_ready_defaults()
+		status: 'complete' as const
 	});
 	// The setup order: the first one missing is what every "next" button leads to.
 	const sections: ReadinessSection[] = [
-		needed(
-			'general',
-			generalComplete,
-			m.settings_ready_general_done,
-			m.settings_ready_general_missing
-		),
-		needed(
-			'region',
-			regionComplete(config.region),
-			m.settings_ready_region_done,
-			m.settings_ready_region_missing
-		),
-		needed(
-			'population',
-			populationSourceComplete(config.sources.population),
-			m.settings_ready_population_done,
-			m.settings_ready_population_missing
-		),
-		needed(
-			'osm',
-			sourceComplete(config.sources.osm),
-			m.settings_ready_osm_done,
-			m.settings_ready_osm_missing
-		),
+		needed('general', generalComplete),
+		needed('region', regionComplete(config.region)),
+		needed('population', populationSourceComplete(config.sources.population)),
+		needed('osm', sourceComplete(config.sources.osm)),
 		withDefaults('network'),
-		{ slug: 'gtfs' as const, required: false, ...gtfsStatus(config) },
+		{ slug: 'gtfs' as const, required: false, status: gtfsStatus(config) },
 		withDefaults('indicators')
 	].map((section) => ({
 		...section,

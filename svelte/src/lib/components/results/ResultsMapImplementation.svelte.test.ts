@@ -57,7 +57,6 @@ const share: PaintFrame = {
 const mount = async (given: Record<string, unknown>) => {
 	const props = $state<Record<string, unknown>>({
 		projectId: 'p1',
-		grain: 'grid_cell',
 		metricLabel: 'Access to a bar',
 		metricUnit: '% with access',
 		...given
@@ -112,7 +111,7 @@ test('the card of a share keeps the indicator’s unit', async () => {
 	await mount({ frame: share });
 	expect(card(layer('/share.json')!.tooltip, { v: 40 })).toEqual([
 		'Access to a bar',
-		'40.0 % with access'
+		'40.0% with access'
 	]);
 });
 

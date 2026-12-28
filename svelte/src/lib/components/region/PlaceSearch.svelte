@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { MapPin, Search } from '@lucide/svelte';
+	import { MapPin } from '@lucide/svelte';
 	import { debounced } from '#lib/async/debounced.svelte.js';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import { SearchField } from '#lib/components/ui/search-field/index.js';
 	import { placeSearchQuery } from '#lib/api/queries.js';
 	import { problemOf } from '#lib/api/submit.js';
 	import { formatNumber } from '#lib/utils.js';
@@ -23,6 +24,8 @@
 		value = $bindable(''),
 		applied = '',
 		label = m.region_search_label(),
+		'aria-invalid': invalid,
+		'aria-describedby': describedby,
 		onselect
 	}: {
 		/** Names the field for a `<Label for>` and for anything that sends focus
@@ -37,6 +40,8 @@
 		/** The field's accessible name: the visible label beside it, so a screen
 		 *  reader says what the page says. */
 		label?: string;
+		'aria-invalid'?: boolean;
+		'aria-describedby'?: string;
 		onselect: (candidate: PlaceCandidate) => void;
 	} = $props();
 
@@ -118,20 +123,23 @@
 	 bits-ui's client-side filter would score them against the typed string and hide
 	 the ones that do not contain it — typing "turin" would drop "Torino". -->
 <Command.Root {label} shouldFilter={false} class="gap-0">
-	<div
-		class="border-input bg-background focus-within:border-ring has-[:focus-visible]:ring-ring/50 flex h-9 items-center gap-2 rounded-lg border px-3 transition-colors has-[:focus-visible]:ring-3"
-	>
-		<Search class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-		<Command.Input
-			{id}
-			bind:value
-			placeholder={m.region_search_placeholder()}
-			class="h-full w-full bg-transparent text-sm outline-hidden"
-		/>
-		{#if searching}
-			<LoadingState size="inline" class="shrink-0 text-xs" message={m.region_search_loading()} />
-		{/if}
-	</div>
+	<SearchField class={invalid ? 'border-destructive' : ''}>
+		{#snippet input()}
+			<Command.Input
+				{id}
+				bind:value
+				placeholder={m.region_search_placeholder()}
+				aria-invalid={invalid}
+				aria-describedby={describedby}
+				class="h-full min-w-0 flex-1"
+			/>
+		{/snippet}
+		{#snippet trailing()}
+			{#if searching}
+				<LoadingState size="inline" class="shrink-0 text-xs" message={m.region_search_loading()} />
+			{/if}
+		{/snippet}
+	</SearchField>
 
 	{#if tooShort}
 		<p class="text-muted-foreground mt-2 text-xs">{m.region_search_min_chars()}</p>

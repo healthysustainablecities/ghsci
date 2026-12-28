@@ -12,7 +12,6 @@
 	let {
 		waiting = null,
 		metricLabel = '',
-		grain = '',
 		frame = null,
 		staged = null,
 		onTilesReady,
@@ -23,7 +22,6 @@
 	}: {
 		waiting?: string | null;
 		metricLabel?: string;
-		grain?: string;
 		frame?: PaintFrame | null;
 		staged?: PaintFrame | null;
 		onTilesReady?: (url: string) => void;
@@ -46,7 +44,6 @@
 	data-testid="results-map"
 	data-waiting={waiting ?? ''}
 	data-metric-label={metricLabel}
-	data-grain={grain}
 	data-raster-url={frame?.rasterUrl ?? ''}
 	data-none-url={frame?.noneUrl ?? ''}
 	data-transparent-below={frame?.transparentBelow ?? ''}

@@ -8,7 +8,3 @@ export const isExecuting = (phase: { status: string }): boolean => EXECUTING.has
 export function activePhase(phases: readonly WorkflowPhase[]): WorkflowPhase | null {
 	return phases.find(isExecuting) ?? null;
 }
-
-export function progressPct(done: number, total: number): number {
-	return total > 0 ? Math.round((done / total) * 100) : 0;
-}

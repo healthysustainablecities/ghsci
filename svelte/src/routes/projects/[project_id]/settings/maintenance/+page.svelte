@@ -255,9 +255,9 @@
 					size="sm"
 					onclick={deleteProjectResults}
 					disabled={action.busy || !hasProjectResults}
-					aria-label={m.maintenance_results_title()}
 				>
-					<Trash2 class="size-4" />
+					<Trash2 class="size-4" aria-hidden="true" />
+					{m.maintenance_results_confirm()}
 				</Button>
 			</ActionRow>
 			<ActionRow title={m.maintenance_reset_title()} description={resetHint}>
@@ -266,23 +266,18 @@
 					size="sm"
 					onclick={resetProject}
 					disabled={action.busy || !hasProjectData}
-					aria-label={m.maintenance_reset_title()}
 				>
-					<RotateCcw class="size-4" />
+					<RotateCcw class="size-4" aria-hidden="true" />
+					{m.maintenance_reset_confirm()}
 				</Button>
 			</ActionRow>
 			<ActionRow
 				title={m.maintenance_delete_title()}
 				description={m.maintenance_delete_hint({ name })}
 			>
-				<Button
-					variant="destructive"
-					size="sm"
-					onclick={deleteProject}
-					disabled={action.busy}
-					aria-label={m.maintenance_delete_title()}
-				>
-					<Trash2 class="size-4" />
+				<Button variant="destructive" size="sm" onclick={deleteProject} disabled={action.busy}>
+					<Trash2 class="size-4" aria-hidden="true" />
+					{m.maintenance_delete_confirm()}
 				</Button>
 			</ActionRow>
 		</div>

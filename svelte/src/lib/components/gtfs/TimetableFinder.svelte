@@ -9,7 +9,6 @@
 	// with its check. A network the catalogue lacks can be linked or uploaded, once
 	// the list is in: a box offered under "Listing timetables…" was pushed down by
 	// the list arriving, its field focused or not.
-	import Search from '@lucide/svelte/icons/search';
 	import { createQueries } from '@tanstack/svelte-query';
 	import type * as GeoJSON from 'geojson';
 	import { debounced } from '#lib/async/debounced.svelte.js';
@@ -17,8 +16,10 @@
 	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Card } from '#lib/components/ui/card/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { SearchField } from '#lib/components/ui/search-field/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import {
 		gtfsCandidatesQuery,
@@ -208,18 +209,12 @@
 			<h2 id="gtfs-find" class="text-base font-semibold">{m.gtfs_find_title()}</h2>
 			<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_find_hint_ranked()}</p>
 		</div>
-		<label
-			class="border-input focus-within:ring-ring flex h-9 min-w-[14rem] flex-[0_1_20rem] items-center gap-2 rounded-md border px-3 focus-within:ring-2"
-		>
-			<Search class="text-muted-foreground size-4" aria-hidden="true" />
-			<span class="sr-only">{m.gtfs_search_label()}</span>
-			<input
-				type="search"
-				class="min-w-0 flex-1 bg-transparent text-sm outline-hidden"
-				placeholder={m.gtfs_search_placeholder()}
-				bind:value={search}
-			/>
-		</label>
+		<SearchField
+			bind:value={search}
+			label={m.gtfs_search_label()}
+			placeholder={m.gtfs_search_placeholder()}
+			class="min-w-[14rem] flex-[0_1_20rem]"
+		/>
 	</div>
 
 	{#if code === 'gtfs_no_study_area'}
@@ -345,11 +340,11 @@
 						/>
 						<Button type="submit" size="sm" disabled={!link.trim()}>{m.gtfs_link_check()}</Button>
 					</div>
-					{#if linkProblem}
-						<p id="gtfs-link-refused" class="text-destructive text-xs" role="alert">
-							{linkProblem === 'key' ? m.gtfs_link_key_unkept() : m.gtfs_link_refused()}
-						</p>
-					{/if}
+					<FieldError
+						id="gtfs-link-refused"
+						message={linkProblem &&
+							(linkProblem === 'key' ? m.gtfs_link_key_unkept() : m.gtfs_link_refused())}
+					/>
 				</form>
 				<div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5">
 					<span class="text-muted-foreground text-xs">{m.gtfs_or_file()}</span>

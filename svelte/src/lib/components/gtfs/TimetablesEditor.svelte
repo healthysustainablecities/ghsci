@@ -8,6 +8,7 @@
 	import { Card } from '#lib/components/ui/card/index.js';
 	import { gtfsDaysQuery } from '#lib/api/queries.js';
 	import { linkCitation, sameDays, storedLink, type Candidate } from '#lib/api/gtfs.js';
+	import { offerUndo, withdrawUndo } from '#lib/settings/undo.js';
 	import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 	import DayAndHours from './DayAndHours.svelte';
 	import TimetableCard from './TimetableCard.svelte';
@@ -78,11 +79,28 @@
 	}
 
 	function write(next: GtfsSource[], nextKeys: string[] = keys): void {
+		withdrawUndo(); // Its place and its hours are those of the list as it was.
 		projectStore.config.sources = { ...projectStore.config.sources, gtfs: next };
 		carried = {
 			list: projectStore.config.sources.gtfs ?? [],
 			keys: nextKeys.length === next.length ? nextKeys : keyed(next)
 		};
+	}
+
+	function remove(index: number): void {
+		const before = { list: $state.snapshot(feeds) as GtfsSource[], keys };
+		const removed = before.list[index];
+		write(
+			feeds.filter((_, i) => i !== index),
+			keys.filter((_, i) => i !== index)
+		);
+		// The server drops a pasted link's key with the link, so it could not be put back
+		// as it was.
+		if (removed.params.fetch?.provider === 'url') return;
+		const name = removed.metadata.title || removed.params.fetch?.feed_id || '';
+		offerUndo(m.gtfs_removed({ name }), () =>
+			write((projectStore.config.sources.gtfs ?? []).toSpliced(index, 0, removed), before.keys)
+		);
 	}
 
 	function inherited(): GtfsSource['params'] {
@@ -205,11 +223,7 @@
 					analysed={days.data?.hours.days ?? []}
 					{checkedFor}
 					onchange={(next) => write(feeds.map((f, j) => (j === i ? next : f)))}
-					onremove={() =>
-						write(
-							feeds.filter((_, j) => j !== i),
-							keys.filter((_, j) => j !== i)
-						)}
+					onremove={() => remove(i)}
 					onusedays={() => useOwnDays(i)}
 				/>
 			{/each}

@@ -10,7 +10,7 @@
 	// With nothing computed yet, the page prompts to compute indicators.
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ChevronDown, Clock, Layers, TriangleAlert } from '@lucide/svelte';
+	import { ChevronDown, Layers, TriangleAlert } from '@lucide/svelte';
 	import { MediaQuery, SvelteURL } from 'svelte/reactivity';
 	import {
 		createAnalysisResultsController,
@@ -40,6 +40,8 @@
 	import * as msg from '#lib/paraglide/messages.js';
 	import GraduatedLegend from '#lib/components/layers/GraduatedLegend.svelte';
 	import ResultsMap from '#lib/components/results/ResultsMap.svelte';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { MapNotice } from '#lib/components/ui/map-notice/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
@@ -101,6 +103,10 @@
 	// `?layer=` opens the page on an input layer, once: alone on the map, with the
 	// list that holds its legend open where there is room for both.
 	let layersOpen = $state(false);
+	/** The result is hidden from its legend to see the layers under it, with their list open. */
+	function keepOpenForLegend(event: PointerEvent): void {
+		if ((event.target as Element).closest('[data-testid="results-legend"]')) event.preventDefault();
+	}
 	let openedLayer: string | null = null;
 	$effect(() => {
 		const id = requested().get('layer');
@@ -315,8 +321,14 @@
 	{:else if !projectWorkspace.data}
 		<!-- Only when there is nothing to show. A poll that fails with results
 			 already on screen keeps them: the top bar says it is reconnecting. -->
-		<div class="text-destructive flex h-full items-center justify-center text-sm">
-			{msg.analysis_load_failed()}
+		<div class="flex h-full items-center justify-center p-6">
+			<InlineMessage
+				class="w-full max-w-lg"
+				variant="error"
+				title={msg.analysis_load_failed()}
+				actionLabel={msg.try_again()}
+				onAction={() => void refetchFailedReads(queryClient)}
+			/>
 		</div>
 	{:else}
 		<!-- The map is the SHELL, not a branch. Nothing — not a run, not a failure,
@@ -355,6 +367,7 @@
 				sideOffset={8}
 				collisionPadding={8}
 				class="flex max-h-[70vh] w-80 max-w-(--bits-popover-content-available-width) flex-col p-3"
+				onInteractOutside={keepOpenForLegend}
 			>
 				<DeferredComponent
 					load={() => import('#lib/components/layers/GroupedLayers.svelte')}
@@ -427,7 +440,6 @@
 					frame={picture?.paint ?? null}
 					staged={squares.staged}
 					onTilesReady={squares.tilesReady}
-					grain="grid_cell"
 					metricLabel={squares.label}
 					metricUnit={squares.unit}
 					waiting={squares.switching ? msg.loading_named({ name: results.selectedLabel }) : null}
@@ -488,55 +500,38 @@
 				 them and they never cover each other. -->
 			<div
 				class={[
-					'pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-2',
+					'pointer-events-none absolute inset-x-3 z-10 flex flex-col items-center gap-2',
 					showAccessControl || distribution ? 'top-16' : 'top-4',
 					// On a phone the access bar has two lines (AccessDistanceControl).
 					showAccessControl ? 'max-sm:top-36' : distribution ? 'max-sm:top-28' : 'max-sm:top-16'
 				]}
 			>
 				{#if results.refreshing && !areaFrame && results.indicatorVisible}
-					<p role="status" class="bg-background/90 rounded-full border px-3 py-1 text-xs shadow-md">
-						{msg.analysis_previous_results()}
-					</p>
+					<MapNotice message={msg.analysis_previous_results()} />
 				{/if}
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
 					 its raster file is not written. Gone as soon as the file is. There is
 					 nothing to do but wait. -->
 				{#if squares.unwritten && !areaFrame && results.indicatorVisible && !squares.switching}
-					<p
-						role="status"
-						data-testid="map-blocked"
-						class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
-					>
-						<Clock class="text-muted-foreground size-4" aria-hidden="true" />
-						{msg.map_not_yet()}
-					</p>
+					<MapNotice tone="waiting" data-testid="map-blocked" message={msg.map_not_yet()} />
 				{/if}
 				{#if results.listFailed || (mapFailed && !areaFrame && results.indicatorVisible)}
-					<div
-						role="alert"
+					<MapNotice
+						tone="error"
 						data-testid="map-failed"
-						class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
-					>
-						<TriangleAlert class="text-destructive size-4" aria-hidden="true" />
-						{results.listFailed ? msg.indicator_list_failed() : msg.map_failed()}
-						<button
-							type="button"
-							class="pointer-events-auto font-medium underline underline-offset-2"
-							onclick={() => void refetchFailedReads(queryClient)}
-						>
-							{msg.try_again()}
-						</button>
-					</div>
+						message={results.listFailed ? msg.indicator_list_failed() : msg.map_failed()}
+						actionLabel={msg.try_again()}
+						onAction={() => void refetchFailedReads(queryClient)}
+					/>
 				{/if}
 				{#if access.failed}
-					<p
-						role="alert"
+					<MapNotice
+						tone="error"
 						data-testid="access-failed"
-						class="bg-background/90 text-destructive rounded-full border px-3 py-1 text-xs whitespace-nowrap shadow-md"
-					>
-						{msg.access_threshold_failed()}
-					</p>
+						message={msg.access_threshold_failed()}
+						actionLabel={msg.try_again()}
+						onAction={() => access.retry()}
+					/>
 				{/if}
 			</div>
 			<!-- The legend: title, ⓘ, eye, opacity and the bar of colours; its class

@@ -7,6 +7,8 @@ const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({
 	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
+const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), dismiss: vi.fn() } }));
+vi.mock('svelte-sonner', () => ({ toast }));
 
 import Harness from '#lib/test/EditorQueryHarness.svelte';
 import ReportSettingsPage from './+page.svelte';
@@ -37,6 +39,8 @@ beforeEach(() => {
 });
 
 const mount = () => render(Harness, { editor: ReportSettingsPage, client: new QueryClient() });
+/** Press Undo in the last toast. */
+const undo = () => toast.success.mock.lastCall![1].action.onClick();
 const reporting = () => projectStore.config.reporting;
 
 test('a visit writes nothing: no report settings means the defaults', async () => {
@@ -111,6 +115,13 @@ test('a photograph is uploaded, described, and removed', async () => {
 
 	await screen.getByRole('button', { name: 'Remove photograph' }).click();
 	expect(reporting()!.cover_image).toBeNull();
+	undo();
+	expect(reporting()!.cover_image).toEqual({
+		path: '/uploads/u1/cover.jpg',
+		credit: 'Jane Doe, 2025',
+		description: 'A tram on the seafront'
+	});
+	await expect.element(screen.getByText('cover.jpg')).toBeVisible();
 });
 
 test('a boundary layer gets a legend name from its file until one is written', async () => {
@@ -137,4 +148,6 @@ test('a boundary layer gets a legend name from its file until one is written', a
 	expect(reporting()!.boundary_layers!.administrative!.source).toBe('IGN (2019)');
 	await screen.getByRole('button', { name: 'Remove layer' }).click();
 	expect(reporting()!.boundary_layers).toEqual({});
+	undo();
+	expect(reporting()!.boundary_layers!.administrative!.source).toBe('IGN (2019)');
 });

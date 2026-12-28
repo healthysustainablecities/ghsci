@@ -49,7 +49,7 @@
 		<FileText />
 		{short ? m.card_report_short() : m.report_menu()}
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Content align="end" sideOffset={6} class="min-w-[14rem] rounded-lg outline-hidden">
+	<DropdownMenu.Content align="end">
 		{#if reports.status !== 'available'}
 			<p class="text-muted-foreground max-w-[16rem] px-2 py-1.5 text-xs">
 				{m.report_menu_stale()}
@@ -59,13 +59,12 @@
 		{#each [true, false] as view (view)}
 			{#if !view}<DropdownMenu.Separator />{/if}
 			<DropdownMenu.Group>
-				<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1 text-xs font-medium">
+				<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1.5 text-xs">
 					{view ? m.report_view() : m.report_download()}
 				</DropdownMenu.GroupHeading>
 				{#each items as report (report.report_id)}
 					<DropdownMenu.Item
 						onSelect={() => open(view ? report.view_url : report.download_url, view)}
-						class="cursor-pointer rounded-md"
 					>
 						<span class="flex-1">{languageName(report.language)}</span>
 					</DropdownMenu.Item>

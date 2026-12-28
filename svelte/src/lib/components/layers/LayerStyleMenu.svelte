@@ -4,12 +4,16 @@
 	// checkbox and made the count column jump with each override.
 	import { MoreHorizontal, RotateCcw } from '@lucide/svelte';
 	import * as Popover from '#lib/components/ui/popover/index.js';
+	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { ColorInput } from '#lib/components/ui/color-input/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
+	import { cn } from '#lib/utils.js';
 	import { clampLayerSize, layerSizeSpec } from './layerCatalog';
 	import type { RenderKind, ResolvedLayerStyle } from './paint';
+	import { wholePercent } from './shareText';
 
 	let {
 		id,
@@ -30,7 +34,6 @@
 	let open = $state(false);
 
 	const spec = $derived(layerSizeSpec(renderAs));
-	const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 	function commitSize(raw: string): void {
 		const size = clampLayerSize(raw, renderAs);
@@ -41,56 +44,52 @@
 <Popover.Root bind:open>
 	<Popover.Trigger
 		type="button"
-		aria-label={`Style ${label}`}
-		title={`Style ${label}`}
+		aria-label={m.layer_style({ label })}
+		title={m.layer_style({ label })}
 		data-testid={`layer-style-${id}`}
-		class={[
-			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2',
+		class={cn(
+			buttonVariants({ variant: 'ghost', size: 'icon-xs' }),
+			'text-muted-foreground touch-area pointer-coarse:min-h-6 pointer-coarse:min-w-6',
 			className
-		]}
+		)}
 	>
 		<MoreHorizontal class="size-4" />
 	</Popover.Trigger>
 
-	<Popover.Content
-		align="end"
-		sideOffset={6}
-		aria-label={`Style ${label}`}
-		class="bg-popover text-popover-foreground z-50 w-64 rounded-lg border p-3 shadow-md outline-hidden"
-	>
+	<Popover.Content align="end" aria-label={m.layer_style({ label })} class="w-64 p-3">
 		<div class="flex items-center justify-between gap-2">
 			<p class="truncate text-xs font-semibold">{label}</p>
 			{#if overridden}
 				<button
 					type="button"
-					class="text-muted-foreground hover:text-accent-foreground inline-flex shrink-0 items-center gap-1 text-2xs"
-					aria-label={`Reset ${label} to defaults`}
+					class="text-muted-foreground hover:text-accent-foreground touch-area inline-flex shrink-0 items-center gap-1 text-2xs"
+					aria-label={m.layer_style_reset_label({ label })}
 					data-testid={`layer-style-reset-${id}`}
 					onclick={() => prefsStore.resetLayer(id)}
 				>
 					<RotateCcw class="size-3" />
-					Reset
+					{m.layer_style_reset()}
 				</button>
 			{/if}
 		</div>
 
 		<div class="mt-3 space-y-3">
 			<div class="flex items-center justify-between gap-2">
-				<span class="text-muted-foreground text-xs">{spec.target} color</span>
+				<span class="text-muted-foreground text-xs">{spec.color()}</span>
 				<div class="flex items-center gap-2">
 					<span class="text-muted-foreground font-mono text-2xs uppercase">
 						{style.color}
 					</span>
 					<ColorInput
 						value={style.color}
-						aria-label={`Color for ${label}`}
+						aria-label={m.layer_style_color_for({ label })}
 						oninput={(e) => prefsStore.setLayerStyle(id, { color: e.currentTarget.value })}
 					/>
 				</div>
 			</div>
 
 			<div class="flex items-center justify-between gap-2">
-				<span class="text-muted-foreground text-xs">{spec.target} {spec.unit}</span>
+				<span class="text-muted-foreground text-xs">{spec.size()}</span>
 				<div class="flex items-center gap-1.5">
 					<Input
 						type="number"
@@ -98,7 +97,7 @@
 						min={spec.min}
 						max={spec.max}
 						step={spec.step}
-						aria-label={`${spec.target} ${spec.unit} for ${label}`}
+						aria-label={m.layer_style_size_for({ size: spec.size(), label })}
 						data-testid={`layer-size-${id}`}
 						class="h-7 w-16 rounded-md px-2 text-right font-mono text-xs"
 						onchange={(e) => commitSize(e.currentTarget.value)}
@@ -109,15 +108,17 @@
 
 			<div class="space-y-1.5">
 				<div class="flex items-center justify-between gap-2">
-					<span class="text-muted-foreground text-xs">Opacity</span>
-					<span class="text-muted-foreground font-mono text-2xs">{pct(style.opacity)}</span>
+					<span class="text-muted-foreground text-xs">{m.layer_style_opacity()}</span>
+					<span class="text-muted-foreground font-mono text-2xs">
+						{wholePercent(style.opacity)}
+					</span>
 				</div>
 				<Slider
 					value={style.opacity}
-					min={0}
+					min={0.1}
 					max={1}
 					step={0.05}
-					ariaLabel={`Opacity for ${label}`}
+					ariaLabel={m.layer_style_opacity_for({ label })}
 					onValueChange={(opacity) => prefsStore.setLayerStyle(id, { opacity })}
 				/>
 			</div>

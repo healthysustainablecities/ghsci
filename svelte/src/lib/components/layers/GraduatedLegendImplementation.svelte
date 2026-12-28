@@ -13,6 +13,7 @@
 	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
 	// hides the surface while the legend stays, so it can be shown again.
 	import { Blend, Eye, EyeOff, List } from '@lucide/svelte';
+	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import { StatusDot } from '#lib/components/ui/status-pill/index.js';
@@ -24,10 +25,10 @@
 	} from '#lib/choropleth/index.js';
 	import { HelpHint } from '#lib/components/ui/help-hint/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { compact, formatHeadline } from '#lib/utils.js';
+	import { cn, compact, formatHeadline } from '#lib/utils.js';
 	import { benchmarkMark } from './benchmark.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
-	import { shareText } from './shareText.js';
+	import { shareText, wholePercent } from './shareText.js';
 
 	let {
 		scale,
@@ -91,9 +92,6 @@
 	const mark = $derived(benchmark === null ? null : benchmarkMark(benchmark, scale));
 	const along = (at: number) => `${(at / rows.length) * 100}%`;
 	let expanded = $state(false);
-
-	const iconButton =
-		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2 pointer-coarse:size-11';
 </script>
 
 <div class="space-y-1">
@@ -121,22 +119,26 @@
 				</HelpHint>
 			{/if}
 			{#if onToggleVisible}
-				<button
-					type="button"
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					class="text-muted-foreground"
 					aria-pressed={!visible}
 					aria-label={visible ? m.legend_hide() : m.legend_show()}
 					title={visible ? m.legend_hide() : m.legend_show()}
 					data-testid="indicator-visibility"
 					onclick={onToggleVisible}
-					class={iconButton}
 				>
 					{#if visible}<Eye class="size-3.5" />{:else}<EyeOff class="size-3.5" />{/if}
-				</button>
+				</Button>
 			{/if}
 			{#if opacity !== null && onOpacity}
 				<Popover.Root>
 					<Popover.Trigger
-						class={iconButton}
+						class={cn(
+							buttonVariants({ variant: 'ghost', size: 'icon-xs' }),
+							'text-muted-foreground'
+						)}
 						aria-label={m.legend_opacity()}
 						title={m.legend_opacity()}
 					>
@@ -146,7 +148,7 @@
 						<div class="mb-2 flex items-center text-xs font-medium">
 							{m.legend_opacity()}
 							<span class="text-muted-foreground ml-auto tabular-nums">
-								{Math.round(opacity * 100)}%
+								{wholePercent(opacity)}
 							</span>
 						</div>
 						<Slider
@@ -158,16 +160,17 @@
 					</Popover.Content>
 				</Popover.Root>
 			{/if}
-			<button
-				type="button"
+			<Button
+				variant="ghost"
+				size="icon-xs"
+				class="text-muted-foreground"
 				aria-expanded={expanded}
 				aria-label={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
 				title={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
 				onclick={() => (expanded = !expanded)}
-				class={[iconButton, expanded && 'bg-accent text-accent-foreground']}
 			>
 				<List class="size-3.5" />
-			</button>
+			</Button>
 		</div>
 	</div>
 	<!-- Class colours, in order — identical to the map's `step` ramp. Faded while

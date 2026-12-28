@@ -22,7 +22,7 @@
 
 <script lang="ts">
 	import { ArrowRight, Check } from '@lucide/svelte';
-	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
+	import { conditionTextClass, StatusDot } from '#lib/components/ui/status-pill/index.js';
 	import { cn } from '#lib/utils.js';
 
 	// The project's single current condition, stated once. Exactly one branch of
@@ -144,11 +144,7 @@
 							{stage.label}
 						</span>
 						<span class="flex min-w-0 items-center gap-1.5">
-							<span
-								data-slot="status-dot"
-								class={cn('size-2 shrink-0 rounded-full', conditionDotClass(stage.condition))}
-								aria-hidden="true"
-							></span>
+							<StatusDot data-slot="status-dot" condition={stage.condition} />
 							<span class={cn('text-sm font-medium', conditionTextClass(stage.condition))}>
 								{stage.status}
 							</span>

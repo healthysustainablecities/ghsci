@@ -15,6 +15,7 @@
 	import { emailReportUrl } from '#lib/beta/report.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 	import { settingsHref } from '#lib/nav/paths.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
@@ -113,13 +114,7 @@
 			<summary class="cursor-pointer py-1 select-none">{m.problem_details()}</summary>
 			<div class="space-y-1 pt-1">
 				{#each details as line, index (index)}<p class="break-words">{line}</p>{/each}
-				<Button
-					size="sm"
-					variant="ghost"
-					onclick={() => void navigator.clipboard?.writeText(details.join('\n'))}
-				>
-					{m.problem_copy()}
-				</Button>
+				<CopyButton variant="ghost" text={() => details.join('\n')}>{m.problem_copy()}</CopyButton>
 				<!-- By e-mail: the repository is private, so a link to it would be a dead end. -->
 				<Button
 					size="sm"
