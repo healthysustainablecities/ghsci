@@ -14,6 +14,7 @@
 </script>
 
 <span
+	data-slot="status-dot"
 	role={label ? 'img' : undefined}
 	aria-label={label}
 	aria-hidden={label ? undefined : 'true'}

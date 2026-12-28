@@ -1,6 +1,4 @@
 <script lang="ts" module>
-	import type { Condition } from '#lib/workflow/vocabulary.js';
-
 	export type SetupStep = {
 		id: string;
 		label: string;
@@ -9,47 +7,23 @@
 		done: boolean;
 		next: boolean;
 	};
-
-	/** One of the project's two outputs, at a glance. */
-	export type StageSummary = {
-		label: string;
-		status: string;
-		detail: string;
-		href: string;
-		condition: Condition;
-	};
 </script>
 
 <script lang="ts">
 	import { ArrowRight, Check } from '@lucide/svelte';
-	import { conditionTextClass, StatusDot } from '#lib/components/ui/status-pill/index.js';
-	import { cn } from '#lib/utils.js';
 
-	// The project's single current condition, stated once. Exactly one branch of
-	// the page's state machine reaches here, so this renders one title, at most one
-	// supporting line, and — depending on the branch — either why the outputs went
-	// out of date, or the setup steps still to do.
-	//
-	// Deliberately no run control (Analysis owns every one) and no progress bar (the
-	// run's status owns progress; a second one with another denominator would disagree).
-	//
-	// `stages` is the glance tier of the two outputs. The counts are the SETTLED ones:
-	// `projectIndicatorsQuery` never polls (rows would flip one at a time mid-run), so
-	// during a run the status word goes live and the tally holds until the run lands.
+	// Where the project stands, in one sentence, and the setup steps still to do. No run
+	// control (Analysis owns every one), no status and no progress (the top bar's).
 	let {
 		title,
 		detail = '',
 		note = '',
-		reasons = [],
-		steps = [],
-		stages = []
+		steps = []
 	}: {
 		title: string;
 		detail?: string;
 		note?: string;
-		reasons?: string[];
 		steps?: SetupStep[];
-		stages?: StageSummary[];
 	} = $props();
 </script>
 
@@ -64,18 +38,6 @@
 
 	{#if detail}
 		<p class="text-muted-foreground mt-1 max-w-2xl text-sm">{detail}</p>
-	{/if}
-
-	{#if reasons.length}
-		<!-- The only place in the app that says WHICH change invalidated the results. -->
-		<ul class="text-muted-foreground mt-3 space-y-1 text-sm">
-			{#each reasons as reason (reason)}
-				<li class="flex gap-2">
-					<span aria-hidden="true" class="text-muted-foreground/50">—</span>
-					<span>{reason}</span>
-				</li>
-			{/each}
-		</ul>
 	{/if}
 
 	{#if steps.length}
@@ -129,38 +91,5 @@
 				</li>
 			{/each}
 		</ol>
-	{/if}
-
-	{#if stages.length}
-		<!-- One divided list, not cards: the two outputs are parts of one project state. -->
-		<div class="mt-3 border-t pt-1">
-			{#each stages as stage (stage.label)}
-				<a
-					href={stage.href}
-					class="group/stage hover:bg-accent -mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors"
-				>
-					<span class="flex min-w-0 items-center gap-3">
-						<span class="text-muted-foreground w-24 shrink-0 text-xs font-medium">
-							{stage.label}
-						</span>
-						<span class="flex min-w-0 items-center gap-1.5">
-							<StatusDot data-slot="status-dot" condition={stage.condition} />
-							<span class={cn('text-sm font-medium', conditionTextClass(stage.condition))}>
-								{stage.status}
-							</span>
-							{#if stage.detail}
-								<span class="text-muted-foreground truncate text-sm tabular-nums">
-									· {stage.detail}
-								</span>
-							{/if}
-						</span>
-					</span>
-					<ArrowRight
-						class="text-muted-foreground size-4 shrink-0 transition-transform group-hover/stage:translate-x-0.5"
-						aria-hidden="true"
-					/>
-				</a>
-			{/each}
-		</div>
 	{/if}
 </section>

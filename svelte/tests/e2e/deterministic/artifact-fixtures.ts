@@ -92,7 +92,7 @@ export const ARTIFACT_SCENARIOS = {
 		overall: 'running',
 		mapLayers: 'running'
 	}),
-	prepared_only: artifactScenario(/results are out of date/i, {
+	prepared_only: artifactScenario(/^out of date: /i, {
 		overall: 'incomplete',
 		mapLayers: 'current',
 		reasons: ['missing_indicator_results'],
@@ -132,7 +132,7 @@ export const ARTIFACT_SCENARIOS = {
 		hasRenderableResults: true,
 		openSpaces: GEOJSON_MAX_FEATURES
 	}),
-	settings_stale: artifactScenario(/results are out of date/i, {
+	settings_stale: artifactScenario(/^out of date: /i, {
 		overall: 'stale',
 		mapLayers: 'stale',
 		indicators: 'stale',
@@ -141,7 +141,7 @@ export const ARTIFACT_SCENARIOS = {
 		hasLayers: true,
 		hasRenderableResults: true
 	}),
-	region_stale: artifactScenario(/results are out of date/i, {
+	region_stale: artifactScenario(/^out of date: /i, {
 		overall: 'stale',
 		mapLayers: 'stale',
 		indicators: 'stale',

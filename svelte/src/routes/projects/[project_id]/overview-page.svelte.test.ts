@@ -149,13 +149,6 @@ test('results up to date: the link counts indicators, not their outputs', async 
 	await expect.element(screen.getByRole('link', { name: '36 indicators' })).toBeInTheDocument();
 });
 
-test('results out of date: the state block counts indicators, not their outputs', async () => {
-	wireIndicatorCounts('stale');
-	const screen = await render(Harness, { client: new QueryClient() });
-
-	await expect.element(screen.getByText('36 of 38')).toBeInTheDocument();
-});
-
 for (const branch of BRANCHES) {
 	test(`${branch.status} → names the command the Analysis page names, and ${
 		branch.autorun ? 'issues it' : 'only navigates'
@@ -498,20 +491,39 @@ test('an address looked up puts its walks beside the figures and its pin on the 
 });
 
 test('results out of date: a banner says why, over the profile', async () => {
-	wirePublished('stale', { reasons: ['region_changed'] });
+	// What follows from the change is not a second reason.
+	wirePublished('stale', { reasons: ['region_changed', 'upstream_output_changed'] });
 	const screen = await render(Harness, { client: new QueryClient() });
 
 	await expect
-		.element(screen.getByRole('heading', { name: 'Results are out of date' }))
+		.element(screen.getByRole('heading', { name: 'Out of date: the study area changed' }))
 		.toBeInTheDocument();
 	await expect.element(screen.getByText('65%').first()).toBeInTheDocument();
-	expect(document.querySelectorAll('[data-testid="project-state"] li')).toHaveLength(1);
 	expect(cta()?.textContent?.trim()).toMatch(/^update analysis$/i);
 	expect(cta()?.getAttribute('href')).toBe('/projects/p1/analysis?autorun=1');
 	await expect
 		.element(screen.getByRole('link', { name: 'Explore results' }).first())
 		.toBeInTheDocument();
 	expectOneWayForward();
+});
+
+test('results missing from the last run: said above the map, but never as a second line', async () => {
+	const failedStep = { key: 'loader:heat_season', kind: 'loader', status: 'failed' };
+	const run = { phases: [{ status: 'succeeded', warningCount: 1, tasks: [failedStep] }] };
+	currentRun.current = run as unknown as typeof currentRun.current;
+	try {
+		wirePublished('current');
+		const upToDate = await render(Harness, { client: new QueryClient() });
+		await expect.element(upToDate.getByText(/results are missing for this city/)).toBeVisible();
+		await upToDate.unmount();
+
+		wirePublished('stale', { reasons: ['region_changed'] });
+		const screen = await render(Harness, { client: new QueryClient() });
+		await expect.element(screen.getByTestId('project-state')).toBeVisible();
+		expect(screen.getByText(/results are missing for this city/).query()).toBeNull();
+	} finally {
+		currentRun.current = null;
+	}
 });
 
 test('no access view for these results: the profile stands, and its address search', async () => {
@@ -739,7 +751,7 @@ test('while the reports are written, the new figures are not called the previous
 	await expect.poll(() => client.getQueryData(['city-summary', 'p1', 'rs-2'])).toBeTruthy();
 	await expect.element(screen.getByText('65%').first()).toBeInTheDocument();
 	expect(screen.getByText(/figures below are from the previous/).query()).toBeNull();
-	await expect.element(screen.getByText(/continues in the background/)).toBeInTheDocument();
+	await expect.element(screen.getByText(/goes on if you close this page/)).toBeInTheDocument();
 	expectOneWayForward();
 });
 

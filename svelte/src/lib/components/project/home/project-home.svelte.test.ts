@@ -51,19 +51,16 @@ test('with no study area the hero holds its height instead of showing a world vi
 	expect(panel?.className).toMatch(/min-h-\[320px\]/);
 });
 
-test('the card states identity, condition and exactly one next action', async () => {
+test('the card states identity and exactly one next action', async () => {
 	const screen = await render(ProjectPlaceCard, {
 		name: 'Las Palmas',
 		meta: ['Las Palmas de Gran Canaria', 'ES', '2026', '102 km²'],
-		condition: 'ok',
-		conditionLabel: 'Up to date',
 		action,
 		editHref: '/projects/p1/settings/region'
 	});
 
 	await expect.element(screen.getByRole('heading', { name: 'Las Palmas' })).toBeInTheDocument();
 	await expect.element(screen.getByText('102 km²')).toBeInTheDocument();
-	await expect.element(screen.getByText('Up to date')).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('link', { name: /explore results/i }))
 		.toHaveAttribute('href', '/projects/p1/analysis');
@@ -77,25 +74,6 @@ test('the card states identity, condition and exactly one next action', async ()
 	expect(screen.getByRole('link', { name: 'Compare' }).query()).toBeNull();
 });
 
-// An empty condition means the state query has not answered. Rendering a dot and
-// a confident word there is a claim, not a report — and it is exactly what the
-// page did while the API was unreachable, cheerfully saying "Not run" about a
-// project with 55 computed indicators.
-test('the card shows no condition until it has one', async () => {
-	const screen = await render(ProjectPlaceCard, {
-		name: 'Las Palmas',
-		meta: ['ES', '2026'],
-		condition: 'none',
-		conditionLabel: '',
-		action: { label: 'Open analysis', href: '/projects/p1/analysis' },
-		editHref: '/projects/p1/settings/region'
-	});
-
-	await expect.element(screen.getByRole('heading', { name: 'Las Palmas' })).toBeInTheDocument();
-	expect(screen.getByText('Not run').query()).toBeNull();
-	expect(screen.getByText('Up to date').query()).toBeNull();
-});
-
 test('with results the card states the city itself, then the actions', async () => {
 	const fact = (key: string, label: string, value: number, unit: string) => ({
 		key,
@@ -105,8 +83,6 @@ test('with results the card states the city itself, then the actions', async () 
 	});
 	const screen = await render(ProjectPlaceCard, {
 		name: 'Parma',
-		condition: 'ok',
-		conditionLabel: 'Up to date',
 		action,
 		editHref: '/projects/p1/settings/region',
 		facts: [
@@ -133,51 +109,6 @@ test('with results the card states the city itself, then the actions', async () 
 		.element(screen.getByRole('link', { name: 'Compare' }))
 		.toHaveAttribute('href', '/compare?projects=p1');
 	expect(document.querySelectorAll('[data-role="next-action"]')).toHaveLength(1);
-});
-
-test('the state block summarises both outputs at a glance', async () => {
-	const screen = await render(ProjectStateBlock, {
-		title: 'Results are up to date',
-		stages: [
-			{
-				label: 'Prepared data',
-				status: 'Up to date',
-				detail: '7 map layers',
-				href: '/projects/p1/data',
-				condition: 'ok'
-			},
-			{
-				label: 'Indicators',
-				status: 'Out of date',
-				detail: '12 of 55',
-				href: '/projects/p1/analysis',
-				condition: 'attention'
-			}
-		]
-	});
-
-	await expect.element(screen.getByText('7 map layers')).toBeInTheDocument();
-	await expect.element(screen.getByText('12 of 55')).toBeInTheDocument();
-	// Both stages read from the ONE shared vocabulary, so a status word here can
-	// never disagree with the same fact on the run's status.
-	await expect.element(screen.getByText('Out of date')).toBeInTheDocument();
-	await expect
-		.element(screen.getByRole('link', { name: /prepared data/i }))
-		.toHaveAttribute('href', '/projects/p1/data');
-});
-
-test('the state block explains why results went out of date', async () => {
-	const screen = await render(ProjectStateBlock, {
-		title: 'Results are out of date',
-		detail: 'Analysis shows which phases need to run again.',
-		reasons: ['The study area changed', 'The population data was updated']
-	});
-
-	await expect
-		.element(screen.getByRole('heading', { name: 'Results are out of date' }))
-		.toBeInTheDocument();
-	await expect.element(screen.getByText('The study area changed')).toBeInTheDocument();
-	await expect.element(screen.getByText('The population data was updated')).toBeInTheDocument();
 });
 
 test('the state block lists setup steps and marks the next one', async () => {
@@ -213,18 +144,4 @@ test('the state block lists setup steps and marks the next one', async () => {
 	for (const link of document.querySelectorAll('[data-testid="project-state"] a')) {
 		expect(link.getAttribute('href')).toMatch(/^\/projects\/p1\//);
 	}
-});
-
-// The Overview states; Analysis acts. No run control, and no progress bar with a
-// second denominator to disagree with the run's status's.
-test('the state block neither runs work nor re-reports progress', async () => {
-	const screen = await render(ProjectStateBlock, {
-		title: 'Computing indicators',
-		detail: 'The workflow continues in the background.',
-		note: '12 of 34 done · 35%'
-	});
-
-	await expect.element(screen.getByText('12 of 34 done · 35%')).toBeInTheDocument();
-	expect(document.querySelectorAll('[role="progressbar"]')).toHaveLength(0);
-	expect(screen.getByRole('button').query()).toBeNull();
 });

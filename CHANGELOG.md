@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Overview: where the project stands is said once. Before and during a run, the card holds one sentence and one button over a map that fills the page. Out-of-date results are one line with the reason and the button, where two banners used to stack. On a phone the legend is under the map, so the city is much larger.
 - The app is now in Spanish throughout, as drafts for review: the project list, Overview states, map controls, run problems, sign-in, Compare and administration used to stay in English.
 - Loading, failed and empty are told apart. A list no longer says it is empty, nor Compare "Unknown project", while it loads or after it failed; what failed offers **Try again**, the background map included.
 - Safer removals. Revoking an invitation asks first. Removing a custom area, a report photograph, a map layer or a timetable offers **Undo** for ten seconds (not for a timetable added by link, whose key is deleted with it). The project's delete buttons say what they delete.

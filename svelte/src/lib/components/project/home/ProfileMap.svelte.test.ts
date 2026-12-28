@@ -175,12 +175,12 @@ test('a search past the last limit is said with the classes', async () => {
 		.toBeVisible();
 });
 
-test('open on a short map, the classes scroll under the address search', async () => {
+test('open over a short map, the classes scroll under the address search', async () => {
 	const { innerWidth: width, innerHeight: height } = window;
-	await page.viewport(375, 288);
+	await page.viewport(800, 288);
 	document.body.style.cssText = 'margin:0;position:relative;height:288px';
 	try {
-		const screen = await mount({ wide: false });
+		const screen = await mount({});
 		await screen.getByRole('button', { name: 'Show classes' }).click();
 		const legend = screen.getByTestId('profile-legend').element();
 		// The search is 40 px high, 12 px from the top.

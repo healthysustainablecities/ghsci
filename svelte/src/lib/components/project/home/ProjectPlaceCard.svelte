@@ -1,16 +1,14 @@
 <script lang="ts">
-	// The project card that floats over the study-area map: identity, the single
-	// current condition (the state block, passed as children), the facts of the
+	// The project card that floats over the study-area map: identity, where
+	// the project stands (the state block, passed as children), the facts of the
 	// city itself, the ONE next action, and — once there are results — compare,
 	// report and share. Current results have the city profile instead.
 	import type { Snippet } from 'svelte';
 	import { ArrowRight, Columns3 } from '@lucide/svelte';
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { conditionTextClass, StatusDot } from '#lib/components/ui/status-pill/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { cn, formatNumber } from '#lib/utils.js';
-	import type { Condition } from '#lib/workflow/vocabulary.js';
+	import { formatNumber } from '#lib/utils.js';
 	import CityReportMenu from './CityReportMenu.svelte';
 	import type { CityFact } from './citySummary.js';
 
@@ -18,8 +16,6 @@
 		name,
 		meta = [],
 		description = '',
-		condition,
-		conditionLabel,
 		action,
 		editHref,
 		facts = [],
@@ -31,8 +27,6 @@
 		name: string;
 		meta?: string[];
 		description?: string;
-		condition: Condition;
-		conditionLabel: string;
 		action: { label: string; href?: string; onclick?: () => void };
 		editHref: string;
 		facts?: CityFact[];
@@ -52,26 +46,9 @@
 	aria-labelledby="project-card-title"
 	class="bg-card text-card-foreground ring-foreground/5 w-full rounded-2xl border p-5 shadow-xl ring-1"
 >
-	<div class="flex items-center justify-between gap-3">
-		<!-- No pill until the condition is actually known: an empty label means the
-			 state query has not answered, and a dot with a confident word would be a
-			 claim rather than a report. -->
-		{#if conditionLabel}
-			<span class="bg-muted inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs">
-				<StatusDot {condition} />
-				<span class={cn('font-semibold', conditionTextClass(condition))}>{conditionLabel}</span>
-			</span>
-		{:else}
-			<span></span>
-		{/if}
-		<a href={editHref} class="text-sm font-medium text-sky-700 hover:underline dark:text-sky-400">
-			{m.project_edit_region()}
-		</a>
-	</div>
-
 	<h1
 		id="project-card-title"
-		class="mt-3 text-2xl leading-tight font-semibold tracking-[-0.02em] md:text-[1.75rem]"
+		class="text-2xl leading-tight font-semibold tracking-[-0.02em] md:text-[1.75rem]"
 	>
 		{name || m.project_unnamed()}
 	</h1>
@@ -81,6 +58,12 @@
 			{#if index > 0}<span aria-hidden="true" class="opacity-50">·</span>{/if}
 			<span class="tabular-nums">{segment}</span>
 		{/each}
+		<a
+			href={editHref}
+			class="touch-area font-medium text-sky-700 hover:underline dark:text-sky-400"
+		>
+			{m.project_edit_region()}
+		</a>
 	</div>
 	{#if description}
 		<p class="text-muted-foreground mt-2 line-clamp-2 text-sm">{description}</p>
