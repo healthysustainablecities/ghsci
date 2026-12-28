@@ -67,13 +67,14 @@ def test_revision_is_part_of_cache_key_and_snapshot_replay(tmp_path: Path) -> No
 
     now = {"service_revision": "boarding_2026"}
     assert GtfsLoader.key_params(now) != GtfsLoader.key_params({})
-    for original in ({}, now):
-        facts = _layer_facts(
-            {"gtfs": {"parameters": original, "carried_over": False, "details": {}}}
-        )
+    for original in (None, {}, now):
+        entry = {"carried_over": False, "details": {}}
+        if original is not None:
+            entry["parameters"] = original
+        facts = _layer_facts({"gtfs": entry})
         (tmp_path / KEPT_NAME).write_text(json.dumps(facts))
         _, params = use_kept([GtfsLoader], {"gtfs": now}, tmp_path)
-        assert params["gtfs"] == original
+        assert params["gtfs"] == (original or {})
         assert now["service_revision"] == "boarding_2026"
 
 
