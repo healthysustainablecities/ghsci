@@ -179,6 +179,8 @@ class ProjectCard(ProjectSummary):
     target_year: int | None = None
     #: The project's ``overall_status`` (``AnalysisStateService.overall_statuses``).
     status: AnalysisStatus
+    #: A phase that ended well left something out: up to date, but incomplete.
+    missing_data: bool = False
     #: When its latest workflow finished, whatever the outcome.
     last_run_at: datetime | None = None
     #: The study area its current prepared data covers: geodesic area, and an
@@ -211,6 +213,7 @@ async def list_project_cards(
         # lists reach hundreds.
         drafts = {record.id: repo.get_draft(record.id) for record in records}
         statuses = analysis.overall_statuses(drafts)
+        missing_data = analysis.with_missing_data(drafts)
         last_runs = analysis.last_run_times()
         thumbnails = plane.region_thumbnail.by_project("")
         cards = [
@@ -219,6 +222,7 @@ async def list_project_cards(
                 country_code=_draft_country(drafts[record.id]),
                 target_year=_draft_year(drafts[record.id]),
                 status=statuses[record.id],
+                missing_data=record.id in missing_data,
                 last_run_at=last_runs.get(str(record.id)),
                 **_thumbnail_fields(thumbnails.get(str(record.id))),
             )

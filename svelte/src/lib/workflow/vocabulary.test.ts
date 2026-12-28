@@ -216,6 +216,15 @@ describe('projectStatus', () => {
 		expect(projectStatus('incomplete')).toEqual({ condition: 'none', label: 'Not set up' });
 	});
 
+	it('up to date with something missing is incomplete; any other state speaks first', () => {
+		expect(projectStatus('current', true)).toEqual({
+			condition: 'attention',
+			label: 'Results incomplete'
+		});
+		for (const status of ['running', 'stale', 'failed'])
+			expect(projectStatus(status, true)).toEqual(projectStatus(status));
+	});
+
 	it('every other status keeps its label and condition', () => {
 		expect(projectStatus('current')).toEqual({ condition: 'ok', label: 'Up to date' });
 		expect(projectStatus('running')).toEqual({ condition: 'busy', label: 'Running' });

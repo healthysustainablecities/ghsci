@@ -5594,6 +5594,11 @@ export interface components {
              * @enum {string}
              */
             status: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
+            /**
+             * Missing Data
+             * @default false
+             */
+            missing_data: boolean;
             /** Last Run At */
             last_run_at?: string | null;
             /** Area Km2 */

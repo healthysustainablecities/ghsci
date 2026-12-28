@@ -119,7 +119,8 @@
 			fold(`${card.name} ${countryName(card.country_code) ?? ''}`).includes(needle)
 		);
 	});
-	const bucketOf = (card: ProjectCardData) => BUCKET[projectStatus(card.status).condition];
+	const bucketOf = (card: ProjectCardData) =>
+		BUCKET[projectStatus(card.status, card.missing_data).condition];
 	const shown = $derived(
 		filter === 'all' ? searched : searched.filter((card) => bucketOf(card) === filter)
 	);

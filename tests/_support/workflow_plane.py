@@ -194,11 +194,13 @@ def publish_data_preparation(
     config_snapshot_id: str | None = None,
     generation: int = 1,
     phase_run_id: str | None = None,
+    warning_count: int = 0,
 ) -> str:
     """A data-preparation output published for ``project_id`` (current in
     ``project_phase_state``), under a workflow left in ``workflow_status`` that
     built ``config_snapshot_id``; its output id. ``phase_run_id``: the phase's id,
-    which keys the generation's artifacts (a fresh one by default)."""
+    which keys the generation's artifacts (a fresh one by default).
+    ``warning_count``: the optional steps it left out."""
     from ghsci.storage.ids import ProjectId
     from ghsci.storage.interfaces.workflow import (
         PhaseOutputRow,
@@ -237,6 +239,7 @@ def publish_data_preparation(
         phase_version=1,
         position=100,
         status="succeeded",
+        warning_count=warning_count,
         created_at=NOW,
     )
     plane.workflow.create_phases([phase])

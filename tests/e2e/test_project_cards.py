@@ -136,6 +136,17 @@ def test_a_running_project_reads_as_running(client: TestClient) -> None:
     assert card["status"] == "running"
 
 
+def test_a_card_says_when_the_last_run_left_data_out(client: TestClient) -> None:
+    whole = _create(client, _complete("Parma"))
+    partial = _create(client, _complete("Turin"))
+    publish_data_preparation(_plane(client), whole)
+    publish_data_preparation(_plane(client), partial, warning_count=1)
+
+    missing = {card["project_id"]: card["missing_data"] for card in _cards(client)}
+
+    assert missing == {whole: False, partial: True}
+
+
 def test_cards_put_the_most_recent_activity_first(client: TestClient) -> None:
     """A project that ran after the others were created leads; a new project
     that never ran comes before an older one that never ran, not after every

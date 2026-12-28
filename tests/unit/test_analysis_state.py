@@ -163,6 +163,7 @@ def _phase(
     status: str,
     position: int,
     desired_fingerprint: str | None = None,
+    warning_count: int = 0,
 ) -> PhaseRunRow:
     row = PhaseRunRow(
         id=str(uuid4()),
@@ -172,6 +173,7 @@ def _phase(
         position=position,
         status=status,
         desired_input_fingerprint=desired_fingerprint,
+        warning_count=warning_count,
         created_at=NOW,
     )
     plane.workflow.create_phases([row])
@@ -187,8 +189,16 @@ def _publish(
     position: int,
     generation: int = 1,
     invalidates: Sequence[str] = (),
+    warning_count: int = 0,
 ) -> PhaseRunRow:
-    phase = _phase(plane, workflow_id, key, status="succeeded", position=position)
+    phase = _phase(
+        plane,
+        workflow_id,
+        key,
+        status="succeeded",
+        position=position,
+        warning_count=warning_count,
+    )
     plane.phase_output.publish(
         PhaseOutputRow(
             id=str(uuid4()),
@@ -814,6 +824,38 @@ def test_last_run_times_count_finished_runs_of_any_outcome(plane: Any) -> None:
     _workflow(plane, status="running")  # still going: not a finished run
 
     assert service.last_run_times() == {str(PROJECT_ID): NOW.replace(hour=11)}
+
+
+def test_a_project_whose_run_left_something_out_has_missing_data(plane: Any) -> None:
+    service = _service(plane)
+    assert service.with_missing_data([PROJECT_ID]) == set()  # never run
+
+    run = _workflow(plane)
+    _publish(plane, run.id, DATA, "map", position=100)
+    _publish(plane, run.id, INDICATORS, "indicators", position=200)
+    assert service.with_missing_data([PROJECT_ID]) == set()
+
+    partial = _workflow(plane)
+    _publish(
+        plane, partial.id, DATA, "map", position=100, generation=2, warning_count=2
+    )
+    assert service.with_missing_data([PROJECT_ID]) == {PROJECT_ID}
+
+
+def test_missing_data_outlasts_a_later_run_of_another_phase(plane: Any) -> None:
+    """A run of the report alone repeats no data preparation: what that left out is
+    still missing, until a run that prepares the data again has it all."""
+    service = _service(plane)
+    first = _workflow(plane)
+    _publish(plane, first.id, DATA, "map", position=100, warning_count=1)
+
+    report = _workflow(plane)
+    _phase(plane, report.id, REPORTS, status="succeeded", position=100)
+    assert service.with_missing_data([PROJECT_ID]) == {PROJECT_ID}
+
+    again = _workflow(plane)
+    _publish(plane, again.id, DATA, "map", position=100, generation=2)
+    assert service.with_missing_data([PROJECT_ID]) == set()
 
 
 def test_a_stale_map_lists_what_a_run_would_redo_and_a_current_one_nothing(

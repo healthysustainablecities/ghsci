@@ -10,6 +10,8 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The list of projects says "Results incomplete" where a run left something out, as the project's own page does, and counts it under "Needs attention". It used to say "Up to date".
+- During a run, one failed background request no longer shows "Reconnecting…" and takes Cancel away: only losing the run's own state does.
 - One loading sign everywhere: a turning blue ring with a few words. Over a map it has a ground of its own, so it reads on any colour, and names what is loading; the Overview's map, which gave no sign, has it too. A load of under half a second shows nothing, and the map no longer fades and comes back.
 - Run details: earlier runs can be removed, one at a time from inside a run or all together. Only the record of their steps and errors goes; the results, the report and the saved snapshots stay. The latest run and a run the results on show came from cannot be removed.
 - The home page opens your last project again. Typed in or reloaded, its address stayed on "Opening project…" for ever. The address that opens the New project dialog (`/?new-project`) works again too.

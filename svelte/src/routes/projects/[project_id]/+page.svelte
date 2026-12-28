@@ -496,7 +496,7 @@
 			};
 		}
 
-		const { condition, label: conditionLabel } = projectStatus(analysis?.overall_status);
+		const { condition, label: conditionLabel } = projectStatus(analysis?.overall_status, !!missing);
 
 		if (running) {
 			const done = executingPhase?.steps_done ?? 0;
@@ -520,8 +520,8 @@
 
 		if (analysis?.overall_status === 'current') {
 			return {
-				condition: missing ? 'attention' : condition,
-				conditionLabel: missing ? m.run_bar_partial() : conditionLabel,
+				condition,
+				conditionLabel,
 				action: { label: 'Explore results', href: analysisHref },
 				title: 'Results are up to date',
 				// No state block: "Up to date" is the pill, and the counts are these links.

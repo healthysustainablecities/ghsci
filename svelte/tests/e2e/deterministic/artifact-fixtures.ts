@@ -718,6 +718,7 @@ export async function installArtifactFixture(
 					country_code: 'GB',
 					target_year: 2026,
 					status: 'current',
+					missing_data: false,
 					last_run_at: '2026-01-02T00:00:00Z',
 					area_km2: 42.5,
 					outline_path: 'M10 10L150 10L150 90L10 90Z'

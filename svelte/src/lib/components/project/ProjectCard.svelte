@@ -31,7 +31,7 @@
 	} = $props();
 
 	const href = $derived(projectPath(card.project_id));
-	const status = $derived(projectStatus(card.status));
+	const status = $derived(projectStatus(card.status, card.missing_data));
 	const meta = $derived(
 		[
 			countryName ?? card.country_code,

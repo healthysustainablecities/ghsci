@@ -14,7 +14,7 @@ state/status terms.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
@@ -38,7 +38,9 @@ from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.workflow import (
     IN_FLIGHT_PHASE_STATUSES,
     PhaseOutputRepository,
+    PhaseRunRow,
     WorkflowRepository,
+    WorkflowRunRow,
 )
 from ghsci.workflow.freshness import (
     current_freshness,
@@ -297,6 +299,38 @@ def compute_fingerprints(
     )
 
 
+def shown_phases(
+    *,
+    outputs: PhaseOutputRepository,
+    workflows: WorkflowRepository,
+    registry: PhaseRegistry,
+    workflow: WorkflowRunRow,
+) -> list[PhaseRunRow]:
+    """``workflow``'s phases and, for each one it does not plan, the phase run
+    that made the project's current output of it, in registry order.
+
+    A phase-only run plans rows for its own phases and nothing else, but the run
+    that last executed a sibling phase is durably recorded, and what that phase
+    did still describes the project. No output (never ran, or reset away) stays
+    absent."""
+    rows = list(workflows.list_phases(workflow.id))
+    present = {row.phase_key for row in rows}
+    for phase_key in registry.keys():
+        if phase_key in present:
+            continue
+        state = outputs.get_current(
+            str(workflow.project_id), workflow.scenario_key, phase_key
+        )
+        output = outputs.get_output(state.current_output_id) if state else None
+        row = workflows.get_phase(str(output.phase_run_id)) if output else None
+        if row is not None:
+            rows.append(row)
+    # Registry order, not row position: positions are run-relative (always
+    # 100, 200, … within a run), so rows drawn from different runs collide.
+    order = {key: index for index, key in enumerate(registry.keys())}
+    return sorted(rows, key=lambda row: order.get(row.phase_key, len(order)))
+
+
 class AnalysisStateService:
     """Computes analysis state from the draft plus workflow publications."""
 
@@ -343,6 +377,29 @@ class AnalysisStateService:
             ).overall_status
             for project_id, draft in drafts.items()
         }
+
+    def with_missing_data(self, project_ids: Iterable[ProjectId]) -> set[ProjectId]:
+        """The projects where a phase that ended well left something out: an
+        optional step failed. Of the phases the run panel shows (``shown_phases``),
+        so the project list and the panel agree."""
+        outputs, workflows, registry = self._plane()
+
+        def left_out(project_id: ProjectId) -> bool:
+            key = str(project_id)
+            workflow = workflows.find_active_workflow(
+                key, ""
+            ) or workflows.get_latest_workflow(key, "")
+            return workflow is not None and any(
+                phase.status == "succeeded" and phase.warning_count > 0
+                for phase in shown_phases(
+                    outputs=outputs,
+                    workflows=workflows,
+                    registry=registry,
+                    workflow=workflow,
+                )
+            )
+
+        return {project_id for project_id in project_ids if left_out(project_id)}
 
     def last_run_times(self) -> dict[str, datetime]:
         """When each project's latest workflow finished, keyed by project id."""

@@ -127,7 +127,7 @@ export function createProjectRun(projectId: string) {
 	const stopping = $derived(cancelling || active?.status === 'cancelling');
 	const action = $derived<WorkflowBarAction | null>(
 		running
-			? active && allowed.includes('cancel_workflow')
+			? active
 				? {
 						label: stopping ? m.run_cancelling_short() : m.confirm_cancel(),
 						kind: 'cancel',
@@ -202,13 +202,17 @@ export function createProjectRun(projectId: string) {
 		return step ? failurePresentation(step).showRetry : true;
 	});
 
+	// A run going is followed by its own state alone: while that answers, no other read that
+	// fails may hide its progress or Cancel. At rest all three say what can be run.
 	const offline = $derived(
-		[workspaceFailure, analysisFailure, workflowFailure].some(({ current }) => current !== null)
+		(active ? [workflowFailure] : [workspaceFailure, analysisFailure, workflowFailure]).some(
+			({ current }) => current !== null
+		)
 	);
 	const notice = $derived<RunNotice | null>(
 		offline
 			? { kind: 'offline', text: m.run_notice_offline() }
-			: analysis === undefined ||
+			: (analysis === undefined && analysisFailure.current === null) ||
 				  workflowState.data === undefined ||
 				  // At rest the command comes with it.
 				  (!running && workspace.data === undefined)

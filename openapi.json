@@ -16130,6 +16130,11 @@
             ],
             "title": "Status"
           },
+          "missing_data": {
+            "type": "boolean",
+            "title": "Missing Data",
+            "default": false
+          },
           "last_run_at": {
             "anyOf": [
               {
