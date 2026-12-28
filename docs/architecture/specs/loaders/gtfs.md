@@ -12,7 +12,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: GtfsLoaderParams
 parameters_fields:
-  [agency_ids, auto_days_year, date_range, feature_type_id, feed_dates, feed_paths, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_feeds, fetch_link_deadline_s, fetched_paths, headway_model, interpolate_stop_times, legacy_no_direction_split, link_project_id, link_queries, region_record_ref, representative_date, route_types, service_days, source_record_ref_prefix, time_window, transitland_api_key]
+  [agency_ids, auto_days_year, date_range, feature_type_id, feed_dates, feed_paths, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_feeds, fetch_link_deadline_s, fetched_paths, headway_model, interpolate_stop_times, legacy_no_direction_split, link_project_id, link_queries, region_record_ref, representative_date, route_types, service_days, service_revision, source_record_ref_prefix, time_window, transitland_api_key]
 expectation_set: GtfsExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -74,7 +74,8 @@ there is deliberately no frequency-threshold vocabulary in it (see the
 | `route_types` | `list[RouteType] \| None` | `None` | — | Filter trips to these GTFS `route_type` codes. `None` applies no filter (under `headway_model: legacy` it means the 10 standard types, the only ones legacy has a mode for; the routes of an extended type it leaves out are counted in a warning). The day pick counts only the trips of the routes these filters keep (`_gtfs_days.RouteFilter`, shared with the loader). |
 | `agency_ids` | `list[str] \| None` | `None` | — | Filter trips to these `agency_id`s. `None` keeps all agencies. A feed whose routes leave `agency_id` out (allowed with one agency) is run by the one agency of its `agency.txt`; with other than one, the filter cannot be applied and the run stops with `gtfs_no_stops_in_area`. |
 | `interpolate_stop_times` | `bool` | `False` | — | When `True`, linearly interpolate blank `stop_times` arrival/departure times per trip (GTFS allows them between timepoints). When `False`, a stop inside the study area that every trip leaves untimed has no departure and is left out; the loader counts those stops in a warning and the full check reports them (`untimed_stops_in_area`). |
-| `headway_model` | `Literal["gtfs_kit","legacy","legacy_corrected"]` | `gtfs_kit` | — | How a stop's headway is worked out. `gtfs_kit`: the mean gap between its consecutive departures in the window (a stop with one departure has none; the window includes its end). `legacy`: legacy GHSCI's counter, per direction, mode and service date `round(window_minutes / departures)` over the departures in `[start, end)` compared as text, averaged over the dates the stop is served, the lowest direction and mode kept; a stop with one departure has the whole window; only the 10 standard route types count; a trip with no `direction_id` is a direction of its own; a `frequencies.txt` entry replaces the count (weighted average of `headway_secs`; an entry whose times are not times weighs nothing, as gtfs-kit's expansion skips it). `legacy_corrected`: that counter with two rules that depend on how the feed is written put right (times are read as seconds, not compared as text; the last stop of a trip and a `pickup_type` of 1 are not departures) and one made visible (a stop with a counted departure from a trip that has no `direction_id` is stored with `split_directions` false and counted in a warning; those trips are still one group, as in legacy). Resolver-owned from the methodology (`gtfs_headway_model`); left out of the dump while `gtfs_kit`. |
+| `service_revision` | `"boarding_2026"` or absent | absent | resolver-owned | Apply and full check explicitly select `boarding_2026`. Snapshot replay reads the saved loader parameter. Absence preserves pre-revision counts and headways. |
+| `headway_model` | `"gtfs_kit"`, `"legacy"` or `"legacy_corrected"` | `gtfs_kit` | — | The methodology selects the mean of consecutive gaps or the legacy departure counter. A single departure has no gap and a legacy headway of the full window. Historical `legacy_corrected` additionally flags missing directions. |
 | `legacy_no_direction_split` | `bool` | `False` | — | When `True`, skip the per-direction split + min-across-directions aggregation and pool the directions. Not legacy parity: legacy splits by direction and keeps the lowest too, so pooling reports a shorter headway than legacy on a bidirectional route. |
 | `source_record_ref_prefix` | `str` | `pt_stop` | — | Prefix for each emitted feature's `source_record_ref` (`{prefix}_{feed_id}:{stop_id}`). |
 
@@ -132,9 +133,11 @@ The single `derive` step:
    interpolate `stop_times`; expand `frequencies.txt` template trips into one
    trip per departure (`Feed.expand_frequencies`; a template's own times are
    ignored, as GTFS Best Practices say) for the served-stops gate and
-   `num_trips` under every model, and for the headways under `gtfs_kit` (the
-   `legacy` models keep their own frequency rule: the weighted `headway_secs`,
-   with the share of the analysed days the trip runs as its coverage).
+   `num_trips`. [Exact frequency bands](https://gtfs.org/documentation/schedule/reference/#frequenciestxt)
+   expand to scheduled departures, including the offset to each downstream stop.
+   For approximate bands the default estimator uses nominal departures. Legacy
+   retains its weighted headway override for stops with overlapping approximate
+   bands. Mixed templates retain their ID for that override only.
 
    **The area cut.** `stop_times` is streamed (pyarrow, every column as text)
    and only the rows of trips that call at a stop inside the region polygon
@@ -148,26 +151,25 @@ The single `derive` step:
    stored in), so every reader parses one form: gtfs-kit and pandas read both
    alike, and legacy's counter, which compares times as text, read `010:00:00`
    as before `07:00:00`. A one-digit hour (`7:15:00`, which GTFS allows) is left
-   as written: legacy GHSCI loses it, and `legacy_corrected` reads it. A time
-   with an hour too large for pandas (twenty digits, which `pd.to_timedelta`
-   failed on even when told to coerce) is no time to the in-window count, the
-   interpolation and `legacy_corrected` (`_gtfs_calendar.feed_time_seconds`).
-   gtfs-kit's statistics are handed only the trips with stop times, so a day on
-   which only trips outside the area run is a day with no service there (see
+   as written. Current calculations use service-day seconds, including
+   after-midnight times. Unstamped replay keeps historical time parsing (see
    §6). `shapes.txt` is dropped; the loader never reads it. Every per-stop value is unchanged, field by
    field (`tests/unit/test_gtfs_area_slim.py`); a national feed's
    `stop_times` never sits in memory whole (Lisbon's TML feed 9.4 → 6.9 GB
    peak, Belgian SNCB for Ghent 2.6 → 1.6 GB; a city feed such as Rome's keeps
    nearly every trip and gains nothing).
-3. Compute per-stop headway with `compute_stop_stats(dates=[representative_date],
-   headway_start, headway_end, split_directions=...)`. When the
-   per-direction split is on (the v2 default), aggregate to one row per
-   stop by taking the **MIN of per-direction `mean_headway`** (Conveyal
-   R5 / OpenTripPlanner convention).
-4. Compute the in-window trip count per stop independently — `gtfs-kit`'s
-   `num_trips` counts all-day trips, so it cannot serve as the
-   served-stops gate. Only stops with at least one in-window trip after
-   the operator's filters are emitted.
+3. Determine the last call by sequence on the complete trip. Retain regular
+   [pickup](https://gtfs.org/documentation/schedule/reference/#stop_timestxt)
+   (blank or 0) before that final call. Count departures in `[start, end)`,
+   following the [IPEA convention](https://ipea.github.io/gtfstools/reference/get_stop_frequency.html).
+   Only emit a stop with at least one such departure. Pre-revision snapshots
+   used inclusive counts and could include terminal and prohibited calls.
+4. The default daily mean of consecutive gaps is the time between first and last
+   departure divided by the number of gaps. Simultaneous departures still count.
+   Reuse matching service calendars and give each date its original weight.
+   The legacy method counts by mode and direction and rounds window minutes
+   divided by departures per day. Keep the existing served-date average and
+   minimum across directions. No threshold or spatial policy changes.
 5. Namespace each `stop_id` as `{feed_id}:{stop_id}`, where `feed_id` is the
    first 16 hex digits of the zip's SHA-256 (the same bytes give the same
    feature ids, whatever the file is called; an upload is staged under a new
@@ -188,7 +190,7 @@ The single `derive` step:
    are left out of the headways and the share; logged, never an error; a
    feed with no requested date inside its span gives no stops).
 
-   **No frequency cutoff is applied and none is recorded.** Every stop is emitted with
+   **No frequency cutoff is applied and none is recorded.** Every served stop is emitted with
    its measured `headway_min`; the threshold belongs to the consumer. The producers
    that gate on frequency (`sp_distance_pt_gtfs_freq_{20,30}_m`) carry their own
    slug-encoded cutoff, and the map classifies client-side. A `threshold_class` param
@@ -197,9 +199,9 @@ The single `derive` step:
    they were removed rather than made configurable.
 
 **Tier-2 stats cache.** The expensive part (steps 2–5: `gtfs_kit.read_feed` +
-`compute_stop_stats` across all feeds, region-clipped) runs inside the shared
+per-stop reductions across all feeds, region-clipped) runs inside the shared
 `_artifact_cache.get_or_build`, keyed by `ctx.input_fingerprint` (feed bytes via
-the source parts + stats params + region identity) under
+the source parts + stats params including the service revision + region identity) under
 `ctx.artifact_dir/stats/<fp16>/stop_records.json`. A rebuild with unchanged
 inputs reuses the cached stop records (gtfs-kit is **not** re-run); a changed
 feed / param / region → a new fingerprint → recompute; `ctx.force_refresh`

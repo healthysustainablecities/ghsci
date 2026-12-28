@@ -214,6 +214,13 @@ def use_kept(
     ``folder`` (``KEPT_NAME`` and a folder per role)."""
     kept: dict[str, Any] = json.loads((folder / KEPT_NAME).read_text())
     params = dict(params_by_role)
+    # The original counters had no revision stamp. Never upgrade a saved run.
+    if "gtfs" in params:
+        gtfs = dict(params["gtfs"])
+        gtfs.pop("service_revision", None)
+        if "gtfs" in kept:
+            gtfs["service_revision"] = kept["gtfs"]["service_revision"]
+        params["gtfs"] = gtfs
     swapped: dict[str, type | None] = dict.fromkeys(
         (HEAT_SEASON, LANDSAT_HOT_SEASON, S2_HOT_SEASON)
     )

@@ -842,7 +842,7 @@ def _shape_osm_chain(
         return
 
     from ghsci.loaders.builtins._gtfs_days import days_of_entries
-    from ghsci.loaders.builtins.gtfs import GtfsLoader
+    from ghsci.loaders.builtins.gtfs import SERVICE_REVISION, GtfsLoader
 
     # ``gtfs_canonical`` is one merged-params dict per ``sources.gtfs`` entry
     # (preset defaults merged; each entry carries an uploaded ``source_path``
@@ -865,6 +865,7 @@ def _shape_osm_chain(
 
     first = gtfs_canonical[0]
     gtfs_params: dict[str, Any] = {
+        "service_revision": SERVICE_REVISION,
         "feature_type_id": str(ft["pt_stop"]),
         "feed_paths": feed_paths,
         "fetch_feeds": fetch_feeds,
