@@ -1,9 +1,7 @@
-// Pure async helper for the project store's "no draft → adopt the latest applied
-// snapshot" fallback. Extracted from ProjectStore so the reactive class only does
-// state assignment: it awaits this to get a draft (or null), then commits.
+// The project store's "no draft → adopt the latest applied snapshot" fallback.
 
 import { api } from '#lib/api/client.js';
-import { unwrap } from '#lib/api/submit.js';
+import { forProject, unwrap } from '#lib/api/submit.js';
 import { defaultProjectDraft } from './defaults';
 import type { ProjectDraftConfig } from './types';
 
@@ -15,9 +13,7 @@ import type { ProjectDraftConfig } from './types';
  *  defaults. Pure: fetches + builds the draft; the caller owns reactive state. */
 export async function seedFromLatestSnapshot(id: string): Promise<ProjectDraftConfig | null> {
 	const { items } = unwrap(
-		await api.GET('/api/v1/projects/{project_id}/snapshots', {
-			params: { path: { project_id: id } }
-		})
+		await api.GET('/api/v1/projects/{project_id}/snapshots', forProject(id))
 	);
 	if (items.length === 0) return null; // newest-first; [0] is the latest
 	const detail = unwrap(

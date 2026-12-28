@@ -185,7 +185,7 @@
 				<div class="flex items-center justify-between py-2 font-semibold">
 					<dt>Total</dt>
 					<dd class="font-mono">
-						{usage.total_bytes === null ? '—' : formatBytes(usage.total_bytes)}
+						{formatBytes(usage.total_bytes)}
 					</dd>
 				</div>
 			</dl>

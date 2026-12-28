@@ -1,14 +1,7 @@
 <script lang="ts">
 	// Administration shell. Sections are TABS across the top, not a left rail —
-	// deliberately diverging from project Settings (`settings/+layout.svelte`),
-	// which keeps its sidebar.
-	//
-	// Settings has a dozen sections and pages of forms: a vertical list is the
-	// right shape, and it costs a narrow page nothing. Administration has a few
-	// sections and one very wide table, and a 208px column plus its 32px gap was
-	// 240px taken from the widest thing in the app to list a handful of links. Tabs
-	// spend a row of vertical space, which the table has, instead of a column of
-	// horizontal space, which it does not.
+	// deliberately diverging from project Settings (`settings/+layout.svelte`):
+	// a sidebar would take its width from the widest table in the app.
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { adminHref, adminSections, isAdminSectionActive } from '#lib/admin/sections.js';
@@ -25,9 +18,7 @@
 		<h1 class="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
 			Administration
 		</h1>
-		<!-- `overflow-x-auto` so the tabs never wrap to a second row on a narrow
-			 window: a wrapped tab row moves the content under it, which is the
-			 vertical-space argument for tabs running backwards. -->
+		<!-- `overflow-x-auto`: a tab row that wraps moves the content under it. -->
 		<nav class="overflow-x-auto border-b" aria-label="Administration sections">
 			<ul class="-mb-px flex items-center gap-1">
 				{#each adminSections as section (section.slug)}

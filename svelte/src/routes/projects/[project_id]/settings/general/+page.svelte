@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { Card } from '#lib/components/ui/card/index.js';
 	import { toast } from 'svelte-sonner';
 	import { catalogEnumsQuery } from '#lib/api/queries.js';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { CountryCodeCombobox, type CountryOption } from '#lib/components/country/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card } from '#lib/components/ui/card/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -14,31 +14,18 @@
 	import * as m from '#lib/paraglide/messages.js';
 
 	const enumsQuery = catalogEnumsQuery();
-	let countryCode = $state(projectStore.config.country?.code ?? '');
+	const countryCode = $derived((projectStore.config.country?.code ?? '').trim().toUpperCase());
 	const countries = $derived(
-		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
-			[]) as CountryOption[]
+		(enumsQuery.data as { countries?: CountryOption[] } | undefined)?.countries ?? []
 	);
-	const normalizedCountry = $derived(countryCode.trim().toUpperCase());
-	const selectedCountry = $derived(
-		countries.find((country) => country.code.toUpperCase() === normalizedCountry)
-	);
-	const countryIsValid = $derived(/^[A-Z]{2}$/.test(normalizedCountry) && Boolean(selectedCountry));
+	const countryKnown = $derived(countries.some(({ code }) => code.toUpperCase() === countryCode));
 
-	function normalizeCountryCode(value: string): string {
-		return value
-			.trim()
-			.toUpperCase()
-			.replace(/[^A-Z]/g, '')
-			.slice(0, 2);
+	function chooseCountry(code: string): void {
+		if (code === countryCode) return;
+		projectStore.config.country = { code };
+		const { region } = projectStore.config;
+		if (region.kind === 'place') region.country_code = code;
 	}
-
-	$effect(() => {
-		const storeCode = projectStore.config.country?.code ?? '';
-		if (storeCode.toUpperCase() !== countryCode.toUpperCase()) {
-			countryCode = storeCode;
-		}
-	});
 
 	const grid =
 		NEW_PROJECT_GRID === 'legacy_grid' ? m.aggregation_standard() : m.aggregation_custom();
@@ -47,16 +34,6 @@
 		restoreDefaultSettings(projectStore.config);
 		toast.success(m.general_defaults_restored());
 	}
-
-	$effect(() => {
-		const code = normalizeCountryCode(countryCode);
-		const storeCode = projectStore.config.country?.code ?? '';
-		if (code === storeCode.toUpperCase()) return;
-		projectStore.config.country = code ? { code } : null;
-		if (projectStore.config.region.kind === 'place') {
-			projectStore.config.region.country_code = code || undefined;
-		}
-	});
 </script>
 
 <svelte:head>
@@ -95,7 +72,8 @@
 					</Label>
 					<CountryCodeCombobox
 						id="project-country"
-						bind:value={countryCode}
+						value={countryCode}
+						onchange={chooseCountry}
 						{countries}
 						aria-describedby="project-country-hint"
 					/>
@@ -105,9 +83,9 @@
 							 the same thing twice. The slot still earns its place for the two
 							 states the control CANNOT show — a code that matches no country,
 							 and an empty field that needs to say what belongs in it. -->
-						{#if normalizedCountry && !countryIsValid}
+						{#if countryCode && !countryKnown}
 							<span class="text-destructive">{m.general_country_invalid()}</span>
-						{:else if !selectedCountry}
+						{:else if !countryCode}
 							{m.general_country_required()}
 						{/if}
 					</p>

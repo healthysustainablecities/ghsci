@@ -20,20 +20,17 @@ export function featureCollectionBounds(
 	let maxLng = -Infinity;
 	let maxLat = -Infinity;
 
-	const visit = (lng: number, lat: number): void => {
-		if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
-		if (lng < minLng) minLng = lng;
-		if (lat < minLat) minLat = lat;
-		if (lng > maxLng) maxLng = lng;
-		if (lat > maxLat) maxLat = lat;
-	};
-
 	// Recursively walk arbitrarily-nested coordinate arrays (Point position,
 	// Polygon rings, MultiPolygon parts) down to the leaf [lng, lat, ...].
 	const walk = (coords: unknown): void => {
 		if (!Array.isArray(coords)) return;
-		if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
-			visit(coords[0], coords[1]);
+		const [lng, lat] = coords;
+		if (typeof lng === 'number' && typeof lat === 'number') {
+			if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
+			if (lng < minLng) minLng = lng;
+			if (lat < minLat) minLat = lat;
+			if (lng > maxLng) maxLng = lng;
+			if (lat > maxLat) maxLat = lat;
 			return;
 		}
 		for (const c of coords) walk(c);

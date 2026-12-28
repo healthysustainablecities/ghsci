@@ -10,8 +10,9 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import {
 		formatPicked,
-		gtfsDate,
+		sameDays,
 		weekdayOf,
+		WEEKDAYS,
 		weekOf,
 		windowDays,
 		type GtfsDays,
@@ -39,7 +40,7 @@
 
 	const first = $derived(feeds[0]?.params);
 	const stated = $derived(
-		first?.representative_date && feeds.every((f) => sameDays(f, feeds[0]))
+		first?.representative_date && sameDays(feeds)
 			? { representative_date: first.representative_date, date_range: first.date_range ?? null }
 			: null
 	);
@@ -58,23 +59,16 @@
 			end: hours.end.slice(0, 5)
 		});
 
-	function sameDays(a: GtfsSource, b: GtfsSource): boolean {
-		return (
-			a.params.representative_date === b.params.representative_date &&
-			String(a.params.date_range) === String(b.params.date_range)
-		);
-	}
+	const defaultHours = $derived(
+		days ? m.gtfs_default_hours({ hours: hoursLabel(days.default_hours) }) : ''
+	);
 
 	function dayNames(names: readonly string[]): string {
+		// 5 Jan 2026 is a Monday.
+		const sample = (name: string) => new Date(2026, 0, 5 + WEEKDAYS.indexOf(name));
 		return names
-			.map((n) => gtfsDate(sampleDate(n)).toLocaleDateString(getLocale(), { weekday: 'long' }))
+			.map((n) => sample(n).toLocaleDateString(getLocale(), { weekday: 'long' }))
 			.join(', ');
-	}
-
-	// A date that falls on the named weekday (5 Jan 2026 is a Monday).
-	function sampleDate(name: string): string {
-		const order = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-		return `202601${String(5 + order.indexOf(name)).padStart(2, '0')}`;
 	}
 
 	let changing = $state(false);
@@ -82,10 +76,7 @@
 	let picked = $state('');
 	// A single day must be one the hours measure (a Sunday is not, on weekdays).
 	const offDay = $derived(
-		kind === 'day' &&
-			picked &&
-			analysed.length &&
-			!(analysed as readonly string[]).includes(weekdayOf(picked))
+		kind === 'day' && picked && analysed.length && !analysed.includes(weekdayOf(picked))
 			? picked
 			: null
 	);
@@ -142,7 +133,7 @@
 			<dt class="text-muted-foreground">{m.gtfs_days_label()}</dt>
 			<dd>{m.gtfs_days_when_added()}</dd>
 			<dt class="text-muted-foreground">{m.gtfs_hours()}</dt>
-			<dd>{days ? m.gtfs_default_hours({ hours: hoursLabel(days.default_hours) }) : ''}</dd>
+			<dd>{defaultHours}</dd>
 		</dl>
 	{:else}
 		<div class="flex flex-wrap items-start justify-between gap-3">
@@ -219,7 +210,7 @@
 		<div class="max-w-md">
 			<GtfsAnalysisWindowControl
 				value={first?.time_window as TimeWindow | undefined}
-				defaultLabel={days ? m.gtfs_default_hours({ hours: hoursLabel(days.default_hours) }) : ''}
+				defaultLabel={defaultHours}
 				onchange={setHours}
 			/>
 		</div>

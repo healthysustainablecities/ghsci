@@ -27,8 +27,13 @@
 	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
 	import { formatNumber } from '#lib/utils.js';
 	import { pinPlace } from '#lib/region/place.js';
-	import { regionKindLabel, regionPreviewable as previewable } from '#lib/region/previewable.js';
-	import { gridEstimateInput, type GridLattice } from '#lib/region/gridEstimate.js';
+	import {
+		placeQuery,
+		regionFileName,
+		regionKindLabel,
+		regionPreviewable as previewable
+	} from '#lib/region/previewable.js';
+	import { gridEstimateInput, gridLattices } from '#lib/region/gridEstimate.js';
 	import { settingsHref } from '#lib/nav/paths.js';
 	import { regionComplete } from '#lib/settings/readiness.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -39,7 +44,7 @@
 	// blank the map for a saved place that has no pin, which is exactly the state
 	// the pill exists to name.
 	const initial = projectStore.config.region;
-	let committed = $state<RegionInput | null>(previewable(initial) ? { ...initial } : null);
+	let committed = $state.raw<RegionInput | null>(previewable(initial) ? { ...initial } : null);
 
 	// The project as it was before the last apply, so one click puts it back. Null
 	// until something has been applied in this session — Restore offers to undo a
@@ -47,13 +52,13 @@
 	// The country travels with the region: an apply can rewrite `config.country`,
 	// and an undo that leaves that behind contradicts the toast that announced it.
 	type RestorePoint = { region: RegionInput; country: string | null };
-	let restorePoint = $state<RestorePoint | null>(null);
+	let restorePoint = $state.raw<RestorePoint | null>(null);
 
 	const queryClient = useQueryClient();
 
 	let applying = $state(false);
 	let applyError = $state<string | null>(null);
-	let searchValue = $state(initial?.kind === 'place' && initial.query ? initial.query : '');
+	let searchValue = $state(placeQuery(initial));
 
 	// Candidates are cached per query string, not per project, and the list is kept
 	// across a refetch — so without this a project switch leaves the previous
@@ -62,15 +67,12 @@
 	$effect(() => {
 		if (projectStore.id === lastProjectId) return;
 		lastProjectId = projectStore.id;
-		const region = projectStore.config.region;
-		searchValue = region?.kind === 'place' && region.query ? region.query : '';
+		searchValue = placeQuery(projectStore.config.region);
 		restorePoint = null;
 	});
 
 	// Monotonic token (plain, non-reactive): each apply claims one, so a stale or
-	// out-of-order resolve can tell it's been superseded. With the Update button
-	// gone this now also guards two rapid candidate picks — the button being
-	// disabled mid-validation used to make that race unreachable.
+	// out-of-order resolve (two rapid candidate picks) can tell it's been superseded.
 	let applySeq = 0;
 
 	/** Does this region still need the geocoder?
@@ -91,9 +93,7 @@
 
 	function describe(region: RegionInput): string {
 		if (region.kind === 'place' && region.query) return region.query;
-		if (region.kind === 'file') {
-			return region.original_filename ?? (region.path ?? '').split('/').filter(Boolean).pop() ?? '';
-		}
+		if (region.kind === 'file') return regionFileName(region) ?? '';
 		if (region.kind === 'bounds' && region.bbox) {
 			return region.bbox.map((n) => formatNumber(n, { maximumFractionDigits: 3 })).join(', ');
 		}
@@ -185,7 +185,7 @@
 			// Always, not only for a place: restoring a `bounds` region while the
 			// field still shows the place name it replaced is a field describing
 			// something that is no longer the study area.
-			searchValue = toPersist.kind === 'place' ? (toPersist.query ?? '') : '';
+			searchValue = placeQuery(toPersist);
 
 			const name = describe(toPersist);
 			toast.success(
@@ -233,9 +233,6 @@
 	// and the preview call never sends one — so it would always describe the 100 m
 	// default rather than this project's grid.
 	const grids = catalogGridsQuery();
-	const lattices = $derived(
-		((grids.data as { items?: GridLattice[] } | undefined)?.items ?? []) as GridLattice[]
-	);
 	// The backend's own defaults, applied here rather than inside the shared rule:
 	// the aggregation editor passes a DEBOUNCED grain that is legitimately null
 	// mid-edit, and defaulting that to 100 would make it quote the wrong ceiling
@@ -251,7 +248,7 @@
 		active_grid_name: aggregation?.active_grid_name ?? DEFAULT_CANONICAL_GRID
 	});
 	const selectedLattice = $derived(
-		lattices.find((g) => g.name === effectiveAggregation.active_grid_name) ?? null
+		gridLattices(grids.data).find((g) => g.name === effectiveAggregation.active_grid_name) ?? null
 	);
 	const estimate = regionGridEstimateQuery(() =>
 		gridEstimateInput(
@@ -301,7 +298,6 @@
 			? m.region_action_reselect()
 			: m.region_action_recheck()
 	);
-	const canRetry = $derived(committed != null && !loading);
 
 	function retry(): void {
 		if (!committed) return;
@@ -322,7 +318,7 @@
 	title={m.region_section_title()}
 	description={m.region_section_description()}
 	hint={m.hint_region()}
-	error={error ?? undefined}
+	{error}
 >
 	<div class="grid gap-6 lg:grid-cols-2">
 		<!-- Map first in source order so it sits ABOVE the methods row when the
@@ -336,7 +332,7 @@
 					{bbox}
 					{loading}
 					bufferM={savedRegion?.buffer_m ?? DEFAULT_REGION_BUFFER_M}
-					ondrawn={(region) => apply(region)}
+					ondrawn={apply}
 				/>
 			{:else}
 				<div
@@ -348,12 +344,7 @@
 		</div>
 
 		<div class="space-y-6">
-			<RegionEditor
-				region={savedRegion}
-				busy={loading}
-				bind:searchValue
-				onregion={(region) => apply(region)}
-			/>
+			<RegionEditor region={savedRegion} busy={loading} bind:searchValue onregion={apply} />
 
 			<MapProjectionField utmCrs={data?.utm_crs ?? null} />
 
@@ -363,7 +354,7 @@
 					<!-- Disabled, never unmounted: activating it sets `loading`, and a
 						 button that vanishes under the pointer drops keyboard focus to
 						 <body> for the whole re-check. -->
-					<Button type="button" variant="outline" size="sm" disabled={!canRetry} onclick={retry}>
+					<Button type="button" variant="outline" size="sm" disabled={loading} onclick={retry}>
 						{retryLabel}
 					</Button>
 				{/if}

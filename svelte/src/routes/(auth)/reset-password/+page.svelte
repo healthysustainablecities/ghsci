@@ -7,7 +7,12 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '#lib/api/client.js';
 	import { problemMessage, settled } from '#lib/api/submit.js';
-	import { isEmail, isPasswordTooShort, takeFragmentToken } from '#lib/auth/credentials.js';
+	import {
+		isEmail,
+		isPasswordTooShort,
+		takeFragmentToken,
+		unansweredMessage
+	} from '#lib/auth/credentials.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
@@ -50,7 +55,7 @@
 		);
 		busy = false;
 		if (err) {
-			error = response?.status === 429 ? m.login_too_many_attempts() : m.reset_failed();
+			error = unansweredMessage(response) ?? m.reset_failed();
 			return;
 		}
 		sentTo = address;

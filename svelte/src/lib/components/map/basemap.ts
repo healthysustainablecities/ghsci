@@ -13,7 +13,7 @@ type BasemapStyleId = 'dark' | 'positron' | 'bright' | 'liberty' | 'fiord';
 /** Where every basemap request goes: style JSON, sprites, glyphs and tiles. */
 export const BASEMAP_ORIGIN = 'https://tiles.openfreemap.org';
 
-export type BasemapStyleOption = {
+type BasemapStyleOption = {
 	id: BasemapStyleId;
 	label: string;
 	url: string;

@@ -1,12 +1,5 @@
-// What an invitation row MEANS, kept out of the component so it can be tested —
-// plus the two operations whose wording or shape is shared by more than one
-// panel (`rateLimitMessage`, `revokeInvite`). Row semantics alone stopped being
-// the whole story once a second screen started minting and revoking invitations.
-//
-// Mirrors `usersTable.ts`. The panel previously declared its own `Invite` type
-// by hand and read the list through a cast, so the generated contract never
-// reached these rows — a server field could be added, renamed or removed and
-// `npm run check` would say nothing. One definition, taken from `schema.d.ts`.
+// What an invitation row MEANS, kept out of the component so it can be tested, plus
+// what both minting panels share (`rateLimitMessage`, `revokeInvite`, `mailtoInvite`).
 
 import { api } from '#lib/api/client.js';
 import { problemMessage } from '#lib/api/submit.js';
@@ -54,6 +47,27 @@ export const STATE_VARIANTS: Record<string, 'ok' | 'busy' | 'destructive' | 'out
 	Revoked: 'destructive'
 };
 
+/** The label of what one attempt did: the issued-link panel's, which holds a response
+ * and not a row, and the row's own. */
+export const OUTCOME_LABEL: Record<DeliveryOutcome, string> = {
+	manual: 'Manual delivery',
+	relay_sent: 'SMTP relay accepted',
+	relay_failed: 'SMTP delivery failed'
+};
+
+/** The sentence under the label. `relay_sent` must not overclaim: there is no bounce
+ * processing, so a message binned by a recipient's filter looks like a read one. */
+export const OUTCOME_HINT: Record<DeliveryOutcome, string> = {
+	manual: 'Email prepared in your mail application — sending is yours to do.',
+	relay_sent: 'SMTP relay accepted the message. There is no delivery confirmation beyond that.',
+	relay_failed: 'SMTP delivery failed — use the prepared email. The invitation itself still works.'
+};
+
+/** A hard rejection at RCPT TO: the ONLY bounce signal a deployment without bounce
+ * processing can ever get, so it is not folded into the generic failure. */
+const isAddressRejected = (invite: Invite) =>
+	invite.delivery_state === 'relay_failed' && invite.delivery_error === 'recipient_refused';
+
 /** What delivery did, for the CURRENT token.
  *
  * `unknown` is two different situations and `delivery_last_attempt_at` is what
@@ -62,63 +76,20 @@ export const STATE_VARIANTS: Record<string, 'ok' | 'busy' | 'destructive' | 'out
  * delivery columns), and non-null means an attempt was in flight when the
  * process stopped. */
 export function deliveryLabel(invite: Invite): string {
-	switch (invite.delivery_state) {
-		case 'manual':
-			return 'Manual delivery';
-		case 'relay_sent':
-			return 'SMTP relay accepted';
-		case 'relay_failed':
-			// A hard rejection at RCPT TO is the ONLY bounce signal a deployment
-			// without bounce processing can ever get. Folding it into a generic
-			// failure throws away the one case where the system genuinely knows
-			// the address is bad.
-			return invite.delivery_error === 'recipient_refused'
-				? 'Address rejected'
-				: 'SMTP delivery failed';
-		default:
-			return invite.delivery_last_attempt_at ? 'Outcome unknown' : 'Not attempted';
-	}
+	if (invite.delivery_state === 'unknown')
+		return invite.delivery_last_attempt_at ? 'Outcome unknown' : 'Not attempted';
+	return isAddressRejected(invite) ? 'Address rejected' : OUTCOME_LABEL[invite.delivery_state];
 }
 
-/** The hint under the label. `relay_sent` must not overclaim: a relay accepted
- * the message, and there is no bounce processing — one silently binned by a
- * recipient's filter is indistinguishable from a read one. Nothing here says
- * "delivered", and nothing says "Emailed" for a deployment that emails nothing.
- */
 export function deliveryHint(invite: Invite): string {
-	switch (invite.delivery_state) {
-		case 'manual':
-			return 'Email prepared in your mail application — sending is yours to do.';
-		case 'relay_sent':
-			return 'SMTP relay accepted the message. There is no delivery confirmation beyond that.';
-		case 'relay_failed':
-			return invite.delivery_error === 'recipient_refused'
-				? 'The mail server rejected that address. Check it before issuing a new link.'
-				: 'SMTP delivery failed — use the prepared email. The invitation itself still works.';
-		default:
-			return invite.delivery_last_attempt_at
-				? 'An attempt was in progress and its result was never recorded.'
-				: 'Nothing has been sent for the current link.';
-	}
+	if (invite.delivery_state === 'unknown')
+		return invite.delivery_last_attempt_at
+			? 'An attempt was in progress and its result was never recorded.'
+			: 'Nothing has been sent for the current link.';
+	return isAddressRejected(invite)
+		? 'The mail server rejected that address. Check it before issuing a new link.'
+		: OUTCOME_HINT[invite.delivery_state];
 }
-
-/** The same vocabulary for a per-response `DeliveryOutcome`, which the issued-
- * link panel holds instead of a full row. Deliberately reusing the labels
- * above as keys so `DELIVERY_VARIANTS` stays the one palette. `relay_failed`
- * maps to the generic label: a response carries no `delivery_error`, so the
- * `Address rejected` refinement belongs to the row, which has one. */
-export const OUTCOME_LABEL: Record<DeliveryOutcome, string> = {
-	manual: 'Manual delivery',
-	relay_sent: 'SMTP relay accepted',
-	relay_failed: 'SMTP delivery failed'
-};
-
-/** The sentence shown beside an issued link, per outcome. */
-export const OUTCOME_HINT: Record<DeliveryOutcome, string> = {
-	manual: 'Email prepared in your mail application — sending is yours to do.',
-	relay_sent: 'SMTP relay accepted the message. There is no delivery confirmation beyond that.',
-	relay_failed: 'SMTP delivery failed — use the prepared email. The invitation itself still works.'
-};
 
 export const DELIVERY_VARIANTS: Record<string, 'ok' | 'busy' | 'destructive' | 'outline'> = {
 	'SMTP relay accepted': 'ok',
@@ -129,15 +100,8 @@ export const DELIVERY_VARIANTS: Record<string, 'ok' | 'busy' | 'destructive' | '
 	'Address rejected': 'destructive'
 };
 
-/** The 429 both minting panels can now get, in words.
- *
- * Repo-wide there is one other 429 handler and nothing anywhere reads
- * `Retry-After`, so this is built rather than reused. It matters because the
- * refusal is about TIME, not permission: without the distinction it falls
- * through as a generic error and the administrator has no way forward.
- *
- * Returns `null` for anything that is not a 429, so a caller can write
- * `rateLimitMessage(...) ?? problemMessage(...)`.
+/** The 429 of both minting panels, in words: the refusal is about TIME, not permission.
+ * `null` for any other status, so a caller writes `rateLimitMessage(...) ?? problemMessage(...)`.
  */
 export function rateLimitMessage(response: Response | undefined, what: string): string | null {
 	if (response?.status !== 429) return null;
@@ -146,18 +110,8 @@ export function rateLimitMessage(response: Response | undefined, what: string): 
 	return `Too many invitations for that address in the last hour, so ${what} was refused.${wait}`;
 }
 
-/** Revoke an invitation. The ONE call site for it.
- *
- * Two screens offer revocation — the table row, and `Dismiss and revoke` in the
- * issued-link panel — and each had its own copy of the request. Three lines
- * apiece is not the cost; the cost is that a future requirement on revoking (a
- * recent-MFA gate, say, which minting already has) would have to be remembered
- * in two places, and the second one is where it gets forgotten.
- *
- * Returns the message to show, or `null` on success. What happens NEXT differs
- * per caller — one reloads the table, the other drops a store entry — so that
- * deliberately stays with the caller.
- */
+/** Revoke an invitation, from the table row or the issued-link panel. Returns the
+ * message to show, or `null` on success. */
 export async function revokeInvite(inviteId: string): Promise<string | null> {
 	const { error } = await api.DELETE('/api/v1/admin/invites/{invite_id}', {
 		params: { path: { invite_id: inviteId } }
@@ -186,10 +140,6 @@ export function mailtoInvite(
 	recipient: { email: string; expiresAt: string; purpose?: string },
 	url: string
 ): string {
-	// The server branches on `purpose` and this did not, so a manually-prepared
-	// account recovery told the recipient they had been invited and offered to
-	// set up an account they already have — under a subject line calling it an
-	// invitation. Wrong text, to a real person, in the mode that is the default.
 	const recovery = recipient.purpose === 'account_recovery';
 	const subject = recovery ? 'Recover your GHSCI account' : 'Your GHSCI invitation';
 	const body = [
@@ -201,11 +151,7 @@ export function mailtoInvite(
 		'',
 		url,
 		'',
-		// "can be used once" reads as reassurance that it works; the point is the
-		// restriction. Kept word-for-word with `_render` in auth/mail.py — this
-		// claims to be the same message, and until now it quietly dropped the
-		// closing paragraph, so `manual` deployments sent a shorter mail than
-		// `smtp` ones for no reason anybody chose.
+		// Kept word-for-word with `_render` in auth/mail.py: it is the same message.
 		`The link expires ${new Date(recipient.expiresAt).toISOString().slice(0, 16).replace('T', ' ')} UTC. It can only be used once.`,
 		'',
 		'If you were not expecting this, you can ignore this message — nothing happens until the link is opened.',

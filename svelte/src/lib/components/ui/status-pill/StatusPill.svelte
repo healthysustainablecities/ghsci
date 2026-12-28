@@ -1,7 +1,3 @@
-<script lang="ts" module>
-	type StatusVariant = 'idle' | 'saved' | 'pending' | 'working' | 'error';
-</script>
-
 <script lang="ts">
 	import { cn } from '#lib/utils.js';
 	import type { Condition } from '#lib/workflow/vocabulary.js';
@@ -11,13 +7,10 @@
 	import { conditionDotClass } from './conditionClasses';
 
 	// One status indicator (colored dot + label) used everywhere we show state —
-	// the settings sync indicator, the region status — so they look identical.
-	//
-	// The variants name a SAVE state, which is a different axis from workflow
-	// freshness; they are kept, and only the paint is shared. Two things were
-	// wrong before and are fixed by the mapping: `saved` pulsed forever even
-	// though it is a settled state, and `working` used the attention colour with
-	// an `animate-ping`, so the settled state moved and the busy one alarmed.
+	// the settings sync indicator, the region status — so they look identical. The
+	// variants name a SAVE state, a different axis from workflow freshness: only the
+	// paint is shared.
+	type StatusVariant = 'idle' | 'saved' | 'pending' | 'working' | 'error';
 	let { variant, label }: { variant: StatusVariant; label: string } = $props();
 
 	const CONDITION: Record<StatusVariant, Condition> = {

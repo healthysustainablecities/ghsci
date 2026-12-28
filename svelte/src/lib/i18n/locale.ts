@@ -22,7 +22,7 @@ import {
 
 /** This device's copy of the user's choice; absent means "follow the browser".
  *  Device-level, so it survives sign-out like the theme. */
-export const CHOICE_KEY = 'ghsci_ui_language';
+const CHOICE_KEY = 'ghsci_ui_language';
 
 /** The languages offered without asking: stable and beta (`languages.json`),
  *  among the ones this build has messages for. */

@@ -3,26 +3,15 @@
 // Never auto-fires. Forced tours underperform; this one is launched from the
 // Help menu and is replayable forever (see `HelpMenu.svelte`).
 //
-// Two things this file is deliberate about, because the previous version got
-// both wrong and nothing noticed for a day:
+// R1: the step list is BUILT from the project's state, not filtered afterwards. A
+// project that has never run gets a different story, not the results tour with holes
+// in it, and an anchor that goes missing is a broken step rather than a silently
+// shorter tour. Every anchor is on screen without opening anything: the side panel is
+// fixed, and the layers step points at the map's layers control, not at its popover.
 //
-// R1 — THE STEP LIST IS BUILT FROM STATE, NOT FILTERED AFTERWARDS. The old
-// version listed every step it could imagine and dropped the ones whose anchor
-// was missing. When the run control moved into the workflow bar and took
-// `data-tour="analysis-run"` with it, that filter turned a broken step into an
-// invisible one: the tour silently became 2 steps and kept saying so. A tour of
-// a project that has never run should not merely be the results tour with holes
-// in it — it is a different story, so it is a different list.
-//
-// Every anchor is on screen without opening anything: the side panel is fixed,
-// and the layers step points at the map's layers control, not at its popover.
-//
-// R2 — READINESS IS READ FROM THE DOM. `HelpMenu` lives in the top bar and has
-// no access to the page's queries, and threading that state up would couple a
-// global menu to one route's internals. The legend renders only inside
-// `{#if frame}` — metric, values and geometry all settled — so its presence in
-// the DOM IS "this project has readable results". A tour points at the DOM;
-// asking the DOM is not a shortcut, it is the correct question.
+// R2: that state is read from the DOM (`TOUR_RESULTS_ATTR`, which the page declares).
+// `HelpMenu` lives in the top bar and has no access to the page's queries, and
+// threading them up would couple a global menu to one route.
 //
 // driver.js and its CSS are imported dynamically so a feature opened once per
 // user does not sit in the root layout chunk (~8 KB gz) for everyone.
@@ -45,12 +34,9 @@ function toDriveStep({ at, title, body }: StepSpec): DriveStep {
 /** The project has results on screen: how to read them. */
 function readingSteps(): StepSpec[] {
 	return [
-		// The legend is described here rather than highlighted on its own: it only
-		// enters the DOM once the first values have finished PAINTING, so a step of
-		// its own was skipped whenever the tour was opened during that load — and a
-		// tour that says "of 6" and shows 5 is the silent-drift defect this file
-		// exists to have removed. It sits inside the map anchor, so it is already
-		// lit up by this step.
+		// The legend is described here, inside the map anchor, rather than in a step of
+		// its own: it enters the DOM only once the first values have finished PAINTING,
+		// and a tour opened before that would skip it.
 		{ at: TOUR_ANCHORS.map, title: m.tour_map_title(), body: m.tour_map_body() },
 		{ at: TOUR_ANCHORS.indicator, title: m.tour_indicator_title(), body: m.tour_indicator_body() },
 		{ at: TOUR_ANCHORS.layers, title: m.tour_layers_title(), body: m.tour_layers_body() },
@@ -147,8 +133,7 @@ export async function startAnalysisTour(): Promise<(() => void) | null> {
 		// NOT `onDestroyed`, which looks like the obvious hook and is not one: in
 		// driver 1.8 it fires only `if (__activeElement && __activeStep)` — internal
 		// state that is populated during a highlight TRANSITION. Close the tour the
-		// ordinary way, from a step that is sitting still, and it never runs. Both
-		// the seen flag below was silently skipped.
+		// ordinary way, from a step that is sitting still, and it never runs.
 		//
 		// `onDestroyStarted` always fires. It is driver's confirm gate, so it also
 		// CANCELS the teardown — calling `destroy()` from inside re-enters with the

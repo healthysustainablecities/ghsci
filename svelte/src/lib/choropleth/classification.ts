@@ -27,13 +27,11 @@ export const DEFAULT_CLASSIFICATION: Classification = {
 
 /** `min`/`max` are the EXTENT the breaks span — the data's own extent normally, or a
  *  caller-supplied fixed domain (see `classify`'s `domain`). Rank-based methods
- *  (quantile, natural) read `sorted` and ignore them. */
+ *  (quantile) read `sorted` and ignore them. */
 type BreakFn = (sorted: number[], classes: number, min: number, max: number) => number[];
 
 /** Equal-count breaks: the R-7 percentiles at k / classes. */
 const equalCount = (sorted: number[], classes: number): number[] =>
-	// d3 `quantileSorted` is the same linear-interpolation (R-7) percentile the
-	// hand-rolled `q(p)` computed; `sorted` is already ascending.
 	Array.from(
 		{ length: classes - 1 },
 		(_, k) => quantileSorted(sorted, (k + 1) / classes) as number
@@ -70,15 +68,12 @@ const METHODS: Record<ClassMethod, BreakFn> = {
  *  the ones that show the most.
  *  A near-constant metric collapses to fewer classes HERE rather than emitting
  *  equal/duplicate breaks. Isolated + swappable — change the collapse policy in this
- *  one function; `classify`'s method dispatch and every downstream stage
- *  (`choroplethScale`, paint, legend) are untouched. */
+ *  one function. */
 export function dedupeBreaks(raw: number[], min: number, max: number): number[] {
 	const kept: number[] = [];
 	for (const b of [...raw].sort((x, y) => x - y)) {
-		const last = kept.at(-1);
-		if (b > min && b <= max && (last === undefined || b - last > Math.abs(b) / 1000)) {
-			kept.push(b);
-		}
+		const last = kept.at(-1) ?? -Infinity;
+		if (b > min && b <= max && b - last > Math.abs(b) / 1000) kept.push(b);
 	}
 	return kept;
 }
@@ -99,19 +94,13 @@ export function classify(
 	{ method, classes }: Classification,
 	domain?: readonly [number, number]
 ): number[] {
-	let sorted: number[] = [];
-	for (let index = 0; index < values.length; index += 1) {
-		const value = values[index];
-		if (Number.isFinite(value)) sorted.push(value);
-	}
-	sorted.sort((a, b) => a - b);
+	let sorted = Array.from(values)
+		.filter(Number.isFinite)
+		.sort((a, b) => a - b);
 	// Within a fixed domain the noise separates nothing.
 	if (!domain) sorted = mergeNoise(sorted);
-	const n = sorted.length;
-	if (classes < 2) return [];
-	if (n === 0 && !domain) return [];
-	const min = domain ? domain[0] : sorted[0];
-	const max = domain ? domain[1] : sorted[n - 1];
+	if (classes < 2 || (!sorted.length && !domain)) return [];
+	const [min, max] = domain ?? [sorted[0], sorted[sorted.length - 1]];
 	if (min === max) return [];
 	return dedupeBreaks(METHODS[method](sorted, classes, min, max), min, max);
 }

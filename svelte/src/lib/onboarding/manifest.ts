@@ -5,10 +5,7 @@
 // (`m[key]`) makes the bundler keep every message, in every language, on the
 // page that does it.
 //
-// A step `id` IS the readiness section slug. That single linkage is the whole
-// "how a step is done" story — it used to live in a signals.ts that also
-// derived run/results milestones from the workflow queries, but the dashboard
-// reports those itself, from freshness, and never read these.
+// A step `id` IS the readiness section slug: that is how a step is known to be done.
 
 import * as m from '#lib/paraglide/messages.js';
 import type { ProjectReadiness } from '#lib/settings/readiness.js';

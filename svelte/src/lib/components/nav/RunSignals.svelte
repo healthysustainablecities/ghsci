@@ -145,13 +145,11 @@
 		else runNotify.show(m.run_notify_stopped_title({ project }), m.run_notify_stopped_body());
 	});
 
-	$effect(() => {
-		const onVisible = () => {
-			if (document.hidden || !unseen) return;
-			tell(unseen, true);
-			unseen = null;
-		};
-		document.addEventListener('visibilitychange', onVisible);
-		return () => document.removeEventListener('visibilitychange', onVisible);
-	});
+	function onvisibilitychange(): void {
+		if (document.hidden || !unseen) return;
+		tell(unseen, true);
+		unseen = null;
+	}
 </script>
+
+<svelte:document {onvisibilitychange} />

@@ -43,12 +43,8 @@
 
 	// Build the validator once per schema identity (the served schema is cached/stable).
 	//
-	// GUARDED because an unguarded throw here is not a local failure: Svelte runs this
-	// and `onMount` below as user effects in one flush, and a throw unwinds the rest of
-	// that flush. That is how ajv's CSP failure used to destroy the editor — the schema
-	// blew up, `onMount` never ran, and the page rendered with no CodeMirror at all.
-	// cfworker doesn't eval, so that specific cause is gone; the guard is what keeps ANY
-	// bad schema a degraded editor instead of a blank one.
+	// GUARDED: this runs in the same flush as `onMount` below, and a throw would unwind
+	// it, so a bad schema would leave the page with no editor at all.
 	let validate: Validator | null = null;
 	$effect(() => {
 		try {
@@ -72,9 +68,8 @@
 		const text = v.state.doc.toString();
 		const result = evaluateYaml(text);
 		if (!result.parseError) return [];
-		const len = text.length;
 		const message = result.errors[0]?.message ?? m.config_invalid_yaml();
-		return [{ from: 0, to: len, severity: 'error', message }];
+		return [{ from: 0, to: text.length, severity: 'error', message }];
 	});
 
 	onMount(() => {
@@ -83,17 +78,17 @@
 			history(),
 			keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
 			yaml(),
-			themeCompartment.of(editorTheme(untrack(() => themeStore.resolved) === 'dark')),
+			themeCompartment.of(editorTheme(themeStore.resolved === 'dark')),
 			lintGutter(),
 			yamlParseLinter,
 			EditorView.lineWrapping,
-			EditorView.contentAttributes.of({ 'aria-label': untrack(() => label) }),
+			EditorView.contentAttributes.of({ 'aria-label': label }),
 			EditorView.updateListener.of((u) => {
 				if (u.docChanged) emit(u.state.doc.toString());
 			})
 		];
 		view = new EditorView({
-			state: EditorState.create({ doc: untrack(() => value), extensions }),
+			state: EditorState.create({ doc: value, extensions }),
 			parent: container
 		});
 		return () => view?.destroy();

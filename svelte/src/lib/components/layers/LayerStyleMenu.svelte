@@ -1,12 +1,7 @@
 <script lang="ts">
-	// Per-layer styling, behind one deliberate affordance on the row's trailing edge.
-	//
-	// The controls used to sit inline next to the visibility checkbox, which put two
-	// same-sized squares side by side and made the count column jump every time an
-	// override appeared or was reset. Docked GIS clients (ArcGIS Pro, QGIS) and web
-	// map tools (Felt, Kepler, Mapbox Studio) all moved styling off the row and
-	// behind a menu for the same reason: the row is for finding and toggling a
-	// layer, not for editing it.
+	// Per-layer styling, behind one menu on the row's trailing edge: the row is for
+	// finding and toggling a layer. Inline, the controls put a second square beside the
+	// checkbox and made the count column jump with each override.
 	import { MoreHorizontal, RotateCcw } from '@lucide/svelte';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { ColorInput } from '#lib/components/ui/color-input/index.js';

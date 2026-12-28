@@ -7,6 +7,7 @@
 	import { page } from '$app/state';
 	import { api } from '#lib/api/client.js';
 	import { settled } from '#lib/api/submit.js';
+	import { unansweredMessage } from '#lib/auth/credentials.js';
 	import { oauthFailureMessage } from '#lib/auth/oauthErrors.js';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
 	import CreateAccountForm from '#lib/components/auth/CreateAccountForm.svelte';
@@ -54,13 +55,10 @@
 	$effect(() => {
 		if (authStore.phase === 'pending_mfa' && untrack(() => step) === 'password') void beginTotp();
 	});
-	onMount(() => {
-		void api.GET('/api/v1/auth/providers').then(({ data }) => {
-			signup = data?.signup === true;
-			if (signup && page.url.searchParams.get('tab') === 'create-account') {
-				panel = 'other';
-			}
-		});
+	onMount(async () => {
+		const { data } = await api.GET('/api/v1/auth/providers');
+		signup = data?.signup === true;
+		if (signup && page.url.searchParams.get('tab') === 'create-account') panel = 'other';
 	});
 
 	function showPanel(next: typeof panel) {
@@ -69,12 +67,8 @@
 		error = null;
 	}
 
-	// Arriving from a FAILED OAuth callback. The server redirects here with a
-	// slug for every provider failure — a browser is mid-navigation, so JSON
-	// would strand it — and until this existed nobody read the parameter: the
-	// invitee landed on a login page they could not use, with no explanation.
-	// Derived rather than assigned in `onMount`, so a second failed attempt in
-	// the same session replaces the message instead of leaving the first one.
+	// Arriving from a FAILED OAuth callback: the server redirects here with a
+	// slug for every provider failure (`oauthErrors.ts`).
 	const failedProvider = $derived.by(() => {
 		const p = page.url.searchParams.get('provider');
 		return p === 'google' || p === 'github' ? p : null;
@@ -99,15 +93,9 @@
 			return;
 		}
 		if (response.status === 200 && data) {
-			// The provisioning URI carries the shared secret; surfacing it as text
-			// (rather than pulling in a QR dependency) keeps this to zero new
-			// packages — every authenticator app accepts manual entry.
 			enrollSecret = new URL(data.provisioning_uri).searchParams.get('secret');
-			// Scanning is the flow every authenticator app is built around;
-			// typing a 32-character base32 key by hand is the fallback, not the
-			// instruction. Rendered from the SAME provisioning URI the server
-			// issued, in the browser — the secret is never sent anywhere to be
-			// turned into an image.
+			// Drawn in the browser: the secret is never sent anywhere to be turned
+			// into an image.
 			enrollQr = encode(data.provisioning_uri, { border: 2 });
 			recoveryCodes = data.recovery_codes;
 		}
@@ -141,14 +129,8 @@
 		);
 		busy = false;
 		if (err || !data) {
-			if (response?.status === 429) {
-				error = m.login_too_many_attempts();
-				return;
-			}
-			if (!response || response.status >= 500) {
-				error = m.reset_failed();
-				return;
-			}
+			error = unansweredMessage(response);
+			if (error) return;
 			error = 'Incorrect email or password.';
 			// Shown to everyone: the server must not say which addresses are
 			// waiting for their confirmation.
@@ -178,9 +160,9 @@
 		);
 		busy = false;
 		if (err || !data) {
-			if (!response || response.status >= 500) error = m.reset_failed();
-			else if (response.status === 429) error = m.login_too_many_attempts();
-			else error = useRecovery ? 'Invalid recovery code.' : 'Invalid authentication code.';
+			error =
+				unansweredMessage(response) ??
+				(useRecovery ? 'Invalid recovery code.' : 'Invalid authentication code.');
 			return;
 		}
 		authStore.setUser(data);
@@ -189,6 +171,22 @@
 </script>
 
 <svelte:head><title>{m.login_page_title()}</title></svelte:head>
+
+{#snippet tab(value: typeof panel, label: string)}
+	<button
+		type="button"
+		class={[
+			'rounded-md py-1.5',
+			panel === value
+				? 'bg-background font-medium shadow-sm'
+				: 'text-muted-foreground hover:text-foreground'
+		]}
+		aria-pressed={panel === value}
+		onclick={() => showPanel(value)}
+	>
+		{label}
+	</button>
+{/snippet}
 
 <!-- The ordinary auth-page shape: one centred column, one card. A logged-out
 	 visitor has exactly one thing to do — sign in, or ask to. -->
@@ -201,26 +199,8 @@
 	<div class="bg-card space-y-5 rounded-xl border p-6 shadow-sm">
 		{#if step === 'password'}
 			<div class="bg-muted/50 grid grid-cols-2 gap-1 rounded-lg p-1 text-sm">
-				<button
-					type="button"
-					class={panel === 'sign-in'
-						? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
-						: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
-					aria-pressed={panel === 'sign-in'}
-					onclick={() => showPanel('sign-in')}
-				>
-					Sign in
-				</button>
-				<button
-					type="button"
-					class={panel !== 'sign-in'
-						? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
-						: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
-					aria-pressed={panel !== 'sign-in'}
-					onclick={() => showPanel('other')}
-				>
-					{signup ? 'Create account' : 'Request access'}
-				</button>
+				{@render tab('sign-in', 'Sign in')}
+				{@render tab('other', signup ? 'Create account' : 'Request access')}
 			</div>
 		{/if}
 

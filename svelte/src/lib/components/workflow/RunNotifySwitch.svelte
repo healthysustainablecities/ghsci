@@ -7,7 +7,6 @@
 	import { runNotify } from '#lib/workflow/notify.svelte.js';
 
 	const id = $props.id();
-	const blocked = $derived(runNotify.supported && runNotify.permission === 'denied');
 </script>
 
 {#if runNotify.supported}
@@ -20,7 +19,7 @@
 				bind:checked={() => runNotify.on, (next) => void runNotify.set(next)}
 			/>
 		</div>
-		{#if blocked}
+		{#if runNotify.permission === 'denied'}
 			<p class="text-muted-foreground pl-6.5 text-xs">{m.run_notify_blocked()}</p>
 		{/if}
 	</div>

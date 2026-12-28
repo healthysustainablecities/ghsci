@@ -10,6 +10,7 @@ import {
 	runLabel,
 	statusCondition
 } from '#lib/workflow/vocabulary.js';
+import { isExecuting } from '#lib/workflow/phase.js';
 
 type WorkflowPhaseAction = {
 	label: string;
@@ -57,7 +58,7 @@ export type WorkflowTaskView = {
 	bytesDownloaded?: number | null;
 	/** Where a data-preparation step sits in the panel, or the indicator family
 	 *  (Settings' families) an indicator step belongs to. */
-	group?: TaskGroup | IndicatorFamily;
+	group?: TaskGroup | TopicCard;
 	/** The source a queued step cannot start without, while it is not there. */
 	waitingOn?: string | null;
 	/** Done without fetching or building anything: its result was already here.
@@ -72,9 +73,6 @@ export type WorkflowTaskView = {
  *  fetched from outside (the boundary, the downloads, the satellite images), then
  *  what the app makes from it. */
 export type TaskGroup = 'get' | 'build';
-
-/** An indicator step's topic card, as Settings › Indicators groups them. */
-export type IndicatorFamily = TopicCard;
 
 /** How much of the source download a task waits on has arrived. `bytesTotal`
  *  is null when the server did not say how big the file is. */
@@ -191,23 +189,14 @@ export function taskStatus(
 /** A phase row carries two independent facts — what its last execution did, and
  *  whether its output is usable. Which one the user needs depends on the row:
  *  while it is executing, the run; once it has settled, the output — EXCEPT when
- *  the run ended badly, where "Stopped" outranks any verdict about the artefact.
- *
- *  This is a selection, not a translation. The predecessor (`settledPhaseStatus`
- *  on the analysis page) rewrote freshness INTO run-status words so a single
- *  label table could serve both, which is how `current` came to mean "Complete"
- *  here and "Ready" on the dashboard. */
+ *  the run ended badly, where "Stopped" outranks any verdict about the artefact. */
 export function phaseState(phase: { status: string; freshness?: string }): {
 	label: string;
 	condition: Condition;
 } {
-	// ONE decision: which axis this row is showing. The label table must follow it.
-	// It used to pick `status` when there was no freshness but still label from the
-	// FRESHNESS table, so a run-status word with no freshness beside it fell through
-	// to the raw enum — "Prepare data not_started" on a project whose analysis state
-	// had not loaded yet.
-	const useRunStatus =
-		EXECUTING.has(phase.status) || ABANDONED.has(phase.status) || !phase.freshness;
+	// ONE decision: which axis this row is showing. The label table must follow it, or
+	// a word of the other axis falls through to the raw enum.
+	const useRunStatus = isExecuting(phase) || phaseHalted(phase) || !phase.freshness;
 	const source = useRunStatus ? phase.status : phase.freshness;
 	return {
 		label: useRunStatus ? runLabel(source) : freshnessLabel(source),
@@ -216,7 +205,6 @@ export function phaseState(phase: { status: string; freshness?: string }): {
 	};
 }
 
-const EXECUTING = new Set(['ready', 'running', 'cancelling']);
 const ABANDONED = new Set(['failed', 'cancelled']);
 
 /** Whether a phase has stopped short: its steps neither run nor will. */
@@ -239,7 +227,7 @@ const OUTPUTLESS = new Set(['unavailable', 'missing']);
  *  cancelled it says how long it got before stopping. Both are facts about the
  *  run rather than claims about an artefact, so both keep their clock. */
 export function showsDuration(phase: { status: string; freshness?: string }): boolean {
-	if (EXECUTING.has(phase.status) || ABANDONED.has(phase.status)) return true;
+	if (isExecuting(phase) || phaseHalted(phase)) return true;
 	return !phase.freshness || !OUTPUTLESS.has(phase.freshness);
 }
 
@@ -315,12 +303,12 @@ const GROUP_TITLES: Record<TaskGroup, () => string> = {
 	build: m.steps_build
 };
 
-export type TaskBlock = {
+type TaskBlock = {
 	key: string;
 	title: string | null;
 	/** Indicator families collapse to a summary row; data-preparation blocks
 	 *  are short and always open. */
-	family: IndicatorFamily | null;
+	family: TopicCard | null;
 	tasks: WorkflowTaskView[];
 };
 
@@ -331,19 +319,15 @@ export function taskGroups(tasks: ReadonlyArray<WorkflowTaskView>): TaskBlock[] 
 	if (!tasks.some((task) => task.group)) {
 		return [{ key: 'all', title: null, family: null, tasks: [...tasks] }];
 	}
-	const families = new Map<string, TaskBlock>();
+	const families = new Map<string, TaskBlock & { family: TopicCard }>();
 	for (const task of tasks) {
 		if (typeof task.group !== 'object') continue;
-		const block = families.get(task.group.family) ?? {
-			key: task.group.family,
-			title: task.group.label,
-			family: task.group,
-			tasks: []
-		};
+		const { family: key, label: title } = task.group;
+		const block = families.get(key) ?? { key, title, family: task.group, tasks: [] };
 		block.tasks.push(task);
-		families.set(task.group.family, block);
+		families.set(key, block);
 	}
-	if (families.size) return [...families.values()].sort((a, b) => a.family!.rank - b.family!.rank);
+	if (families.size) return [...families.values()].sort((a, b) => a.family.rank - b.family.rank);
 	return (Object.keys(GROUP_TITLES) as TaskGroup[])
 		.map((group) => ({
 			key: group,
@@ -367,19 +351,7 @@ export function blockStatus(
 	if (tasks.some((task) => task.status === 'failed'))
 		return { icon: 'failed', text: m.status_stopped() };
 	if (done === tasks.length) {
-		const starts = tasks
-			.map((task) => task.startedAt)
-			.filter((v): v is string => !!v)
-			.sort();
-		const ends = tasks
-			.map((task) => task.completedAt)
-			.filter((v): v is string => !!v)
-			.sort();
-		const took =
-			starts.length && ends.length
-				? runDuration({ startedAt: starts[0], completedAt: ends[ends.length - 1] }, now)
-				: null;
-		return { icon: 'done', text: took ?? m.status_completed() };
+		return { icon: 'done', text: runSpan(tasks).took ?? m.status_completed() };
 	}
 	if (tasks.some((task) => task.status === 'running') || done > 0) {
 		return halted
@@ -420,17 +392,17 @@ export const stamp = (at: number | string): string =>
 		minute: '2-digit'
 	});
 
-/** When the phases a run executed began, and how long they took together: null while one
+/** When the phases or steps given began, and how long they took together: null while one
  *  is still going, or when none began. */
-export function runSpan(phases: ReadonlyArray<Timed>): {
+export function runSpan(parts: ReadonlyArray<Timed>): {
 	start: number | null;
 	took: string | null;
 } {
-	const began = phases.filter((phase) => phase.startedAt);
+	const began = parts.filter((part) => part.startedAt);
 	if (!began.length) return { start: null, took: null };
-	const start = Math.min(...began.map((phase) => Date.parse(phase.startedAt!)));
-	if (began.some((phase) => !phase.completedAt)) return { start, took: null };
-	const end = Math.max(...began.map((phase) => Date.parse(phase.completedAt!)));
+	const start = Math.min(...began.map((part) => Date.parse(part.startedAt!)));
+	if (began.some((part) => !part.completedAt)) return { start, took: null };
+	const end = Math.max(...began.map((part) => Date.parse(part.completedAt!)));
 	return { start, took: formatElapsed(new Date(start).toISOString(), end) };
 }
 
@@ -439,7 +411,7 @@ export function phaseLine(phase: WorkflowPhaseView): string {
 	const tasks = phase.tasks ?? [];
 	const lost = tasks.filter((task) => task.status === 'failed' || task.status === 'skipped').length;
 	const total = phase.stepsTotal || tasks.length;
-	if (EXECUTING.has(phase.status))
+	if (isExecuting(phase))
 		return phase.stepsTotal
 			? m.run_step({ done: phase.stepsDone ?? 0, total: phase.stepsTotal })
 			: runLabel(phase.status);

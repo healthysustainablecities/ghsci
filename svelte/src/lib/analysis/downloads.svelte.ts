@@ -3,11 +3,12 @@
 // Plain same-origin links do the work; nothing is buffered here.
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+import { saveFile } from '#lib/saveFile.js';
 import { apiFetch } from '#lib/api/client.js';
 import { apiProblemFromResponse } from '#lib/api/submit.js';
 import * as msg from '#lib/paraglide/messages.js';
 
-export type DownloadFormat = 'geojson' | 'csv';
+type DownloadFormat = 'geojson' | 'csv';
 
 export function createDownloads(workspace: AnalysisWorkspace) {
 	let format = $state<DownloadFormat>('geojson');
@@ -95,11 +96,10 @@ export function createDownloads(workspace: AnalysisWorkspace) {
 		// Fetched, not a plain link: a refusal's reason must reach the reader, and a
 		// browser drops a failed attachment silently.
 		async downloadLegacy(table: string, fmt: string): Promise<void> {
-			const href = legacyHref(table, fmt);
 			legacyErrors.delete(table);
 			let response: Response;
 			try {
-				response = await apiFetch(href);
+				response = await apiFetch(legacyHref(table, fmt));
 			} catch {
 				legacyErrors.set(table, msg.download_legacy_failed());
 				return;
@@ -110,13 +110,8 @@ export function createDownloads(workspace: AnalysisWorkspace) {
 				return;
 			}
 			const disposition = response.headers.get('content-disposition') ?? '';
-			const url = URL.createObjectURL(await response.blob());
-			const anchor = document.createElement('a');
-			anchor.href = url;
 			// The server names the file (ASCII, so always the quoted form).
-			anchor.download = /filename="([^"]+)"/.exec(disposition)?.[1] ?? table;
-			anchor.click();
-			URL.revokeObjectURL(url);
+			saveFile(await response.blob(), /filename="([^"]+)"/.exec(disposition)?.[1] ?? table);
 		}
 	};
 }

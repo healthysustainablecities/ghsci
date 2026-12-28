@@ -44,11 +44,6 @@
       "count": 36
     }
   },
-  "src/lib/components/analysis/panels/IndicatorsPanel.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
   "src/lib/components/auth/ProviderButtons.svelte": {
     "ghsci/no-raw-text": {
       "count": 1
@@ -91,7 +86,7 @@
   },
   "src/routes/(auth)/login/+page.svelte": {
     "ghsci/no-raw-text": {
-      "count": 14
+      "count": 13
     }
   },
   "src/routes/+page.svelte": {

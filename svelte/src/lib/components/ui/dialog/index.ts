@@ -7,6 +7,5 @@ import Description from './dialog-description.svelte';
 // AlertDialog, which is for confirmations: same card, overlay and type, plus a
 // close button, because a task can be abandoned without a decision.
 const Root = DialogPrimitive.Root;
-const Close = DialogPrimitive.Close;
 
-export { Root, Close, Content, Title, Description };
+export { Root, Content, Title, Description };

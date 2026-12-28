@@ -69,7 +69,7 @@
 		<DropdownMenu.Content
 			align="end"
 			sideOffset={6}
-			class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-hidden"
+			class="min-w-[14rem] rounded-lg outline-hidden"
 		>
 			<div class="text-muted-foreground px-2 py-1.5 text-xs">
 				<div class="text-foreground truncate font-medium">{authStore.user.email}</div>
@@ -79,20 +79,14 @@
 			</div>
 			<DropdownMenu.Separator />
 			{#if authStore.isAdmin}
-				<DropdownMenu.Item
-					onSelect={() => goto('/admin')}
-					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-				>
+				<DropdownMenu.Item onSelect={() => goto('/admin')} class="cursor-pointer rounded-md">
 					<ShieldCheck class="size-3.5" />
 					<span>{m.account_administration()}</span>
 				</DropdownMenu.Item>
 			{/if}
 			<!-- What the app keeps about the person holding this menu, and why. The
 				 same page the request-access form links for people with no account. -->
-			<DropdownMenu.Item
-				onSelect={() => goto('/privacy')}
-				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-			>
+			<DropdownMenu.Item onSelect={() => goto('/privacy')} class="cursor-pointer rounded-md">
 				<ScrollText class="size-3.5" />
 				<span>{m.account_privacy()}</span>
 			</DropdownMenu.Item>
@@ -121,11 +115,7 @@
 				{/each}
 			</DropdownMenu.RadioGroup>
 			<DropdownMenu.Separator />
-			<DropdownMenu.Item
-				onSelect={signOut}
-				disabled={signingOut}
-				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-			>
+			<DropdownMenu.Item onSelect={signOut} disabled={signingOut} class="cursor-pointer rounded-md">
 				<LogOut class="size-3.5" />
 				<span>{signingOut ? m.account_signing_out() : m.account_sign_out()}</span>
 			</DropdownMenu.Item>

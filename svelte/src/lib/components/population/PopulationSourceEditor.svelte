@@ -25,7 +25,6 @@
 	// (project_config.aggregation) — this page only reads its method to gate the
 	// value knobs that depend on it.
 
-	const LOADER = 'raster_grid_loader';
 	type Mode = 'upload' | 'worldpop' | 'ghsl';
 
 	const params = $derived(projectStore.config.sources.population.params);
@@ -61,9 +60,11 @@
 	});
 
 	function setPopulation(preset: string, p: Record<string, unknown>): void {
-		// SOURCE selection only — processing knobs live in project_config.population
-		// (a separate typed section), so source-mode switches never touch them.
-		projectStore.config.sources.population = { loader: LOADER, preset, params: p };
+		projectStore.config.sources.population = {
+			loader: 'raster_grid_loader',
+			preset,
+			params: p
+		};
 	}
 
 	function setMode(next: Mode): void {
@@ -72,7 +73,7 @@
 		if (next === 'upload') setPopulation('ghs_pop_2023a', {});
 		else if (next === 'worldpop')
 			setPopulation('worldpop_r2025a', { fetch: { provider: 'worldpop' } });
-		else if (next === 'ghsl') setPopulation('ghsl_ghs_pop_r2023a', { fetch: { provider: 'ghsl' } });
+		else setPopulation('ghsl_ghs_pop_r2023a', { fetch: { provider: 'ghsl' } });
 	}
 
 	function onUploaded(result: { path: string; filename: string; sizeBytes: number }): void {
@@ -101,7 +102,7 @@
 		<p class="text-muted-foreground text-xs">
 			{m.population_ghsl_hint()}
 		</p>
-	{:else if mode.current === 'upload'}
+	{:else}
 		<div class="space-y-1.5">
 			<Label>{m.population_raster()}</Label>
 			<FileUploadField

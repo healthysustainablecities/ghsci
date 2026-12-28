@@ -1,11 +1,7 @@
 <script lang="ts">
-	// The root route is the project PICKER, and nothing else.
-	//
-	// It used to be both picker and dashboard, switching on whether a project
-	// happened to be open in the store. With project-scoped URLs the dashboard has
-	// an address of its own (`/projects/{id}`), so this route has one job — and the
-	// localStorage pointer demotes from "the open project" to a resume hint used
-	// only here, which is what lets two tabs hold two different projects.
+	// The root route is the project PICKER, and nothing else. The localStorage
+	// pointer is a resume hint used only here, which is what lets two tabs hold two
+	// different projects.
 	import { onMount } from 'svelte';
 	import { afterNavigate, goto, replaceState } from '$app/navigation';
 	import { navigating, page } from '$app/state';
@@ -27,14 +23,12 @@
 	const queryClient = useQueryClient();
 
 	// Resume: with a pointer and no explicit project-management intent, go straight
-	// to the project the user last had open. This is the ONLY consumer of the
-	// pointer now — every other surface reads the id from the URL.
+	// to the project the user last had open.
+	const managing = () =>
+		['projects', 'new-project', 'example'].some((key) => page.url.searchParams.has(key));
 	let initialIntentHandled = false;
 	/** On the way to the last project: the picker is not drawn, only to be left at once. */
-	let resuming = $state(
-		!['projects', 'new-project', 'example'].some((key) => page.url.searchParams.has(key)) &&
-			readPointer() !== null
-	);
+	let resuming = $state(!managing() && readPointer() !== null);
 
 	// Loaded at this address, the page is drawn only once the sign-in is known: the first
 	// navigation has ended by then, and `afterNavigate` would never be called for it.
@@ -49,36 +43,9 @@
 	function handleInitialIntent() {
 		if (initialIntentHandled) return;
 		initialIntentHandled = true;
-		const managing =
-			page.url.searchParams.has('projects') ||
-			page.url.searchParams.has('new-project') ||
-			page.url.searchParams.has('example');
-		if (!managing) {
+		if (!managing()) {
 			const pointer = readPointer();
-			// Resume only to a project that STILL EXISTS. A pointer outlives its
-			// project whenever one is deleted elsewhere, or the database is reset
-			// under a browser that kept its localStorage — and resuming blind then
-			// navigated into an id the project route recreated from the blank default
-			// draft, so a dead pointer reappeared as "Untitled project". Confirm
-			// against the list first; a miss drops the pointer and shows the picker,
-			// which is what a first run should look like.
-			if (pointer) {
-				void (async () => {
-					try {
-						const list = await queryClient.ensureQueryData(projectsQueryOptions());
-						if (list.some((p) => p.project_id === pointer)) {
-							await goto(projectPath(pointer), { replace: true });
-							return;
-						}
-					} catch {
-						// List unreachable — stay on the picker rather than guess.
-						resuming = false;
-						return;
-					}
-					resuming = false;
-					projectStore.close();
-				})();
-			}
+			if (pointer) void resume(pointer);
 			return;
 		}
 
@@ -88,6 +55,25 @@
 		// not act on them again.
 		if (page.url.searchParams.has('new-project')) replaceState('/', { newProject: true });
 		else goto('/', { shallow: true, replace: true });
+	}
+
+	// Only to a project that STILL EXISTS: a pointer outlives its project whenever one
+	// is deleted elsewhere or the database is reset, and the project route would then
+	// recreate it from the blank default draft. A miss drops the pointer.
+	async function resume(pointer: string) {
+		try {
+			const list = await queryClient.ensureQueryData(projectsQueryOptions());
+			if (list.some((p) => p.project_id === pointer)) {
+				await goto(projectPath(pointer), { replace: true });
+				return;
+			}
+		} catch {
+			// List unreachable — stay on the picker rather than guess.
+			resuming = false;
+			return;
+		}
+		resuming = false;
+		projectStore.close();
 	}
 
 	// Each handler navigates into the project ONLY on success; on failure it keeps
@@ -119,9 +105,7 @@
 
 	// Instantiating a template is a SERVER operation: it creates the project,
 	// stamps the owner, and records an idempotency key so a retry after a timeout
-	// resolves to the same project instead of a second one. The client no longer
-	// finds-or-creates an example row: guessing at one is what
-	// produced `las-palmas-example_2`.
+	// resolves to the same project instead of a second one.
 	//
 	// It starts NO workflow. We navigate into the new project, where running it is
 	// its own confirmation.

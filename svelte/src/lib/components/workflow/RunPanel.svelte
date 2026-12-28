@@ -18,6 +18,7 @@
 	import { clock } from '#lib/workflow/clock.svelte.js';
 	import { BESIDE, currentRun, RUN_DETAILS } from '#lib/workflow/currentRun.svelte.js';
 	import type { ProjectRun } from '#lib/workflow/projectRun.svelte.js';
+	import { isExecuting } from '#lib/workflow/phase.js';
 	import { leftOut, runOutcome } from '#lib/workflow/runStatus.js';
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -52,36 +53,33 @@
 	const phases = $derived(
 		!earlierId ? run.phases : earlier.data ? run.viewOfRun(earlier.data) : []
 	);
-	/** A run by its entry in the history, which has no steps. */
-	const outcomeOf = (one: WorkflowState) =>
-		runOutcome(
-			one.status,
-			(one.phases ?? [])
-				.filter((phase) => phase.in_run)
-				.map((phase) => ({
-					key: phase.phase_key,
-					label: '',
-					status: phase.status,
-					warningCount: phase.warning_count
-				}))
-		);
+	/** The phases a run did itself, by its entry in the history, which has no steps. */
+	const ownPhases = (one: WorkflowState) =>
+		(one.phases ?? [])
+			.filter((phase) => phase.in_run)
+			.map((phase) => ({
+				key: phase.phase_key,
+				label: '',
+				status: phase.status,
+				warningCount: phase.warning_count,
+				startedAt: phase.started_at,
+				completedAt: phase.completed_at
+			}));
 	const answer = $derived.by(() => {
 		if (!earlierId || !shown)
 			return { condition: status.condition, icon: status.icon, answer: status.answer };
 		return {
 			icon: null,
-			...(phases.length ? runOutcome(shown.status, phases) : outcomeOf(shown))
+			...runOutcome(shown.status, phases.length ? phases : ownPhases(shown))
 		};
 	});
 	/** The run's purpose, date and duration, or how far it is. */
 	const about = $derived.by(() => {
 		if (!shown) return '';
-		const own = (shown.phases ?? []).filter((phase) => phase.in_run);
-		const { start, took } = runSpan(
-			own.map((phase) => ({ startedAt: phase.started_at, completedAt: phase.completed_at }))
-		);
+		const own = ownPhases(shown);
+		const { start, took } = runSpan(own);
 		const going = !earlierId && run.running;
-		const at = own.findIndex((phase) => ['ready', 'running', 'cancelling'].includes(phase.status));
+		const at = own.findIndex(isExecuting);
 		return [
 			runPurpose(shown),
 			going && at >= 0 ? m.run_phase_of({ index: at + 1, total: own.length }) : null,
@@ -294,11 +292,9 @@
 			</div>
 			<ul data-testid="earlier-runs">
 				{#each others as one (one.workflow_run_id)}
-					{@const own = (one.phases ?? []).filter((phase) => phase.in_run)}
-					{@const span = runSpan(
-						own.map((phase) => ({ startedAt: phase.started_at, completedAt: phase.completed_at }))
-					)}
-					{@const outcome = outcomeOf(one)}
+					{@const own = ownPhases(one)}
+					{@const span = runSpan(own)}
+					{@const outcome = runOutcome(one.status, own)}
 					<li>
 						<button
 							type="button"

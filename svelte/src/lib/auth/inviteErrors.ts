@@ -1,12 +1,9 @@
 // Why an invite probe or accept failed, in the user's terms.
 //
-// Extracted from the page so it can be tested, because conflating these costs
-// an evening of someone's life: a 403 is the ORIGIN GUARD refusing a request
-// that did not come from the deployment's configured base URL — the invitation
-// is perfectly good — but reported as "not valid" it sends the user to ask for
-// a replacement token, which fails identically, forever. Opening the app on
-// 127.0.0.1 when it is configured for localhost is enough to trigger it, and
-// nothing on screen said so.
+// A 403 is the ORIGIN GUARD refusing a request that did not come from the
+// deployment's configured base URL (127.0.0.1 instead of localhost is enough).
+// The invitation is perfectly good: reported as "not valid", it would send the
+// user to ask for a replacement, which fails identically, forever.
 //
 // 503 is the third distinct case: auth is configured but its store is
 // unreachable. That is wait-and-retry, not a dead invitation.

@@ -3,7 +3,7 @@
 	import * as Command from '#lib/components/ui/command/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { cn, compareText } from '#lib/utils.js';
+	import { compareText } from '#lib/utils.js';
 
 	export type CountryOption = {
 		code: string;
@@ -14,18 +14,14 @@
 		id,
 		value = $bindable(''),
 		countries = [],
-		placeholder = m.country_select(),
 		'aria-describedby': describedBy,
-		onchange,
-		class: className
+		onchange
 	}: {
 		id?: string;
 		value?: string;
 		countries?: CountryOption[];
-		placeholder?: string;
 		'aria-describedby'?: string;
 		onchange?: (code: string) => void;
-		class?: string;
 	} = $props();
 
 	let open = $state(false);
@@ -40,7 +36,7 @@
 	const shown = $derived(
 		selectedCountry
 			? `${selectedCountry.code} · ${selectedCountry.name}`
-			: normalizedValue || placeholder
+			: normalizedValue || m.country_select()
 	);
 	// The name replaces the button's text, so it carries the field and that text
 	// word for word: a screen reader hears which country is set, and a voice-control
@@ -87,10 +83,7 @@
 		aria-describedby={describedBy}
 		aria-label={name}
 		data-slot="country-code-combobox"
-		class={cn(
-			'border-input bg-background hover:bg-accent focus-visible:border-ring focus-visible:ring-ring dark:bg-input/30 flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-sm outline-hidden transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50',
-			className
-		)}
+		class="border-input bg-background hover:bg-accent focus-visible:border-ring focus-visible:ring-ring dark:bg-input/30 flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-sm outline-hidden transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
 	>
 		<span class="min-w-0 truncate">
 			{#if selectedCountry}
@@ -99,7 +92,7 @@
 			{:else if normalizedValue}
 				<span class="font-mono">{normalizedValue}</span>
 			{:else}
-				<span class="text-muted-foreground">{placeholder}</span>
+				<span class="text-muted-foreground">{m.country_select()}</span>
 			{/if}
 		</span>
 		<ChevronsUpDown class="text-muted-foreground size-3.5 shrink-0" />

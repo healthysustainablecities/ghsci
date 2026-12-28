@@ -178,7 +178,7 @@
 	{:else if list}
 		{#if created}
 			<PreferenceSection
-				class="border-primary/40 max-w-2xl"
+				class="border-primary/40"
 				title={m.tokens_created_title()}
 				description={m.tokens_created_description()}
 			>
@@ -202,7 +202,7 @@
 			</PreferenceSection>
 		{/if}
 
-		<PreferenceSection class="max-w-2xl" title={m.tokens_create_title()}>
+		<PreferenceSection title={m.tokens_create_title()}>
 			<form class="space-y-4" onsubmit={create}>
 				<div class="space-y-2">
 					<Label for="token-name">{m.tokens_name_label()}</Label>
@@ -272,11 +272,7 @@
 			</form>
 		</PreferenceSection>
 
-		<PreferenceSection
-			class="max-w-2xl"
-			title={m.tokens_list_title()}
-			description={m.tokens_list_description()}
-		>
+		<PreferenceSection title={m.tokens_list_title()} description={m.tokens_list_description()}>
 			{#if revokeError}
 				<InlineMessage variant="error" title={revokeError} />
 			{/if}

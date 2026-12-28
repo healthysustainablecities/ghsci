@@ -10,8 +10,7 @@
 		bufferGeometry = null,
 		bbox = null,
 		loading = false,
-		// The map is sized by whoever mounts it — a strip beside a form, or the
-		// dashboard hero. `h-52` stays the default so existing callers are unchanged.
+		// The map is sized by whoever mounts it.
 		heightClass = 'h-52',
 		// The hero keeps the region clear of its card and its fade; the default is
 		// even padding on all four sides.

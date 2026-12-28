@@ -101,6 +101,20 @@
 	}
 </script>
 
+{#snippet otherWay(label: string)}
+	<Button
+		type="button"
+		variant="link"
+		class="h-auto px-0 text-[0.8125rem]"
+		onclick={() => {
+			drawBoundary = !drawBoundary;
+			submitted = false;
+		}}
+	>
+		{label}
+	</Button>
+{/snippet}
+
 <form
 	onsubmit={submit}
 	novalidate
@@ -131,17 +145,7 @@
 				{#if placeError}
 					<p class="text-destructive text-xs" role="alert">{m.create_place_required()}</p>
 				{/if}
-				<Button
-					type="button"
-					variant="link"
-					class="h-auto px-0 text-[0.8125rem]"
-					onclick={() => {
-						drawBoundary = true;
-						submitted = false;
-					}}
-				>
-					{m.create_draw_instead()}
-				</Button>
+				{@render otherWay(m.create_draw_instead())}
 			</div>
 		{/if}
 
@@ -196,17 +200,7 @@
 					</p>
 				{/if}
 			</div>
-			<Button
-				type="button"
-				variant="link"
-				class="h-auto px-0 text-[0.8125rem]"
-				onclick={() => {
-					drawBoundary = false;
-					submitted = false;
-				}}
-			>
-				{m.create_search_instead()}
-			</Button>
+			{@render otherWay(m.create_search_instead())}
 		{/if}
 
 		{#if failure}

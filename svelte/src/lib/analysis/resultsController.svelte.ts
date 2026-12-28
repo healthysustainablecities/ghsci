@@ -22,7 +22,6 @@ import {
 import { rangeOfMetric, scaleColours, scaleOfMetric } from '#lib/colours/index.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { distributionQueries } from './distribution.svelte.js';
-import { SvelteMap } from 'svelte/reactivity';
 
 type PublishedIndicators = Pick<
 	ProjectWorkspaceManifest,
@@ -55,7 +54,7 @@ export type PaintFrame = {
 	format?: (value: number) => string;
 };
 
-interface AnalysisResultsController {
+export interface AnalysisResultsController {
 	readonly metrics: PickableMetric[];
 	readonly selectedFamilyKey: string | null;
 	readonly indicatorVisible: boolean;
@@ -141,7 +140,7 @@ export function createAnalysisResultsController(
 		published.length > 0 && !metricsQuery.data && !!metricsFailure.current
 	);
 	const metrics = $derived(buildPickableMetrics(metricsQuery.data?.items ?? [], published));
-	const metricByKey = $derived(new SvelteMap(metrics.map((metric) => [metric.key, metric])));
+	const listed = (key: string | null) => metrics.some((metric) => metric.key === key);
 
 	let selectedFamilyKey = $state<string | null>(null);
 	let indicatorVisible = $state(true);
@@ -157,7 +156,7 @@ export function createAnalysisResultsController(
 	const selectedResultSetId = $derived(selectedItem?.result_set_id ?? null);
 
 	function selectFamily(key: string | null): void {
-		selectedFamilyKey = key && metricByKey.has(key) ? key : null;
+		selectedFamilyKey = listed(key) ? key : null;
 		if (!selectedFamilyKey) heldFrame.reset();
 	}
 
@@ -166,7 +165,7 @@ export function createAnalysisResultsController(
 		if (requested !== appliedRequest && metrics.length) {
 			appliedRequest = requested;
 			// An unknown key falls through to the default below.
-			if (requested && metricByKey.has(requested)) {
+			if (listed(requested)) {
 				selectFamily(requested);
 				return;
 			}

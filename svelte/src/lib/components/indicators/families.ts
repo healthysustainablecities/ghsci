@@ -24,9 +24,8 @@ export function topicCard(
 	return { family: key, label, icon: topicIcon(key), rank };
 }
 
-// The grouping the Analysis Indicators list, the comparison and the cards above
-// share, so a topic looks the same wherever it appears. Anything new
-// gets the neutral glyph rather than no icon.
+// Shared by every list of indicators, so a topic looks the same wherever it appears.
+// Anything new gets the neutral glyph rather than no icon.
 const TOPIC_ICONS: Record<string, Component> = {
 	access: MapPin,
 	walkability: Footprints,

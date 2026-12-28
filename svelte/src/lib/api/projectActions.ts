@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { forProject, unwrap } from '#lib/api/submit.js';
 import * as m from '#lib/paraglide/messages.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 
@@ -11,16 +11,10 @@ import { projectStore } from '#lib/stores/project.svelte.js';
  * the project selector and Settings → Maintenance so both behave identically.
  * Throws on failure.
  *
- * The server answers 202, not 204 — and the project is nevertheless already gone
- * from every list, because the stage that destroys the authoritative row runs
- * inside the request. What continues in the background is the part that takes
- * minutes: the project database, the artifacts, the control-plane rows. So the
- * caches are invalidated here and there is nothing left for the UI to wait for.
- *
- * The returned operation id is how a deletion that STOPS is found again
- * (`GET /api/v1/project-deletions/{id}`), which is the case a 204 could not
- * express at all — and, via `awaitProjectDeletion`, how a caller waits out the
- * background stages when it has a reason to.
+ * The server answers 202, and the project is already gone from every list: the stage
+ * that destroys the authoritative row runs inside the request. The project database,
+ * the artifacts and the control-plane rows go in the background, which takes minutes;
+ * the returned operation id is how `awaitProjectDeletion` follows that.
  */
 export async function deleteProjectAndReconcile(
 	id: string,
@@ -28,9 +22,7 @@ export async function deleteProjectAndReconcile(
 	queryClient: QueryClient
 ): Promise<string> {
 	const data = unwrap(
-		await api.DELETE('/api/v1/projects/{project_id}', {
-			params: { path: { project_id: id } }
-		}),
+		await api.DELETE('/api/v1/projects/{project_id}', forProject(id)),
 		`Could not delete “${name}”.`
 	);
 	if (projectStore.id === id) projectStore.close();
@@ -55,20 +47,17 @@ export async function deleteProjectAndReconcile(
  *
  * Resolves when the operation stops moving — `done`, or stuck. It never rejects:
  * a deletion whose status cannot be read must not strand the card as busy
- * forever, so anything unexpected resolves and the server-side check remains the
- * real guard. `attempts` bounds the wait for exactly that reason.
+ * forever, so anything unexpected resolves, as does the wait after 20 s, and the
+ * server-side check remains the real guard.
  */
-export async function awaitProjectDeletion(
-	operationId: string,
-	{ attempts = 40, intervalMs = 500 }: { attempts?: number; intervalMs?: number } = {}
-): Promise<void> {
-	for (let i = 0; i < attempts; i++) {
+export async function awaitProjectDeletion(operationId: string): Promise<void> {
+	for (let attempt = 0; attempt < 40; attempt++) {
 		const { data, error } = await api.GET('/api/v1/project-deletions/{operation_id}', {
 			params: { path: { operation_id: operationId } }
 		});
 		// A 404 means the ledger no longer knows it — nothing left to wait for.
 		if (error || !data || data.status === 'done') return;
-		await new Promise((resolve) => setTimeout(resolve, intervalMs));
+		await new Promise((resolve) => setTimeout(resolve, 500));
 	}
 }
 
@@ -91,9 +80,7 @@ export async function renameProject(
 		}
 	} else {
 		// The stored draft always carries its codename; the generated type cannot say so.
-		const read = await api.GET('/api/v1/projects/{project_id}/draft', {
-			params: { path: { project_id: id } }
-		});
+		const read = await api.GET('/api/v1/projects/{project_id}/draft', forProject(id));
 		const draft = unwrap(read) as Record<string, unknown> & { codename: string };
 		unwrap(
 			await api.PUT('/api/v1/projects/{project_id}/draft', {

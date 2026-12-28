@@ -1,3 +1,4 @@
+import { greatest } from 'd3-array';
 import type * as GeoJSON from 'geojson';
 
 /** Twice a ring's signed planar area, in its own (degree) units: enough to rank the
@@ -28,17 +29,12 @@ export function areaLabelFeatures(areas: GeoJSON.FeatureCollection): GeoJSON.Fea
 				: geometry?.type === 'MultiPolygon'
 					? geometry.coordinates
 					: [];
-		let largest: GeoJSON.Position[][] | null = null;
-		let size = -1;
-		for (const piece of pieces) {
-			const area = polygonArea(piece);
-			if (area > size) [largest, size] = [piece, area];
-		}
+		const largest = greatest(pieces, polygonArea);
 		if (largest) {
 			features.push({
 				type: 'Feature',
 				geometry: { type: 'Polygon', coordinates: largest },
-				properties: { name: feature.properties?.name ?? null, size }
+				properties: { name: feature.properties?.name ?? null, size: polygonArea(largest) }
 			});
 		}
 	}

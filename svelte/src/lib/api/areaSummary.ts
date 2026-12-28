@@ -3,7 +3,7 @@
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { forProject, unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 
 export type AreaSummary = components['schemas']['AreaSummaryResponse'];
@@ -15,11 +15,7 @@ export function areaSummaryOptions(projectId: string, version: string | null) {
 		queryKey: queryKeys.areaSummary(projectId, version ?? ''),
 		staleTime: Infinity,
 		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/area-summary', {
-					params: { path: { project_id: projectId } }
-				})
-			)
+			unwrap(await api.GET('/api/v1/projects/{project_id}/area-summary', forProject(projectId)))
 	});
 }
 

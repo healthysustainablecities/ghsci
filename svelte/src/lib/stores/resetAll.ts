@@ -1,12 +1,10 @@
 // Wipe every scrap of the previous user's state on an identity change
-// (21_MULTI_USER.md §9.3) — five localStorage keys, every app-wide mutable
+// (21_MULTI_USER.md §9.3) — localStorage keys, every app-wide mutable
 // singleton, and the TanStack query cache. Every one of these can otherwise
 // retain the previous user's state on a shared browser.
 //
 // Query keys are NOT namespaced by user, so `queryClient.clear()` is the whole
-// cache story — equivalent to per-key eviction across ~14 factories and ~20
-// call sites, and one line, with no behavioural difference in a SPA that
-// reloads on login.
+// cache story.
 
 import type { QueryClient } from '@tanstack/svelte-query';
 import { recentMfa } from '#lib/admin/recentMfa.svelte.js';
@@ -21,8 +19,8 @@ import { projectStore } from './project.svelte';
 //
 // Device-level chrome is deliberately NOT listed and deliberately survives sign-
 // out: `ghsci_theme` (light/dark appearance) and the language choice
-// (`ghsci_ui_language`, also saved on the account) carry no user data, and wiping them would reset the browser's look on every
-// sign-out of a shared machine.
+// (`ghsci_ui_language`, also saved on the account) carry no user data, and wiping them
+// would reset the browser's look on every sign-out of a shared machine.
 export const PERSISTED_KEYS = [
 	'ghsci_current_project_id',
 	'ghsci_current_project',

@@ -28,7 +28,7 @@
 	import MapRangeControl from '#lib/components/map/MapRangeControl.svelte';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import * as msg from '#lib/paraglide/messages.js';
-	import { cn, formatNumber } from '#lib/utils.js';
+	import { cn, formatHeadline, formatNumber } from '#lib/utils.js';
 
 	let {
 		access,
@@ -56,8 +56,7 @@
 	const roomy = new MediaQuery('min-width: 64rem', true);
 
 	const share = $derived(access.current?.view.groups[0]?.value);
-	const percent = (figure: number) =>
-		`${formatNumber(figure, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
+	const percent = (figure: number) => `${formatHeadline(figure, '%')} %`;
 	const metres = (distance: number) => `${formatNumber(distance)} m`;
 	const minutes = (distance: number) => Math.round(distance / 80);
 

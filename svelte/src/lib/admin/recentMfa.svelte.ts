@@ -1,31 +1,20 @@
 import { api } from '#lib/api/client.js';
 import { settled } from '#lib/api/submit.js';
-import * as m from '#lib/paraglide/messages.js';
+import { unansweredMessage } from '#lib/auth/credentials.js';
 
 // Re-verification for the recent-MFA window (§4.9).
 //
 // Sensitive admin actions require a recent TOTP verification. Ordinary admin
 // work uses `recent_mfa_window_s`; global system mutations use the stricter
 // `catastrophic_recent_mfa_window_s`, so a walk-away session cannot be used to
-// take the application over. That is the right rule and it stays. What was
-// missing is the way back: the server refused with `recent_mfa_required` and
-// the only remedy the UI offered was to sign out and sign in again.
-//
-// `POST /auth/totp/verify` accepts an ACTIVE session precisely so it can
-// refresh the stamp (`current_identity_pending` says so in as many words), so
-// the fix is a prompt, not a new endpoint.
-
-const RECENT_MFA_REQUIRED = 'recent_mfa_required';
+// take the application over. `POST /auth/totp/verify` accepts an ACTIVE session
+// precisely so that this prompt can refresh the stamp.
 
 /** Whether a `{ data, error }` failure is the recent-MFA refusal specifically.
  *  Keyed on the RFC 9457 `code`, never the message: the wording is for humans
  *  and changing it must not silently disable the prompt. */
 export function isRecentMfaProblem(error: unknown): boolean {
-	return (
-		typeof error === 'object' &&
-		error !== null &&
-		(error as { code?: unknown }).code === RECENT_MFA_REQUIRED
-	);
+	return (error as { code?: unknown } | null | undefined)?.code === 'recent_mfa_required';
 }
 
 class RecentMfa {
@@ -64,9 +53,9 @@ class RecentMfa {
 		if (error || !data) {
 			// Stay open. A mistyped code is the common case, and closing would
 			// throw away the action the administrator was in the middle of.
-			if (!response || response.status >= 500) this.error = m.reset_failed();
-			else if (response.status === 429) this.error = m.login_too_many_attempts();
-			else this.error = recovery ? 'That recovery code is not valid.' : 'That code is not valid.';
+			this.error =
+				unansweredMessage(response) ??
+				(recovery ? 'That recovery code is not valid.' : 'That code is not valid.');
 			return;
 		}
 		this.#settle(true);

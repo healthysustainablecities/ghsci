@@ -48,9 +48,21 @@ interface LayerCatalogEntry {
 	tooltip?: TooltipDescriptor;
 }
 
-// Every word below is a getter over a message, read when it is shown, so it follows
-// the reader's language; a plain `m.…()` here would freeze the language the module
-// loaded in.
+// Every word below is read when it is shown, so it follows the reader's language; a
+// plain `m.…()` here would freeze the language the module loaded in.
+
+/** A tooltip row, its label read when it is shown. */
+const field = (
+	key: string,
+	label: () => string,
+	format?: (value: unknown) => string
+): TooltipDescriptor['fields'][number] => ({
+	key,
+	format,
+	get label() {
+		return label();
+	}
+});
 
 /** Open-greenspace public-access codes → human labels. */
 const PUB_ACCESS = {
@@ -75,28 +87,11 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		renderAs: 'line',
 		size: 2,
 		tooltip: {
-			get title() {
-				return m.map_tooltip_study_region();
-			},
+			title: m.map_tooltip_study_region,
 			fields: [
-				{
-					key: 'kind',
-					get label() {
-						return m.map_tooltip_type();
-					}
-				},
-				{
-					key: 'crs',
-					get label() {
-						return m.map_tooltip_crs();
-					}
-				},
-				{
-					key: 'display_name',
-					get label() {
-						return m.map_tooltip_place();
-					}
-				}
+				field('kind', m.map_tooltip_type),
+				field('crs', m.map_tooltip_crs),
+				field('display_name', m.map_tooltip_place)
 			]
 		}
 	},
@@ -122,26 +117,9 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		tooltip: {
 			title: (p) => (p.name as string) || m.map_tooltip_open_space(),
 			fields: [
-				{
-					key: 'function',
-					get label() {
-						return m.map_tooltip_type();
-					}
-				},
-				{
-					key: 'pub_access',
-					get label() {
-						return m.map_tooltip_access();
-					},
-					format: fmt.map(PUB_ACCESS)
-				},
-				{
-					key: 'area_ha',
-					get label() {
-						return m.map_tooltip_area();
-					},
-					format: fmt.ha
-				}
+				field('function', m.map_tooltip_type),
+				field('pub_access', m.map_tooltip_access, fmt.map(PUB_ACCESS)),
+				field('area_ha', m.map_tooltip_area, fmt.ha)
 			]
 		}
 	},
@@ -162,7 +140,15 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		renderAs: 'circle',
 		size: 5,
 		opacity: 0.85,
-		tooltip: transitStopTooltip()
+		tooltip: {
+			title: m.map_tooltip_transit_stop,
+			fields: [
+				field('stop_id', m.map_tooltip_stop),
+				field('headway_min', m.map_tooltip_headway, fmt.minutes),
+				// The same value as what the frequent-service indicators count.
+				field('headway_min', m.map_tooltip_service, fmt.headwayClass)
+			]
+		}
 	},
 	{
 		id: 'poi',
@@ -175,18 +161,8 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		tooltip: {
 			title: (p) => (p.name as string) || m.map_tooltip_point_of_interest(),
 			fields: [
-				{
-					key: 'category_label',
-					get label() {
-						return m.map_tooltip_category();
-					}
-				},
-				{
-					key: 'addr.full',
-					get label() {
-						return m.map_tooltip_address();
-					}
-				}
+				field('category_label', m.map_tooltip_category),
+				field('addr.full', m.map_tooltip_address)
 			]
 		}
 	},
@@ -211,40 +187,6 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	}
 ];
 
-/** A transit stop's card: its service row states what the frequent-service
- *  indicators count (`fmt.headwayClass`). */
-function transitStopTooltip(): TooltipDescriptor {
-	return {
-		get title() {
-			return m.map_tooltip_transit_stop();
-		},
-		fields: [
-			{
-				key: 'stop_id',
-				get label() {
-					return m.map_tooltip_stop();
-				}
-			},
-			{
-				key: 'headway_min',
-				get label() {
-					return m.map_tooltip_headway();
-				},
-				format: fmt.minutes
-			},
-			// Same key, classified — the loader no longer ships a `passes_threshold`
-			// boolean, because a cutoff is a view of the headway, not a fact about it.
-			{
-				key: 'headway_min',
-				get label() {
-					return m.map_tooltip_service();
-				},
-				format: fmt.headwayClass
-			}
-		]
-	};
-}
-
 export const CATALOG_BY_ID: Record<string, LayerCatalogEntry> = Object.fromEntries(
 	LAYER_CATALOG.map((e) => [e.id, e])
 );
@@ -253,14 +195,10 @@ export const CATALOG_BY_ID: Record<string, LayerCatalogEntry> = Object.fromEntri
 export const layerDisplayName = (layer: LayerManifestEntry): string =>
 	CATALOG_BY_ID[layer.id]?.name ?? layer.name;
 
-/** The hover-tooltip descriptor for a manifest layer, or `null` for highlight-only.
- *  Resolution: the layer's static catalog tooltip, else `null`. A raster layer has its own
+/** A vector layer's hover card, or `null` for highlight-only. A raster layer has its own
  *  (`rasterTooltip`). */
-export function tooltipFor(layer: LayerManifestEntry): TooltipDescriptor | null {
-	const staticTip = CATALOG_BY_ID[layer.id]?.tooltip;
-	if (staticTip) return staticTip;
-	return null;
-}
+export const tooltipFor = (layer: LayerManifestEntry): TooltipDescriptor | null =>
+	CATALOG_BY_ID[layer.id]?.tooltip ?? null;
 
 /** Generic fallbacks for a layer not in the catalog, so resolution never returns
  *  undefined. */
@@ -291,9 +229,7 @@ export function resolveLayerStyle(
 	};
 }
 
-/** What "size" means for a render kind, and the bounds an editor may offer.
- *
- *  Next to the paint it bounds. */
+/** What "size" means for a render kind, and the bounds an editor may offer. */
 export function layerSizeSpec(renderAs: RenderKind): {
 	min: number;
 	max: number;
@@ -357,13 +293,11 @@ export function rasterTooltip(layer: LayerManifestEntry): TooltipDescriptor {
 	return {
 		title: layerDisplayName(layer),
 		fields: [
-			{
-				key: 'v',
-				get label() {
-					return (layer.value_unit !== 'celsius' && layer.unit_label) || m.map_tooltip_value();
-				},
-				format: (value) => formatRasterValue(Number(value), layer)
-			}
+			field(
+				'v',
+				() => (layer.value_unit !== 'celsius' && layer.unit_label) || m.map_tooltip_value(),
+				(value) => formatRasterValue(Number(value), layer)
+			)
 		]
 	};
 }
@@ -406,13 +340,13 @@ export function legendFormatter(
 	const tries: (number | undefined)[] = layer.value_unit
 		? [base, base + 1, base + 2]
 		: [undefined, 2, 3, 4];
-	for (const digits of tries) {
+	const apart = tries.findIndex((digits) => {
 		const texts = sorted.map((v) => formatRasterValue(v, layer, digits));
-		if (texts.every((t, k) => k === 0 || t !== texts[k - 1]))
-			return (v) => formatRasterValue(v, layer, digits);
-	}
-	const last = tries[tries.length - 1];
-	return (v) => formatRasterValue(v, layer, last);
+		return texts.every((t, k) => k === 0 || t !== texts[k - 1]);
+	});
+	// With none found (-1) `at` gives the last, the finest.
+	const digits = tries.at(apart);
+	return (v) => formatRasterValue(v, layer, digits);
 }
 
 /** The MapLibre paints of a vector layer: the single derivation `GeoJsonLayer` and
@@ -433,39 +367,32 @@ export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, theme: Pa
 	};
 }
 
-/** Per-layer display-filter policy: given the live project config, the display cutoff
- *  for this attribute (or null = show everything). ADD A FILTERABLE LAYER = add one
- *  entry here; the pipeline (`displayedValues`, `rasterLayerPaint`) is untouched. */
-type DisplayFilterPolicy = (config: ProjectDraftConfig) => DisplayCutoff | null;
-
-const CHOROPLETH_DISPLAY_FILTERS: Record<string, DisplayFilterPolicy> = {
+/** By attribute, the display cutoff the live project config asks for (null: show
+ *  everything). A layer to filter is one entry here. */
+const CHOROPLETH_DISPLAY_FILTERS: Record<
+	string,
+	(config: ProjectDraftConfig) => DisplayCutoff | null
+> = {
 	population_total: (config) => {
 		// Keep empty (0) cells visible by default so the population raster presents a
 		// continuous grid. An explicit positive threshold remains an inclusive floor.
 		const t = config.population?.threshold;
-		if (t?.enabled && t.value != null && t.value > 0) return { min: t.value };
-		return { min: 0 };
+		return { min: t?.enabled && t.value != null && t.value > 0 ? t.value : 0 };
 	}
 };
 
-/** THE single display-rule source: resolve a layer's cutoff from its registered policy
- *  + the live config. A layer with no registered policy (or no choropleth attribute) →
- *  null → unfiltered. */
+/** A layer's cutoff; null, so unfiltered, without an entry above. */
 export function resolveDisplayCutoff(
 	layer: LayerManifestEntry,
 	config: ProjectDraftConfig
 ): DisplayCutoff | null {
-	const attr = layer.choropleth_attribute;
-	if (!attr) return null;
-	return CHOROPLETH_DISPLAY_FILTERS[attr]?.(config) ?? null;
+	return CHOROPLETH_DISPLAY_FILTERS[layer.choropleth_attribute ?? '']?.(config) ?? null;
 }
 
-/** The values a choropleth ACTUALLY shows: raw stats filtered by the resolved cutoff.
- *  Classify its output, so hidden cells never skew the breaks. Pure + GENERIC — no
- *  layer, no config, no attribute; just numbers + a cutoff (null = passthrough). */
+/** The values a choropleth ACTUALLY shows, which are the ones to classify, so hidden
+ *  cells never skew the breaks. */
 export function displayedValues(values: number[], cutoff: DisplayCutoff | null): number[] {
-	if (!cutoff) return values;
-	return values.filter((v) => v >= cutoff.min);
+	return cutoff ? values.filter((v) => v >= cutoff.min) : values;
 }
 
 /** The tile-URL template(s) for a tiled layer — ONE list, never a `url` + `tiles` pair.

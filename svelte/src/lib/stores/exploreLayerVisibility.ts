@@ -14,56 +14,49 @@ import { readJson, writeJson } from './_localStore';
 // would make the new all-layers-visible policy ineffective for current users.
 const KEY = 'ghsci_explore_layers_v2';
 
-/** `{ [projectId]: { [layerId]: visible } }` */
-type VisibilityBlob = Record<string, Record<string, boolean>>;
-
-function readBlob(): VisibilityBlob {
-	return readJson<VisibilityBlob>(KEY, {});
+/** One value per project under `key`; `null` forgets a project's. */
+function perProject<T>(key: string) {
+	const read = () => readJson<Record<string, T>>(key, {});
+	return {
+		load: (projectId: string): T | undefined => read()[projectId],
+		save(projectId: string, value: T | null): void {
+			if (!projectId) return;
+			const blob = read();
+			if (value === null) delete blob[projectId];
+			else blob[projectId] = value;
+			writeJson(key, blob);
+		}
+	};
 }
+
+const visibility = perProject<Record<string, boolean>>(KEY);
 
 /** Saved show/hide flags for a project's layers (by layer `id`); `{}` when none. */
-export function loadLayerVisibility(projectId: string): Record<string, boolean> {
-	if (!projectId) return {};
-	return readBlob()[projectId] ?? {};
-}
+export const loadLayerVisibility = (projectId: string): Record<string, boolean> =>
+	visibility.load(projectId) ?? {};
+
+/** Persist a project's full visibility map. */
+export const saveLayerVisibility = (projectId: string, map: Record<string, boolean>): void =>
+	visibility.save(projectId, map);
 
 // Which whole-city layer is drawn when several are on (`layers/surfaces.ts`): the
 // one switched on last. A second key, so the visibility blobs already saved stay
 // as they are.
-const TOP_KEY = 'ghsci_explore_top_surface_v1';
+const topSurface = perProject<string>('ghsci_explore_top_surface_v1');
 
 /** The surface a project last had on top, by `id`; null when none is saved. */
-export function loadTopSurface(projectId: string): string | null {
-	return readJson<Record<string, string>>(TOP_KEY, {})[projectId] ?? null;
-}
+export const loadTopSurface = (projectId: string): string | null =>
+	topSurface.load(projectId) ?? null;
 
-export function saveTopSurface(projectId: string, layerId: string | null): void {
-	if (!projectId) return;
-	const blob = readJson<Record<string, string>>(TOP_KEY, {});
-	if (layerId) blob[projectId] = layerId;
-	else delete blob[projectId];
-	writeJson(TOP_KEY, blob);
-}
-
-/** Persist a project's full visibility map, merged into the per-project blob. */
-export function saveLayerVisibility(projectId: string, map: Record<string, boolean>): void {
-	if (!projectId) return;
-	const blob = readBlob();
-	blob[projectId] = map;
-	writeJson(KEY, blob);
-}
+export const saveTopSurface = (projectId: string, layerId: string | null): void =>
+	topSurface.save(projectId, layerId);
 
 // Which categories of a categorised layer (the POIs) are unticked, per project and
-// layer. A second key, like the top surface, so the visibility blobs stay as they are.
-const HIDDEN_KEY = 'ghsci_explore_hidden_categories_v1';
+// layer.
+const hiddenCategories = perProject<Record<string, string[]>>('ghsci_explore_hidden_categories_v1');
 
-export function loadHiddenCategories(projectId: string): Record<string, string[]> {
-	return readJson<Record<string, Record<string, string[]>>>(HIDDEN_KEY, {})[projectId] ?? {};
-}
+export const loadHiddenCategories = (projectId: string): Record<string, string[]> =>
+	hiddenCategories.load(projectId) ?? {};
 
-export function saveHiddenCategories(projectId: string, hidden: Record<string, string[]>): void {
-	if (!projectId) return;
-	const blob = readJson<Record<string, Record<string, string[]>>>(HIDDEN_KEY, {});
-	blob[projectId] = hidden;
-	writeJson(HIDDEN_KEY, blob);
-}
+export const saveHiddenCategories = (projectId: string, hidden: Record<string, string[]>): void =>
+	hiddenCategories.save(projectId, hidden);

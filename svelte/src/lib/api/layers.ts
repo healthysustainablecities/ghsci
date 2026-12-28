@@ -7,7 +7,7 @@ import { api, apiFetch } from '#lib/api/client.js';
 import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { pollInterval } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { apiProblemFromResponse, unwrap } from '#lib/api/submit.js';
+import { apiProblemFromResponse, forProject, unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 import type { RasterTileJson } from '#lib/map/valueRaster.js';
 
@@ -25,11 +25,7 @@ export function layersManifestOptions(projectId: string) {
 		queryKey: queryKeys.layers(projectId),
 		staleTime: 30_000,
 		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/layers', {
-					params: { path: { project_id: projectId } }
-				})
-			)
+			unwrap(await api.GET('/api/v1/projects/{project_id}/layers', forProject(projectId)))
 	});
 }
 

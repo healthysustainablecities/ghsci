@@ -1,11 +1,6 @@
-// Run diagnostics: what failed, why, and the ONE action a user should take.
-//
-// Replaces deriving failures from `/runs/{id}/tasks`, which carries only a raw
-// exception string. That string was rendered verbatim in a monospace block next
-// to an unconditional Retry button — so a user whose project database had been
-// invalidated by a storage fatal was shown a DuckDB stack message and invited to
-// press a button that could not possibly work, and might repeat the write that
-// broke it.
+// Run diagnostics: what failed, why, and the ONE action a user should take. Not
+// every failure may offer Retry: after a storage fatal it would repeat the write
+// that broke the database.
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -27,13 +22,12 @@ export function runDiagnosticsQuery(runId: () => string | null) {
 		queryKey: queryKeys.runDiagnostics(runId()),
 		enabled: !!runId(),
 		staleTime: 60_000,
-		queryFn: async (): Promise<RunDiagnostics> => {
-			return unwrap(
+		queryFn: async (): Promise<RunDiagnostics> =>
+			unwrap(
 				await api.GET('/api/v1/runs/{run_id}/diagnostics', {
-					params: { path: { run_id: runId() as string } }
+					params: { path: { run_id: runId()! } }
 				})
-			);
-		}
+			)
 	}));
 }
 
@@ -184,11 +178,6 @@ function settingsFailure(subtype: string | null): SettingsFailure | null {
 	return subtype && Object.hasOwn(SETTINGS_FAILURES, subtype) ? SETTINGS_FAILURES[subtype] : null;
 }
 
-/** The source the failure names, else the step's own name. */
-function pinnedDataset(step: FailedStep): string {
-	return step.dataset ?? loaderStepName(step.node_ref);
-}
-
 /** Codes where only an operator can help, and a user retry is actively unwise. */
 const OPERATOR_ONLY = new Set([
 	'worker_process_crash',
@@ -249,7 +238,9 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 	if (step.error_subtype === 'source_pin_unavailable') {
 		return {
 			title: m.source_pin_unavailable_title(),
-			message: m.source_pin_unavailable_message({ dataset: pinnedDataset(step) }),
+			message: m.source_pin_unavailable_message({
+				dataset: step.dataset ?? loaderStepName(step.node_ref)
+			}),
 			action: 'update',
 			showRetry: false
 		};

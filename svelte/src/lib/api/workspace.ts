@@ -2,7 +2,7 @@ import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { pollInterval } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { forProject, unwrap } from '#lib/api/submit.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 import type { components } from '#lib/api/schema.js';
 
@@ -29,11 +29,7 @@ export function projectWorkspaceOptions(projectId: string) {
 		staleTime: 15_000,
 		retry: false,
 		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/workspace', {
-					params: { path: { project_id: projectId } }
-				})
-			)
+			unwrap(await api.GET('/api/v1/projects/{project_id}/workspace', forProject(projectId)))
 	});
 }
 

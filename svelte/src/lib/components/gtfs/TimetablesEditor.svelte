@@ -2,19 +2,18 @@
 	// Settings › Public transport: the project's timetables, finding more, and the
 	// days and hours they are measured in. Everything is written to the draft; the
 	// server reads the saved draft for the study area, the checks and the days.
-	import { Card } from '#lib/components/ui/card/index.js';
 	import Plus from '@lucide/svelte/icons/plus';
 	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card } from '#lib/components/ui/card/index.js';
 	import { gtfsDaysQuery } from '#lib/api/queries.js';
-	import { linkCitation, storedLink, type Candidate } from '#lib/api/gtfs.js';
+	import { linkCitation, sameDays, storedLink, type Candidate } from '#lib/api/gtfs.js';
 	import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 	import DayAndHours from './DayAndHours.svelte';
 	import TimetableCard from './TimetableCard.svelte';
 	import TimetableFinder from './TimetableFinder.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 
-	const LOADER = 'gtfs_loader';
 	// The knobs every timetable must state alike (`_GTFS_APPLY_WINDOW_KNOBS` in the
 	// resolver): a new one takes the first one's.
 	const SHARED = [
@@ -92,35 +91,36 @@
 		const params: Record<string, unknown> = {};
 		const from = first as Record<string, unknown>;
 		for (const knob of SHARED) if (from[knob] !== undefined) params[knob] = from[knob];
-		const sameDays = feeds.every(
-			(f) =>
-				f.params.representative_date === first.representative_date &&
-				String(f.params.date_range) === String(first.date_range)
-		);
-		if (sameDays && first.representative_date) {
+		if (sameDays(feeds) && first.representative_date) {
 			params.representative_date = first.representative_date;
 			if (first.date_range) params.date_range = first.date_range;
 		}
 		return params as GtfsSource['params'];
 	}
 
-	async function append(entry: GtfsSource): Promise<void> {
-		write([...feeds, entry], [...keys, `added-${made++}`]);
+	/** Closes the finder on the timetable it led to. */
+	async function show(index: number): Promise<void> {
 		finding = false;
 		await tick();
-		document.getElementById(`gtfs-card-${feeds.length - 1}`)?.focus();
+		document.getElementById(`gtfs-card-${index}`)?.focus();
+	}
+
+	function append(entry: Pick<GtfsSource, 'params' | 'metadata'>): void {
+		const next = {
+			loader: 'gtfs_loader',
+			preset: null,
+			...entry,
+			params: { ...inherited(), ...entry.params }
+		};
+		write([...feeds, next], [...keys, `added-${made++}`]);
+		void show(feeds.length - 1);
 	}
 
 	// The latest copy: which one a run reads is the project's source pin, moved
 	// on by "Check for source updates".
 	function addCandidate(candidate: Candidate): void {
-		void append({
-			loader: LOADER,
-			preset: null,
-			params: {
-				...inherited(),
-				fetch: { provider: 'mobilitydatabase', feed_id: candidate.feed_id }
-			},
+		append({
+			params: { fetch: { provider: 'mobilitydatabase', feed_id: candidate.feed_id } },
 			metadata: {
 				title: candidate.operator,
 				attribution: candidate.operator,
@@ -132,10 +132,8 @@
 
 	function addUpload(file: { path: string; filename: string }): void {
 		const title = file.filename.replace(/\.zip$/i, '');
-		void append({
-			loader: LOADER,
-			preset: null,
-			params: { ...inherited(), source_path: file.path },
+		append({
+			params: { source_path: file.path },
 			metadata: {
 				title,
 				attribution: title,
@@ -154,8 +152,7 @@
 		// writer): its card is shown instead.
 		const listed = feeds.findIndex((f) => storedLink(f.params.fetch?.url ?? '') === url);
 		if (listed >= 0) {
-			finding = false;
-			void tick().then(() => document.getElementById(`gtfs-card-${listed}`)?.focus());
+			void show(listed);
 			return true;
 		}
 		const citation = linkCitation(url);
@@ -166,11 +163,8 @@
 		} catch {
 			// A malformed escape: the name as written.
 		}
-		void append({
-			loader: LOADER,
-			preset: null,
+		append({
 			params: {
-				...inherited(),
 				fetch: { provider: 'url', feed_id: `link-${crypto.randomUUID().slice(0, 8)}`, url }
 			},
 			metadata: {
@@ -204,7 +198,7 @@
 			<h2 id="gtfs-yours" class="text-base font-semibold">{m.gtfs_yours()}</h2>
 			{#each feeds as feed, i (keys[i])}
 				<TimetableCard
-					id={`gtfs-card-${i}`}
+					id="gtfs-card-{i}"
 					{feed}
 					{projectId}
 					ownDays={days.data?.pick?.per_feed?.[i] ?? null}

@@ -4,6 +4,7 @@ import * as m from '#lib/paraglide/messages.js';
 import { hasText } from '#lib/stores/project/population.js';
 import { SECTION_LABEL } from '#lib/settings/sections.js';
 
+type SectionSlug = keyof typeof SECTION_LABEL;
 type ReadinessStatus = 'complete' | 'missing' | 'warning' | 'optional';
 
 export type ReadinessSection = {
@@ -18,131 +19,56 @@ export type ReadinessSection = {
 	message: string;
 };
 
-export type SettingsGuide = {
+type SettingsGuide = {
 	slug: string;
 	label: string;
 	href: string;
 	hint: string;
 };
 
-// Config-path → settings-section guidance. Keyed by the FIRST config-path
-// segment (a different key space from the section slug). A guide names its
-// section, except 'Sources' for the population/OSM group, which intentionally
-// differs from the sidebar label — so this stays its own table. Only the route
-// is shared, via `settingsHref`. Messages, read when a guide is asked for.
-type Guide = { slug: string; label: () => string; hint: () => string };
-
-const SECTION_GUIDES: Record<string, Guide> = {
-	name: { slug: 'general', label: SECTION_LABEL.general, hint: m.settings_guide_name },
-	codename: { slug: 'general', label: SECTION_LABEL.general, hint: m.settings_guide_name },
-	description: { slug: 'general', label: SECTION_LABEL.general, hint: m.settings_guide_other },
-	country: { slug: 'general', label: SECTION_LABEL.general, hint: m.settings_guide_country },
-	target_year: {
-		slug: 'general',
-		label: SECTION_LABEL.general,
-		hint: m.settings_guide_target_year
-	},
-	region: { slug: 'region', label: SECTION_LABEL.region, hint: m.settings_guide_region },
-	metric_crs: { slug: 'region', label: SECTION_LABEL.region, hint: m.settings_guide_metric_crs },
-	default_source_crs: {
-		slug: 'region',
-		label: SECTION_LABEL.region,
-		hint: m.settings_guide_metric_crs
-	},
+// The section that holds each top-level config key, and what to do there.
+const SECTION_GUIDES: Record<string, [slug: SectionSlug, hint: () => string]> = {
+	name: ['general', m.settings_guide_name],
+	codename: ['general', m.settings_guide_name],
+	description: ['general', m.settings_guide_other],
+	country: ['general', m.settings_guide_country],
+	target_year: ['general', m.settings_guide_target_year],
+	region: ['region', m.settings_guide_region],
+	metric_crs: ['region', m.settings_guide_metric_crs],
+	default_source_crs: ['region', m.settings_guide_metric_crs],
 	// No setting of its own: the grid carries the method.
-	methodology: {
-		slug: 'aggregation',
-		label: SECTION_LABEL.aggregation,
-		hint: m.settings_guide_methodology
-	},
-	aggregation: {
-		slug: 'aggregation',
-		label: SECTION_LABEL.aggregation,
-		hint: m.settings_guide_aggregation
-	},
-	custom_areas: {
-		slug: 'aggregation',
-		label: SECTION_LABEL.aggregation,
-		hint: m.settings_guide_other
-	},
-	population: {
-		slug: 'population',
-		label: SECTION_LABEL.population,
-		hint: m.settings_guide_sources
-	},
-	sources: {
-		slug: 'population',
-		label: m.settings_guide_sources_label,
-		hint: m.settings_guide_sources
-	},
-	street_network: {
-		slug: 'network',
-		label: SECTION_LABEL.network,
-		hint: m.settings_guide_street_network
-	},
-	sample_points: {
-		slug: 'network',
-		label: SECTION_LABEL.network,
-		hint: m.settings_guide_street_network
-	},
-	indicators: {
-		slug: 'indicators',
-		label: SECTION_LABEL.indicators,
-		hint: m.settings_guide_indicators
-	},
-	poi: {
-		slug: 'indicators',
-		label: SECTION_LABEL.indicators,
-		hint: m.settings_guide_indicators
-	},
-	access_scores: {
-		slug: 'indicators',
-		label: SECTION_LABEL.indicators,
-		hint: m.settings_guide_indicators
-	},
-	open_space: {
-		slug: 'open-space',
-		label: SECTION_LABEL['open-space'],
-		hint: m.settings_guide_other
-	},
-	green_space: {
-		slug: 'green-space',
-		label: SECTION_LABEL['green-space'],
-		hint: m.settings_guide_other
-	},
-	urban_heat: {
-		slug: 'urban-heat',
-		label: SECTION_LABEL['urban-heat'],
-		hint: m.settings_guide_other
-	},
-	documentation: {
-		slug: 'report',
-		label: SECTION_LABEL.report,
-		hint: m.settings_guide_other
-	},
-	reporting: {
-		slug: 'report',
-		label: SECTION_LABEL.report,
-		hint: m.settings_guide_other
-	}
+	methodology: ['aggregation', m.settings_guide_methodology],
+	aggregation: ['aggregation', m.settings_guide_aggregation],
+	custom_areas: ['aggregation', m.settings_guide_other],
+	population: ['population', m.settings_guide_sources],
+	street_network: ['network', m.settings_guide_street_network],
+	sample_points: ['network', m.settings_guide_street_network],
+	indicators: ['indicators', m.settings_guide_indicators],
+	poi: ['indicators', m.settings_guide_indicators],
+	access_scores: ['indicators', m.settings_guide_indicators],
+	open_space: ['open-space', m.settings_guide_other],
+	green_space: ['green-space', m.settings_guide_other],
+	urban_heat: ['urban-heat', m.settings_guide_other],
+	documentation: ['report', m.settings_guide_other],
+	reporting: ['report', m.settings_guide_other]
 };
 
-function guideWithHref(g: Guide): SettingsGuide {
-	return { slug: g.slug, label: g.label(), hint: g.hint(), href: relativeSettingsPath(g.slug) };
-}
-
 export function settingsGuideForConfigPath(path: string): SettingsGuide {
-	const parts = path.replace(/^\//, '').split('/');
-	const first = parts[0] || 'name';
-	if (first === 'sources' && parts[1] === 'osm') {
-		return guideWithHref({ slug: 'osm', label: SECTION_LABEL.osm, hint: m.settings_guide_osm });
+	const [first = '', second] = path.replace(/^\//, '').split('/');
+	const guide = (slug: SectionSlug, hint: () => string, label: string = SECTION_LABEL[slug]()) => ({
+		slug,
+		label,
+		hint: hint(),
+		href: relativeSettingsPath(slug)
+	});
+	if (first === 'sources') {
+		if (second === 'osm') return guide('osm', m.settings_guide_osm);
+		if (second === 'gtfs') return guide('gtfs', m.settings_guide_gtfs);
+		// Both mandatory sources at once, so not the Population page's own name.
+		return guide('population', m.settings_guide_sources, m.settings_guide_sources_label());
 	}
-	if (first === 'sources' && parts[1] === 'gtfs') {
-		return guideWithHref({ slug: 'gtfs', label: SECTION_LABEL.gtfs, hint: m.settings_guide_gtfs });
-	}
-	return guideWithHref(
-		SECTION_GUIDES[first] ?? { slug: 'general', label: () => first, hint: m.settings_guide_other }
-	);
+	const known = SECTION_GUIDES[first || 'name'];
+	return known ? guide(...known) : guide('general', m.settings_guide_other, first);
 }
 
 export type ProjectReadiness = {
@@ -199,21 +125,18 @@ export function regionComplete(region: ProjectDraftConfig['region'] | null | und
 	}
 }
 
-function sourceComplete(
-	source: { loader?: string; preset?: string | null; params?: unknown } | null | undefined
-) {
+type Source = { loader?: string; preset?: string | null; params?: unknown } | null | undefined;
+
+function sourceComplete(source: Source): boolean {
 	if (!source || !hasText(source.loader)) return false;
 	if (hasText(source.preset)) return true;
-	const params = source.params;
-	if (!params || typeof params !== 'object') return false;
-	return Object.keys(params).length > 0;
+	const { params } = source;
+	return !!params && typeof params === 'object' && Object.keys(params).length > 0;
 }
 
 /** The population source is usable: the upload preset carries provenance only, so a file
  *  has to be attached; the download presets fetch at apply and need nothing more. */
-function populationSourceComplete(
-	source: { loader?: string; preset?: string | null; params?: unknown } | null | undefined
-): boolean {
+function populationSourceComplete(source: Source): boolean {
 	if (!sourceComplete(source)) return false;
 	if (source?.preset !== 'ghs_pop_2023a') return true;
 	const params = (source.params ?? {}) as Record<string, unknown>;
@@ -266,71 +189,56 @@ function guidanceFor(
 export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadiness {
 	const generalComplete =
 		hasText(config.name) && validCountry(config.country?.code) && validYear(config.target_year);
-	const populationComplete = populationSourceComplete(config.sources.population);
-	const osmComplete = sourceComplete(config.sources.osm);
-	const gtfs = gtfsStatus(config);
 
-	const baseSections: Array<
-		Omit<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity' | 'href'>
-	> = [
-		{
-			slug: 'general',
-			label: SECTION_LABEL.general(),
-			status: generalComplete ? 'complete' : 'missing',
-			required: true,
-			message: generalComplete
-				? m.settings_ready_general_done()
-				: m.settings_ready_general_missing()
-		},
-		{
-			slug: 'region',
-			label: SECTION_LABEL.region(),
-			status: regionComplete(config.region) ? 'complete' : 'missing',
-			required: true,
-			message: regionComplete(config.region)
-				? m.settings_ready_region_done()
-				: m.settings_ready_region_missing()
-		},
-		{
-			slug: 'population',
-			label: SECTION_LABEL.population(),
-			status: populationComplete ? 'complete' : 'missing',
-			required: true,
-			message: populationComplete
-				? m.settings_ready_population_done()
-				: m.settings_ready_population_missing()
-		},
-		{
-			slug: 'osm',
-			label: SECTION_LABEL.osm(),
-			status: osmComplete ? 'complete' : 'missing',
-			required: true,
-			message: osmComplete ? m.settings_ready_osm_done() : m.settings_ready_osm_missing()
-		},
-		{
-			slug: 'network',
-			label: SECTION_LABEL.network(),
-			status: 'complete',
-			required: false,
-			message: m.settings_ready_defaults()
-		},
-		{
-			slug: 'gtfs',
-			label: SECTION_LABEL.gtfs(),
-			status: gtfs.status,
-			required: false,
-			message: gtfs.message
-		},
-		{
-			slug: 'indicators',
-			label: SECTION_LABEL.indicators(),
-			status: 'complete',
-			required: false,
-			message: m.settings_ready_defaults()
-		}
-	];
-	const sections: ReadinessSection[] = baseSections.map((section) => ({
+	const needed = (
+		slug: SectionSlug,
+		complete: boolean,
+		done: () => string,
+		missing: () => string
+	) => ({
+		slug,
+		required: true,
+		status: complete ? ('complete' as const) : ('missing' as const),
+		message: complete ? done() : missing()
+	});
+	const withDefaults = (slug: SectionSlug) => ({
+		slug,
+		required: false,
+		status: 'complete' as const,
+		message: m.settings_ready_defaults()
+	});
+	// The setup order: the first one missing is what every "next" button leads to.
+	const sections: ReadinessSection[] = [
+		needed(
+			'general',
+			generalComplete,
+			m.settings_ready_general_done,
+			m.settings_ready_general_missing
+		),
+		needed(
+			'region',
+			regionComplete(config.region),
+			m.settings_ready_region_done,
+			m.settings_ready_region_missing
+		),
+		needed(
+			'population',
+			populationSourceComplete(config.sources.population),
+			m.settings_ready_population_done,
+			m.settings_ready_population_missing
+		),
+		needed(
+			'osm',
+			sourceComplete(config.sources.osm),
+			m.settings_ready_osm_done,
+			m.settings_ready_osm_missing
+		),
+		withDefaults('network'),
+		{ slug: 'gtfs' as const, required: false, ...gtfsStatus(config) },
+		withDefaults('indicators')
+	].map((section) => ({
 		...section,
+		label: SECTION_LABEL[section.slug](),
 		href: relativeSettingsPath(section.slug),
 		...guidanceFor(section.slug, section.status)
 	}));

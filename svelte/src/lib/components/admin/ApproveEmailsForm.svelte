@@ -16,6 +16,7 @@
 <script lang="ts">
 	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
 	import { api } from '#lib/api/client.js';
+	import type { components } from '#lib/api/schema.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
@@ -26,9 +27,11 @@
 
 	let { onapproved }: { onapproved?: () => void } = $props();
 
+	type Item = components['schemas']['ApprovalOutcome'];
+
 	// An approval is a member invitation created with no mail: the colleague
 	// signs in with Google/GitHub and the verified address does the rest.
-	const LABELS: Record<string, string> = {
+	const LABELS: Record<Item['outcome'], string> = {
 		approved: 'approved',
 		already_member: 'already a member',
 		already_approved: 'already approved',
@@ -42,7 +45,7 @@
 	let days = $state(30);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
-	let items = $state<{ email: string; outcome: string }[] | null>(null);
+	let items = $state.raw<Item[] | null>(null);
 	let copied = $state(false);
 
 	const message = $derived(
@@ -52,18 +55,18 @@
 		const counts: Record<string, number> = {};
 		for (const item of items ?? []) counts[item.outcome] = (counts[item.outcome] ?? 0) + 1;
 		return Object.entries(counts)
-			.map(([outcome, n]) => `${n} ${LABELS[outcome] ?? outcome}`)
+			.map(([outcome, n]) => `${n} ${LABELS[outcome as Item['outcome']] ?? outcome}`)
 			.join(' · ');
 	});
 	const invalid = $derived((items ?? []).filter((item) => item.outcome === 'invalid'));
-	const count = $derived(parseEmails(text).length);
+	const emails = $derived(parseEmails(text));
+	const count = $derived(emails.length);
 	const tooMany = $derived(count > 100);
 	const anyLimited = $derived((items ?? []).some((item) => item.outcome === 'rate_limited'));
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		const emails = parseEmails(text);
-		if (!emails.length || emails.length > 100) return;
+		if (!count || tooMany) return;
 		error = null;
 		busy = true;
 		const { data, error: err } = await withRecentMfa(() =>

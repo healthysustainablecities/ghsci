@@ -1,13 +1,11 @@
 // The app-wide "is analysis running?" signal, fed by the ONE workflow poll
 // the root layout mounts. Readers (query refetch gates, the top-bar badge)
-// consume these getters instead of each mounting their own poller — the same
-// single-writer shape the legacy SSE activeRun store had, minus the SSE and
-// minus the second source of truth.
+// consume these getters instead of each mounting their own poller.
 import { isWorkflowTerminal, type WorkflowState } from '#lib/api/workflow.js';
 import { fromSummary, runProgress, type RunProgress } from '#lib/workflow/progress.js';
 
 class WorkflowActivity {
-	state = $state<WorkflowState | null>(null);
+	state = $state.raw<WorkflowState | null>(null);
 
 	get running(): boolean {
 		return !!this.state && !isWorkflowTerminal(this.state.status);

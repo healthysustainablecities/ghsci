@@ -6,22 +6,9 @@
 	// Everything under a project. The URL is the INPUT; the store stays the state
 	// holder.
 	//
-	// It used to be the other way round: the store held the open project and the
-	// routes were flat, so a deep link opened whichever project the store happened
-	// to have resumed, and two tabs on two projects fought over one localStorage
-	// pointer. Now the id is in the address, this layout syncs the store to it, and
-	// the pointer demotes to a resume hint used only by `/`.
-	//
-	// `open()` is already fetch-before-mutate and already writes the pointer, so
-	// there is no new load path here — just one place that calls it, replacing the
-	// five per-page "no project → bounce home" guards.
-	//
-	// The sync is ONE-directional on purpose. A second effect used to follow the
-	// store back into the address, for a top bar that switched project by mutating
-	// the store without navigating. Both effects read `projectStore.id`, so they
-	// raced: on a switch this effect saw the address still naming the OLD project
-	// and re-opened it — undoing the switch — while the follower sat blocked on
-	// `opening`. The switcher navigates now; one direction, no cycle to arbitrate.
+	// The sync is ONE-directional on purpose. An effect that followed the store back into
+	// the address would race this one: on a switch, this one sees the address still naming
+	// the OLD project and re-opens it. So the switcher navigates.
 	import { page } from '$app/state';
 	import { toast } from 'svelte-sonner';
 	import { projectRouteOf, settingsHref } from '#lib/nav/paths.js';
@@ -86,6 +73,15 @@
 		opening = false;
 	}
 
+	/** A project that cannot be opened is a dead end, not a blank workspace: say so and
+	 *  offer the picker. */
+	function refuse(why: string, left = false) {
+		inFlight = null;
+		opening = false;
+		failed = why;
+		unsaved = left;
+	}
+
 	// Before the pages update: a project the root layout already read (`standBy`) opens
 	// in the very frame its page appears.
 	$effect.pre(() => {
@@ -119,23 +115,14 @@
 		failed = null;
 		unsaved = false;
 		opening = true;
-		// Resolve the row BEFORE opening, and fetch the list if it isn't cached yet.
+		// Resolve the row BEFORE opening, fetching the list if it isn't cached yet, because
+		// `open()` falls back to PUT /draft, which is an upsert:
 		//
-		// Two things ride on this, because `open()` falls back to PUT /draft, which
-		// is an upsert:
-		//
-		//   1. An id that no longer exists must NOT be opened. The upsert would
-		//      recreate it from the blank default draft — a deleted project comes
-		//      back as "Untitled project" instead of the address being a dead end.
-		//      That is what a stale resume pointer does after the database is reset.
-		//   2. `identity` is what lets open() seed a real name for a project that
-		//      has a row but neither a draft nor a snapshot. Without it that project
-		//      is adopted as "Untitled project" and the rename is SAVED.
-		//
-		// This used to read `getQueryData` — cache-only — so a cold load straight to
-		// a project URL saw no list at all and hit BOTH failure modes. `ensureQueryData`
-		// is cached-or-fetch, so the answer is always real. It resolves immediately on
-		// the warm path the switcher takes.
+		//   1. An id that no longer exists (a stale resume pointer after the database is
+		//      reset) would be recreated from the blank default draft, as "Untitled
+		//      project", instead of the address being a dead end.
+		//   2. `identity` lets open() seed a real name for a project that has a row but
+		//      neither a draft nor a snapshot. Without it "Untitled project" is SAVED.
 		void (async () => {
 			let row;
 			try {
@@ -146,17 +133,13 @@
 				// The list is unreachable (offline, API down). Opening blind risks the
 				// upsert; refusing is recoverable, and the message says to retry.
 				if (inFlight !== id) return;
-				inFlight = null;
-				opening = false;
-				failed = 'Could not reach the server to confirm this project. Check your connection.';
+				refuse('Could not reach the server to confirm this project. Check your connection.');
 				return;
 			}
 			if (inFlight !== id) return; // superseded by a newer switch
 
 			if (!row) {
-				inFlight = null;
-				opening = false;
-				failed = 'This project no longer exists. It may have been deleted.';
+				refuse('This project no longer exists. It may have been deleted.');
 				// Drop the resume pointer when it is the thing that sent us here, or
 				// `/` bounces straight back to this dead id on every visit.
 				if (projectStore.id === id) projectStore.close();
@@ -170,12 +153,7 @@
 				await settle(id);
 				return;
 			}
-			inFlight = null;
-			opening = false;
-			// A bad id in the URL is a dead end, not a blank workspace: say so and
-			// offer the picker rather than rendering a project that isn't open.
-			failed = res.message;
-			unsaved = res.unsaved ?? false;
+			refuse(res.message, res.unsaved);
 		})();
 	});
 

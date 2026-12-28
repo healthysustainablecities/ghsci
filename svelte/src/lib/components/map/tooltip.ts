@@ -76,20 +76,11 @@ export const fmt = {
 	 *  ≤30 min (Boeing & Higgs 2022) — which are the SAME cutoffs the
 	 *  `sp_distance_pt_gtfs_freq_{20,30}_m` indicators gate on. So the popup states
 	 *  what the analysis computed, rather than an invented band.
-	 *
-	 *  Classification belongs HERE, not in the loader: it is a view of `headway_min`, and
-	 *  the client classifies what the backend serves. This replaces a `passes_threshold`
-	 *  boolean the GtfsLoader used to bake into `attributes_json` against a configured
-	 *  `threshold_class` — which froze one viz cutoff into the stored data and read as if
-	 *  it drove those indicators. It never did; they gate on their own slug-encoded 20/30.
-	 */
+ It belongs HERE, not in the loader: it is a view of
+	 *  `headway_min`, not a fact about the stop. */
 	headwayClass: (v: unknown) => {
-		// `v == null` FIRST, and not merely via `Number.isFinite`: `Number(null)` is 0, so a
-		// stop with no measurable service (zero in-window trips → `headway_min: null`) would
-		// classify as the BEST possible band. An unmeasurable headway is the worst case, not
-		// the best — the same invariant the indicator predicate enforces. `fieldRow` already
-		// drops empty values before formatting, but this is an exported formatter and the
-		// wrong answer here is silent.
+		// `v == null` FIRST: `Number(null)` is 0, so a stop with no measurable service (zero
+		// in-window trips → `headway_min: null`) would silently read as the BEST band.
 		if (v == null || v === '') return '';
 		const min = Number(v);
 		if (!Number.isFinite(min)) return '';

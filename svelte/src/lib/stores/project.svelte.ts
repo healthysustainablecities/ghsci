@@ -22,11 +22,9 @@ import {
 	writePointer
 } from './project/persistence';
 import { seedFromLatestSnapshot } from './project/snapshot';
-import type { ProjectCreateInput, ProjectDraftConfig } from './project/types';
+import type { ProjectCreateInput, ProjectDraftConfig, ProjectOpenResult } from './project/types';
 
-// Config types live in ./project/types; pure helpers in ./project/defaults. Both
-// are re-exported below so the public surface of `#lib/stores/project.svelte.js` is
-// unchanged for the ~14 consumer files that import from it.
+// Config types live in ./project/types; pure helpers in ./project/defaults.
 export type {
 	GtfsSource,
 	IndicatorsCfg,
@@ -48,8 +46,6 @@ export {
 	restoreDefaultSettings
 } from './project/defaults';
 
-import type { ProjectOpenResult } from './project/types';
-
 // Autosave retry: a transient failure (network blip / backend restart / 5xx)
 // retries with capped exponential backoff so the red "Sync error" clears itself
 // once the backend is reachable again. A 4xx (the draft itself is rejected) is
@@ -66,8 +62,7 @@ interface StoredDraft {
 	version: string | null;
 }
 
-// Editor → draft write contract. The settings editors deliberately use one of
-// TWO patterns (not three ad-hoc ones), each fit for purpose:
+// Editor → draft write contract. The settings editors use one of two patterns:
 //   1. Synchronous editors (General, OSM, Network, Population) mutate
 //      `projectStore.config.<path>` DIRECTLY. There is nothing to validate
 //      before apply, so the edit is final the moment it's made; the autosave
@@ -77,9 +72,6 @@ interface StoredDraft {
 //      preview/validate round-trip with a monotonic `applySeq` + `stillCurrent`
 //      staleness guard — needed ONLY because its validation is async, so a slow
 //      result must not clobber a newer edit (or a switched project).
-// A future editor picks the pattern by whether it needs async validation; no
-// shared `commitField` indirection is warranted (it would wrap a plain, already
-// race-guarded assignment).
 export class ProjectStore {
 	/** Current project id (uuid). Persisted to localStorage so the app
 	 *  resumes the same project on reload. */
@@ -145,22 +137,12 @@ export class ProjectStore {
 		// SSR render: keep static defaults; all persistence is browser-only.
 		if (typeof window === 'undefined') return;
 
-		// Autosave only — NOT the resume, which is the half that talked to the
-		// server. This class is a module singleton, so the constructor runs at
-		// IMPORT time, before the app knows who (or whether) anyone is signed
-		// in. Resuming here meant an anonymous browser immediately issued
-		// `GET /projects/{id}/draft` for the PREVIOUS user's project and could
-		// fire a `PUT` of the cached document, in a retry loop, against a
-		// session that does not exist. The server refused all of it (401), so
-		// nothing leaked — but a signed-out page hammering a write endpoint is
-		// not something to leave running, and the cached paint also put that
-		// user's project name in the shell.
-		//
-		// The autosave effect is inert until `this.id` is set, and the only
-		// things that set it are resume, open and create — all of which now
-		// happen behind the session gate or a deliberate user action. Arming it
-		// here costs one registration and keeps `create()` working without
-		// making every caller remember to prime the store.
+		// Autosave only — NOT the resume. This class is a module singleton, so the
+		// constructor runs at IMPORT time, before the app knows who (or whether)
+		// anyone is signed in: resuming here would ask for the PREVIOUS user's
+		// project, show its name, and PUT its cached document in a retry loop
+		// against no session. The autosave effect is inert until `this.id` is set,
+		// which only resume, open and create do.
 		this.setupAutosave();
 	}
 
@@ -242,9 +224,7 @@ export class ProjectStore {
 		// Allow the next identity to resume; the layout calls this when the
 		// signed-in user changes.
 		this.resumed = false;
-		this.id = '';
-		this.config = defaultProjectDraft();
-		this.lastSavedJson = JSON.stringify(this.config);
+		this.forgetResumed();
 		this.syncStatus = 'synced';
 		this.failure = null;
 		this.version = null;
@@ -389,7 +369,8 @@ export class ProjectStore {
 	async create(input: string | ProjectCreateInput): Promise<ProjectOpenResult> {
 		const id = crypto.randomUUID();
 		// New projects record their grid, method and sample-point filters explicitly
-		// (`applyGrid` below), so no later change of default can move them. HERE and only here, the one brand-new-project path:
+		// (`applyGrid` below), so no later change of default can move them. HERE and
+		// only here, the one brand-new-project path:
 		// `defaultProjectDraft()` is spread under every hydration, where a seed
 		// would stand in for a stored draft that never chose a grid and get saved
 		// back as if it had. Such drafts resolve to the backend default; the ones
@@ -496,9 +477,8 @@ export class ProjectStore {
 	 *    pointer stays, and the project layout opens the project its address names. */
 	private async hydrate(): Promise<void> {
 		// Suppress autosave for the whole fetch+apply window (see `hydrating`).
-		// Set synchronously here — the constructor's `void this.hydrate()` runs this
-		// far before `setupAutosave()` registers the effect, so its first pass
-		// already sees `hydrating === true`.
+		// Set synchronously, so the autosave effect that the resumed `id` and `config`
+		// wake already sees it.
 		this.hydrating = true;
 		// The id this resume is FOR. A URL-driven open() can land while this fetch is
 		// in flight; re-reading `this.id` after the await then applied the POINTER
@@ -668,10 +648,9 @@ export class ProjectStore {
 			// Another project is open by now: this is not about its settings.
 			if (pending.id !== this.id) return true;
 			const statusCode = response?.status ?? 0;
-			// 404 is now reachable and is NOT transient: the draft endpoint is
+			// 404 is NOT transient: the draft endpoint is
 			// update-only, so it means this project was deleted (another tab, another
-			// user) while it was open here. Retrying cannot help, and the old upsert
-			// would have silently undone that delete. Surface the error and stop.
+			// user) while it was open here. Retrying cannot help: surface the error and stop.
 			transient = statusCode === 0 || statusCode >= 500;
 			lost = [0, 502, 504].includes(statusCode); // a proxy's word, not the server's
 			if (statusCode === 404) this.pending = null; // and nothing is left to keep

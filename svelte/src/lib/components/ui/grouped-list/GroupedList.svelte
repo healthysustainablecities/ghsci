@@ -38,7 +38,6 @@
 		checked,
 		label,
 		placeholder = m.grouped_list_search(),
-		chips = true,
 		footer,
 		class: className
 	}: {
@@ -54,7 +53,6 @@
 		checked?: (item: T) => boolean | undefined;
 		label: string;
 		placeholder?: string;
-		chips?: boolean;
 		/** Pinned under the list, e.g. the downloads' format and button. */
 		footer?: Snippet;
 		class?: string;
@@ -77,12 +75,12 @@
 			}))
 			.filter((g) => g.items.length > 0)
 	);
-	let root = $state<HTMLElement | null>(null);
+	let root: HTMLElement;
 
 	function onKey(event: KeyboardEvent) {
 		if (event.key !== '/') return;
 		if ((event.target as HTMLElement).closest('input, textarea, [contenteditable]')) return;
-		const input = root?.querySelector<HTMLInputElement>('[data-grouped-search]');
+		const input = root.querySelector<HTMLInputElement>('[data-grouped-search]');
 		if (!input || !input.offsetParent) return;
 		event.preventDefault();
 		input.focus();
@@ -122,7 +120,7 @@
 		</kbd>
 	</label>
 
-	{#if chips && groups.length > 1}
+	{#if groups.length > 1}
 		<!-- One row that scrolls sideways: the groups never push the list down. -->
 		<div class="flex shrink-0 gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
 			{#each [{ key: null, label: m.grouped_list_all(), chip: m.grouped_list_all() }, ...groups] as g (g.key ?? 'all')}

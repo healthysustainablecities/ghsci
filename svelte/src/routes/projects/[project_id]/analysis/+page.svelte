@@ -8,17 +8,15 @@
 	// indicator is auto-selected and painted from its value raster (ADR 0027),
 	// classed by a scale computed client-side from its value summary.
 	// With nothing computed yet, the page prompts to compute indicators.
-	//
-	import { untrack } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ChevronDown, Clock, Layers, TriangleAlert } from '@lucide/svelte';
 	import { MediaQuery, SvelteURL } from 'svelte/reactivity';
 	import {
 		createAnalysisResultsController,
-		type PaintFrame,
 		type ResultFrame
 	} from '#lib/analysis/resultsController.svelte.js';
+	import { createPictureController, wordsOf } from '#lib/analysis/pictureController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
 	// The side panel's views and the layer list load after the map: they carry the
 	// search list, the style controls and the download list, none of which the
@@ -32,10 +30,7 @@
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { getProjectReadiness } from '#lib/settings/readiness.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
-	import {
-		createAccessController,
-		type LegendWords
-	} from '#lib/analysis/accessController.svelte.js';
+	import { createAccessController } from '#lib/analysis/accessController.svelte.js';
 	import { createAreasController } from '#lib/analysis/areasController.svelte.js';
 	import AnalysisSidePanel, {
 		type SideView
@@ -48,20 +43,17 @@
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
-	import type { AccessAnswer, AccessMode } from '#lib/api/access.js';
-	import { foldClasses, percentText, type ClassTally } from '#lib/choropleth/index.js';
+	import type { AccessMode } from '#lib/api/access.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import { areaTally } from '#lib/components/analysis/areaModel.js';
 	import { nextShown } from '#lib/components/layers/surfaces.js';
-	import { upcomingTopics, type PickableMetric } from '#lib/components/analysis/indicatorModel.js';
+	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { WIDE_SCREEN } from '#lib/utils.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import { useRasterTileJson } from '#lib/api/layers.js';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { refetchFailedReads } from '#lib/api/queryClient.js';
-	import { rasterReady } from '#lib/async/rasterReady.svelte.js';
 
 	const queryClient = useQueryClient();
 	const projectId = () => projectStore.id;
@@ -122,13 +114,10 @@
 	});
 
 	// --- input layers -------------------------------------------------------
-	// The workspace draws the pipeline's produced layers UNDER the indicator
-	// surface, so an input can be overlaid on a result without changing page — the
-	// rule ArcGIS Map Viewer follows, where analysis output joins the same Layers
-	// pane as its inputs. Visibility is the page's own $state (the panel mutates it
-	// by reference) and persists per project, exactly as Explore did.
+	// The pipeline's produced layers are drawn UNDER the indicator surface, so an input
+	// can be overlaid on a result. Which are visible persists per project.
 	// With a `region` entry in the manifest, the Input layers checkbox is the ONE
-	// control over the boundary — on by default (seeded above), and off means off.
+	// control over the boundary — on by default (`seedAnalysisLayers`), and off means off.
 	// The map's stand-in boundary is for a project that has no entry to toggle yet.
 
 	// What the indicator panel previews while a run computes: the catalog's
@@ -187,103 +176,16 @@
 		areas: areas.published !== null,
 		mode: accessMode
 	}));
-	// --- the squares on screen ------------------------------------------------------
-	/** The legend's words for a metric read as it is. A unit that explains itself in
-	 *  brackets ("score (0 to 100)") is left to the information button. */
-	const wordsOf = (name: string, unit: string): LegendWords => ({
-		title: unit && !unit.includes('(') ? `${name} (${unit})` : name,
-		fullName: name,
-		...(unit.startsWith('%') && { formatUnit: percentText })
-	});
-	/** All the page says of the squares on the map. It is held whole: colours, title,
-	 *  shares and chart change together, once the next tiles are in. */
-	type Picture = {
-		projectId: string;
-		frame: ResultFrame;
-		metric: PickableMetric | null;
-		paint: PaintFrame;
-		legend: LegendWords;
-		/** The squares and residents per class of `paint`; null while unknown. */
-		classes: ClassTally | null;
-		counting: boolean;
-		/** The access answer it is drawn from, for an access metric. */
-		access: AccessAnswer | null;
-	};
-	/** The squares of the reader's choice; null while the walking distance is on its way,
-	 *  since the published ones would say something else. */
-	const wanted = $derived.by<Picture | null>(() => {
-		const { frame, paintFrame, paintedMetric, paintedLabel, paintedUnit, classes, classesPending } =
-			results;
-		const { paint, legend, reading } = access;
-		if (!frame || !paintFrame) return null;
-		const of = areas.published ? null : access.answer;
-		if (!areas.published && accessMode === 'distance' && reading) return null;
-		const painted = (of && paint) || paintFrame;
-		return {
-			projectId: projectId(),
-			frame,
-			metric: paintedMetric,
-			paint: painted,
-			legend: (of && legend) || {
-				...wordsOf(paintedLabel, paintedUnit),
-				about: paintedMetric && {
-					summary: paintedMetric.summary,
-					detail: `${paintedUnit} · ${paintedMetric.paint.grainLabel}`,
-					basis: paintedMetric.paint.basisNote
-				}
-			},
-			classes: of ? of.view.classes && foldClasses(of.view.classes, painted.scale.breaks) : classes,
-			counting: !of && classesPending,
-			access: of
-		};
-	});
-	let held = $state.raw<Picture | null>(null);
-	const picture = $derived(results.frame && held?.projectId === projectId() ? held : wanted);
-	const urlsOf = (paint: PaintFrame | undefined) =>
-		[paint?.rasterUrl, paint?.noneUrl].filter((url) => url != null);
-	const nextUrls = $derived.by(() => {
-		const shown = urlsOf(picture?.paint);
-		return urlsOf(wanted?.paint).filter((url) => !shown.includes(url));
-	});
-	const next = rasterReady(() => nextUrls);
-	const paintedTileJsons = [
-		useRasterTileJson(() => picture?.paint.rasterUrl ?? null),
-		useRasterTileJson(() => picture?.paint.noneUrl ?? null)
-	];
-	const rasterFailed = $derived(paintedTileJsons.map((one) => one.failed).includes(true));
-	const viewGone = $derived(rasterFailed && !!picture?.access?.view.exploratory);
-	let committed: ResultFrame | null = null; // not reactive: read only by the effect below
-	$effect(() => {
-		const { frame, paintFrame, stagedFrame } = results;
-		const ready = next.ready;
-		// A new frame came with its tiles in: the controller has waited for them, but for a
-		// walk's, which are waited for here.
-		const arrived =
-			!!frame && frame !== committed && wanted?.paint === paintFrame && !byWalk(frame.item);
-		committed = frame;
-		// Nothing is held under the areas: the squares are off the map. Nor a view whose
-		// raster is gone, which the controller answers for.
-		if (!frame || areas.published || viewGone) held = null;
-		else if (wanted && (arrived || (ready && !(nextUrls.length && stagedFrame)))) held = wanted;
-	});
-	const stagedFrame = $derived(
-		results.stagedFrame ?? (nextUrls.length ? (wanted?.paint ?? null) : null)
+	/** The squares on screen, held whole until the next ones are in. */
+	const squares = createPictureController(
+		projectId,
+		results,
+		access,
+		areas,
+		() => accessMode,
+		byWalk
 	);
-	const tilesReady = (url: string) => {
-		next.tilesReady(url);
-		results.tilesReady(url);
-	};
-	// The metric still on screen, picked again: its raster is on the map, not staged there.
-	$effect(() => {
-		const url = results.stagedFrame?.rasterUrl;
-		if (url && urlsOf(picture?.paint).includes(url)) untrack(() => results.tilesReady(url));
-	});
-	/** Another metric than the one on screen is on its way. */
-	const switching = $derived(
-		results.switching || (!!results.frame && picture?.frame.item.slug !== results.frame.item.slug)
-	);
-	const paintedLabel = $derived(picture?.metric?.label ?? picture?.frame.item.name ?? '');
-	const paintedUnit = $derived(picture?.metric?.paint.unitLabel ?? '');
+	const picture = $derived(squares.current);
 	/** What the access control speaks of: the map's answer, or the latest while the map has
 	 *  nothing yet. */
 	const controlled = $derived.by(() => {
@@ -297,7 +199,7 @@
 	);
 	/** Nothing will paint for the chosen metric: its distribution, or the raster the map
 	 *  is given, could not be read. */
-	const mapFailed = $derived(results.failed || rasterFailed);
+	const mapFailed = $derived(results.failed || squares.failed);
 
 	// What the panels receive. GETTERS, not a snapshot: each access re-reads its
 	// source, so panels stay reactive without this file duplicating their state.
@@ -500,7 +402,7 @@
 								class="flex h-full min-w-0 flex-1 items-center gap-2.5 px-3.5 text-left text-sm font-medium"
 							>
 								<span class="min-w-0 flex-1 truncate">
-									{areaFrame?.measure.label || paintedLabel || msg.analysis_choose_indicator()}
+									{areaFrame?.measure.label || squares.label || msg.analysis_choose_indicator()}
 								</span>
 								<ChevronDown class="text-muted-foreground size-4" aria-hidden="true" />
 							</button>
@@ -523,12 +425,12 @@
 				<ResultsMap
 					projectId={projectStore.id}
 					frame={picture?.paint ?? null}
-					staged={stagedFrame}
-					onTilesReady={tilesReady}
+					staged={squares.staged}
+					onTilesReady={squares.tilesReady}
 					grain="grid_cell"
-					metricLabel={paintedLabel}
-					metricUnit={paintedUnit}
-					waiting={switching ? msg.loading_named({ name: results.selectedLabel }) : null}
+					metricLabel={squares.label}
+					metricUnit={squares.unit}
+					waiting={squares.switching ? msg.loading_named({ name: results.selectedLabel }) : null}
 					regionBounds={layerState.regionBounds}
 					regionLoading={layerState.regionBoundsLoading}
 					regionFetchable={layerState.ready}
@@ -548,7 +450,6 @@
 
 			<!-- How an access metric is read, while one is painted. -->
 			{#if showAccessControl && controlled}
-				{@const walk = controlled.mode === 'distance' ? controlled.view.classes : null}
 				<AccessDistanceControl
 					{access}
 					mode={accessMode}
@@ -557,7 +458,7 @@
 						writeView();
 					}}
 					view={(accessMode === 'within' && access.answer?.view) || controlled.view}
-					tally={walk}
+					tally={controlled.mode === 'distance' ? controlled.view.classes : null}
 					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
 				/>
 			{/if}
@@ -571,8 +472,8 @@
 						item: distribution.frame.item,
 						summary: distribution.frame.summary,
 						scale: distribution.paint.scale,
-						label: paintedLabel,
-						unit: paintedUnit,
+						label: squares.label,
+						unit: squares.unit,
 						city: distribution.frame.city,
 						class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
 					}}
@@ -601,7 +502,7 @@
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
 					 its raster file is not written. Gone as soon as the file is. There is
 					 nothing to do but wait. -->
-				{#if picture && !urlsOf(picture.paint).length && !areaFrame && results.indicatorVisible && !switching}
+				{#if squares.unwritten && !areaFrame && results.indicatorVisible && !squares.switching}
 					<p
 						role="status"
 						data-testid="map-blocked"
@@ -687,7 +588,7 @@
 					data-testid="results-legend"
 					class={[
 						'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity',
-						switching && 'dim-late'
+						squares.switching && 'dim-late'
 					]}
 				>
 					<GraduatedLegend

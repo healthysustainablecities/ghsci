@@ -2,7 +2,6 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
-	import { cn } from '#lib/utils.js';
 	import { around } from '#lib/i18n/around.js';
 	import * as m from '#lib/paraglide/messages.js';
 
@@ -63,11 +62,11 @@
 			</div>
 		{/if}
 		<div class="flex justify-end gap-3 pt-2">
-			<AlertDialog.Cancel class={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}>
+			<AlertDialog.Cancel class={buttonVariants({ variant: 'outline', size: 'sm' })}>
 				{m.confirm_cancel()}
 			</AlertDialog.Cancel>
 			<AlertDialog.Action
-				class={cn(buttonVariants({ variant: destructive ? 'destructive' : 'default', size: 'sm' }))}
+				class={buttonVariants({ variant: destructive ? 'destructive' : 'default', size: 'sm' })}
 				disabled={confirmDisabled}
 				onclick={() => {
 					open = false;

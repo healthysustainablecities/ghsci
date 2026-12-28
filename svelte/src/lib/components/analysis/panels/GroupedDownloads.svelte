@@ -103,6 +103,17 @@
 		'hover:bg-background text-muted-foreground hover:text-foreground shrink-0 rounded px-1.5 py-0.5 text-xs';
 </script>
 
+{#snippet tick(ticked: Set<string>, key: string, name: string, shown = name)}
+	<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+		<Checkbox
+			checked={ticked.has(key)}
+			onCheckedChange={() => flip(ticked, key)}
+			aria-label={name}
+		/>
+		<span class="min-w-0 flex-1 truncate" title={name}>{shown}</span>
+	</label>
+{/snippet}
+
 <GroupedList
 	as="list"
 	class="h-full"
@@ -141,28 +152,12 @@
 				</Button>
 			{/if}
 		{:else if row.kind === 'metric'}
-			<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-				<Checkbox
-					checked={dl.metricKeys.has(row.metric.key)}
-					onCheckedChange={() => flip(dl.metricKeys, row.metric.key)}
-					aria-label={row.metric.label}
-				/>
-				<span class="min-w-0 flex-1 truncate" title={row.metric.label}>
-					{shortLabel(row.metric.label)}
-				</span>
-			</label>
+			{@render tick(dl.metricKeys, row.key, row.metric.label, shortLabel(row.metric.label))}
 			{#if row.metric.key === workspace.selectedFamilyKey}
 				<span class="text-muted-foreground shrink-0 text-xs">{msg.download_on_map()}</span>
 			{/if}
 		{:else if row.kind === 'layer'}
-			<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-				<Checkbox
-					checked={dl.layerSlugs.has(row.key)}
-					onCheckedChange={() => flip(dl.layerSlugs, row.key)}
-					aria-label={row.name}
-				/>
-				<span class="min-w-0 flex-1 truncate" title={row.name}>{row.name}</span>
-			</label>
+			{@render tick(dl.layerSlugs, row.key, row.name)}
 			<span class="text-muted-foreground shrink-0 text-xs tabular-nums">
 				{row.layers[0].render_as === 'raster' ? 'GeoTIFF' : formatNumber(row.layers[0].count)}
 			</span>

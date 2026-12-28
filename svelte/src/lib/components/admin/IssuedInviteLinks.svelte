@@ -16,10 +16,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 
 	// The one place an issued invitation link is shown, rendered at the top of
-	// BOTH admin panels off one store. Before this, the two panels disagreed
-	// about what had just happened: one showed a naked URL belonging to nobody
-	// visible, the other copied it to the clipboard unasked and said so in a
-	// toast that then vanished.
+	// BOTH admin panels off one store.
 
 	let error = $state<string | null>(null);
 	let revealed = $state<Record<string, boolean>>({});
@@ -40,14 +37,8 @@
 	// passing — otherwise a link stays on an unattended screen until somebody
 	// interacts. A minute's granularity on an hour-long window is plenty.
 	//
-	// Gated on there being anything to expire, so with an empty list there is no
-	// timer at all and this can never be a stray interval keeping a page — or a
-	// test runner — alive.
-	//
-	// The gate is a BOOLEAN, not `list.length`: reading the length would re-run
-	// the effect on every add and dismiss, tearing the interval down and
-	// restarting its sixty seconds each time. This way it re-runs only when the
-	// list crosses between empty and not.
+	// No timer for an empty list. The gate is a BOOLEAN, not `list.length`, which
+	// would restart the sixty seconds on every add and dismiss.
 	const hasLinks = $derived(issuedInvites.list.length > 0);
 	$effect(() => {
 		if (!hasLinks) return;
@@ -66,12 +57,8 @@
 	 *  screen that gets shared and screenshotted, and the token in a fragment is
 	 *  a complete credential to anyone who can read it.
 	 *
-	 *  No "marker missing" branch. Every invite URL is built by one server
-	 *  f-string (`{prefix}/invite#token={raw}`), so the marker is structurally
-	 *  always there — and a guard returning the URL untouched would fail OPEN on
-	 *  a credential. Without one, a hypothetical missing marker yields
-	 *  `indexOf` of -1 and simply masks from an arbitrary earlier offset, which
-	 *  is the direction to fail in. */
+	 *  No "marker missing" branch: the server always writes it, and a guard
+	 *  returning the URL untouched would fail OPEN on a credential. */
 	function masked(url: string): string {
 		const marker = '#token=';
 		const keep = url.indexOf(marker) + marker.length + 4;

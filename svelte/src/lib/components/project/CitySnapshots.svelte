@@ -10,7 +10,8 @@
 	import type { components } from '#lib/api/schema.js';
 	import { problemMessage, settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
+	import { ConfirmedAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -32,8 +33,7 @@
 	let label = $state('');
 	let saving = $state(false);
 	let failure = $state<{ title: string; description: string } | null>(null);
-	let deleting = $state<CitySnapshot | null>(null);
-	let confirmOpen = $state(false);
+	const deletion = new ConfirmedAction();
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
@@ -58,13 +58,12 @@
 		await client.invalidateQueries({ queryKey: queryKeys.citySnapshots(id) });
 	}
 
-	async function remove() {
+	async function remove(snapshot: CitySnapshot) {
 		const id = projectId;
-		if (!deleting) return;
 		failure = null;
 		const { error } = await settled(
 			api.DELETE('/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}', {
-				params: { path: { project_id: id, snapshot_id: deleting.id } }
+				params: { path: { project_id: id, snapshot_id: snapshot.id } }
 			})
 		);
 		if (error)
@@ -135,10 +134,13 @@
 						size="icon"
 						class="text-muted-foreground hover:text-destructive"
 						aria-label={m.snapshots_delete({ label: snapshot.label })}
-						onclick={() => {
-							deleting = snapshot;
-							confirmOpen = true;
-						}}
+						onclick={() =>
+							deletion.ask({
+								title: m.snapshots_delete_title({ label: snapshot.label }),
+								description: m.snapshots_delete_description(),
+								confirmLabel: m.confirm_delete(),
+								run: () => remove(snapshot)
+							})}
 					>
 						<Trash2 class="size-4" aria-hidden="true" />
 					</Button>
@@ -152,9 +154,4 @@
 	{/if}
 </section>
 
-<ConfirmDialog
-	bind:open={confirmOpen}
-	title={m.snapshots_delete_title({ label: deleting?.label ?? '' })}
-	description={m.snapshots_delete_description()}
-	onconfirm={remove}
-/>
+<ConfirmedActionDialog action={deletion} />

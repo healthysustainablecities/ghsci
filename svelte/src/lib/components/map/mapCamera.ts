@@ -12,14 +12,7 @@ const DEFAULT_FIT_OPTIONS: FitBoundsOptions = { ...MAP_FIT, animate: false };
 export function isValidBbox(bbox: MapBbox | null | undefined): bbox is MapBbox {
 	if (!bbox) return false;
 	const [minLng, minLat, maxLng, maxLat] = bbox;
-	return (
-		Number.isFinite(minLng) &&
-		Number.isFinite(minLat) &&
-		Number.isFinite(maxLng) &&
-		Number.isFinite(maxLat) &&
-		minLng < maxLng &&
-		minLat < maxLat
-	);
+	return bbox.every(Number.isFinite) && minLng < maxLng && minLat < maxLat;
 }
 
 export function bboxKey(bbox: MapBbox | null | undefined, scope = ''): string | null {

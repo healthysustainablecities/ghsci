@@ -3,10 +3,10 @@
 // The bar names steps ("5 of 11 done"), so it measures steps: a phase fills by
 // the share of its steps finished, and the run is the average of its phases,
 // the equal cells the bar draws. The fill, the percent and the count are one
-// number, on a first run too. An estimate from earlier runs cannot be that: a
-// cached run of a phase takes a hundredth of a cold one, and a percent paced by
-// it strayed 50 points from the steps. A long step holds the fill still; its
-// name and the clock say the run is going.
+// number. Never an estimate from earlier runs: a cached run of a phase takes a
+// hundredth of a cold one, and a percent paced by it strayed 50 points from the
+// steps. A long step holds the fill still; its name and the clock say the run is
+// going.
 //
 // Pure: everything it needs is on the phases.
 import type { WorkflowPhase } from '#lib/api/workflow.js';
@@ -24,9 +24,9 @@ export type CountedPhase = {
 	inRun?: boolean;
 };
 
-export type SegmentState = 'done' | 'running' | 'queued' | 'stopped';
+type SegmentState = 'done' | 'running' | 'queued' | 'stopped';
 
-export type RunSegment = {
+type RunSegment = {
 	key: string;
 	/** 0–1. Never 1 before the phase has really ended. */
 	fill: number;

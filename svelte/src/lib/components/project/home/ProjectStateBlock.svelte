@@ -30,16 +30,12 @@
 	// supporting line, and — depending on the branch — either why the outputs went
 	// out of date, or the setup steps still to do.
 	//
-	// What it deliberately does NOT have: a run control (Analysis owns every one)
-	// and a progress bar (the run's status owns progress; a second bar with a
-	// second denominator is what made the old surfaces disagree).
+	// Deliberately no run control (Analysis owns every one) and no progress bar (the
+	// run's status owns progress; a second one with another denominator would disagree).
 	//
-	// `stages` is the glance tier of the two outputs — Shneiderman's overview to
-	// Analysis' detail. The counts are the SETTLED ones: `projectIndicatorsQuery`
-	// deliberately never polls (watching it made rows flip one at a time mid-run),
-	// so during a run the status word goes live and the tally holds until the run
-	// lands. Since nothing here animates, a held number can't contradict a moving
-	// bar the way the old stage cards did.
+	// `stages` is the glance tier of the two outputs. The counts are the SETTLED ones:
+	// `projectIndicatorsQuery` never polls (rows would flip one at a time mid-run), so
+	// during a run the status word goes live and the tally holds until the run lands.
 	let {
 		title,
 		detail = '',
@@ -71,9 +67,7 @@
 	{/if}
 
 	{#if reasons.length}
-		<!-- The API has always sent reason codes and nothing rendered them, so
-			 "out of date" was a verdict with no cause. This is the only place in the
-			 app that says WHICH change invalidated the results. -->
+		<!-- The only place in the app that says WHICH change invalidated the results. -->
 		<ul class="text-muted-foreground mt-3 space-y-1 text-sm">
 			{#each reasons as reason (reason)}
 				<li class="flex gap-2">
@@ -91,8 +85,10 @@
 					<a
 						href={step.href}
 						aria-current={step.next ? 'step' : undefined}
-						class={'group/row flex items-center gap-3 rounded-lg px-2 py-2 transition-colors ' +
-							(step.next ? 'bg-foreground/[0.05] ring-border ring-1' : 'hover:bg-accent')}
+						class={[
+							'group/row flex items-center gap-3 rounded-lg px-2 py-2 transition-colors',
+							step.next ? 'bg-foreground/[0.05] ring-border ring-1' : 'hover:bg-accent'
+						]}
 					>
 						<span class="shrink-0">
 							{#if step.done}
@@ -114,8 +110,10 @@
 						</span>
 						<span class="min-w-0 flex-1">
 							<span
-								class={'block text-sm font-medium ' +
-									(step.done ? 'text-muted-foreground line-through' : 'text-foreground')}
+								class={[
+									'block text-sm font-medium',
+									step.done ? 'text-muted-foreground line-through' : 'text-foreground'
+								]}
 							>
 								{step.label}
 							</span>
@@ -134,8 +132,7 @@
 	{/if}
 
 	{#if stages.length}
-		<!-- One divided list, not a row of floating cards: the two outputs are
-			 parts of one project state, and bordered boxes said otherwise. -->
+		<!-- One divided list, not cards: the two outputs are parts of one project state. -->
 		<div class="mt-3 border-t pt-1">
 			{#each stages as stage (stage.label)}
 				<a

@@ -13,7 +13,8 @@
 		AOI_BUFFER_FILTER,
 		AOI_REGION_FILTER,
 		aoiBufferLinePaint,
-		aoiRegionLinePaint
+		aoiRegionLinePaint,
+		geometryCollection
 	} from '#lib/components/map/aoi.js';
 
 	// `showBuffer` toggles the dashed acquisition halo. The input layers draw it
@@ -45,29 +46,8 @@
 		() => version
 	);
 
-	// The fallback gets its OWN source and layer ids, and that is not cosmetic.
-	// Two AoiLayers can be mounted at once — ManifestLayers draws the manifest's
-	// `region` entry while a second instance draws the stand-in boundary — and
-	// the second to mount throws `Source "region" already exists.`, silently losing
-	// a layer. The real path used to be self-limiting because it waited on a fetch;
-	// the fallback resolves from a warm cache on the FIRST frame, which is enough to
-	// lose that race. Distinct ids remove the hazard instead of timing it.
-	const preview = $derived<GeoJSON.FeatureCollection | null>(
-		fallbackGeometry
-			? {
-					type: 'FeatureCollection',
-					features: [{ type: 'Feature', geometry: fallbackGeometry, properties: {} }]
-				}
-			: null
-	);
-
-	// Respect the global zoom-scaling preference (live-applied via RawLayer diff).
-	// The region is a layer like any other: the Preferences route and the layer
-	// panel's styling menu both offer it a colour, width and opacity. They wrote
-	// overrides that nothing read, because the AOI paint was pinned to its
-	// constants — setting the boundary's width did nothing. Resolving here restores
-	// the promise; with no override this returns the catalog entry, which IS the
-	// canonical AOI style, so the default depiction is unchanged.
+	// The region is a layer like any other: the layer panel's styling menu offers it a
+	// colour, width and opacity. With no override this is the canonical AOI style.
 	const regionStyle = $derived(resolveLayerStyle('region', undefined, prefsStore.prefs));
 </script>
 
@@ -92,11 +72,13 @@
 			/>
 		{/if}
 	</GeoJSONSource>
-{:else if preview}
+{:else if fallbackGeometry}
 	<!-- The draft preview, drawn with the SAME canonical paint so the boundary looks
-	     identical wherever it comes from. No buffer: the draft has no acquisition
-	     halo, and no filter is needed since this collection holds only the boundary. -->
-	<GeoJSONSource id="region-preview" data={preview}>
+	     identical wherever it comes from, and no buffer: the draft has none. Its OWN
+	     source and layer ids: two AoiLayers can be mounted at once (ManifestLayers' and
+	     the results map's stand-in), and a second `region` source throws `Source "region"
+	     already exists.`, silently losing a layer. -->
+	<GeoJSONSource id="region-preview" data={geometryCollection(fallbackGeometry)}>
 		<LineLayer
 			id="region-preview:line"
 			paint={aoiRegionLinePaint(regionStyle, themeStore.resolved)}

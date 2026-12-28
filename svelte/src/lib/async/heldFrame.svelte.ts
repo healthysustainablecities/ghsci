@@ -5,16 +5,12 @@
 // swap happens in a single paint. Source-agnostic (TanStack queries, promises, …) — the
 // consumer owns the fetching.
 //
-// Why a controller (mirrors `MapCamera`): drive it from ONE consumer `$effect` with the
-// current key, whether ALL its sources are ready, and a builder that snapshots them.
-// `sync` is imperative + idempotent, so the unit is synchronously testable and the
-// component owns the effect (no effect hidden inside the primitive).
+// Drive it from ONE consumer `$effect`, as `MapCamera`: `sync` is imperative and
+// idempotent, so it is synchronously testable and no effect hides in here.
 import { untrack } from 'svelte';
 
-// One type param, not two: the single call site keys frames by string, and a
-// generic key bought nothing at that arity.
 export class HeldFrame<F> {
-	#committed = $state<{ key: string; frame: F } | null>(null);
+	#committed = $state.raw<{ key: string; frame: F } | null>(null);
 	#target = $state<string | null>(null);
 
 	/** Call from a consumer `$effect`. `key` identifies the selected target (null =

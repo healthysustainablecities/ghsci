@@ -1,6 +1,4 @@
 <script lang="ts">
-	import { Card } from '#lib/components/ui/card/index.js';
-	import { debounced } from '#lib/async/debounced.svelte.js';
 	// Finding timetables: the catalogue's feeds whose box crosses the study area,
 	// ranked by how much of it they cover, each checked (four at a time). A feed
 	// is listed once its check finds stops in the area; until then its place holds
@@ -14,9 +12,11 @@
 	import Search from '@lucide/svelte/icons/search';
 	import { createQueries } from '@tanstack/svelte-query';
 	import type * as GeoJSON from 'geojson';
+	import { debounced } from '#lib/async/debounced.svelte.js';
 	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
 	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card } from '#lib/components/ui/card/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -61,6 +61,7 @@
 	let search = $state('');
 	const settledSearch = debounced(() => search.trim(), 300, '');
 	const q = $derived(settledSearch.current);
+	const searching = $derived(q !== '');
 
 	// The server reads the SAVED draft's study area: ask once it is saved, so an
 	// answer for the old area is never kept under the new one.
@@ -74,15 +75,10 @@
 	const rows = $derived([...current, ...expired, ...wide]);
 	const wideIds = $derived(new Set(wide.map((r) => r.feed_id)));
 
+	/** Asked of its publisher: a wide one only once they are opened. */
+	const isChecked = (r: Candidate) => r.downloadable && (wideOpen || !wideIds.has(r.feed_id));
 	const checks = createQueries(() => ({
-		queries: rows.map((r) =>
-			gtfsCheckOptions(
-				projectId,
-				region,
-				r.feed_id,
-				synced && r.downloadable && (wideOpen || !wideIds.has(r.feed_id))
-			)
-		)
+		queries: rows.map((r) => gtfsCheckOptions(projectId, region, r.feed_id, synced && isChecked(r)))
 	}));
 	const checkOf = $derived(new Map(rows.map((r, i) => [r.feed_id, checks[i]])));
 	const twins = $derived(
@@ -97,7 +93,6 @@
 		)
 	);
 	const checked = $derived(checks.filter((c) => c.data || c.isError).length);
-	const searching = $derived(q !== '');
 
 	/** What the page does with a row: list it (stops in the area), leave it out
 	 *  (none), fold it (cannot be checked from here), or wait for its check. */
@@ -125,9 +120,7 @@
 	const waitingWide = $derived(
 		wideOpen && !searching && wide.some((r) => verdict(r) === 'pending')
 	);
-	const enabledCount = $derived(
-		rows.filter((r) => r.downloadable && (wideOpen || !wideIds.has(r.feed_id))).length
-	);
+	const enabledCount = $derived(rows.filter(isChecked).length);
 
 	let pointed = $state<string | null>(null);
 	const shown = $derived(pointed ?? listedCurrent[0]?.feed_id ?? null);
@@ -188,6 +181,25 @@
 		onadd={() => onadd(candidate)}
 		onpoint={() => (pointed = candidate.feed_id)}
 	/>
+{/snippet}
+
+{#snippet rowList(label: string, candidates: Candidate[])}
+	<ul aria-label={label} class="divide-y border-t">
+		{#each candidates as candidate (candidate.feed_id)}
+			{@render row(candidate)}
+		{/each}
+	</ul>
+{/snippet}
+
+{#snippet unchecked(candidates: Candidate[], className: string)}
+	{#if candidates.length}
+		<details class={className}>
+			<summary class="text-muted-foreground cursor-pointer px-4 py-3 text-sm">
+				{m.gtfs_unchecked_group({ count: candidates.length })}
+			</summary>
+			{@render rowList(m.gtfs_unchecked_timetables(), candidates)}
+		</details>
+	{/if}
 {/snippet}
 
 <Card aria-labelledby="gtfs-find">
@@ -280,29 +292,14 @@
 			{:else if !searching && !listedCurrent.length && !listedExpired.length && !unknownRows.length}
 				<p class="text-muted-foreground text-sm">{m.gtfs_none_listed()}</p>
 			{/if}
-			{#if unknownRows.length}
-				<details class="rounded-lg border">
-					<summary class="text-muted-foreground cursor-pointer px-4 py-3 text-sm">
-						{m.gtfs_unchecked_group({ count: unknownRows.length })}
-					</summary>
-					<ul aria-label={m.gtfs_unchecked_timetables()} class="divide-y border-t">
-						{#each unknownRows as candidate (candidate.feed_id)}
-							{@render row(candidate)}
-						{/each}
-					</ul>
-				</details>
-			{/if}
+			{@render unchecked(unknownRows, 'rounded-lg border')}
 			{#if wide.length}
 				<details class="rounded-lg border" bind:open={wideOpen}>
 					<summary class="text-muted-foreground cursor-pointer px-4 py-3 text-sm">
 						{m.gtfs_wide_timetables()}
 					</summary>
 					{#if listedWide.length}
-						<ul aria-label={m.gtfs_wide_timetables()} class="divide-y border-t">
-							{#each listedWide as candidate (candidate.feed_id)}
-								{@render row(candidate)}
-							{/each}
-						</ul>
+						{@render rowList(m.gtfs_wide_timetables(), listedWide)}
 					{/if}
 					{#if waitingWide}
 						<p class="text-muted-foreground border-t px-4 py-3 text-sm">
@@ -311,18 +308,7 @@
 					{:else if !listedWide.length && !unknownWide.length}
 						<p class="text-muted-foreground border-t px-4 py-3 text-sm">{m.gtfs_wide_none()}</p>
 					{/if}
-					{#if unknownWide.length}
-						<details class="border-t">
-							<summary class="text-muted-foreground cursor-pointer px-4 py-3 text-sm">
-								{m.gtfs_unchecked_group({ count: unknownWide.length })}
-							</summary>
-							<ul aria-label={m.gtfs_unchecked_timetables()} class="divide-y border-t">
-								{#each unknownWide as candidate (candidate.feed_id)}
-									{@render row(candidate)}
-								{/each}
-							</ul>
-						</details>
-					{/if}
+					{@render unchecked(unknownWide, 'border-t')}
 				</details>
 			{/if}
 		{/if}
@@ -367,7 +353,7 @@
 				</form>
 				<div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5">
 					<span class="text-muted-foreground text-xs">{m.gtfs_or_file()}</span>
-					<FileUploadField kind="gtfs_zip" onuploaded={(file) => onuploaded(file)} />
+					<FileUploadField kind="gtfs_zip" {onuploaded} />
 				</div>
 			</div>
 		</section>

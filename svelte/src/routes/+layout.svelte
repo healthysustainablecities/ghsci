@@ -36,11 +36,6 @@
 
 	let { children }: { children: Snippet } = $props();
 
-	// Created in component scope (NOT a module singleton) so SSR doesn't share a
-	// cache across requests. Client-side it's created once for the app shell.
-	// Queries are gated to the browser in lib/api/queries.ts, so nothing fetches
-	// during SSR. Cross-reload persistence is handled server-side by the file
-	// cache, so the client cache stays in-memory by design.
 	const queryClient = createAppQueryClient();
 
 	// When the draft is saved (settings changed), the computed RESULTS don't change
@@ -48,7 +43,7 @@
 	// (analysis-state), the single oracle every result page derives its "stale"
 	// presentation from. We deliberately do NOT invalidate result/layer caches
 	// here: pages keep showing prior values under a "needs updating" banner until a
-	// run actually recomputes them (that's what the run-finish effect above is for).
+	// run actually recomputes them.
 	// `lastSavedJson` advances only on a successful PUT …/draft, so this is already
 	// debounced; the sentinel skips the initial/hydrate value.
 	let lastSeenSaved: string | null = null;
@@ -79,18 +74,10 @@
 		document.documentElement.lang = getLocale();
 		document.documentElement.dir = getTextDirection();
 		void authStore.hydrate();
-		const onVisible = () => {
-			if (document.visibilityState === 'visible') void authStore.hydrate();
-		};
-		document.addEventListener('visibilitychange', onVisible);
 		// Appearance: reconcile with whatever `static/theme.js` decided pre-paint,
 		// then follow the OS preference (in `system` mode) and other tabs. Mounted
 		// here so it also covers the (auth) routes, which nest in this layout.
-		const stopTheme = themeStore.init();
-		return () => {
-			document.removeEventListener('visibilitychange', onVisible);
-			stopTheme();
-		};
+		return themeStore.init();
 	});
 
 	// On any identity change, wipe the previous user's client state and the
@@ -174,6 +161,12 @@
 		}
 	});
 </script>
+
+<svelte:document
+	onvisibilitychange={() => {
+		if (document.visibilityState === 'visible') void authStore.hydrate();
+	}}
+/>
 
 <QueryClientProvider client={queryClient}>
 	{#if onAuthRoute}

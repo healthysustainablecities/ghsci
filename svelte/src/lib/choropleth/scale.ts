@@ -1,9 +1,7 @@
 // The choropleth SCALE: classify a value array into interior breaks, then map them
 // to ramp colours → the ONE `ChoroplethScale` that drives the map `step` expression,
-// and the legend swatches. Pure + framework-agnostic. This is the
-// single canonical builder (it replaced the former server-meta vs client-values
-// split), so every choropleth — the results map and its legend — shares one code path
-// and the map + legend can never drift.
+// and the legend swatches. Pure + framework-agnostic, and the single builder, so a map
+// and its legend can never drift.
 import { classify, dedupeBreaks, type Classification } from './classification';
 
 /** A classed colour scale: `colors` low→high with `colors.length - 1`
@@ -44,21 +42,16 @@ export function choroplethScale(
 	domain?: readonly [number, number],
 	whole = false
 ): ChoroplethScale {
-	let finiteCount = 0;
-	let min = domain?.[0] ?? 0;
-	let max = domain?.[1] ?? 0;
-	for (let index = 0; index < values.length; index += 1) {
-		const value = values[index];
-		if (!Number.isFinite(value)) continue;
-		if (finiteCount === 0 && !domain) min = max = value;
-		else if (!domain) {
+	let [min, max] = domain ?? [Infinity, -Infinity];
+	if (!domain) {
+		for (let index = 0; index < values.length; index += 1) {
+			const value = values[index];
+			if (!Number.isFinite(value)) continue;
 			if (value < min) min = value;
 			if (value > max) max = value;
 		}
-		finiteCount += 1;
-	}
-	if (finiteCount === 0 && !domain) {
-		return { breaks: [], colors: [ramp[ramp.length - 1]], min: 0, max: 0 };
+		// No value at all.
+		if (min > max) return { breaks: [], colors: [ramp[ramp.length - 1]], min: 0, max: 0 };
 	}
 	const raw = classify(values, classification, domain);
 	const breaks = whole ? dedupeBreaks(raw.map(Math.ceil), min, max) : raw;

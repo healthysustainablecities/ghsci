@@ -32,7 +32,7 @@
 
 	const [promptBefore, promptAfter] = around((choose) => m.dropzone_prompt({ choose }));
 
-	let input = $state<HTMLInputElement | null>(null);
+	let input: HTMLInputElement;
 	let dragActive = $state(false);
 	let error = $state<string | null>(null);
 
@@ -68,14 +68,10 @@
 		onselect(file);
 	}
 
-	function open(): void {
-		if (!disabled) input?.click();
-	}
-
-	function onInputChange(e: Event): void {
-		accept_((e.currentTarget as HTMLInputElement).files?.[0]);
+	function onInputChange(): void {
+		accept_(input.files?.[0]);
 		// Reset so re-selecting the same file fires `change` again.
-		if (input) input.value = '';
+		input.value = '';
 	}
 
 	function onDrop(e: DragEvent): void {
@@ -89,21 +85,13 @@
 		e.preventDefault();
 		if (!disabled) dragActive = true;
 	}
-
-	function onKeydown(e: KeyboardEvent): void {
-		if (e.key === 'Enter' || e.key === ' ') {
-			e.preventDefault();
-			open();
-		}
-	}
 </script>
 
 <div class="space-y-2">
 	<button
 		type="button"
 		{disabled}
-		onclick={open}
-		onkeydown={onKeydown}
+		onclick={() => input.click()}
 		ondragover={onDragOver}
 		ondragleave={() => (dragActive = false)}
 		ondrop={onDrop}

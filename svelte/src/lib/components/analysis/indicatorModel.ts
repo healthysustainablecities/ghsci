@@ -1,18 +1,12 @@
 // The Analysis view's metric model: the published catalog joined to this project's
 // per-slug results.
 //
-// One model, one list. The page used to derive "which metrics are pickable" twice —
-// once for the side panel's list and once for the map picker, over different item
-// sets and with different predicates — so a computed non-numeric metric could list
-// in the picker and then silently do nothing when clicked.
-//
 // The map paints the `grid_cell` grain only. A metric's `region` grain is a
 // whole-city figure with nothing to paint, so it is not part of this list.
 import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
 
-/** One grain of a metric, resolved to the project's result for it. Not exported —
- *  it is reachable as `PickableMetric['paint']`, and nothing outside needs the name. */
+/** One grain of a metric, resolved to the project's result for it. */
 type MetricSurface = {
 	item: WorkspaceIndicatorDescriptor;
 	/** Reader-facing grain name from the catalog ("Map grid", "Whole city"). */
@@ -29,7 +23,6 @@ export type PickableMetric = {
 	key: string;
 	label: string;
 	summary: string;
-	unitLabel: string;
 	topic: string;
 	topicLabel: string;
 	/** The choropleth surface; a metric without one is not pickable. */
@@ -50,32 +43,25 @@ export function buildPickableMetrics(
 ): PickableMetric[] {
 	const bySlug = new Map(items.map((item) => [item.slug, item]));
 
-	const surface = (grain: ProjectMetric['grains'][number]): MetricSurface | null => {
-		const item = bySlug.get(grain.slug);
-		if (!item || item.value_type !== 'numeric') return null;
-		return {
-			item,
-			grainLabel: grain.label,
-			unitLabel: grain.unit_label,
-			basisNote: grain.basis_note
-		};
-	};
-
 	const pickable: PickableMetric[] = [];
 	for (const metric of metrics) {
 		// Off: not computed, so a result still stored is stale and never offered.
 		if (metric.display === 'off') continue;
 		const grain = metric.grains.find((g) => g.grain === 'grid_cell');
-		const paint = grain ? surface(grain) : null;
-		if (!paint) continue;
+		const item = grain && bySlug.get(grain.slug);
+		if (!grain || item?.value_type !== 'numeric') continue;
 		pickable.push({
 			key: metric.key,
 			label: metric.label,
 			summary: metric.summary,
-			unitLabel: metric.unit_label,
 			topic: metric.topic,
 			topicLabel: metric.topic_label,
-			paint,
+			paint: {
+				item,
+				grainLabel: grain.label,
+				unitLabel: grain.unit_label,
+				basisNote: grain.basis_note
+			},
 			regionSlug: metric.grains.find((g) => g.grain === 'region')?.slug ?? null,
 			display: metric.display
 		});
@@ -93,39 +79,27 @@ export function upcomingTopics(
 	/** The run's scheduled steps; null = every metric (the never-run preview). */
 	scheduled: ReadonlySet<string> | null
 ): { topic: string; label: string; count: number }[] {
-	const topics = new Map<string, { topic: string; label: string; count: number }>();
-	for (const metric of metrics) {
-		if (
-			metric.display !== 'shown' ||
-			!metric.grains.some(
+	const offered = metrics.filter(
+		(metric) =>
+			metric.display === 'shown' &&
+			metric.grains.some(
 				(grain) => grain.grain === 'grid_cell' && (!scheduled || scheduled.has(grain.slug))
 			)
-		)
-			continue;
-		const entry = topics.get(metric.topic) ?? {
-			topic: metric.topic,
-			label: metric.topic_label,
-			count: 0
-		};
-		entry.count += 1;
-		topics.set(metric.topic, entry);
-	}
-	return [...topics.values()];
+	);
+	return [...Map.groupBy(offered, (metric) => metric.topic)].map(([topic, own]) => ({
+		topic,
+		label: own[0].topic_label,
+		count: own.length
+	}));
 }
 
 /** The picker's metrics in their topics, in the order given. */
 export function metricsByTopic(
 	metrics: readonly PickableMetric[]
 ): { topic: string; label: string; metrics: PickableMetric[] }[] {
-	const groups = new Map<string, { topic: string; label: string; metrics: PickableMetric[] }>();
-	for (const metric of metrics) {
-		const group = groups.get(metric.topic) ?? {
-			topic: metric.topic,
-			label: metric.topicLabel,
-			metrics: []
-		};
-		group.metrics.push(metric);
-		groups.set(metric.topic, group);
-	}
-	return [...groups.values()];
+	return [...Map.groupBy(metrics, (metric) => metric.topic)].map(([topic, own]) => ({
+		topic,
+		label: own[0].topicLabel,
+		metrics: own
+	}));
 }

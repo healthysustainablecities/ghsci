@@ -228,10 +228,8 @@
 			{m.topic_explore()}
 			<ArrowRight class="ml-auto max-[23.75rem]:hidden md:max-lg:hidden" aria-hidden="true" />
 		</Button>
-		{#if !pending}
-			{#if reports?.items?.length}
-				<CityReportMenu {reports} short />
-			{/if}
+		{#if !pending && reports?.items?.length}
+			<CityReportMenu {reports} short />
 		{/if}
 	</div>
 </section>

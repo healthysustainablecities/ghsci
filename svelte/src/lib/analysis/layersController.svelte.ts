@@ -64,26 +64,16 @@ export function createAnalysisLayersController(
 	let layers = $state<VisibleLayer[]>([]);
 	let seededKey: string | null = null;
 	const prepared = $derived(preparedLayers());
-	const populationLayer = $derived(
-		(prepared?.items ?? []).find(
-			(layer) => layer.id === 'population' && layer.choropleth_attribute
-		) ?? null
-	);
 	// During a rebuild the manifest still lists the previous generation's layers, but
 	// every read of one is refused (409): a run holds the project's database.
-	const ready = $derived(!!populationLayer && prepared?.status !== 'updating');
-	// A run is rebuilding these layers, so whatever is drawn is the PREVIOUS
-	// generation's geometry — right up until the moment it is replaced. Showing
-	// it throughout gives no sign that anything is being recomputed, and on a
-	// re-run it is actively misleading: the map looks settled while the numbers
-	// underneath it are being thrown away. Clear it for the duration; the
-	// seeding effect below puts the layers back as soon as the workspace
-	// reports the new generation, whether that came from a recompute or
-	// straight from cache.
-	//
-	// `layers` itself is left intact, so each layer's on/off choice survives the
-	// run and comes back with it rather than resetting to defaults.
 	const recomputing = $derived(prepared?.status === 'updating');
+	const ready = $derived(
+		!recomputing &&
+			!!prepared?.items?.some((layer) => layer.id === 'population' && layer.choropleth_attribute)
+	);
+	// While a run rebuilds them the layers are not drawn: they are the PREVIOUS
+	// generation's, and the map would look settled while its numbers are being thrown
+	// away. `layers` itself is left intact, so each layer's on/off choice comes back.
 
 	$effect(() => {
 		const entries = prepared?.items ?? [];

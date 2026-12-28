@@ -1,9 +1,8 @@
 <script lang="ts">
 	// The time-of-day band service frequency is measured within.
 	//
-	// A named TCQSM bucket (TCRP 165) OR an explicit band. The vocabulary holds
-	// STANDARDS — a city measuring 06:30-20:00 states its own hours here rather than
-	// waiting for a code change, which is exactly what the old closed enum forced.
+	// A named TCQSM bucket (TCRP 165) OR an explicit band, for a city whose own hours
+	// are no bucket's.
 	//
 	// Days-of-week are deliberately NOT a control here: a TCQSM bucket is day-scoped
 	// by construction ("Saturday daytime" means Saturday), so the backend derives the
@@ -28,7 +27,6 @@
 		onchange: (value: TimeWindow | undefined) => void;
 	} = $props();
 
-	// Labels for the buckets in `TCQSM_TIME_WINDOWS` (the names the backend accepts).
 	// Each shows the hours it stands for, so a reader need not go look the name up.
 	const LABELS: Record<(typeof TCQSM_TIME_WINDOWS)[number], string> = {
 		weekday_am_peak: m.gtfs_window_weekday_am_peak(),
@@ -43,30 +41,23 @@
 	const CUSTOM = 'custom';
 	const DEFAULT = 'default';
 
-	// The buckets, then the escape hatch — one list so the picker cannot drift
-	// from `TCQSM_TIME_WINDOWS`.
 	const OPTIONS = $derived([
 		{ value: DEFAULT, label: defaultLabel },
 		...TCQSM_TIME_WINDOWS.map((preset) => ({ value: preset as string, label: LABELS[preset] })),
 		{ value: CUSTOM, label: m.gtfs_window_custom() }
 	]);
 
-	// `TimeWindow` is `string | {start,end}`, so `typeof value === 'object'` already narrows
-	// to the band — no cast, and no `!== null` guard for a null that isn't in the union.
 	const band = $derived(typeof value === 'object' ? value : null);
-	const selected = $derived(band ? CUSTOM : typeof value === 'string' ? value : DEFAULT);
+	const selected = $derived(typeof value === 'object' ? CUSTOM : (value ?? DEFAULT));
 
 	// How to write a band, with its times as code samples.
 	const BAND_SAMPLES = { format: 'HH:MM:SS', from: '22:00:00', to: '30:00:00' } as const;
 	const bandHint = slots((marks) => m.gtfs_window_band_hint(marks), ['format', 'from', 'to']);
 
 	function pick(id: string): void {
-		// Seed a custom band from a sane default rather than blank, so switching to
-		// "Custom" never leaves the config in a half-built state.
-		// The select's options are exactly TCQSM_TIME_WINDOWS + CUSTOM, so the
-		// non-custom branch is a preset literal by construction.
 		typed = null;
 		if (id === DEFAULT) onchange(undefined);
+		// A custom band starts from real hours, so the draft is never half-built.
 		else onchange(id === CUSTOM ? { start: '07:00:00', end: '19:00:00' } : (id as TimeWindow));
 	}
 

@@ -2,8 +2,10 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
-	import { type UserRow } from '#lib/admin/usersTable.js';
+	import { DELETE_USER_WARNING, startUserDeletion } from '#lib/admin/usersData.svelte.js';
+	import { isUnenrolledAdmin } from '#lib/admin/usersTable.js';
 	import { api } from '#lib/api/client.js';
+	import type { components } from '#lib/api/schema.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import UserDeletionProgress from '#lib/components/admin/UserDeletionProgress.svelte';
 	import UserProjects from '#lib/components/admin/UserProjects.svelte';
@@ -30,7 +32,6 @@
 		Trash2
 	} from '@lucide/svelte';
 	import type { Component } from 'svelte';
-	import { toast } from 'svelte-sonner';
 
 	// One account, in full. The list answers "which account"; this answers "what
 	// is this account, and what would closing it destroy".
@@ -41,22 +42,7 @@
 
 	let { userId }: { userId: string } = $props();
 
-	type StorageBreakdown = {
-		total_bytes: number;
-		uploads_bytes: number;
-		project_data_bytes: number;
-		artifacts_bytes: number;
-		measured_at: string;
-	};
-
-	type Detail = {
-		user: UserRow;
-		oauth_providers: string[];
-		projects_partial?: boolean;
-		storage?: StorageBreakdown | null;
-	};
-
-	let detail = $state<Detail | null>(null);
+	let detail = $state.raw<components['schemas']['UserDetailOut'] | null>(null);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
@@ -80,7 +66,7 @@
 			error = problemMessage(err, 'Could not load that account.');
 			return;
 		}
-		detail = data as Detail;
+		detail = data;
 		error = null;
 	}
 
@@ -95,7 +81,7 @@
 		const { error: err } = await withRecentMfa(() =>
 			api.PATCH('/api/v1/admin/users/{user_id}', {
 				params: { path: { user_id: user.id } },
-				body: body
+				body
 			})
 		);
 		busy = false;
@@ -110,19 +96,13 @@
 		if (!user) return;
 		error = null;
 		busy = true;
-		const { data, error: err } = await withRecentMfa(() =>
-			api.DELETE('/api/v1/admin/users/{user_id}', {
-				params: { path: { user_id: user.id } },
-				body: { confirm_email: user.email }
-			})
-		);
+		const started = await startUserDeletion(user);
 		busy = false;
-		if (err || !data) {
-			error = problemMessage(err, 'Could not start that deletion.');
+		if (started.error !== undefined) {
+			error = started.error;
 			return;
 		}
-		operations = [...operations, data.operation_id];
-		toast.success(`Deleting ${user.email}. This cannot be undone or cancelled.`);
+		operations = [...operations, started.operationId];
 		await load();
 	}
 
@@ -155,13 +135,13 @@
 			: [
 					{
 						label: 'Projects owned',
-						value: user.usage.projects_owned === null ? '—' : String(user.usage.projects_owned),
+						value: String(user.usage.projects_owned ?? '—'),
 						icon: FolderOpen,
 						hint: ''
 					},
 					{
 						label: 'Workflow runs',
-						value: user.usage.workflow_runs === null ? '—' : String(user.usage.workflow_runs),
+						value: String(user.usage.workflow_runs ?? '—'),
 						icon: Play,
 						hint: 'Runs on projects that still exist. Deleting a project removes its run history.'
 					},
@@ -170,7 +150,7 @@
 						// Never `0 B` for an unmeasured account: it may hold gigabytes nobody
 						// has walked yet, and a confident zero is a worse answer than an
 						// absent one.
-						value: user.usage.storage_bytes == null ? '—' : formatBytes(user.usage.storage_bytes),
+						value: formatBytes(user.usage.storage_bytes),
 						icon: HardDrive,
 						hint: user.usage.storage_measured_at
 							? `Measured ${formatDateTime(user.usage.storage_measured_at)}`
@@ -185,10 +165,7 @@
 				]
 	);
 
-	// Uploads / project data / artifacts, on the app's three status hues. The
-	// endpoint has returned this since PR3 and the page was dropping it, so an
-	// administrator asking "what is this account holding" got one total and no
-	// way to see what it was made of.
+	// What the total is made of, on the app's three status hues.
 	const segments = $derived(
 		detail?.storage == null
 			? []
@@ -225,9 +202,6 @@
 </script>
 
 <section class="space-y-6">
-	<!-- A back link, not a two-crumb breadcrumb: there is exactly one place this
-		 page is reached from, and "Users / ada@example.org" spent a line repeating
-		 the heading directly beneath it. -->
 	<nav aria-label="Breadcrumb">
 		<a
 			href={backHref}
@@ -313,7 +287,7 @@
 			</div>
 		</header>
 
-		{#if user.role === 'admin' && !user.totp_confirmed}
+		{#if isUnenrolledAdmin(user)}
 			<InlineMessage
 				variant="error"
 				title="This administrator cannot use the admin surface"
@@ -424,21 +398,12 @@
 			<UserProjects userId={user.id} />
 		</div>
 
-		<!-- Its own block, and last. Enable/disable and promote/demote can be undone;
-			 this cannot, and once started it cannot even be cancelled. Sitting it
-			 beside them in the header invites the wrong click. -->
-		<!-- Says what it does, THEN offers to do it. The button used to sit above its
-			 own description, so the box asked for a click before it explained the
-			 consequence — and with no heading of its own, a destructive button was
-			 acting as the title. Explanation left, action right: the reading order is
-			 the safe order, and the control is out of the path of the eye. -->
+		<!-- Its own block, and last: the actions in the header can be undone, this
+			 cannot. It says what it does, THEN offers to do it. -->
 		<div class="border-destructive/40 rounded-lg border p-4">
 			<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
 				<div class="space-y-1">
 					<h3 class="text-sm font-medium">Delete this account</h3>
-					<!-- One reason or the other, never both. On your own account the
-						 action is unavailable, so what it WOULD have removed is beside the
-						 point — the only thing worth saying is why the button is dead. -->
 					{#if isSelf}
 						<p class="text-muted-foreground text-xs">
 							You cannot delete your own account: it would revoke your session mid-operation and
@@ -469,7 +434,7 @@
 <ConfirmDialog
 	bind:open={confirmOpen}
 	title={`Delete ${user?.email ?? ''}?`}
-	description="This permanently deletes the account, every project it owns, and all of their data and uploads. It cannot be undone, and once started it cannot be cancelled. Type the address to confirm."
+	description={DELETE_USER_WARNING}
 	confirmLabel="Delete account"
 	requireText={user?.email ?? ''}
 	onconfirm={confirmDelete}

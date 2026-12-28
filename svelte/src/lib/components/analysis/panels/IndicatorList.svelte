@@ -37,9 +37,11 @@
 		{@const selected = metric.key === workspace.selectedFamilyKey && !muted}
 		{@const mark = marks.get(metric.key)}
 		<span
-			class="min-w-0 flex-1 truncate"
-			class:font-medium={selected}
-			class:text-muted-foreground={muted}
+			class={[
+				'min-w-0 flex-1 truncate',
+				selected && 'font-medium',
+				muted && 'text-muted-foreground'
+			]}
 			title={metric.summary}
 		>
 			{shortLabel(metric.label)}

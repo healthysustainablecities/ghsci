@@ -1,16 +1,8 @@
 // Why an OAuth sign-in ended back at the login page, in the user's terms.
 //
 // `_oauth_failure` redirects to `/login?error=<slug>` for EVERY provider
-// failure — a browser is mid-navigation, so JSON would strand it — and until
-// now nothing read the parameter. The invitee landed on a login page they
-// could not use, with no explanation and no idea what to do next.
-//
-// Resend makes that routine rather than rare: rotating a token mid-flow is
-// exactly the case where somebody who did nothing wrong ends up here.
-//
-// A sibling of `inviteErrors.ts` and tested like it, rather than inline in the
-// page: the security story leans on `invite_required` being both refused AND
-// explained, and an untested string map is where the explanation half rots.
+// failure: a browser is mid-navigation, so JSON would strand it. Somebody who did
+// nothing wrong can end up here, when a resend rotates their token mid-flow.
 
 /** Closed today, and the fallback is what keeps it honest tomorrow: a new
  * `Refuse` code on the server would otherwise render a blank page. */

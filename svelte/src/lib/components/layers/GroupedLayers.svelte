@@ -4,7 +4,7 @@
 	// holds real controls. A row: tick to show (or click the name), the legend
 	// symbol, the name, the count, the ⋯ style menu, and below it the POI
 	// categories or the legend of the raster that shows.
-	import type { LayerManifestEntry } from '#lib/api/layers.js';
+	import type { VisibleLayer } from '#lib/analysis/workspace.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { CATALOG_BY_ID, layerDisplayName, resolveLayerStyle } from './layerCatalog';
 	import { DEFAULT_CLASSIFICATION } from '#lib/choropleth/index.js';
@@ -19,12 +19,6 @@
 	import GroupedList, { type ListGroup } from '#lib/components/ui/grouped-list/GroupedList.svelte';
 	import { formatNumber } from '#lib/utils.js';
 
-	type VisibleLayer = LayerManifestEntry & {
-		visible: boolean;
-		shownAt?: number;
-		hiddenCategories?: string[];
-	};
-
 	let {
 		layers,
 		resultAbove = false
@@ -35,7 +29,7 @@
 
 	const prefs = $derived(prefsStore.prefs);
 
-	const THEMES: readonly [LayerManifestEntry['theme'], () => string][] = [
+	const THEMES: readonly [VisibleLayer['theme'], () => string][] = [
 		['population', m.map_layer_population],
 		['streets', m.layer_theme_streets],
 		['destinations', m.layer_theme_destinations],

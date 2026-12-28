@@ -18,7 +18,7 @@
 	import { hasParams } from '#lib/components/indicators/indicatorParams.js';
 	import * as m from '#lib/paraglide/messages.js';
 
-	const listing = projectIndicatorsQuery(() => projectStore.id ?? '');
+	const listing = projectIndicatorsQuery(() => projectStore.id);
 	const listingFailure = lastFailure(listing);
 	const enums = catalogEnumsQuery();
 	const topics = $derived((enums.data as { topics?: Topic[] } | undefined)?.topics ?? []);
@@ -26,8 +26,7 @@
 	const collapsed = new SvelteSet<string>();
 
 	function toggle(key: string) {
-		if (collapsed.has(key)) collapsed.delete(key);
-		else collapsed.add(key);
+		if (!collapsed.delete(key)) collapsed.add(key);
 	}
 
 	// Only indicators you can actually change: those with parameters, grouped by topic.
@@ -76,62 +75,58 @@
 </svelte:head>
 
 <ConfigSection title={m.settings_section_indicators()} description={m.indicators_description()}>
-	{#if !projectStore.id}
-		<p class="text-muted-foreground text-sm">{m.indicators_save_first()}</p>
+	<MetricDisplayList />
+	{#if (listing.isLoading && !listingFailure.current) || enums.isLoading}
+		<LoadingState size="inline" message={m.indicators_loading()} />
+	{:else if listingFailure.current}
+		<p class="text-destructive text-sm">
+			{m.indicators_load_failed()}
+		</p>
+	{:else if groups.length === 0}
+		<p class="text-muted-foreground text-sm">{m.indicators_none()}</p>
 	{:else}
-		<MetricDisplayList />
-		{#if (listing.isLoading && !listingFailure.current) || enums.isLoading}
-			<LoadingState size="inline" message={m.indicators_loading()} />
-		{:else if listingFailure.current}
-			<p class="text-destructive text-sm">
-				{m.indicators_load_failed()}
-			</p>
-		{:else if groups.length === 0}
-			<p class="text-muted-foreground text-sm">{m.indicators_none()}</p>
-		{:else}
-			<div class="mb-4 flex flex-col gap-1">
-				<label class="text-sm font-medium" for="access-scoring">{m.access_scoring_label()}</label>
-				<select
-					id="access-scoring"
-					class="border-input bg-background w-fit rounded-md border px-2 py-1 text-sm"
-					value={accessScoring}
-					onchange={(e) => setAccessScoring(e.currentTarget.value)}
-				>
-					<option value="">{m.access_scoring_default()}</option>
-					<option value="binary">{m.access_scoring_binary()}</option>
-					<option value="soft_threshold">{m.access_scoring_soft()}</option>
-				</select>
-				<p class="text-muted-foreground text-xs">{m.access_scoring_help()}</p>
-			</div>
-			<div class="mb-4 flex flex-col gap-1">
-				<label class="text-sm font-medium" for="access-search-limit">
-					{m.access_search_limit_label()}
-				</label>
-				<input
-					id="access-search-limit"
-					type="number"
-					min="500"
-					max="3000"
-					step="100"
-					class="border-input bg-background w-28 rounded-md border px-2 py-1 text-sm"
-					value={searchLimit}
-					onchange={(e) => {
-						setSearchLimit(e.currentTarget.valueAsNumber);
-						// The typed text is replaced by what was saved, also when that is unchanged.
-						e.currentTarget.value = String(searchLimit);
-					}}
+		<div class="mb-4 flex flex-col gap-1">
+			<label class="text-sm font-medium" for="access-scoring">{m.access_scoring_label()}</label>
+			<select
+				id="access-scoring"
+				class="border-input bg-background w-fit rounded-md border px-2 py-1 text-sm"
+				value={accessScoring}
+				onchange={(e) => setAccessScoring(e.currentTarget.value)}
+			>
+				<option value="">{m.access_scoring_default()}</option>
+				<option value="binary">{m.access_scoring_binary()}</option>
+				<option value="soft_threshold">{m.access_scoring_soft()}</option>
+			</select>
+			<p class="text-muted-foreground text-xs">{m.access_scoring_help()}</p>
+		</div>
+		<div class="mb-4 flex flex-col gap-1">
+			<label class="text-sm font-medium" for="access-search-limit">
+				{m.access_search_limit_label()}
+			</label>
+			<input
+				id="access-search-limit"
+				type="number"
+				min="500"
+				max="3000"
+				step="100"
+				class="border-input bg-background w-28 rounded-md border px-2 py-1 text-sm"
+				value={searchLimit}
+				onchange={(e) => {
+					setSearchLimit(e.currentTarget.valueAsNumber);
+					// The typed text is replaced by what was saved, also when that is unchanged.
+					e.currentTarget.value = String(searchLimit);
+				}}
+			/>
+			<p class="text-muted-foreground text-xs">{m.access_search_limit_help()}</p>
+		</div>
+		<div class="flex flex-col gap-4">
+			{#each groups as g (g.key)}
+				<IndicatorConfigSection
+					group={g}
+					collapsed={collapsed.has(g.key)}
+					onToggle={() => toggle(g.key)}
 				/>
-				<p class="text-muted-foreground text-xs">{m.access_search_limit_help()}</p>
-			</div>
-			<div class="flex flex-col gap-4">
-				{#each groups as g (g.key)}
-					<IndicatorConfigSection
-						group={g}
-						collapsed={collapsed.has(g.key)}
-						onToggle={() => toggle(g.key)}
-					/>
-				{/each}
-			</div>
-		{/if}
+			{/each}
+		</div>
 	{/if}
 </ConfigSection>

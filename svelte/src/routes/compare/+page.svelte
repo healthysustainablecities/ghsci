@@ -7,6 +7,7 @@
 	import { page } from '$app/state';
 	import { Download, Link, Plus, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
+	import { saveFile } from '#lib/saveFile.js';
 	import { cityCompareQuery } from '#lib/api/citySummary.js';
 	import { catalogMetricsQuery } from '#lib/api/metrics.js';
 	import { projectsQuery } from '#lib/api/queries.js';
@@ -49,12 +50,8 @@
 	}
 
 	function exportCsv(): void {
-		const file = new Blob([compareCsv(sections, cityNames)], { type: 'text/csv' });
-		const link = document.createElement('a');
-		link.href = URL.createObjectURL(file);
-		link.download = 'city-comparison.csv';
-		link.click();
-		URL.revokeObjectURL(link.href);
+		const csv = compareCsv(sections, cityNames);
+		saveFile(new Blob([csv], { type: 'text/csv' }), 'city-comparison.csv');
 	}
 
 	async function copyLink(): Promise<void> {
@@ -83,15 +80,11 @@
 					<Plus />
 					Add city
 				</DropdownMenu.Trigger>
-				<DropdownMenu.Content
-					align="end"
-					sideOffset={6}
-					class="bg-popover text-popover-foreground z-50 max-h-80 min-w-[16rem] overflow-y-auto rounded-lg border p-1 shadow-md outline-hidden"
-				>
+				<DropdownMenu.Content sideOffset={6} class="max-h-80 min-w-64 rounded-lg outline-hidden">
 					{#each others as project (project.project_id)}
 						<DropdownMenu.Item
 							onSelect={() => choose([...ids, project.project_id])}
-							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground cursor-pointer rounded-md px-2 py-1.5 text-sm"
+							class="cursor-pointer rounded-md"
 						>
 							{project.name}
 						</DropdownMenu.Item>

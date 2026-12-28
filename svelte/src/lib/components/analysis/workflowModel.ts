@@ -1,6 +1,5 @@
 import type { AnalysisState } from '#lib/api/analysis.js';
-import type { components } from '#lib/api/schema.js';
-import type { WorkflowState } from '#lib/api/workflow.js';
+import type { WorkflowPhase, WorkflowState } from '#lib/api/workflow.js';
 import type { TaskGroup, WorkflowPhaseView } from '#lib/components/workflow/model.js';
 import { topicCard, type Topic } from '#lib/components/indicators/families.js';
 import * as m from '#lib/paraglide/messages.js';
@@ -34,18 +33,7 @@ function componentRunStatus(status: string | undefined, blocked = false): string
 	return blocked ? 'blocked' : 'not_started';
 }
 
-export type IndicatorCatalogEntry = { name: string; category: string | null; order: number };
-
-function taskLabel(
-	kind: string,
-	nodeRef: string,
-	catalog: ReadonlyMap<string, IndicatorCatalogEntry>
-): string {
-	if (kind === 'indicator_compute') return catalog.get(nodeRef)?.name ?? sentenceCase(nodeRef);
-	return loaderStepName(nodeRef);
-}
-
-type DetailTask = components['schemas']['TaskSummary'];
+type IndicatorCatalogEntry = { name: string; category: string | null; order: number };
 
 /** Which stage a loader step is in: what comes from outside the app (a download,
  *  the boundary and the custom areas the project names, the satellite images),
@@ -77,7 +65,7 @@ function loaderRank(nodeRef: string): number {
 }
 
 function taskViews(
-	tasks: ReadonlyArray<DetailTask>,
+	tasks: NonNullable<WorkflowPhase['tasks']>,
 	catalog: ReadonlyMap<string, IndicatorCatalogEntry>,
 	topics: readonly Topic[]
 ) {
@@ -98,12 +86,14 @@ function taskViews(
 			? topics.length
 				? topicCard(entry?.category, topics)
 				: undefined
-			: loaders && tasks.length
+			: loaders
 				? loaderGroup(task.node_ref)
 				: undefined;
 		return {
 			key: task.task_key,
-			label: taskLabel(task.task_kind, task.node_ref, catalog),
+			label: indicator
+				? (entry?.name ?? sentenceCase(task.node_ref))
+				: loaderStepName(task.node_ref),
 			status: task.status,
 			kind: task.task_kind,
 			attempt: task.current_attempt_number,
@@ -142,35 +132,22 @@ export function buildAnalysisWorkflowView(input: TimelineInput): WorkflowPhaseVi
 		inRun: phase.in_run,
 		tasks: taskViews(detailTasks.get(phase.phase_key) ?? [], input.indicatorCatalog, input.topics)
 	}));
-	const byKey = new Map(planned.map((phase) => [phase.key, phase]));
-	const prepare = byKey.get('data_preparation') ?? {
-		key: 'data_preparation',
-		label: phaseName('data_preparation'),
-		status: componentRunStatus(input.analysis?.map_layers.status),
-		freshness: input.analysis?.map_layers.status,
-		inRun: false
-	};
-	const indicators = byKey.get('indicator_computation') ?? {
-		key: 'indicator_computation',
-		label: phaseName('indicator_computation'),
-		status: componentRunStatus(
-			input.analysis?.indicators.status,
-			input.analysis?.map_layers.status !== 'current'
-		),
-		freshness: input.analysis?.indicators.status,
-		inRun: false
-	};
-	const report = byKey.get('report_generation') ?? {
-		key: 'report_generation',
-		label: phaseName('report_generation'),
-		status: 'not_started',
-		freshness: 'unavailable',
-		inRun: false
-	};
+	const { map_layers: layers, indicators: results } = input.analysis ?? {};
+	const prepared = layers?.status === 'current';
+	/** The phase as planned, or as the project has it when no run reached it. */
+	const phaseOf = (key: string, status: string, freshness?: string): WorkflowPhaseView =>
+		planned.find((phase) => phase.key === key) ?? {
+			key,
+			label: phaseName(key),
+			status,
+			freshness,
+			inRun: false
+		};
+	const report = phaseOf('report_generation', 'not_started', 'unavailable');
 	const busy = input.updating || input.running;
 	return [
 		{
-			...prepare,
+			...phaseOf('data_preparation', componentRunStatus(layers?.status), layers?.status),
 			action: {
 				label: m.phase_run_prepare(),
 				disabled: busy,
@@ -178,28 +155,26 @@ export function buildAnalysisWorkflowView(input: TimelineInput): WorkflowPhaseVi
 			}
 		},
 		{
-			...indicators,
+			...phaseOf(
+				'indicator_computation',
+				componentRunStatus(results?.status, !prepared),
+				results?.status
+			),
 			action: {
 				label: m.phase_run_compute(),
-				disabled: busy || input.analysis?.map_layers.status !== 'current',
-				hint:
-					input.analysis?.map_layers.status === 'current'
-						? m.phase_run_compute_hint()
-						: m.phase_run_compute_blocked()
+				disabled: busy || !prepared,
+				hint: prepared ? m.phase_run_compute_hint() : m.phase_run_compute_blocked()
 			}
 		},
 		{
 			...report,
 			action: {
 				label: m.phase_run_report(),
-				disabled:
-					busy ||
-					report.freshness === 'unavailable' ||
-					input.analysis?.indicators.status !== 'current',
+				disabled: busy || report.freshness === 'unavailable' || results?.status !== 'current',
 				hint:
 					report.freshness === 'unavailable'
 						? m.phase_run_unavailable()
-						: input.analysis?.indicators.status === 'current'
+						: results?.status === 'current'
 							? undefined
 							: m.phase_run_report_blocked()
 			}

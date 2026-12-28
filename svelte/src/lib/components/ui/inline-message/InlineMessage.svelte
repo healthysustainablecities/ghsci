@@ -1,8 +1,7 @@
 <script lang="ts" module>
 	import type { Component } from 'svelte';
 	import type { HTMLAttributes } from 'svelte/elements';
-	import type { VariantProps } from 'tailwind-variants/lite';
-	import { cn, tv, type WithElementRef } from '#lib/utils.js';
+	import { cn, tv } from '#lib/utils.js';
 
 	type InlineMessageVariant = 'info' | 'warning' | 'error' | 'success';
 
@@ -36,8 +35,8 @@
 		}
 	});
 
-	type InlineMessageProps = WithElementRef<HTMLAttributes<HTMLDivElement>> & {
-		variant?: NonNullable<VariantProps<typeof inlineMessageVariants>['variant']>;
+	type InlineMessageProps = HTMLAttributes<HTMLDivElement> & {
+		variant?: InlineMessageVariant;
 		title: string;
 		description?: string;
 		actionHref?: string;
@@ -57,12 +56,11 @@
 	import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from '@lucide/svelte';
 
 	let {
-		ref = $bindable(null),
 		variant = 'info',
 		title,
-		description = '',
-		actionHref = '',
-		actionLabel = '',
+		description,
+		actionHref,
+		actionLabel,
 		onAction,
 		actionDisabled = false,
 		onDismiss,
@@ -71,22 +69,21 @@
 		...restProps
 	}: InlineMessageProps = $props();
 
-	const defaults: Record<InlineMessageVariant, Component> = {
+	const ICONS: Record<InlineMessageVariant, Component> = {
 		info: Info,
 		warning: AlertTriangle,
 		error: AlertCircle,
 		success: CheckCircle2
 	};
 	const styles = $derived(inlineMessageVariants({ variant }));
-	const IconComponent = $derived(defaults[variant]);
-	const role = $derived(variant === 'error' || variant === 'warning' ? 'alert' : 'status');
+	const IconComponent = $derived(ICONS[variant]);
+	const urgent = $derived(variant === 'error' || variant === 'warning');
 </script>
 
 <div
-	bind:this={ref}
 	data-slot="inline-message"
-	{role}
-	aria-live={variant === 'error' || variant === 'warning' ? 'assertive' : 'polite'}
+	role={urgent ? 'alert' : 'status'}
+	aria-live={urgent ? 'assertive' : 'polite'}
 	class={cn(styles.root(), className)}
 	{...restProps}
 >

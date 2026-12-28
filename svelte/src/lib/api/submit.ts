@@ -53,6 +53,9 @@ export async function settled<T extends { response: Response }>(
 	}
 }
 
+/** The options of a request about one project: `api.GET('…/{project_id}/…', forProject(id))`. */
+export const forProject = (project_id: string) => ({ params: { path: { project_id } } });
+
 /** Turn an openapi-fetch `{ data, error }` result into its data, or throw a
  *  human-readable error — the single result contract for queries + mutations. */
 export function unwrap<T>(
@@ -127,29 +130,20 @@ function asProblem(value: unknown): Problem | undefined {
 }
 
 function isAbortError(error: unknown): boolean {
-	return (
-		!!error && typeof error === 'object' && (error as { name?: unknown }).name === 'AbortError'
-	);
+	return (error as { name?: unknown } | null)?.name === 'AbortError';
 }
 
 /** Turn Pydantic's `context.errors` ([{ loc, msg }]) into a deduped,
  *  human-readable list of what to fix (e.g. "region is required; sources is
  *  required"), or `null` when there are none. */
 function fieldErrorMessage(errs: unknown): string | null {
-	if (!Array.isArray(errs) || errs.length === 0) return null;
-	const seen = new Set<string>();
-	const lines: string[] = [];
-	for (const x of errs) {
-		const item = x as { loc?: unknown[]; msg?: string };
+	if (!Array.isArray(errs)) return null;
+	const lines = errs.map((item: { loc?: unknown[]; msg?: string }) => {
 		// Drop the leading "body" segment Pydantic prepends; join the rest as a
 		// dotted field path (e.g. ["body","sources","osm"] → "sources.osm").
 		const loc = Array.isArray(item.loc) ? item.loc.filter((s) => s !== 'body').join('.') : '';
 		const msg = item.msg ?? '';
-		const line = !loc ? msg : msg === 'Field required' ? `${loc} is required` : `${loc}: ${msg}`;
-		if (line && !seen.has(line)) {
-			seen.add(line);
-			lines.push(line);
-		}
-	}
-	return lines.length ? lines.join('; ') : null;
+		return !loc ? msg : msg === 'Field required' ? `${loc} is required` : `${loc}: ${msg}`;
+	});
+	return [...new Set(lines.filter(Boolean))].join('; ') || null;
 }

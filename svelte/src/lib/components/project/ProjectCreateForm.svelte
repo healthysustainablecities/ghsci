@@ -2,7 +2,6 @@
 	import { type ComponentProps } from 'svelte';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { cn } from '#lib/utils.js';
 	import type ProjectCreateFormImplementation from './ProjectCreateFormImplementation.svelte';
 
 	// The create form loads on demand: its place search (a command palette and the
@@ -21,11 +20,9 @@
 	{#snippet pending()}
 		<div
 			aria-busy="true"
-			class={cn(
-				props.chrome === 'card'
-					? 'bg-card min-h-[23rem] rounded-2xl border shadow-sm'
-					: 'min-h-[15.5rem]'
-			)}
+			class={props.chrome === 'card'
+				? 'bg-card min-h-[23rem] rounded-2xl border shadow-sm'
+				: 'min-h-[15.5rem]'}
 		></div>
 	{/snippet}
 </DeferredComponent>

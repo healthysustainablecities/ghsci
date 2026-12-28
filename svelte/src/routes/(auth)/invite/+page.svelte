@@ -29,13 +29,9 @@
 
 	/** Read the token out of the fragment and probe it.
 	 *
-	 *  Called on mount AND on `hashchange`, and the second one is not
-	 *  theoretical: pasting a fresh invite URL into a tab already sitting on
-	 *  /invite changes only the fragment, so the browser does not reload and
-	 *  `onMount` never runs again. Because the first visit already stripped the
-	 *  fragment with replaceState, the page would then report "missing its
-	 *  token" for a link that is perfectly good — and the user's obvious next
-	 *  move, asking for another invite, reproduces it exactly.
+	 *  Also on `hashchange`: pasting a fresh invite URL into a tab already on
+	 *  /invite changes only the fragment, so the page does not load again and
+	 *  would keep refusing a link that is perfectly good.
 	 */
 	async function readInviteFromFragment() {
 		loading = true;

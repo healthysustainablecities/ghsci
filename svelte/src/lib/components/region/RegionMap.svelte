@@ -28,7 +28,7 @@
 	// latches on the geometry instead: the first boundary to arrive after a draw IS
 	// the drawing, and the one after that came from somewhere else and frames
 	// normally.
-	let awaitingDrawn = $state(false);
+	let awaitingDrawn = false;
 	let holdFrame = $state(false);
 	let lastGeometry: GeoJSON.Geometry | null = null;
 
@@ -40,13 +40,9 @@
 	$effect(() => {
 		const geometry = regionGeometry;
 		if (geometry === lastGeometry) return;
-		lastGeometry = geometry ?? null;
-		if (awaitingDrawn) {
-			awaitingDrawn = false;
-			holdFrame = true;
-		} else {
-			holdFrame = false;
-		}
+		lastGeometry = geometry;
+		holdFrame = awaitingDrawn;
+		awaitingDrawn = false;
 	});
 </script>
 

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { debounced } from '#lib/async/debounced.svelte.js';
 	import { MapPin, Search } from '@lucide/svelte';
+	import { debounced } from '#lib/async/debounced.svelte.js';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
@@ -40,11 +40,9 @@
 		onselect: (candidate: PlaceCandidate) => void;
 	} = $props();
 
-	// Deliberately unfiltered by country. The editor this replaces had a country
-	// field "to narrow the place search", but a filter the user did not choose can
-	// only ever hide the right answer — a project in Spain looking for a Portuguese
-	// city got an empty list and no reason why. Ranking plus the country on every
-	// row does the same job without the dead end.
+	// Deliberately unfiltered by country: a filter the user did not choose can only
+	// hide the right answer (a project in Spain looking for a Portuguese city got an
+	// empty list and no reason why). Every row names its country instead.
 
 	// Three characters, matching the endpoint's own minimum: shorter prefixes match
 	// half a continent and spend the geocoder's shared 1 req/s budget on a list
@@ -53,45 +51,32 @@
 	const DEBOUNCE_MS = 350;
 
 	const typed = debounced(() => value.trim(), DEBOUNCE_MS, '');
-	// The name already settled on: seeded from the saved region, set locally the
-	// moment a candidate is picked, and re-adopted whenever the page applies or
-	// restores a different region. All three put text in the field that was chosen
-	// rather than typed, and without this the field searches for the place it is
-	// already displaying — one wasted trip through a 1 req/s upstream per pick, per
-	// restore, and per visit to the tab. Typing anything else lifts it.
-	let settled = $state('');
-	// Seeded on mount and re-synced only when `applied` actually moves, so a local
-	// `choose()` is not clobbered while the page's own apply is still in flight.
-	let lastApplied: string | undefined;
-	$effect(() => {
-		if (applied === lastApplied) return;
-		lastApplied = applied;
-		settled = applied.trim();
-	});
+	// The name already settled on: the applied region's, or the candidate just picked
+	// until the page applies another. Without it the field searches for the place it
+	// is already displaying, one wasted trip through a 1 req/s upstream per pick, per
+	// restore and per visit to the tab. Typing anything else lifts it.
+	let settled = $derived(applied.trim());
+	// A search has actually been asked for: long enough, and not just that name.
+	const searched = $derived(typed.current.length >= MIN_CHARS && typed.current !== settled);
 
 	const query = placeSearchQuery(() =>
-		typed.current.length >= MIN_CHARS && typed.current !== settled
-			? { query: typed.current, countryCode: null }
-			: null
+		searched ? { query: typed.current, countryCode: null } : null
 	);
 
 	const candidates = $derived((query.data?.candidates ?? []) as PlaceCandidate[]);
 	const filteredOut = $derived(query.data?.filtered_out ?? 0);
 	// A dead geocoder answers 503; anything else is the user's query. The two want
-	// different words, and before the search endpoint existed they were the same
-	// 400, which is why an outage used to read as "no such place".
+	// different words.
 	const unavailable = $derived(problemOf(query.error)?.code === 'geocoder_unavailable');
 	const searching = $derived(query.isFetching);
 	const tooShort = $derived(value.trim().length > 0 && value.trim().length < MIN_CHARS);
-	// A search has actually been asked for: long enough, and not just the name that
-	// is already settled on.
-	const searched = $derived(typed.current.length >= MIN_CHARS && typed.current !== settled);
-	// Whether a VERDICT can be stated. `Command.Empty` shows whenever no options
-	// are mounted, which includes the whole time the first request is in flight and
-	// the whole time the geocoder is down — so ungated it says "No places match
-	// that name." about a search nobody has finished, which is the exact sentence
-	// an outage used to produce before the endpoint could tell the two apart.
+	// Whether a VERDICT can be stated. `Command.Empty` shows whenever no options are
+	// mounted, also while the first request is in flight or the geocoder is down:
+	// ungated it says "No places match that name." about a search nobody finished.
 	const answered = $derived(searched && !searching && !unavailable);
+	const nothingFound = $derived(
+		filteredOut > 0 ? m.region_search_no_boundary() : m.region_search_no_match()
+	);
 
 	// Announced politely so a screen-reader user learns the search returned without
 	// moving focus. The query is part of the sentence on purpose: `aria-live` fires
@@ -103,7 +88,7 @@
 		if (candidates.length > 0) {
 			return m.region_search_count_many({ count: String(candidates.length), query: typed.current });
 		}
-		return filteredOut > 0 ? m.region_search_no_boundary() : m.region_search_no_match();
+		return nothingFound;
 	});
 
 	function choose(candidate: PlaceCandidate): void {
@@ -211,17 +196,9 @@
 		</Command.List>
 		<!-- Outside the list, which IS the listbox: a message among the options is
 			 announced as one. Two states, because "nothing matched" and "things
-			 matched but none is an area" call for different advice. Rendered only once
-			 a search has ANSWERED — `Command.Empty` keys off "no options mounted",
-			 which is equally true mid-request and during an outage. -->
+			 matched but none is an area" call for different advice. -->
 		{#if answered}
-			<Command.Empty>
-				{#if filteredOut > 0}
-					{m.region_search_no_boundary()}
-				{:else}
-					{m.region_search_no_match()}
-				{/if}
-			</Command.Empty>
+			<Command.Empty>{nothingFound}</Command.Empty>
 		{/if}
 	</div>
 </Command.Root>

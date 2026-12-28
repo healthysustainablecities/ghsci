@@ -9,25 +9,20 @@ import { WALKING_LIMITS_M } from '#lib/colours/index.js';
 import type { components, operations } from '#lib/api/schema.js';
 
 export type AccessView = components['schemas']['AccessViewResponse'];
-export type AccessViewQuery = NonNullable<operations['get_access_view']['parameters']['query']>;
-
-const getAccessView = (
-	projectId: string,
-	key: string,
-	query: AccessViewQuery,
-	signal: AbortSignal
-) =>
-	api.GET('/api/v1/projects/{project_id}/access/{key}/view', {
-		params: { path: { project_id: projectId, key }, query },
-		signal
-	});
+type AccessViewQuery = NonNullable<operations['get_access_view']['parameters']['query']>;
 
 /** The view asked for; null when the published results have no such view. A run holding
  *  the project's database is an error instead (409): asked again until it lets go. */
 async function fetchAccessView(
-	...request: Parameters<typeof getAccessView>
+	projectId: string,
+	key: string,
+	query: AccessViewQuery,
+	signal: AbortSignal
 ): Promise<AccessView | null> {
-	const result = await getAccessView(...request);
+	const result = await api.GET('/api/v1/projects/{project_id}/access/{key}/view', {
+		params: { path: { project_id: projectId, key }, query },
+		signal
+	});
 	if ((result.error as { code?: string } | undefined)?.code === 'precondition_failed') return null;
 	return unwrap(result);
 }

@@ -181,7 +181,7 @@
 			></span>
 		{/if}
 		<div class="outline-muted-foreground flex h-2.5 outline" data-testid="legend-bar">
-			<PaletteSwatches colors={scale.colors} layout="flex" />
+			<PaletteSwatches colors={scale.colors} />
 		</div>
 		<span class="bg-muted-foreground absolute top-0 left-0 h-4.5 w-px" data-legend-end></span>
 		<span class="bg-muted-foreground absolute top-0 right-0 h-4.5 w-px" data-legend-end></span>

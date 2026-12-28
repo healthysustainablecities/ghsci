@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
+	import type { UserRow } from '#lib/admin/usersTable.js';
 	import { api } from '#lib/api/client.js';
+	import type { components } from '#lib/api/schema.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
@@ -17,41 +19,30 @@
 	// this account" and "close this account and its four projects" are different
 	// decisions, and the user table alone cannot tell them apart.
 	//
-	// It says that by SHOWING the projects, not by narrating them. A line of
-	// prose above the list restated the count from the heading and warned about a
-	// deletion nobody had started — and the confirm dialog already spells out
-	// what deletion destroys, in the one place where it is about to happen.
-	//
-	// Empty renders NOTHING for the same reason: the heading above already reads
-	// "Projects (0)", so a line saying "None." was the count a second time.
+	// Empty renders NOTHING: the heading above already reads "Projects (0)".
 
-	type Candidate = { id: string; email: string };
-	type Project = { id: string; codename: string; name: string };
+	type Project = components['schemas']['OwnedProject'];
 
 	// Transfer targets are loaded on first use, never up front: this renders on the
 	// account page, which knows one user and would otherwise have to fetch the whole
 	// console to fill a dropdown nobody may open.
 	let { userId }: { userId: string } = $props();
 
-	let fetchedCandidates = $state<Candidate[] | null>(null);
-	const transferTargets = $derived(fetchedCandidates ?? []);
+	let candidates = $state.raw<UserRow[] | null>(null);
 	// The empty row is the resting state — a transfer only arms once a
 	// destination is picked, and the Transfer button stays disabled until then.
 	const transferOptions = $derived([
 		{ value: '', label: 'Transfer to…' },
-		...transferTargets.map((candidate) => ({ value: candidate.id, label: candidate.email }))
+		...(candidates ?? []).map((candidate) => ({ value: candidate.id, label: candidate.email }))
 	]);
 
 	async function loadCandidates() {
-		if (fetchedCandidates !== null) return;
+		if (candidates !== null) return;
 		const { data } = await api.GET('/api/v1/admin/users', {});
-		const items = ((data as { items?: Candidate[] } | undefined)?.items ?? []) as (Candidate & {
-			status: string;
-		})[];
-		fetchedCandidates = items.filter((u) => u.id !== userId && u.status === 'active');
+		candidates = (data?.items ?? []).filter((u) => u.id !== userId && u.status === 'active');
 	}
 
-	let projects = $state<Project[]>([]);
+	let projects = $state.raw<Project[]>([]);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
@@ -69,7 +60,7 @@
 			error = problemMessage(err, 'Could not load that account’s projects.');
 			return;
 		}
-		projects = (data ?? []) as Project[];
+		projects = data;
 	}
 
 	$effect(() => {
@@ -116,7 +107,7 @@
 	// action on this page which really is irreversible.
 	let confirming = $state<Project | null>(null);
 	let confirmOpen = $state(false);
-	const emailOf = (id: string) => transferTargets.find((c) => c.id === id)?.email ?? 'that account';
+	const emailOf = (id: string) => candidates?.find((c) => c.id === id)?.email ?? 'that account';
 
 	function askTransfer(project: Project) {
 		if (!destination[project.id]) return;

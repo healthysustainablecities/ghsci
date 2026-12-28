@@ -4,7 +4,7 @@
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { forProject, unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 
 export type Credit = components['schemas']['Credit'];
@@ -23,11 +23,7 @@ export function projectAttributionQuery(
 		staleTime: Infinity,
 		retry: false,
 		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/attribution', {
-					params: { path: { project_id: projectId() } }
-				})
-			)
+			unwrap(await api.GET('/api/v1/projects/{project_id}/attribution', forProject(projectId())))
 	}));
 }
 

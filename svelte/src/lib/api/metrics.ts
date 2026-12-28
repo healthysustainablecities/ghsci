@@ -8,14 +8,12 @@
 // Items arrive sorted by topic then label, so render in array order — the display
 // order is the backend's, and no ranking table here has to agree with it.
 //
-// The types are GENERATED from openapi.json (the route declares its response model),
-// so a payload change the frontend has not absorbed is a type error rather than a
-// runtime surprise. Do not hand-write this shape again.
+// The types are GENERATED from openapi.json: do not hand-write this shape.
 import { createQuery, keepPreviousData, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import type { components } from '#lib/api/schema.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { forProject, unwrap } from '#lib/api/submit.js';
 
 export type PublishedMetric = components['schemas']['PublishedMetric'];
 /** A published metric with this project's choice for it: `shown` (listed),
@@ -26,10 +24,9 @@ export type ProjectMetric = components['schemas']['ProjectMetric'];
  *  must not hold a stale shape longer than the server says it may: this matches the
  *  endpoint's own `Cache-Control: max-age=300`, so a revalidation is one cheap 304
  *  against the ETag and a deployed payload change reaches an open tab promptly. */
-export function catalogMetricsQuery(enabled: () => boolean = () => true) {
+export function catalogMetricsQuery() {
 	return createQuery(() => ({
 		queryKey: queryKeys.catalogMetrics(),
-		enabled: enabled(),
 		staleTime: 5 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/metrics'))
 	}));
@@ -49,11 +46,7 @@ export function projectMetricsOptions(projectId: string, display: unknown) {
 	return queryOptions({
 		queryKey: queryKeys.projectMetrics(projectId, display),
 		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/metrics', {
-					params: { path: { project_id: projectId } }
-				})
-			)
+			unwrap(await api.GET('/api/v1/projects/{project_id}/metrics', forProject(projectId)))
 	});
 }
 

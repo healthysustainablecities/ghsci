@@ -8,12 +8,6 @@
 	// condition, the one next action) floating over it. On a wide screen the card
 	// sits on the right and the map frames the region in the space left of it; on a
 	// narrow one the card follows the map, overlapping its fade.
-	//
-	// The map's content is unchanged (region solid, buffer dashed). Painting the
-	// PREPARED layers here — the real street network instead of an outline — is the
-	// intended next step; the archives already exist as immutable PMTiles and
-	// ManifestLayers already draws them on Analysis. It is deferred because it puts
-	// a tile fetch on the landing page, and swapping it in changes nothing below.
 	let {
 		hasRegion = false,
 		regionGeometry = null,

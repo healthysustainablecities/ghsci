@@ -4,7 +4,8 @@ import type { CitySummary } from '#lib/api/citySummary.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
 import { cityProfileFirst } from '#lib/components/indicators/families.js';
 
-export type CompareSection = { topic: string; label: string; rows: CompareRow[] };
+/** One topic of a comparison. */
+export type TopicSection<Row> = { topic: string; label: string; rows: Row[] };
 
 export type CompareRow = {
 	key: string;
@@ -18,44 +19,49 @@ export type CompareRow = {
 	best: number | null;
 };
 
-/** Rows grouped by topic in catalog order, City profile first (the Overview's
- *  order). A measure shows when at least one city has it. */
+/** One row per measure of the catalog, grouped by topic in catalog order, City profile
+ *  first (the Overview's order). A measure `rowOf` has nothing for is left out. */
+export function byTopic<Row>(
+	metrics: readonly PublishedMetric[],
+	rowOf: (metric: PublishedMetric) => Row | null
+): TopicSection<Row>[] {
+	const sections = new Map<string, TopicSection<Row>>();
+	for (const metric of metrics) {
+		const row = rowOf(metric);
+		if (!row) continue;
+		const { topic, topic_label: label } = metric;
+		if (!sections.has(topic)) sections.set(topic, { topic, label, rows: [] });
+		sections.get(topic)!.rows.push(row);
+	}
+	return cityProfileFirst([...sections.values()]);
+}
+
+/** A measure shows when at least one city has it. */
 export function compareSections(
 	metrics: readonly PublishedMetric[],
 	summaries: readonly (CitySummary | null)[]
-): CompareSection[] {
+): TopicSection<CompareRow>[] {
 	const cities = summaries.map(
 		(summary) => new Map((summary?.figures ?? []).map((f) => [f.slug, f.value]))
 	);
-	const sections = new Map<string, CompareSection>();
-	for (const metric of metrics) {
-		const grain = metric.grains.find((g) => g.grain === 'region');
-		if (!grain) continue;
+	return byTopic(metrics, ({ key, label, grains }) => {
+		const grain = grains.find((g) => g.grain === 'region');
+		if (!grain) return null;
 		const values = cities.map((city) => city.get(grain.slug) ?? null);
 		const present = values.filter((value) => value !== null);
-		if (!present.length) continue;
+		if (!present.length) return null;
 		const share = grain.unit_label.startsWith('%');
-		const section = sections.get(metric.topic) ?? {
-			topic: metric.topic,
-			label: metric.topic_label,
-			rows: []
-		};
-		section.rows.push({
-			key: metric.key,
-			label: metric.label,
-			unit: grain.unit_label,
-			share,
-			values,
-			best: share && present.length > 1 ? values.indexOf(Math.max(...present)) : null
-		});
-		sections.set(metric.topic, section);
-	}
-	return cityProfileFirst([...sections.values()]);
+		const best = share && present.length > 1 ? values.indexOf(Math.max(...present)) : null;
+		return { key, label, unit: grain.unit_label, share, values, best };
+	});
 }
 
 /** One CSV field, quoted when it has to be. */
 export const csvCell = (text: string) =>
 	/[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+
+export const csvText = (lines: readonly string[][]) =>
+	lines.map((line) => line.map(csvCell).join(',')).join('\n') + '\n';
 
 /** The comparison as CSV: topic, measure and unit, then one column per city. */
 export function compareCsv(
@@ -73,5 +79,5 @@ export function compareCsv(
 			]);
 		}
 	}
-	return lines.map((line) => line.map(csvCell).join(',')).join('\n') + '\n';
+	return csvText(lines);
 }

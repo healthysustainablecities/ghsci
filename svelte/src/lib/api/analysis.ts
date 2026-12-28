@@ -1,7 +1,7 @@
 import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { forProject, unwrap } from '#lib/api/submit.js';
 import { heavyReadInterval } from '#lib/api/workspace.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 import type { components } from '#lib/api/schema.js';
@@ -15,11 +15,7 @@ export function analysisStateOptions(projectId: string) {
 		queryKey: queryKeys.analysisState(projectId),
 		staleTime: 15_000,
 		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/analysis/state', {
-					params: { path: { project_id: projectId } }
-				})
-			)
+			unwrap(await api.GET('/api/v1/projects/{project_id}/analysis/state', forProject(projectId)))
 	});
 }
 

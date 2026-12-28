@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { debounced } from '#lib/async/debounced.svelte.js';
-	import { toast } from 'svelte-sonner';
 	import {
 		Ban,
 		ChevronRight,
@@ -27,9 +26,10 @@
 		RESPONSIVE,
 		SORT_LABELS,
 		STATUS_LABELS,
+		clampPage,
+		isUnenrolledAdmin,
 		roleLabel,
 		roleTitle,
-		clampPage,
 		matches,
 		nextUrl,
 		pageCount,
@@ -38,9 +38,12 @@
 		type UserRow,
 		type UserSummary
 	} from '#lib/admin/usersTable.js';
+	import { saveFile } from '#lib/saveFile.js';
 	import { api } from '#lib/api/client.js';
 	import {
+		DELETE_USER_WARNING,
 		adminUsersQuery,
+		startUserDeletion,
 		sweepStatusQuery,
 		useAdminActions
 	} from '#lib/admin/usersData.svelte.js';
@@ -49,12 +52,7 @@
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import {
-		DropdownMenu,
-		DropdownMenuContent,
-		DropdownMenuItem,
-		DropdownMenuTrigger
-	} from '#lib/components/ui/dropdown-menu/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -97,9 +95,7 @@
 		label: String(choice)
 	}));
 
-	// Reads come from the query layer (usersData.svelte.ts) like everywhere
-	// else in the app; this panel keeps only ACTION state. `error` carries a
-	// failed mutation's message; a failed LOAD renders from the query itself.
+	// `error` carries a failed action's message; a failed LOAD renders from the query.
 	const usersQuery = adminUsersQuery();
 	const actions = useAdminActions();
 	const rows = $derived<UserRow[]>(usersQuery.data?.rows ?? []);
@@ -121,10 +117,7 @@
 	// A byte count is NEVER rendered without its measurement time. The walk that
 	// produces it takes minutes, so a figure can easily be weeks old, and an
 	// undated number invites reading it as current.
-	// The sweep poll rides the query layer's own refetchInterval and stops
-	// itself on terminal — the previous bare setInterval was the other data-flow
-	// idiom this panel carried (2026-08-31 review). Enabled only once a sweep
-	// has been started from this panel; the status query self-suspends after.
+	// Polled only once a sweep has been started from this panel.
 	let sweepStarted = $state(false);
 	const sweepQuery = sweepStatusQuery(() => sweepStarted);
 	const sweep = $derived(sweepQuery.data ?? null);
@@ -132,7 +125,7 @@
 
 	// The results land in one atomic swap when the sweep finishes, so refresh
 	// the table exactly on the running→finished transition.
-	let sweepWasRunning = $state(false);
+	let sweepWasRunning = false;
 	$effect(() => {
 		const running = sweep?.running ?? false;
 		if (sweepWasRunning && !running) void actions.refresh();
@@ -169,7 +162,6 @@
 	// `goto` is an async navigation; binding the input straight to the URL
 	// desyncs the field under fast typing and drops characters.
 	let searchText = $state('');
-	let searchInput = $state<HTMLInputElement | null>(null);
 	$effect(() => {
 		// One-way: adopt the URL only when it disagrees with what was typed, so
 		// Back and a shared link populate the box without fighting the typist.
@@ -237,11 +229,7 @@
 	async function patch(user: UserRow, body: Record<string, string>) {
 		error = null;
 		busy = user.id;
-		// Role and status changes need recent MFA (§4.9); the shared action
-		// helper prompts, maps the typed RFC 9457 message ("you cannot demote
-		// the last administrator" is the whole message, and the server already
-		// wrote it) and invalidates the users key.
-		error = await actions.patchUser(user.id, body, 'Could not update that user.');
+		error = await actions.patchUser(user.id, body);
 		busy = null;
 	}
 
@@ -255,21 +243,13 @@
 		if (!user) return;
 		error = null;
 		busy = user.id;
-		const { data, error: err } = await withRecentMfa(() =>
-			api.DELETE('/api/v1/admin/users/{user_id}', {
-				params: { path: { user_id: user.id } },
-				body: { confirm_email: user.email }
-			})
-		);
+		const started = await startUserDeletion(user);
 		busy = null;
-		if (err || !data) {
-			error = problemMessage(err, 'Could not start that deletion.');
+		if (started.error !== undefined) {
+			error = started.error;
 			return;
 		}
-		// 202. The account is ALREADY frozen — disabled, sessions revoked — and
-		// the rest runs in the background.
-		operations = [...operations, data.operation_id];
-		toast.success(`Deleting ${user.email}. This cannot be undone or cancelled.`);
+		operations = [...operations, started.operationId];
 		await actions.refresh();
 	}
 
@@ -296,12 +276,7 @@
 			error = problemMessage(err, 'Could not export those users.');
 			return;
 		}
-		const url = URL.createObjectURL(data as Blob);
-		const anchor = document.createElement('a');
-		anchor.href = url;
-		anchor.download = 'ghsci-users.csv';
-		anchor.click();
-		URL.revokeObjectURL(url);
+		saveFile(data as Blob, 'ghsci-users.csv');
 	}
 </script>
 
@@ -373,7 +348,6 @@
 			<label class="text-muted-foreground text-xs" for="user-search">Search</label>
 			<Input
 				id="user-search"
-				bind:ref={searchInput}
 				bind:value={searchText}
 				placeholder="Email, name or id"
 				onkeydown={(event: KeyboardEvent) => {
@@ -409,9 +383,6 @@
 		</Button>
 	</div>
 
-	<!-- One status strip rather than two stacked rows: the sweep readout and the
-	     hidden-column sort notice are both ambient metadata about the table below,
-	     and each on its own line pushed the table another 20px down the page. -->
 	<div class="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
 		<span class="inline-flex items-center gap-1.5">
 			{#if sweep?.running}
@@ -497,13 +468,11 @@
 								{onsort}
 							/>
 						{:else}
-							<!-- `sr-only` label, not an empty header: a column header with no
-							     accessible name leaves every cell under it unlabelled. -->
 							<th
 								scope="col"
 								class="px-2.5 py-2 text-right text-2xs font-semibold tracking-wide uppercase"
 							>
-								<span class={column.key === 'expand' ? 'sr-only' : ''}>{column.label}</span>
+								{column.label}
 							</th>
 						{/if}
 					{/each}
@@ -540,7 +509,6 @@
 					{#each visible as user (user.id)}
 						{@const isSelf = user.id === authStore.user?.id}
 						{@const isAdmin = user.role === 'admin'}
-						{@const unenrolled = isAdmin && !user.totp_confirmed}
 						<tr class="hover:bg-accent border-t transition-colors">
 							<th scope="row" class="px-2.5 py-2 text-left font-normal">
 								<div class="flex items-center gap-1.5">
@@ -554,9 +522,6 @@
 										{user.email}
 									</a>
 									{#if !user.email_verified}
-										<!-- An icon rather than a third line of text: it applies to
-											 a minority of rows, and a line every row has to reserve
-											 space for is what made this table three lines tall. -->
 										<MailWarning
 											class="text-attention-foreground size-3.5 shrink-0"
 											aria-hidden="true"
@@ -573,21 +538,15 @@
 									</div>
 								{/if}
 							</th>
-							<!-- Icon alone. Two roles, one of which is on nearly every row, so
-								 the word was a column's worth of width spent restating the
-								 shield. The name still reaches assistive tech (`sr-only`) and a
-								 pointer (`title`) — the icon is the only thing that got shorter.
-								 The header above it still reads "Role". -->
+							<!-- Icon alone, to save a column's width: the name still reaches
+								 assistive tech (`sr-only`) and a pointer (`title`). -->
 							<td class="w-px px-2.5 py-2 whitespace-nowrap">
 								<!-- The `title` sits on the WRAPPER, not the icon: `title` as an
 									 attribute of an <svg> is not a tooltip — SVG wants a <title>
 									 child — so on the lucide component it would render and do
 									 nothing. -->
 								<span class="inline-flex" title={roleTitle(user)}>
-									{#if unenrolled}
-										<!-- Not decoration. An administrator without confirmed TOTP is
-											 refused by `require_admin` on every admin route, so this row
-											 looks like a working administrator and is not one. -->
+									{#if isUnenrolledAdmin(user)}
 										<ShieldAlert class="text-destructive size-4" aria-hidden="true" />
 									{:else if isAdmin}
 										<ShieldCheck class="size-4" aria-hidden="true" />
@@ -616,7 +575,7 @@
 								<!-- Never `0 B` for an unmeasured account: it may hold gigabytes
 									 nobody has walked yet, and a confident zero is a worse answer
 									 than an absent one. -->
-								{user.usage.storage_bytes === null ? '—' : formatBytes(user.usage.storage_bytes)}
+								{formatBytes(user.usage.storage_bytes)}
 							</td>
 							<!-- Date over time, not "9 Aug 2026, 14:32" on one line: the column
 								 becomes as narrow as its date, and the second line costs nothing
@@ -632,17 +591,13 @@
 									{/if}
 								</span>
 							</td>
-							<!-- `w-px`, like the disclosure: the actions column takes the width
+							<!-- `w-px`: the actions column takes the width
 								 of its control, and the slack goes to Account, which is the column
 								 that actually has something long to show. -->
 							<td class="w-px py-2 pr-2 pl-1">
 								<div class="flex justify-end gap-0.5">
-									<!-- The way to the account, stated. The address is a link too, but
-										 an address does not look like one until you are over it, and
-										 everything the row leaves out is on that page — so the route
-										 there is a control of its own, at the end of the row where the
-										 eye finishes. Carries the query string, like the address, so
-										 Back returns to THIS view. -->
+									<!-- The address is a link too, but does not look like one until you
+										 are over it. -->
 									<a
 										href={`/admin/users/${user.id}${page.url.search}`}
 										aria-label={`Open account ${user.email}`}
@@ -651,19 +606,17 @@
 									>
 										<ChevronRight class="size-4" aria-hidden="true" />
 									</a>
-									<!-- The three mutations behind one menu. Four side-by-side text
-										 buttons were ~340px of the row's width — they squeezed every
-										 other column until it wrapped, which is the whole reason the
-										 table was unreadable. -->
-									<DropdownMenu>
-										<DropdownMenuTrigger
+									<!-- One menu: side by side, the three buttons squeeze every other
+										 column until it wraps. -->
+									<DropdownMenu.Root>
+										<DropdownMenu.Trigger
 											class="text-muted-foreground"
 											aria-label={`Actions for ${user.email}`}
 										>
 											<Ellipsis aria-hidden="true" />
-										</DropdownMenuTrigger>
-										<DropdownMenuContent>
-											<DropdownMenuItem
+										</DropdownMenu.Trigger>
+										<DropdownMenu.Content>
+											<DropdownMenu.Item
 												disabled={busy === user.id || isSelf}
 												onSelect={() =>
 													patch(user, { status: user.status === 'active' ? 'disabled' : 'active' })}
@@ -675,8 +628,8 @@
 													<Power aria-hidden="true" />
 													Enable
 												{/if}
-											</DropdownMenuItem>
-											<DropdownMenuItem
+											</DropdownMenu.Item>
+											<DropdownMenu.Item
 												disabled={busy === user.id || isSelf}
 												onSelect={() => patch(user, { role: isAdmin ? 'member' : 'admin' })}
 											>
@@ -687,17 +640,17 @@
 													<ShieldPlus aria-hidden="true" />
 													Promote
 												{/if}
-											</DropdownMenuItem>
-											<DropdownMenuItem
+											</DropdownMenu.Item>
+											<DropdownMenu.Item
 												variant="destructive"
 												disabled={busy === user.id || isSelf}
 												onSelect={() => askDelete(user)}
 											>
 												<Trash2 aria-hidden="true" />
 												Delete
-											</DropdownMenuItem>
-										</DropdownMenuContent>
-									</DropdownMenu>
+											</DropdownMenu.Item>
+										</DropdownMenu.Content>
+									</DropdownMenu.Root>
 								</div>
 							</td>
 						</tr>
@@ -746,7 +699,7 @@
 <ConfirmDialog
 	bind:open={confirmOpen}
 	title={`Delete ${target?.email ?? ''}?`}
-	description="This permanently deletes the account, every project it owns, and all of their data and uploads. It cannot be undone, and once started it cannot be cancelled. Type the address to confirm."
+	description={DELETE_USER_WARNING}
 	confirmLabel="Delete account"
 	requireText={target?.email ?? ''}
 	onconfirm={confirmDelete}

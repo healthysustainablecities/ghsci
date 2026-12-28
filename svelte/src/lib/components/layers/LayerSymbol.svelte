@@ -1,14 +1,9 @@
 <script lang="ts">
 	// A layer's legend glyph, drawn as the geometry it actually paints.
 	//
-	// Not a generic colour square. Next to a checkbox, a second same-sized square
-	// reads as a second checkbox — you cannot tell which one toggles and which one
-	// edits. Shaped like the thing it represents, it stops being a control at a
-	// glance and starts being a legend: a bar for lines, a dot for points, a filled
-	// rect for polygons, a ramp for a choropleth.
-	//
-	// Presentational only. Editing lives behind the row's own affordance, so this
-	// never needs to be interactive.
+	// Not a generic colour square: next to a checkbox, that reads as a second checkbox.
+	// A bar for lines, a dot for points, a filled rect for polygons, a ramp for a
+	// choropleth. Presentational only: editing lives behind the row's own menu.
 	import PaletteSwatches from './PaletteSwatches.svelte';
 	import type { RenderKind } from './paint';
 
@@ -37,11 +32,8 @@
 
 <span class="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
 	{#if ramp}
-		<span
-			class="border-border/60 grid h-3 w-4 overflow-hidden rounded-[3px] border"
-			style={`grid-template-columns: repeat(${ramp.length}, minmax(0, 1fr));`}
-		>
-			<PaletteSwatches colors={ramp} keyPrefix="symbol-" />
+		<span class="border-border/60 flex h-3 w-4 overflow-hidden rounded-[3px] border">
+			<PaletteSwatches colors={ramp} />
 		</span>
 	{:else if renderAs === 'line'}
 		<span

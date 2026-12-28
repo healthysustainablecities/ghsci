@@ -29,11 +29,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 
-	type ProjectRow = { project_id: string; codename: string; name: string; created_at: string };
-
 	const projects = projectsQuery();
-	const rows = $derived((projects.data ?? []) as ProjectRow[]);
-
 	const projectName = $derived(projectStore.config.name || m.project_unnamed());
 
 	// Where we are, read from the ADDRESS. The project layout treats the URL as its
@@ -46,10 +42,8 @@
 		// The project on its way, if there is one: the last choice counts.
 		const heading = projectRouteOf((navigating.to?.url ?? page.url).pathname).projectId;
 		if (projectId === heading) return;
-		// Navigating IS the switch. This used to call projectStore.open() and stay
-		// put; the layout's URL→store effect then saw the address still naming the
-		// OLD project and re-opened it, so the switch silently undid itself. Same
-		// section, new project: Overview stays Overview, Analysis stays Analysis.
+		// Navigating IS the switch: opened in the store alone, the project layout would
+		// re-open the one the address still names. The section stays the same.
 		void goto(projectSwitchHref(page.url.pathname, projectId));
 	}
 
@@ -88,9 +82,6 @@
 	});
 </script>
 
-<!-- A surface, not the canvas: on `bg-background` the bar was the exact colour of
-	 the page behind it and only its bottom border proved it existed. `bg-card`
-	 makes it chrome that sits above the content, in both themes. -->
 {#snippet tabs()}
 	<nav
 		aria-label={m.topbar_project_pages()}
@@ -111,6 +102,7 @@
 	</nav>
 {/snippet}
 
+<!-- `bg-card`, not the page's own `bg-background`: the bar sits above the content. -->
 <header class="bg-card relative shrink-0 border-b">
 	<div class="flex h-12 items-center gap-2 px-4 sm:gap-4">
 		<!-- On a phone, an open project's name needs the room; its menu leads to all projects. -->
@@ -138,13 +130,13 @@
 				<DropdownMenu.Content
 					align="start"
 					sideOffset={6}
-					class="bg-popover text-popover-foreground z-50 min-w-[16rem] rounded-lg border p-1 shadow-md outline-hidden"
+					class="min-w-[16rem] rounded-lg outline-hidden"
 				>
-					{#each rows as p (p.project_id)}
+					{#each projects.data ?? [] as p (p.project_id)}
 						<DropdownMenu.Item
 							onSelect={() => switchTo(p.project_id)}
 							class={cn(
-								'data-highlighted:bg-accent data-highlighted:text-accent-foreground cursor-pointer rounded-md px-2 py-1.5 text-sm',
+								'cursor-pointer rounded-md',
 								p.project_id === projectStore.id && 'font-semibold'
 							)}
 						>
@@ -152,13 +144,9 @@
 						</DropdownMenu.Item>
 					{/each}
 					<DropdownMenu.Separator />
-					<!-- One entry, because there is one destination. "Switch project…"
-						 and "New project…" were two labels for the same screen back when
-						 that screen had a tab each; the picker carries projects, the
-						 template catalog and the blank-project form together now. -->
 					<DropdownMenu.Item
 						onSelect={() => goto('/?projects')}
-						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+						class="text-muted-foreground cursor-pointer rounded-md"
 					>
 						<FolderOpen class="size-3.5" />
 						<span>{m.topbar_all_projects()}</span>
@@ -170,7 +158,7 @@
 							// Not saved: the settings say why, and what can be done.
 							await goto((await projectStore.leave()) ? '/' : settingsHref(id, 'general'));
 						}}
-						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+						class="text-muted-foreground cursor-pointer rounded-md"
 					>
 						<X class="size-3.5" />
 						<span>{m.topbar_close_project()}</span>

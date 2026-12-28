@@ -1,7 +1,5 @@
-// Pure codename + default-factory helpers for the project store, extracted from
-// project.svelte.ts so the reactive class stays a thin coordinator. Everything
-// here is pure (no reactive state, no I/O); the helpers components already took
-// from #lib/stores/project.svelte are still re-exported there.
+// Codename + default-factory helpers for the project store. Everything here is pure
+// (no reactive state, no I/O).
 
 import { OSM_METADATA } from './types';
 import { populationIsUpload } from './population';
@@ -34,7 +32,6 @@ export const DEFAULT_CANONICAL_GRID = 'g1_mollweide_100m';
 /** The backend's default cell size in metres for `aggregation.method: metric_regular`. */
 export const DEFAULT_FISHNET_SIZE_M = 100;
 
-// Single source for the Threshold seed literals (not copy-pasted across editors).
 /** A disabled filter threshold (off; keeps everything) — matches the backend
  *  `Threshold()` default. */
 export const disabledThreshold = (): ThresholdCfg => ({
@@ -43,7 +40,7 @@ export const disabledThreshold = (): ThresholdCfg => ({
 	on_missing: 'keep'
 });
 
-/** Legacy URL-safe codename from a display name (kept for old string callers). */
+/** URL-safe codename from a display name, for `create('name')`. */
 export function slugify(name: string): string {
 	return (
 		name

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { Card } from '#lib/components/ui/card/index.js';
+	import { cn } from '#lib/utils.js';
 
 	let {
 		title,
@@ -16,12 +17,12 @@
 	} = $props();
 </script>
 
-<Card class={className}>
+<Card class={cn('max-w-2xl', className)}>
 	{#if title}
 		<div>
 			<h2 class="text-sm font-semibold">{title}</h2>
 			{#if description}
-				<p class="text-muted-foreground mt-1 max-w-2xl text-sm">{description}</p>
+				<p class="text-muted-foreground mt-1 text-sm">{description}</p>
 			{/if}
 		</div>
 	{/if}

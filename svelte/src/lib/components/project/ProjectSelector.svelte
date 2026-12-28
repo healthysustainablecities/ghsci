@@ -5,12 +5,19 @@
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
-	import { catalogEnumsQuery, projectCardsQuery, templatesQuery } from '#lib/api/queries.js';
+	import {
+		catalogEnumsQuery,
+		projectCardsQuery,
+		templatesQuery,
+		type instantiateTemplate
+	} from '#lib/api/queries.js';
 	import { duplicateProject, renameProject } from '#lib/api/projectActions.js';
 	import { problemMessage } from '#lib/api/submit.js';
+	import type { CountryOption } from '#lib/components/country/index.js';
 	import ChoiceGroup from '#lib/components/settings/ChoiceGroup.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
+	import { ConfirmedAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -22,7 +29,7 @@
 	import { onboardingStore } from '#lib/stores/onboarding.svelte.js';
 	import type { ProjectCreateInput } from '#lib/stores/project.svelte.js';
 	import { projectStatus, type Condition } from '#lib/workflow/vocabulary.js';
-	import ExampleCard, { type ExampleTemplate } from './ExampleCard.svelte';
+	import ExampleCard from './ExampleCard.svelte';
 	import ProjectCard, { type ProjectCardData } from './ProjectCard.svelte';
 	import ProjectCreateForm from './ProjectCreateForm.svelte';
 
@@ -36,13 +43,6 @@
 	// which owns where each one navigates and the delete's template bookkeeping.
 
 	type Filter = 'all' | 'ok' | 'busy' | 'attention' | 'none';
-	type InstantiateInput = {
-		templateId: string;
-		templateVersion: string;
-		templateHash: string;
-		projectName: string;
-		idempotencyKey: string;
-	};
 
 	let {
 		deletingTemplateIds = [],
@@ -60,7 +60,9 @@
 			input: ProjectCreateInput,
 			options: { drawBoundary: boolean }
 		) => void | Promise<void>;
-		onInstantiateTemplate: (input: InstantiateInput) => void | Promise<void>;
+		onInstantiateTemplate: (
+			input: Parameters<typeof instantiateTemplate>[0]
+		) => void | Promise<void>;
 		onDeleteProject: (id: string, name: string) => void | Promise<void>;
 	} = $props();
 
@@ -69,19 +71,16 @@
 	const enumsQuery = catalogEnumsQuery();
 	const templateQuery = templatesQuery();
 
-	const cards = $derived((cardsQuery.data ?? []) as ProjectCardData[]);
+	const cards = $derived(cardsQuery.data ?? []);
 	// The example row sits above the cards, so the page waits for both: the row
 	// arriving after the grid would push every card down.
 	const cardsFailure = lastFailure(cardsQuery);
 	const loading = $derived(
 		(cardsQuery.isLoading && !cardsFailure.current) || templateQuery.isLoading
 	);
-	const example = $derived(
-		((templateQuery.data ?? []) as ExampleTemplate[])[0] ?? (null as ExampleTemplate | null)
-	);
+	const example = $derived(templateQuery.data?.[0]);
 	const countries = $derived(
-		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
-			[]) as { code: string; name: string }[]
+		(enumsQuery.data as { countries?: CountryOption[] } | undefined)?.countries ?? []
 	);
 	const countryNames = $derived(new Map(countries.map((c) => [c.code, c.name])));
 	const countryName = (code: string | null | undefined) =>
@@ -121,20 +120,17 @@
 	});
 	const bucketOf = (card: ProjectCardData) =>
 		BUCKET[projectStatus(card.status, card.missing_data).condition];
-	const shown = $derived(
-		filter === 'all' ? searched : searched.filter((card) => bucketOf(card) === filter)
-	);
-	const filters = $derived.by(() => {
-		const count = (bucket: Filter) =>
-			bucket === 'all' ? searched.length : searched.filter((c) => bucketOf(c) === bucket).length;
-		return [
-			{ value: 'all', label: m.projects_filter_all(), count: count('all') },
-			{ value: 'ok', label: m.projects_filter_ok(), count: count('ok') },
-			{ value: 'busy', label: m.projects_filter_busy(), count: count('busy') },
-			{ value: 'attention', label: m.projects_filter_attention(), count: count('attention') },
-			{ value: 'none', label: m.projects_filter_none(), count: count('none') }
-		] as const;
-	});
+	const cardsIn = (bucket: Filter) =>
+		bucket === 'all' ? searched : searched.filter((card) => bucketOf(card) === bucket);
+	const shown = $derived(cardsIn(filter));
+	const FILTERS: { value: Filter; label: string }[] = [
+		{ value: 'all', label: m.projects_filter_all() },
+		{ value: 'ok', label: m.projects_filter_ok() },
+		{ value: 'busy', label: m.projects_filter_busy() },
+		{ value: 'attention', label: m.projects_filter_attention() },
+		{ value: 'none', label: m.projects_filter_none() }
+	];
+	const filters = $derived(FILTERS.map((each) => ({ ...each, count: cardsIn(each.value).length })));
 	const noMatchText = $derived(
 		query.trim()
 			? m.projects_no_match({ query: query.trim() })
@@ -261,11 +257,14 @@
 		}
 	}
 
-	let deleteTarget = $state<ProjectCardData | null>(null);
-	let deleteOpen = $state(false);
-	$effect(() => {
-		if (!deleteOpen) deleteTarget = null;
-	});
+	const deletion = new ConfirmedAction();
+	const askDelete = ({ project_id, name }: ProjectCardData) =>
+		deletion.ask({
+			title: m.project_delete_title({ name }),
+			description: m.project_delete_description(),
+			confirmLabel: m.confirm_delete(),
+			run: async () => onDeleteProject(project_id, name)
+		});
 
 	// --- The page's own error (a failed create or copy) ---------------------------
 
@@ -274,6 +273,21 @@
 </script>
 
 <svelte:window onkeydown={onKeydown} />
+
+{#snippet exampleCard(variant: 'row' | 'card' | 'summary', onhide?: () => void)}
+	{#if example}
+		<ExampleCard
+			{variant}
+			template={example}
+			countryName={countryName(example.country_code)}
+			owned={ownedExample}
+			creating={creatingExample}
+			deleting={deletingTemplateIds.includes(example.id)}
+			oncreate={useExample}
+			{onhide}
+		/>
+	{/if}
+{/snippet}
 
 <div class="mx-auto flex max-w-[77.5rem] flex-col gap-5 px-6 pt-8 pb-16">
 	<div class="flex flex-wrap items-center justify-between gap-3">
@@ -343,31 +357,14 @@
 				</div>
 				{#if example}
 					<div class="flex min-w-0 flex-[2_1_18rem]">
-						<ExampleCard
-							variant="card"
-							template={example}
-							countryName={countryName(example.country_code)}
-							owned={ownedExample}
-							creating={creatingExample}
-							deleting={deletingTemplateIds.includes(example.id)}
-							oncreate={useExample}
-						/>
+						{@render exampleCard('card')}
 					</div>
 				{/if}
 			</div>
 		</section>
 	{:else}
-		{#if example && !onboardingStore.exampleHidden}
-			<ExampleCard
-				variant="row"
-				template={example}
-				countryName={countryName(example.country_code)}
-				owned={ownedExample}
-				creating={creatingExample}
-				deleting={deletingTemplateIds.includes(example.id)}
-				oncreate={useExample}
-				onhide={() => (onboardingStore.exampleHidden = true)}
-			/>
+		{#if !onboardingStore.exampleHidden}
+			{@render exampleCard('row', () => (onboardingStore.exampleHidden = true))}
 		{/if}
 
 		<div class="flex flex-wrap items-center justify-between gap-2">
@@ -406,10 +403,7 @@
 						countryName={countryName(card.country_code)}
 						onrename={askRename}
 						onduplicate={duplicate}
-						ondelete={(target) => {
-							deleteTarget = target;
-							deleteOpen = true;
-						}}
+						ondelete={askDelete}
 					/>
 				{/each}
 			</ul>
@@ -438,15 +432,7 @@
 			/>
 		{/if}
 		{#if start === 'example' && example}
-			<ExampleCard
-				variant="summary"
-				template={example}
-				countryName={countryName(example.country_code)}
-				owned={ownedExample}
-				creating={creatingExample}
-				deleting={deletingTemplateIds.includes(example.id)}
-				oncreate={useExample}
-			/>
+			{@render exampleCard('summary')}
 		{:else}
 			<ProjectCreateForm chrome="plain" {countries} {onCreateProject} />
 		{/if}
@@ -487,11 +473,4 @@
 	</Dialog.Content>
 </Dialog.Root>
 
-<ConfirmDialog
-	bind:open={deleteOpen}
-	title={m.project_delete_title({ name: deleteTarget?.name ?? '' })}
-	description={m.project_delete_description()}
-	onconfirm={async () => {
-		if (deleteTarget) await onDeleteProject(deleteTarget.project_id, deleteTarget.name);
-	}}
-/>
+<ConfirmedActionDialog action={deletion} />

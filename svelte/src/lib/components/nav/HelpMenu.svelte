@@ -11,8 +11,7 @@
 	import { betaReportUrl, contextDetails, emailReportUrl } from '#lib/beta/report.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 
-	// One tour today (Analysis). Gating on the route id needs no registry (R5);
-	// add a 2nd entry here when a 2nd page tour exists.
+	// Analysis is the only page with a tour.
 	const tourRoute = $derived(page.route.id === '/projects/[project_id]/analysis');
 
 	// The running tour's teardown. Held as a value rather than imported, so this
@@ -57,37 +56,24 @@
 	>
 		<CircleHelp class="size-4" />
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Content
-		align="end"
-		sideOffset={6}
-		class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-hidden"
-	>
+	<DropdownMenu.Content align="end" sideOffset={6} class="min-w-[14rem] rounded-lg outline-hidden">
 		{#if tourRoute}
-			<DropdownMenu.Item
-				onSelect={tourThisPage}
-				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-			>
+			<DropdownMenu.Item onSelect={tourThisPage} class="cursor-pointer rounded-md">
 				<Compass class="size-3.5" />
 				<span>{onboardingStore.analysisTourSeen ? m.help_tour_replay() : m.help_tour_page()}</span>
 			</DropdownMenu.Item>
 		{/if}
-		<DropdownMenu.Item
-			onSelect={() => report(emailReportUrl)}
-			class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-		>
+		<DropdownMenu.Item onSelect={() => report(emailReportUrl)} class="cursor-pointer rounded-md">
 			<Bug class="size-3.5" />
 			<span>{m.help_report_problem()}</span>
 		</DropdownMenu.Item>
-		<DropdownMenu.Item
-			onSelect={() => report(betaReportUrl)}
-			class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-		>
+		<DropdownMenu.Item onSelect={() => report(betaReportUrl)} class="cursor-pointer rounded-md">
 			<ExternalLink class="size-3.5" />
 			<span>{m.help_report_github()}</span>
 		</DropdownMenu.Item>
 		<DropdownMenu.Item
 			onSelect={() => void goto('/accessibility')}
-			class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+			class="cursor-pointer rounded-md"
 		>
 			<Accessibility class="size-3.5" />
 			<span>{m.a11y_title()}</span>

@@ -5,6 +5,7 @@
 	import { rateLimitMessage } from '#lib/admin/inviteTable.js';
 	import { formatDateTime } from '#lib/utils.js';
 	import { api } from '#lib/api/client.js';
+	import type { components } from '#lib/api/schema.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
@@ -16,31 +17,23 @@
 	// through while it is being read, and an offset skips or repeats rows
 	// exactly when that happens.
 
-	type AccessRequest = {
-		id: string;
-		email: string;
-		note: string | null;
-		status: string;
-		created_at: string;
-		handled_at: string | null;
-	};
+	type AccessRequest = components['schemas']['AccessRequestOut'];
 
-	let requests = $state<AccessRequest[]>([]);
+	let requests = $state.raw<AccessRequest[]>([]);
 	let pageToken = $state<string | null>(null);
 	let filter = $state<'pending' | 'invited' | 'dismissed'>('pending');
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
 
 	// Two fast tab clicks are two overlapping requests, and the network decides
-	// which lands last — which is how the "dismissed" tab ends up showing the
-	// pending rows. Every load takes a ticket; only the newest one may write.
+	// which lands last. Every load takes a ticket; only the newest one may write.
 	let generation = 0;
 
-	async function load(append = false, status: typeof filter = filter) {
+	async function load(append = false) {
 		const ticket = ++generation;
 		const { data, error: err } = await api.GET('/api/v1/admin/access-requests', {
 			params: {
-				query: { status, ...(append && pageToken ? { page_token: pageToken } : {}) }
+				query: { status: filter, ...(append && pageToken ? { page_token: pageToken } : {}) }
 			}
 		});
 		if (ticket !== generation) return; // a newer load already owns the panel
@@ -48,18 +41,15 @@
 			error = problemMessage(err, 'Could not load access requests.');
 			return;
 		}
-		const page = data as { items: AccessRequest[]; next_page_token: string | null };
-		requests = append ? [...requests, ...page.items] : page.items;
-		pageToken = page.next_page_token;
+		requests = append ? [...requests, ...data.items] : data.items;
+		pageToken = data.next_page_token ?? null;
 	}
 
+	// Again when `filter`, which `load` reads, changes: the other filter's page
+	// token must not carry over.
 	$effect(() => {
-		// Reading `filter` is what registers the dependency, so the panel reloads
-		// when the tab changes. A filter switch starts a new page run, so the
-		// page token from the previous filter must not carry over.
-		const active = filter;
 		pageToken = null;
-		void load(false, active);
+		void load();
 	});
 
 	async function invite(request: AccessRequest) {
@@ -78,23 +68,18 @@
 		busy = null;
 		if (err || !data) {
 			// 409 when another administrator got there first — the server says so.
-			// 429 is new: converting MINTS an invite, so it is charged against the
-			// same per-address limiter as the invitations panel, and without this
-			// the refusal reads as a permission problem instead of a wait.
+			// 429 because converting mints an invite, which is limited per address.
 			error =
 				rateLimitMessage(response, 'that invitation') ??
 				problemMessage(err, 'Could not invite that person.');
 			await load();
 			return;
 		}
-		// The link goes to the shared panel, NOT to the clipboard. Writing a
-		// credential to the clipboard unasked is invisible and unverifiable, and
-		// the old toast said "copied — send it yourself" for a hard SMTP rejection
-		// just as cheerfully as for a deployment that sends no mail at all.
+		// The link goes to the shared panel, NOT to the clipboard: a credential
+		// written there unasked is invisible and unverifiable.
 		//
-		// `role` is 'member' because the conversion route hardcodes it
-		// (routes/admin/access_requests.py); `AccessRequestInvited` does not carry
-		// it back, so this mirrors that decision rather than reading it.
+		// `role` mirrors the conversion route (routes/admin/access_requests.py),
+		// which hardcodes it and does not send it back.
 		issuedInvites.add({
 			id: data.invite_id,
 			email: request.email,
@@ -121,11 +106,7 @@
 			body: { status: 'dismissed' }
 		});
 		busy = null;
-		if (err) {
-			error = problemMessage(err, 'Could not dismiss that request.');
-			await load();
-			return;
-		}
+		if (err) error = problemMessage(err, 'Could not dismiss that request.');
 		await load();
 	}
 </script>

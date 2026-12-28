@@ -11,9 +11,9 @@
 
 	// The built-in example, in the three places it is offered: a compact row above
 	// the projects (dismissible), a card beside the create form when there are no
-	// projects, and a summary inside the New project dialog. Using it makes the caller's own copy at once: copying writes one
-	// project row and starts nothing, so there is no confirmation step to put in
-	// front of it. A template the caller already copied opens that copy instead.
+	// projects, and a summary inside the New project dialog. Using it makes the
+	// caller's own copy at once: copying writes one project row and starts nothing,
+	// so there is nothing to confirm. A template the caller already copied opens that copy instead.
 	let {
 		template,
 		countryName,

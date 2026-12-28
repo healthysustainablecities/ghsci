@@ -1,7 +1,7 @@
 <script lang="ts">
 	// A password field with a Show/Hide button, so a typo is seen when it is
 	// made rather than at the next sign-in.
-	import type { HTMLInputAttributes } from 'svelte/elements';
+	import type { ComponentProps } from 'svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import Input from './input.svelte';
 
@@ -9,7 +9,7 @@
 		value = $bindable(''),
 		id,
 		...rest
-	}: Omit<HTMLInputAttributes, 'type' | 'files' | 'value'> & {
+	}: Omit<ComponentProps<typeof Input>, 'type' | 'value' | 'ref'> & {
 		id: string;
 		value?: string;
 	} = $props();

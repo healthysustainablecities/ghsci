@@ -4,8 +4,7 @@
 // persistence is handled server-side (the file cache), so this layer is
 // in-memory by design.
 //
-// Adding a cached read = one factory here. Queries are gated to `browser` so
-// nothing fetches during SSR.
+// Adding a cached read = one factory here.
 import { createQuery, keepPreviousData, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { pollInterval } from '#lib/api/queryClient.js';
@@ -31,52 +30,38 @@ export type RegionInput = ProjectDraftConfig['region'];
 // It must fail visibly when that API is unavailable: without a deadline, a dev
 // proxy whose upstream died during startup can leave the home page pending
 // forever. Eight seconds is generous for this tiny local read while keeping the
-// recovery path responsive. Callers may also cancel it (TanStack does on
-// unmount); AbortSignal.any preserves both cancellation reasons.
+// recovery path responsive. TanStack may also cancel it, on unmount.
 const PROJECT_LIST_TIMEOUT_MS = 8_000;
+const RELEASE_STALE_MS = 60 * 60_000;
 
-function projectListSignal(callerSignal?: AbortSignal): AbortSignal {
-	const deadline = AbortSignal.timeout(PROJECT_LIST_TIMEOUT_MS);
-	return callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline;
-}
+const projectListSignal = (caller: AbortSignal) =>
+	AbortSignal.any([caller, AbortSignal.timeout(PROJECT_LIST_TIMEOUT_MS)]);
 
-/** The actual region-preview fetch. */
-export async function fetchRegionPreview(
-	region: RegionInput,
-	options: { deriveCountryCode?: boolean } = {}
-) {
+type PreviewRequest = components['schemas']['RegionPreviewRequest'];
+
+async function previewRegion(region: RegionInput, options: Omit<PreviewRequest, 'region'>) {
 	return unwrap(
 		await api.POST('/api/v1/regions/preview', {
-			body: {
-				// The draft region is deliberately looser than the preview
-				// contract (partial fields mid-edit); callers gate on
-				// `regionPreviewable` and the server validates for real. One
-				// documented boundary cast to the GENERATED type — not `never`.
-				region: region as components['schemas']['RegionPreviewRequest']['region'],
-				include_geometry: true,
-				derive_country_code: options.deriveCountryCode ?? false
-			}
+			// The draft region is deliberately looser than the preview contract (partial
+			// fields mid-edit); callers gate on `regionPreviewable` and the server
+			// validates for real. A cast to the GENERATED type — not `never`.
+			body: { region: region as PreviewRequest['region'], ...options }
 		})
 	);
 }
+
+export const fetchRegionPreview = (
+	region: RegionInput,
+	options: { deriveCountryCode?: boolean } = {}
+) =>
+	previewRegion(region, {
+		include_geometry: true,
+		derive_country_code: options.deriveCountryCode ?? false
+	});
 
 /** Region×grain cell estimate for the Aggregation editor's ceiling check.
  *  Same endpoint as the preview, but geometry-free (tiny response) and keyed
  *  by cell size too — see `queryKeys.regionGridEstimate`. */
-async function fetchRegionGridEstimate(region: RegionInput, gridSizeM: number) {
-	return unwrap(
-		await api.POST('/api/v1/regions/preview', {
-			body: {
-				// Same documented boundary cast as fetchRegionPreview above.
-				region: region as components['schemas']['RegionPreviewRequest']['region'],
-				include_geometry: false,
-				derive_country_code: false,
-				grid_size_m: gridSizeM
-			}
-		})
-	);
-}
-
 export function regionGridEstimateQuery(
 	input: () => { region: RegionInput; gridSizeM: number } | null
 ) {
@@ -85,8 +70,12 @@ export function regionGridEstimateQuery(
 		enabled: input() != null,
 		staleTime: Infinity,
 		queryFn: () => {
-			const { region, gridSizeM } = input() as { region: RegionInput; gridSizeM: number };
-			return fetchRegionGridEstimate(region, gridSizeM);
+			const { region, gridSizeM } = input()!;
+			return previewRegion(region, {
+				include_geometry: false,
+				derive_country_code: false,
+				grid_size_m: gridSizeM
+			});
 		}
 	}));
 }
@@ -97,18 +86,18 @@ export function regionGridEstimateQuery(
  *  resolve full geometry behind the geocoder's 1 req/s lock. `signal` is
  *  forwarded so a superseded search is dropped rather than awaited. */
 async function fetchPlaceCandidates(
-	search: { query: string; country_code?: string | null; limit?: number },
-	signal?: AbortSignal
+	search: { query: string; countryCode: string | null },
+	signal: AbortSignal
 ) {
 	return unwrap(
 		await api.POST('/api/v1/regions/place/search', {
 			body: {
 				query: search.query,
-				country_code: search.country_code ?? null,
+				country_code: search.countryCode,
 				// Sent explicitly because the generated request type marks defaulted
 				// fields required; 10 is the server's own default and the geocoder's
 				// configured `max_results`.
-				limit: search.limit ?? 10
+				limit: 10
 			},
 			signal
 		})
@@ -130,13 +119,7 @@ export function placeSearchQuery(
 		enabled: input() != null,
 		staleTime: Infinity,
 		placeholderData: keepPreviousData,
-		queryFn: ({ signal }) => {
-			const current = input() as { query: string; countryCode: string | null };
-			return fetchPlaceCandidates(
-				{ query: current.query, country_code: current.countryCode },
-				signal
-			);
-		}
+		queryFn: ({ signal }) => fetchPlaceCandidates(input()!, signal)
 	}));
 }
 
@@ -176,7 +159,7 @@ export function regionPreviewOptions(region: RegionInput | null) {
 	return queryOptions({
 		queryKey: queryKeys.regionPreview(region),
 		staleTime: Infinity,
-		queryFn: () => fetchRegionPreview(region as RegionInput)
+		queryFn: () => fetchRegionPreview(region!)
 	});
 }
 
@@ -224,18 +207,8 @@ export function customAreasPreviewQuery(input: () => CustomAreasPreviewInput | n
 		refetchInterval: false as const,
 		enabled: input() != null,
 		staleTime: Infinity,
-		queryFn: () => fetchCustomAreasPreview(input() as CustomAreasPreviewInput)
+		queryFn: () => fetchCustomAreasPreview(input()!)
 	}));
-}
-
-/** Imperative fetch of all projects — shared by projectsQuery and callers that need
- *  the list on demand (e.g. queryClient.ensureQueryData before opening the example). */
-async function fetchProjects(signal?: AbortSignal) {
-	return unwrap(
-		await api.GET('/api/v1/projects', {
-			signal: projectListSignal(signal)
-		})
-	);
 }
 
 /** All projects — powers the selector. Short stale time; invalidated on create. */
@@ -243,14 +216,13 @@ export function projectsQueryOptions() {
 	return queryOptions({
 		queryKey: queryKeys.projects(),
 		retry: false,
-		queryFn: ({ signal }) => fetchProjects(signal)
+		queryFn: async ({ signal }) =>
+			unwrap(await api.GET('/api/v1/projects', { signal: projectListSignal(signal) }))
 	});
 }
 
 export function projectsQuery() {
-	return createQuery(() => ({
-		...projectsQueryOptions()
-	}));
+	return createQuery(projectsQueryOptions);
 }
 
 /** The caller's projects as the home page shows them: each with its status, last
@@ -270,25 +242,24 @@ export function projectCardsQuery() {
 	}));
 }
 
+/** A read whose answer changes only with a release of the app, so it is cached long. */
+const releaseQuery = <T>(
+	queryKey: readonly string[],
+	read: () => Promise<{ data?: T; error?: unknown; response?: Response }>
+) =>
+	createQuery(() => ({
+		queryKey,
+		staleTime: RELEASE_STALE_MS,
+		queryFn: async () => unwrap(await read())
+	}));
+
 /** The project-template catalog — PUBLIC, so it loads for a logged-out visitor.
  *
  *  Computed from packaged code rather than read from a database, which is why a
  *  new template appears on the next load with no seeding step and why nothing
  *  in this list can be a project row. */
-function templatesQueryOptions() {
-	return queryOptions({
-		queryKey: queryKeys.templates(),
-		// Changes only on release, and the server sets its own cache headers.
-		staleTime: 60 * 60_000,
-		queryFn: async () => unwrap(await api.GET('/api/v1/templates'))
-	});
-}
-
-export function templatesQuery() {
-	return createQuery(() => ({
-		...templatesQueryOptions()
-	}));
-}
+export const templatesQuery = () =>
+	releaseQuery(queryKeys.templates(), () => api.GET('/api/v1/templates'));
 
 /** Instantiate a template into a private project the caller owns.
  *
@@ -319,59 +290,37 @@ export async function instantiateTemplate(input: {
 	);
 }
 
-/** Catalog enums (countries, CRS, …) — rarely change, so cache them long. */
-export function catalogEnumsQuery() {
-	return createQuery(() => ({
-		queryKey: queryKeys.catalogEnums(),
-		staleTime: 60 * 60_000,
-		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/enums'))
-	}));
-}
+/** Catalog enums (countries, CRS, …). */
+export const catalogEnumsQuery = () =>
+	releaseQuery(queryKeys.catalogEnums(), () => api.GET('/api/v1/catalog/enums'));
 
-/** The app languages this deployment offers, base language first — fixed per
- *  release and deployment, so cache them long. */
-export function catalogLanguagesQuery() {
-	return createQuery(() => ({
-		queryKey: queryKeys.catalogLanguages(),
-		staleTime: 60 * 60_000,
-		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/languages'))
-	}));
-}
+/** The app languages this deployment offers, base language first. */
+export const catalogLanguagesQuery = () =>
+	releaseQuery(queryKeys.catalogLanguages(), () => api.GET('/api/v1/catalog/languages'));
 
 /** The registered canonical lattices (the aggregation resolution ladder) —
  *  the registry is the single source of truth, so the Aggregation editor's
- *  resolution selector renders from this rather than hardcoding grains.
- *  Changes only on app release. */
-export function catalogGridsQuery() {
-	return createQuery(() => ({
-		queryKey: queryKeys.catalogGrids(),
-		staleTime: 60 * 60_000,
-		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/grids'))
-	}));
-}
+ *  resolution selector renders from this rather than hardcoding grains. */
+export const catalogGridsQuery = () =>
+	releaseQuery(queryKeys.catalogGrids(), () => api.GET('/api/v1/catalog/grids'));
 
 /** Upload profiles (accepted types + size caps per kind) — the single source of
- *  truth `FileUploadField` configures itself from. Changes only on release. */
-export function uploadProfilesQuery() {
-	return createQuery(() => ({
-		queryKey: queryKeys.uploadProfiles(),
-		staleTime: 60 * 60_000,
-		queryFn: async () => unwrap(await api.GET('/api/v1/uploads/profiles'))
-	}));
-}
+ *  truth `FileUploadField` configures itself from. */
+export const uploadProfilesQuery = () =>
+	releaseQuery(queryKeys.uploadProfiles(), () => api.GET('/api/v1/uploads/profiles'));
 
 /** The generated ProjectConfig JSON Schema — the YAML editor's validation
  *  contract (and the future schema-driven forms'). Changes only on release. */
 export function configSchemaOptions() {
 	return queryOptions({
 		queryKey: queryKeys.configSchema(),
-		staleTime: 60 * 60_000,
+		staleTime: RELEASE_STALE_MS,
 		queryFn: async () => unwrap(await api.GET('/api/v1/config/schema')) as Record<string, unknown>
 	});
 }
 
 export function configSchemaQuery() {
-	return createQuery(() => configSchemaOptions());
+	return createQuery(configSchemaOptions);
 }
 
 /** The catalogue's timetables for the project's study area, ranked; no feed is
@@ -402,7 +351,7 @@ export function gtfsCheckOptions(
 ) {
 	return queryOptions({
 		queryKey: queryKeys.gtfsCheck(projectId, region, feedId),
-		enabled: enabled,
+		enabled,
 		staleTime: 6 * 60 * 60_000,
 		retry: (failures: number, error: unknown) => failures < 3 && statusOf(error) === 503,
 		retryDelay: 2000,
@@ -439,6 +388,6 @@ export function gtfsDownloadQuery(input: () => { projectId: string; downloadId: 
 		refetchInterval: pollInterval<GtfsDownload>((download) =>
 			download?.state === 'ready' || download?.state === 'failed' ? false : 1500
 		),
-		queryFn: ({ signal }) => fetchDownload(input().projectId, input().downloadId as string, signal)
+		queryFn: ({ signal }) => fetchDownload(input().projectId, input().downloadId!, signal)
 	}));
 }

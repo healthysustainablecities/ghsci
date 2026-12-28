@@ -24,17 +24,15 @@
 
 	const queryClient = useQueryClient();
 
-	// Reused project-state signals so each button can disable when there's
-	// nothing to act on. has_data drives the per-project reset gate; the computed
-	// indicators drive the per-project results gate.
-	const manifest = layersManifestQuery(() => projectStore.id ?? '');
-	const indicators = projectIndicatorsQuery(() => projectStore.id ?? '');
+	// Each button is off when there is nothing for it to act on.
+	const manifest = layersManifestQuery(() => projectStore.id);
+	const indicators = projectIndicatorsQuery(() => projectStore.id);
 
 	type IntegrityAudit = components['schemas']['CuratedIntegrityAudit'];
 
 	const action = new ConfirmedAction();
 	// Curated-integrity audit for the current project (loaded on demand).
-	let integrity = $state<IntegrityAudit | null>(null);
+	let integrity = $state.raw<IntegrityAudit | null>(null);
 	let integrityLoading = $state(false);
 
 	const hasProjectData = $derived(manifest.data?.has_data ?? false);
@@ -57,22 +55,16 @@
 		(integrity?.choropleth_coverage ?? []).filter((c) => c.features_missing_current_value > 0)
 	);
 
-	const name = $derived(projectStore.config?.name || m.maintenance_this_project());
-	const resultsHint = $derived.by(() => {
-		if (!projectStore.id) return m.maintenance_open_project_first();
-		return hasProjectResults ? m.maintenance_results_hint({ name }) : m.maintenance_no_results();
-	});
-	const resetHint = $derived.by(() => {
-		if (!projectStore.id) return m.maintenance_open_project_reset();
-		return hasProjectData ? m.maintenance_reset_hint({ name }) : m.maintenance_nothing_built();
-	});
-	const deleteHint = $derived(
-		projectStore.id ? m.maintenance_delete_hint({ name }) : m.maintenance_open_project_delete()
+	const name = $derived(projectStore.config.name || m.maintenance_this_project());
+	const resultsHint = $derived(
+		hasProjectResults ? m.maintenance_results_hint({ name }) : m.maintenance_no_results()
+	);
+	const resetHint = $derived(
+		hasProjectData ? m.maintenance_reset_hint({ name }) : m.maintenance_nothing_built()
 	);
 
 	function deleteProjectResults() {
 		const id = projectStore.id;
-		if (!id) return;
 		action.ask({
 			title: m.maintenance_results_confirm_title({ name }),
 			description: m.maintenance_results_confirm_description(),
@@ -91,7 +83,6 @@
 
 	function resetProject() {
 		const id = projectStore.id;
-		if (!id) return;
 		action.ask({
 			title: m.maintenance_reset_confirm_title({ name }),
 			description: m.maintenance_reset_confirm_description(),
@@ -111,7 +102,6 @@
 
 	function deleteProject() {
 		const id = projectStore.id;
-		if (!id) return;
 		action.ask({
 			title: m.maintenance_delete_confirm_title({ name }),
 			description: m.maintenance_delete_confirm_description(),
@@ -132,7 +122,6 @@
 
 	async function checkIntegrity() {
 		const id = projectStore.id;
-		if (!id) return;
 		action.error = null;
 		integrityLoading = true;
 		try {
@@ -151,7 +140,6 @@
 
 	function repairIntegrity() {
 		const id = projectStore.id;
-		if (!id) return;
 		action.ask({
 			title: m.maintenance_repair_confirm_title(),
 			description: m.maintenance_repair_confirm_description(),
@@ -189,21 +177,14 @@
 		<Card as="div">
 			<div class="flex items-center justify-between">
 				<h2 class="text-md font-bold tracking-tight">{m.maintenance_integrity()}</h2>
-				<Button
-					variant="outline"
-					size="sm"
-					onclick={checkIntegrity}
-					disabled={integrityLoading || !projectStore.id}
-				>
+				<Button variant="outline" size="sm" onclick={checkIntegrity} disabled={integrityLoading}>
 					{#if integrityLoading}<Spinner class="size-4" aria-hidden="true" />{:else}<RefreshCw
 							class="size-4"
 						/>{/if}
 					{m.maintenance_check()}
 				</Button>
 			</div>
-			{#if !projectStore.id}
-				<p class="text-muted-foreground text-sm">{m.maintenance_open_project_audit()}</p>
-			{:else if integrity}
+			{#if integrity}
 				<dl class="divide-border divide-y text-sm">
 					<div class="flex items-center justify-between py-2">
 						<dt class="text-muted-foreground">{m.maintenance_retired_observations()}</dt>
@@ -273,7 +254,7 @@
 					variant="destructive"
 					size="sm"
 					onclick={deleteProjectResults}
-					disabled={action.busy || !projectStore.id || !hasProjectResults}
+					disabled={action.busy || !hasProjectResults}
 					aria-label={m.maintenance_results_title()}
 				>
 					<Trash2 class="size-4" />
@@ -284,18 +265,21 @@
 					variant="destructive"
 					size="sm"
 					onclick={resetProject}
-					disabled={action.busy || !projectStore.id || !hasProjectData}
+					disabled={action.busy || !hasProjectData}
 					aria-label={m.maintenance_reset_title()}
 				>
 					<RotateCcw class="size-4" />
 				</Button>
 			</ActionRow>
-			<ActionRow title={m.maintenance_delete_title()} description={deleteHint}>
+			<ActionRow
+				title={m.maintenance_delete_title()}
+				description={m.maintenance_delete_hint({ name })}
+			>
 				<Button
 					variant="destructive"
 					size="sm"
 					onclick={deleteProject}
-					disabled={action.busy || !projectStore.id}
+					disabled={action.busy}
 					aria-label={m.maintenance_delete_title()}
 				>
 					<Trash2 class="size-4" />

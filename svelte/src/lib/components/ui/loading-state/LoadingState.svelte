@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	import type { HTMLAttributes } from 'svelte/elements';
-	import { cn, type WithElementRef } from '#lib/utils.js';
+	import { cn } from '#lib/utils.js';
 
 	/** Most waits are over before this, and then nothing is said at all. The same as the
 	 *  delay of `.appear-late` in app.css. */
@@ -13,7 +13,7 @@
 	/** When a loading message was last in view. */
 	let lastSeen = -Infinity;
 
-	type LoadingStateProps = WithElementRef<HTMLAttributes<HTMLElement>> & {
+	type LoadingStateProps = HTMLAttributes<HTMLElement> & {
 		/** What is loading (e.g. "Loading results…"). */
 		message: string;
 		/** `page` fills its container, for a page on its way. `inline` is a row in a list,
@@ -32,7 +32,6 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 
 	let {
-		ref = $bindable(null),
 		message,
 		size = 'page',
 		loading = true,
@@ -70,7 +69,6 @@
      message is the announced content and never pollutes a parent's accessible name. -->
 {#if size === 'inline'}
 	<p
-		bind:this={ref}
 		data-slot="loading-state"
 		role="status"
 		aria-live="polite"
@@ -85,7 +83,6 @@
 	<!-- No z-index on the wrapper: the fade goes under the map's controls (z-10), and the
 	     message over everything. -->
 	<div
-		bind:this={ref}
 		data-slot="loading-state"
 		role="status"
 		aria-live="polite"
@@ -113,7 +110,6 @@
 	</div>
 {:else}
 	<div
-		bind:this={ref}
 		data-slot="loading-state"
 		role="status"
 		aria-live="polite"

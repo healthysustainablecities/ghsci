@@ -5,6 +5,11 @@ import { regionPreviewable } from '#lib/region/previewable.js';
  *  has no generated response model, so this is the documented boundary type. */
 export type GridLattice = { name: string; cell_size_m: number; crs: string };
 
+/** The lattices in the grid catalog's answer; none until it comes. */
+export function gridLattices(catalog: unknown): GridLattice[] {
+	return (catalog as { items?: GridLattice[] } | undefined)?.items ?? [];
+}
+
 type AggregationLike = {
 	method?: string;
 	grid_size_m?: number | null;
@@ -14,10 +19,7 @@ type AggregationLike = {
 /** The region×grain pair the cell-count estimate is asked for, or `null` when no
  *  claim can be made.
  *
- *  Lifted out of the aggregation editor so the Region tab quotes the SAME ceiling
- *  the Aggregation tab does. Two surfaces computing "how many cells is this" from
- *  different inputs is how they end up disagreeing — one warning shown, the other
- *  silent, for one project.
+ *  Shared, so the Region and Aggregation tabs quote the same ceiling.
  *
  *  Not a pure `(config)` rule: `metric_regular` reads the draft grain (which the
  *  aggregation editor debounces, since it is a live text field there), while

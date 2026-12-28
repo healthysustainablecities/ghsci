@@ -48,47 +48,39 @@
 		areas = null,
 		layerOpacity = 1,
 		controls
-
-		/** The committed frame: the raster carrying its values and how to class them.
-		 *  `null` before the first metric loads. */
-		/** The next frame, its tiles loading unseen under the committed one. */
-		/** The staged raster, by its URL, can be shown. */
-		/** A newer metric is loading; dim the choropleth — the previous frame stays
-		 *  painted until the new one is ready, then swaps. */
-		/** The UNBUFFERED analysis region's bounds — the map frames exactly the
-		 *  region it depicts (single stable target, so metric/grain switches never
-		 *  move the camera). */
-		/** The region geometry is still being fetched (gates the reveal fallback). */
-		/** False while the project DB is held by a subprocess — the geojson endpoint
-		 *  409s then, so the AOI layer must not ask. Reaches BOTH region draws: the
-		 *  manifest's own entry (via ManifestLayers, the path that actually fetches
-		 *  during a rebuild) and the stand-in below. */
-		/** Draw the stand-in boundary. TRUE only when the manifest carries no `region`
-		 *  entry — with one, the Input layers checkbox is the single control over the
-		 *  boundary and this must stay off, or unchecking it would draw here instead. */
-		/** Boundary to draw when the real region geojson can't be fetched, so a
-		 *  rebuild still shows where the study area is. */
-		/** Paint the indicator surface at all. Off sets its layer to `visibility: none`
-		 *  — the input layers underneath are then unobstructed, and nothing hovers
-		 *  over them either. The source stays mounted, its tiles kept. */
-		/** Pipeline input/reference layers drawn UNDER the result surface, so a user
-		 *  can overlay an input on an indicator without leaving the workspace. Empty
-		 *  when the caller wants results alone. */
 	}: {
 		projectId: string;
+		/** The committed frame: the raster carrying its values and how to class them.
+		 *  `null` before the first metric loads. */
 		frame: PaintFrame | null;
+		/** The next frame, its tiles loading unseen under the committed one. */
 		staged?: PaintFrame | null;
+		/** The staged raster, by its URL, can be shown. */
 		onTilesReady?: (url: string) => void;
 		grain: 'grid_cell';
+		/** What the map waits for, said over it (`BaseMap`); the committed frame stays. */
 		waiting?: string | null;
 		metricLabel?: string;
 		metricUnit?: string;
+		/** What the map frames: one stable target, so a metric switch never moves the
+		 *  camera. */
 		regionBounds?: MapBbox | null;
+		/** The region geometry is still being fetched (gates the reveal fallback). */
 		regionLoading?: boolean;
+		/** False while a subprocess holds the project DB, when the geojson endpoint 409s:
+		 *  neither region draw, the manifest's own entry or the stand-in, may ask. */
 		regionFetchable?: boolean;
+		/** Draw the stand-in boundary. TRUE only when the manifest carries no `region`
+		 *  entry — with one, the Input layers checkbox is the single control over the
+		 *  boundary, and unchecking it must not draw it here instead. */
 		regionFallback?: boolean;
+		/** The boundary to draw when the real one cannot be fetched, so a rebuild still
+		 *  shows where the study area is. */
 		regionFallbackGeometry?: GeoJSON.Geometry | null;
+		/** Paint the indicator surface at all. Off, nothing hovers over it either, and
+		 *  the source stays mounted, its tiles kept. */
 		visible?: boolean;
+		/** The input layers, drawn UNDER the result surface. */
 		manifestLayers?: (LayerManifestEntry & { visible: boolean })[];
 		manifestVersion?: string | null;
 		/** The user's areas, coloured by a measure, over everything else. */
@@ -120,14 +112,9 @@
 		)
 	);
 
-	// The indicator surface sits ON TOP of the input layer of the same grain, so
-	// styling that layer and seeing nothing change is indistinguishable from a
-	// broken control — the edit did apply, to a layer this one covers. Both read
-	// the same per-layer entry, so the panel's one control governs both surfaces.
-	//
-	// OPACITY only. Colour stays graduated: this layer's whole job is to encode the
-	// metric, and a flat colour would erase the thing being shown (the palette is
-	// its colour control).
+	// The indicator surface covers the input layer of the same grain, so both read the
+	// same style entry: else styling that layer would seem to do nothing. OPACITY only:
+	// a flat colour would erase the metric.
 	const grainStyle = $derived(resolveLayerStyle(grain, undefined, prefsStore.prefs));
 
 	const rastersOf = (of: PaintFrame | null) =>
@@ -184,7 +171,7 @@
 		if (areas && !areas.summary.file_overlaps) {
 			const { slug, label, unitLabel } = areas.measure;
 			const { format } = areas;
-			entries.unshift([
+			entries.push([
 				AREA_FILL,
 				{
 					tooltip: {
@@ -272,13 +259,8 @@
 		<AreaChoroplethLayer frame={areas} />
 	{/if}
 
-	<!-- The boundary STAND-IN, for a project whose manifest has no `region` entry —
-		 before the first run, or while one is being rebuilt. Nothing to toggle then,
-		 so the draft preview keeps the study area on screen.
-		 It used to render whenever the manifest's region entry was not visible, which
-		 meant unchecking Region in Input layers merely handed the boundary to this
-		 path instead of hiding it. The indicator surface and the region are
-		 independent things; the input layer is the one control over the boundary. -->
+	<!-- Before the first run, or while one is being rebuilt, there is no `region` entry
+		 to toggle: the draft preview keeps the study area on screen. -->
 	{#if regionFallback}
 		<AoiLayer
 			{projectId}

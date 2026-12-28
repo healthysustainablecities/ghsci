@@ -9,7 +9,7 @@
 		MailQuestion
 	} from '@lucide/svelte';
 	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
-	import { issuedInvites } from '#lib/admin/issuedInvites.svelte.js';
+	import { issuedInvites, type IssuedInvite } from '#lib/admin/issuedInvites.svelte.js';
 	import {
 		DELIVERY_VARIANTS,
 		STATE_VARIANTS,
@@ -25,6 +25,7 @@
 	} from '#lib/admin/inviteTable.js';
 	import { formatDateTime } from '#lib/utils.js';
 	import { api } from '#lib/api/client.js';
+	import type { components } from '#lib/api/schema.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -39,16 +40,13 @@
 	// Create, issue a new link, revoke.
 	//
 	// "Issue new link" is a server operation that ROTATES the token on the same
-	// row. It replaced a client-side revoke-then-create, which minted a new row,
-	// quietly rewrote `purpose` to `invite`, and on half-failure left the address
-	// with no working invitation at all — a state the old copy had to apologise
-	// for. It is NOT called "Resend": in `manual` mode nothing was ever sent, and
+	// row. It is NOT called "Resend": in `manual` mode nothing was ever sent, and
 	// the action mints a credential either way.
 	//
 	// The link itself lives in `IssuedInviteLinks`, shared with the access-request
 	// queue, so both screens agree about what was just issued and to whom.
 
-	let invites = $state<Invite[]>([]);
+	let invites = $state.raw<Invite[]>([]);
 	let pageToken = $state<string | null>(null);
 	// Off by default. One address can still accumulate rows — a revoked invite
 	// plus its replacement — and a list where the same person appears four times
@@ -84,81 +82,71 @@
 		void load();
 	});
 
-	async function create(
-		target = email,
-		targetRole = role,
-		purpose: 'invite' | 'account_recovery' = 'invite'
-	) {
+	type Recipient = {
+		email: string;
+		role: IssuedInvite['role'];
+		purpose: 'invite' | 'account_recovery';
+	};
+	const asRecipient = ({ email, role, purpose }: Invite) => ({ email, role, purpose }) as Recipient;
+
+	/** Mint a link, which needs recent MFA (§4.9), and hand it to the shared panel.
+	 *  Returns the refusal, or null on success. */
+	async function mint(
+		{ email: address, role, purpose }: Recipient,
+		what: string,
+		fallback: string,
+		request: () => Promise<{
+			data?: components['schemas']['InviteIssued'];
+			error?: unknown;
+			response: Response;
+		}>
+	): Promise<unknown> {
 		error = null;
 		busy = true;
-		// Creating an invite needs recent MFA (§4.9): an invite is a credential.
-		const {
-			data,
-			error: err,
-			response
-		} = await withRecentMfa(() =>
-			api.POST('/api/v1/admin/invites', {
-				body: { email: target, role: targetRole, purpose }
-			})
-		);
+		const { data, error: err, response } = await withRecentMfa(request);
 		busy = false;
 		if (err || !data) {
-			error =
-				rateLimitMessage(response, 'that invitation') ??
-				problemMessage(err, 'Could not create that invitation.');
-			return;
+			error = rateLimitMessage(response, what) ?? problemMessage(err, fallback);
+			return err ?? {};
 		}
-		email = '';
 		issuedInvites.add({
 			id: data.id,
-			email: target,
-			role: targetRole,
+			email: address,
+			role,
 			url: data.invite_url,
 			expiresAt: data.expires_at,
 			issuedAt: Date.now(),
 			delivery: data.delivery,
 			purpose
 		});
+		return null;
+	}
+
+	async function create(to: Recipient) {
+		const refused = await mint(to, 'that invitation', 'Could not create that invitation.', () =>
+			api.POST('/api/v1/admin/invites', { body: to })
+		);
+		if (refused) return;
+		email = '';
 		await load();
 	}
 
 	async function issueNewLink(invite: Invite) {
-		error = null;
-		busy = true;
-		const {
-			data,
-			error: err,
-			response
-		} = await withRecentMfa(() =>
-			api.POST('/api/v1/admin/invites/{invite_id}/resend', {
-				params: { path: { invite_id: invite.id } }
-			})
+		const refused = await mint(
+			asRecipient(invite),
+			'that new link',
+			'Could not issue a new link for that invitation.',
+			() =>
+				api.POST('/api/v1/admin/invites/{invite_id}/resend', {
+					params: { path: { invite_id: invite.id } }
+				})
 		);
-		busy = false;
-		if (err || !data) {
-			error =
-				rateLimitMessage(response, 'that new link') ??
-				problemMessage(err, 'Could not issue a new link for that invitation.');
-			// A row past the lifetime cap can never be rotated, so its action has to
-			// change or the administrator retries forever. The state is read from
-			// `context`, not the sentence: the client cannot derive it — the
-			// lifetime settings are not exposed by any endpoint.
-			const state = (err as { context?: { state?: unknown } } | undefined)?.context?.state;
-			if (typeof state === 'string')
-				beyondExtension[invite.id] = state === 'expired_beyond_extension';
-			await load();
-			return;
-		}
-		issuedInvites.add({
-			id: data.id,
-			email: invite.email,
-			role: invite.role as 'member' | 'admin',
-			url: data.invite_url,
-			expiresAt: data.expires_at,
-			issuedAt: Date.now(),
-			delivery: data.delivery,
-			purpose: invite.purpose
-		});
+		// A row past the lifetime cap can never be rotated, so its action has to
+		// change or the administrator retries forever. Read from `context`: the
+		// lifetime settings are not exposed by any endpoint.
+		const state = (refused as { context?: { state?: unknown } } | null)?.context?.state;
+		if (typeof state === 'string')
+			beyondExtension[invite.id] = state === 'expired_beyond_extension';
 		await load();
 	}
 
@@ -179,17 +167,11 @@
 	// (`ux_auth_invite_pending`), so "the current one" is well defined — this is
 	// presenting that fact, not inventing it.
 	const current = $derived.by(() => {
-		// A plain object, not a Map: this is derived state rebuilt whenever
-		// `invites` changes and never mutated afterwards, so `SvelteMap`'s
-		// reactivity would buy nothing — and the lint rule is right that a
-		// mutable Map living in a component is a trap.
 		const byEmail: Record<string, Invite> = {};
 		for (const invite of invites) {
 			const held = byEmail[invite.email];
-			// `created_at`, not `expires_at`. The question is which attempt is the
-			// most RECENT one, and expiry is only a proxy for that while every
-			// invite shares a TTL — change the TTL and an old invite with a long
-			// life outranks the one that replaced it.
+			// `created_at`, not `expires_at`: change the TTL and an old invite with a
+			// long life would outrank the one that replaced it.
 			if (!held || isLive(invite) || (!isLive(held) && invite.created_at > held.created_at)) {
 				byEmail[invite.email] = invite;
 			}
@@ -213,7 +195,7 @@
 		class="flex flex-wrap items-end gap-3"
 		onsubmit={(event) => {
 			event.preventDefault();
-			void create();
+			void create({ email, role, purpose: 'invite' });
 		}}
 	>
 		<div class="space-y-2">
@@ -250,7 +232,7 @@
 						{@const deleted = isDeletedAccount(invite)}
 						{@const capped = beyondExtension[invite.id] === true}
 						<tr class="border-t">
-							<td class="px-3 py-2" class:text-muted-foreground={deleted}>
+							<td class={['px-3 py-2', deleted && 'text-muted-foreground']}>
 								{emailLabel(invite)}
 							</td>
 							<td class="px-3 py-2 capitalize">{invite.role}</td>
@@ -313,21 +295,14 @@
 											Issue new link
 										</Button>
 									{:else}
-										<!-- Revoked, accepted, or too old to extend. `create` here
-										     carries the row's own role AND purpose: the old
-										     client-side reissue silently rewrote an
-										     `account_recovery` invite into an ordinary one. -->
+										<!-- Revoked, accepted, or too old to extend. Carries the row's
+										     own role AND purpose. -->
 										<Button
 											variant="outline"
 											size="sm"
 											class="w-28"
 											disabled={busy}
-											onclick={() =>
-												create(
-													invite.email,
-													invite.role as 'member' | 'admin',
-													invite.purpose as 'invite' | 'account_recovery'
-												)}
+											onclick={() => create(asRecipient(invite))}
 										>
 											Invite again
 										</Button>

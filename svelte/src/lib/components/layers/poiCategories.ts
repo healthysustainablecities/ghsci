@@ -9,7 +9,7 @@ import type { LayerManifestEntry } from '#lib/api/layers.js';
 export type PoiCategory = NonNullable<LayerManifestEntry['categories']>[number];
 
 /** Colour for a category not in the list (a tile without the attribute). */
-export const POI_FALLBACK_COLOR = '#9ca3af';
+const POI_FALLBACK_COLOR = '#9ca3af';
 
 /** The built-in categories, in the order of `loaders/data/who_destinations.yaml`
  *  (a test keeps the two in step). Each owns a fixed colour, so `bar` is the same in
