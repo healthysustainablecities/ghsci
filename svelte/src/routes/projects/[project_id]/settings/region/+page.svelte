@@ -110,7 +110,16 @@
 		return norm(a) === norm(b);
 	}
 
-	async function applyRegion(region: RegionInput): Promise<void> {
+	/** The store waits for it before it says that all is saved: before a run starts, or
+	 *  another project opens. */
+	function apply(region: RegionInput): Promise<boolean> {
+		const applied = applyRegion(region);
+		const settled = projectStore.holdBack(() => applied);
+		return applied.finally(settled);
+	}
+
+	/** False when it was not applied: refused, or no longer what the page is about. */
+	async function applyRegion(region: RegionInput): Promise<boolean> {
 		// Capture identity BEFORE the await: a superseding apply bumps `applySeq`; a
 		// project switch changes `projectStore.id`; an external config reassignment
 		// (hydrate()/open()/create()/forget()) replaces the `config` proxy object —
@@ -131,7 +140,7 @@
 
 			if (needsResolve(region, committed)) {
 				const pinned = await pinPlace(region);
-				if (!stillCurrent()) return;
+				if (!stillCurrent()) return false;
 				toPersist = pinned.region;
 				resolvedCountry = pinned.countryCode;
 				// The resolve response IS a region summary computed at this buffer, so
@@ -151,7 +160,7 @@
 					queryFn: () => fetchRegionPreview(region, { deriveCountryCode: true }),
 					staleTime: 0
 				});
-				if (!stillCurrent()) return;
+				if (!stillCurrent()) return false;
 				const derived = preview.provenance?.country_code;
 				if (typeof derived === 'string' && derived.length === 2) {
 					resolvedCountry = derived.toUpperCase();
@@ -184,9 +193,11 @@
 					? m.region_applied_toast_country({ name, country: resolvedCountry })
 					: m.region_applied_toast({ name })
 			);
+			return true;
 		} catch (e) {
-			if (mine !== applySeq) return; // a newer apply owns the UI now
+			if (mine !== applySeq) return false; // a newer apply owns the UI now
 			applyError = problemMessage(e, m.region_apply_failed());
+			return false;
 		} finally {
 			if (mine === applySeq) applying = false;
 		}
@@ -209,10 +220,10 @@
 		// The offer is NOT cleared up front: a transient geocoder failure would
 		// otherwise be the thing that destroys the only way back. A successful apply
 		// replaces it — with the region just undone, which is a redo and correct.
-		await applyRegion(target.region);
+		const applied = await apply(target.region);
 		// After the apply, not before: `applyRegion` derives a country from the
 		// region it restores and would otherwise overwrite this.
-		if (applyError === null) {
+		if (applied) {
 			projectStore.config.country = target.country ? { code: target.country } : null;
 		}
 	}
@@ -299,7 +310,7 @@
 			document.getElementById('region-search')?.focus();
 			return;
 		}
-		void applyRegion(committed);
+		apply(committed);
 	}
 </script>
 
@@ -325,7 +336,7 @@
 					{bbox}
 					{loading}
 					bufferM={savedRegion?.buffer_m ?? DEFAULT_REGION_BUFFER_M}
-					ondrawn={(region) => void applyRegion(region)}
+					ondrawn={(region) => apply(region)}
 				/>
 			{:else}
 				<div
@@ -341,7 +352,7 @@
 				region={savedRegion}
 				busy={loading}
 				bind:searchValue
-				onregion={(region) => void applyRegion(region)}
+				onregion={(region) => apply(region)}
 			/>
 
 			<MapProjectionField utmCrs={data?.utm_crs ?? null} />

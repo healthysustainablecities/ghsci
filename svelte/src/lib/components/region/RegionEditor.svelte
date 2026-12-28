@@ -24,7 +24,7 @@
 		region?: RegionInput | null;
 		busy?: boolean;
 		searchValue?: string;
-		onregion: (region: RegionInput) => void | Promise<void>;
+		onregion: (region: RegionInput) => void | Promise<unknown>;
 	} = $props();
 
 	const BUFFER_MAX = 5000;
@@ -88,7 +88,7 @@
 		};
 	});
 
-	function flushBuffer(): void | Promise<void> {
+	function flushBuffer(): void | Promise<unknown> {
 		clearTimeout(commitTimer);
 		const pending = queued;
 		queued = null;

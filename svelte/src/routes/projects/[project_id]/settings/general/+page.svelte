@@ -73,10 +73,18 @@
 					id="project-name"
 					type="text"
 					bind:value={projectStore.config.name}
+					aria-invalid={!projectStore.config.name}
+					aria-describedby="project-name-hint"
 					placeholder={m.general_name_placeholder()}
 					class="transition-all duration-200"
 				/>
-				<p class="text-xs text-muted-foreground">{m.general_name_hint()}</p>
+				<p id="project-name-hint" class="text-muted-foreground text-xs">
+					{#if projectStore.config.name}
+						{m.general_name_hint()}
+					{:else}
+						<span class="text-destructive">{m.general_name_missing()}</span>
+					{/if}
+				</p>
 			</div>
 
 			<div class="grid gap-4 sm:grid-cols-2">

@@ -1,4 +1,5 @@
 import { queryKeys } from '#lib/api/queryKeys.js';
+import { expectConsoleOutput } from '#lib/test/consoleGuard.js';
 import { ApiProblemError } from '#lib/api/submit.js';
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -40,7 +41,7 @@ const routeGet = (
 ): Promise<unknown> =>
 	url === '/api/v1/projects'
 		? Promise.resolve(listResponse())
-		: url.endsWith('/workflow-runs')
+		: url.endsWith('/workflow-runs') || url.endsWith('/snapshots')
 			? Promise.resolve({ data: { items: [] }, error: undefined, response: { status: 200 } })
 			: Promise.resolve(draftFor(opts!.params!.path!.project_id!));
 
@@ -238,4 +239,60 @@ test('transient workspace errors and a different project’s denial leave this p
 		).rejects.toMatchObject({ status });
 		await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
 	}
+});
+
+test('a project that could not be read can be tried again', async () => {
+	const screen = await render(Harness, { client: new QueryClient() });
+	get.mockImplementation((url: string, opts: { params: { path: { project_id: string } } }) =>
+		url.endsWith('/draft')
+			? Promise.resolve({ error: { detail: 'down' }, response: { status: 503 } })
+			: routeGet(url, opts)
+	);
+	setUrl('/projects/p2');
+	await expect.element(screen.getByText('down')).toBeInTheDocument();
+	get.mockImplementation(routeGet);
+	await screen.getByRole('button', { name: 'Try again' }).click();
+	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
+});
+
+test('a project with settings the server refused is left only when the reader says so', async () => {
+	expectConsoleOutput(/Failed to autosave draft/);
+	const screen = await render(Harness, { client: new QueryClient() });
+	setUrl('/projects/p2');
+	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
+	put.mockResolvedValue({ error: { detail: 'No name.' }, response: { status: 400 } });
+	projectStore.config.name = '';
+	await vi.waitFor(() => expect(projectStore.syncStatus).toBe('saving'));
+
+	setUrl('/projects/p3');
+	await expect.element(screen.getByText(/are not saved. No name/)).toBeInTheDocument();
+	expect(projectStore.id).toBe('p2');
+	await screen.getByRole('button', { name: 'Discard the changes' }).click();
+	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p3');
+});
+
+test('a resumed project shows no settings until the server’s are here, and says when they are not', async () => {
+	projectStore.close();
+	localStorage.setItem('ghsci_current_project_id', 'p1');
+	localStorage.setItem('ghsci_current_project', JSON.stringify({ name: 'Old copy' }));
+	let answer: (value: unknown) => void = () => {};
+	get.mockImplementation((url: string, opts: { params: { path: { project_id: string } } }) =>
+		url.endsWith('/draft') ? new Promise((resolve) => (answer = resolve)) : routeGet(url, opts)
+	);
+	projectStore.resumeIfAuthenticated();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('Opening project…')).toBeInTheDocument();
+	expect(screen.getByTestId('project-body').query()).toBeNull();
+
+	get.mockImplementation((url: string, opts: { params: { path: { project_id: string } } }) =>
+		url.endsWith('/draft')
+			? Promise.resolve({ error: { detail: 'down' }, response: { status: 503 } })
+			: routeGet(url, opts)
+	);
+	answer({ error: { detail: 'down' }, response: { status: 503 } });
+	await expect.element(screen.getByText('down')).toBeInTheDocument();
+	get.mockImplementation(routeGet);
+	await screen.getByRole('button', { name: 'Try again' }).click();
+	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
+	expect(put).not.toHaveBeenCalled();
 });

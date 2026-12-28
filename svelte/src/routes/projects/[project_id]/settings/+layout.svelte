@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { toast } from 'svelte-sonner';
 	import SectionShell from '#lib/components/settings/SectionShell.svelte';
 	import SettingsGuidanceMessage from '#lib/components/settings/SettingsGuidanceMessage.svelte';
 	import SettingsNextStep from '#lib/components/settings/SettingsNextStep.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
 	import { projectPath, settingsHref } from '#lib/nav/paths.js';
 	import { getProjectReadiness } from '#lib/settings/readiness.js';
@@ -30,6 +33,11 @@
 				? m.settings_sync_saving()
 				: m.settings_sync_error()
 	);
+
+	const failure = $derived(projectStore.failure);
+	async function loadLatest() {
+		if (!(await projectStore.reload())) toast.error(m.settings_outdated_load_failed());
+	}
 
 	const readiness = $derived(getProjectReadiness(projectStore.config));
 	const activeReadinessSection = $derived.by(() =>
@@ -100,6 +108,40 @@
 		/>
 	{/snippet}
 
+	{#if failure?.outdated}
+		<InlineMessage
+			class="mb-6"
+			variant="warning"
+			title={m.settings_outdated_title()}
+			description={m.settings_outdated_description()}
+		>
+			<div class="flex flex-wrap gap-2">
+				<Button size="sm" onclick={loadLatest}>{m.settings_outdated_load()}</Button>
+				<Button size="sm" variant="outline" onclick={() => void projectStore.keepMine()}>
+					{m.settings_outdated_keep()}
+				</Button>
+			</div>
+		</InlineMessage>
+	{:else if failure?.reason}
+		<InlineMessage
+			class="mb-6"
+			variant="error"
+			title={m.settings_unsaved_title()}
+			description={failure.reason}
+			actionLabel={m.project_unsaved_discard()}
+			onAction={loadLatest}
+		/>
+	{:else if failure}
+		<InlineMessage
+			class="mb-6"
+			variant="warning"
+			title={m.settings_unsaved_title()}
+			description={m.settings_unsaved_retrying()}
+		/>
+	{/if}
 	<SettingsGuidanceMessage section={activeReadinessSection} />
-	{@render children()}
+	<!-- Editors take the settings once, when they are drawn. -->
+	{#key projectStore.loads}
+		{@render children()}
+	{/key}
 </SectionShell>

@@ -15,11 +15,16 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
+from ghsci._hashing import canonical_digest
 from ghsci.catalog.resolution import hash_project_config, resolve_project_sources_json
 from ghsci.settings import ProjectConfig
 from ghsci.settings.draft import normalize_draft
 from ghsci.storage.codenames import free_codename
-from ghsci.storage.errors import NotFoundError, codename_conflict
+from ghsci.storage.errors import (
+    DraftChangedError,
+    NotFoundError,
+    codename_conflict,
+)
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, new_row_id
 from ghsci.storage.interfaces.deletion import ACTIVE_DELETION_STAGES
 from ghsci.storage.interfaces.project_config import (
@@ -367,6 +372,7 @@ class SqliteProjectConfigRepository:
         config: dict[str, object],
         create_if_absent: bool = False,
         owner_id: str | None = None,
+        replaces: str | None = None,
     ) -> ProjectRecord:
         # ``json.dumps`` rather than the canonical form: the draft is stored
         # verbatim as the user authored it, and canonicalising would reorder
@@ -449,7 +455,14 @@ class SqliteProjectConfigRepository:
                 new_codename = existing.codename
                 # The step the comment above promises: the draft carries the
                 # codename the row KEPT, not the clashing request.
-                payload = to_json_text({**config, "codename": new_codename})
+                config = {**config, "codename": new_codename}
+                payload = to_json_text(config)
+            if replaces is not None:
+                stored = self.get_draft(project_id)
+                if canonical_digest(stored) != replaces and stored != config:
+                    raise DraftChangedError(
+                        "The settings were changed elsewhere since they were read."
+                    )
             self._con.execute(
                 "UPDATE projects SET codename = ?, name = ?, draft_config_json = ?, "
                 "owner_id = ? WHERE id = ?",

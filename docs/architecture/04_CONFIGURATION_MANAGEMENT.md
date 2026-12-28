@@ -815,6 +815,7 @@ Saving and applying config are related but distinct.
 
 - Stores the work-in-progress config **as-is** (permissive — may be incomplete).
 - Keeps the `projects` identity row in sync (`name`/`codename`) so the selector shows a live label.
+- With `If-Match` (the `ETag` a read or a save answered with), refuses to replace a draft saved by someone else since: 412 `draft_changed`.
 - Does not validate completeness, normalize, download, ingest, or recompute.
 
 **Saving intent** (`POST /projects/{id}`):

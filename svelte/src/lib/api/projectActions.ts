@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
+import * as m from '#lib/paraglide/messages.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 
 /**
@@ -81,17 +82,25 @@ export async function renameProject(
 	queryClient: QueryClient
 ): Promise<void> {
 	if (projectStore.id === id) {
+		const before = projectStore.config.name;
 		projectStore.config.name = name;
+		if (!(await projectStore.saved())) {
+			const reason = projectStore.failure?.reason;
+			if (projectStore.id === id) projectStore.config.name = before; // or a later save would rename it
+			throw new Error(reason ?? m.project_rename_failed());
+		}
 	} else {
 		// The stored draft always carries its codename; the generated type cannot say so.
-		const draft = unwrap(
-			await api.GET('/api/v1/projects/{project_id}/draft', {
-				params: { path: { project_id: id } }
-			})
-		) as Record<string, unknown> & { codename: string };
+		const read = await api.GET('/api/v1/projects/{project_id}/draft', {
+			params: { path: { project_id: id } }
+		});
+		const draft = unwrap(read) as Record<string, unknown> & { codename: string };
 		unwrap(
 			await api.PUT('/api/v1/projects/{project_id}/draft', {
-				params: { path: { project_id: id } },
+				params: {
+					path: { project_id: id },
+					header: { 'if-match': read.response.headers.get('etag') }
+				},
 				body: { ...draft, name }
 			})
 		);

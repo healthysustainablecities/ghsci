@@ -70,7 +70,7 @@ GET    /api/v1/projects                               # list
 POST   /api/v1/projects/{project_id}                  # create / save intent
 DELETE /api/v1/projects/{project_id}                  # 204
 GET    /api/v1/projects/{project_id}/draft            # permissive partial draft
-PUT    /api/v1/projects/{project_id}/draft
+PUT    /api/v1/projects/{project_id}/draft            # If-Match: the draft the change was made on; 412 draft_changed if it moved
 GET    /api/v1/projects/{project_id}/region
 GET    /api/v1/projects/{project_id}/gtfs/candidates   # catalogue timetables for the study area
 GET    /api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}  # one feed's facts
@@ -482,6 +482,7 @@ A consistent mapping per outcome class:
 | `404 Not Found` | Resource does not exist. |
 | `405 Method Not Allowed` | Method not supported on this URL; `Allow` header lists alternatives. |
 | `406 Not Acceptable` | Cannot produce a content type the client's `Accept` allows. |
+| `412 Precondition Failed` | `If-Match` names a version that is no longer stored (`draft_changed`): read again, then repeat the change. |
 | `409 Conflict` | Duplicate (duplicate-run-guard hit; concurrent-modification mismatch). |
 | `410 Gone` | Resource intentionally removed (e.g. deprecated/removed indicator). |
 | `415 Unsupported Media Type` | Request body content type not supported. |

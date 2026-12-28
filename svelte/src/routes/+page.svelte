@@ -95,7 +95,8 @@
 	async function openProject(id: string, identity: { name: string; codename: string }) {
 		selectorError = null;
 		const res = await projectStore.open(id, identity);
-		if (res.ok) await goto(projectPath(id));
+		// The project's page says what is not saved, and asks what to do with it.
+		if (res.ok || res.unsaved) await goto(projectPath(id));
 		else selectorError = res.message;
 	}
 

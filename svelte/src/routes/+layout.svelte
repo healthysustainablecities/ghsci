@@ -153,16 +153,17 @@
 		const opens = projectId !== projectStore.id;
 		const draft = opens
 			? projectStore.readDraft(projectId).catch(() => null)
-			: Promise.resolve(projectStore.config);
-		await atMost(Promise.all([draft, warmPage(queryClient, projectId, section, draft)]));
-		// An edit on the page being left. Where it takes too long, the project layout waits
-		// for it (`open`).
-		const sent = !opens || (await atMost(projectStore.saved().then(() => true)));
+			: Promise.resolve({ config: projectStore.config });
+		const config = draft.then((read) => read?.config ?? null);
+		await atMost(Promise.all([draft, warmPage(queryClient, projectId, section, config)]));
+		// An edit on the page being left. Where it takes too long or is refused, the
+		// project layout sees to it (`open`).
+		const sent = !opens || (await atMost(projectStore.saved()));
 		// Overtaken by another click: SvelteKit would still put this page up, late and
 		// under the other's address, so this one never goes on.
 		if (move !== moves) return new Promise<void>(() => {});
 		const read = opens && sent && (await Promise.race([draft, null]));
-		if (read) projectStore.standBy(projectId, read);
+		if (read && 'version' in read) projectStore.standBy(projectId, read);
 	});
 
 	$effect(() => {

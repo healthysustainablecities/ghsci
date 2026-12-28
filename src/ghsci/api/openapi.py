@@ -238,6 +238,16 @@ _STATUSES: Final[dict[int, _Status]] = {
             },
         ),
     ),
+    412: _Status(
+        "PreconditionFailed",
+        "What ``If-Match`` names is no longer what is stored.",
+        _example(
+            412,
+            "draft_changed",
+            "Draft Changed",
+            "The settings were changed elsewhere since they were read.",
+        ),
+    ),
     413: _Status(
         "ContentTooLarge",
         "The request body is larger than this operation accepts.",

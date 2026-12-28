@@ -1275,7 +1275,8 @@ export interface paths {
         };
         /**
          * Get Draft
-         * @description The project's current draft config. 404s distinguish an unknown
+         * @description The project's current draft config, with the ``ETag`` a save of a change
+         *     to it sends back in ``If-Match``. 404s distinguish an unknown
          *     project (``not_found``) from a project that has no draft yet
          *     (``no_draft``); the web store hydrates from defaults on either.
          *
@@ -1308,6 +1309,11 @@ export interface paths {
          *     create path must NOT 404 an absent project. Ownership is enforced in-body
          *     instead — an existing project owned by someone else is 404 (fail-closed),
          *     and a create stamps the authenticated owner on INSERT.
+         *
+         *     ``If-Match`` with the ``ETag`` of the draft the change was made on refuses
+         *     (412 ``draft_changed``) to replace a draft saved by someone else since, so
+         *     two tabs open on one project cannot undo each other. Without it the save
+         *     replaces whatever is stored. The answer carries the new ``ETag``.
          *
          *     Not quite verbatim: a pasted timetable link is stored without its query
          *     string, which may hold its key. The query is sealed in the project's store
@@ -7268,6 +7274,26 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description What ``If-Match`` names is no longer what is stored. */
+        PreconditionFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://docs.ghsci.org/errors/draft_changed",
+                 *       "title": "Draft Changed",
+                 *       "status": 412,
+                 *       "detail": "The settings were changed elsewhere since they were read.",
+                 *       "code": "draft_changed",
+                 *       "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+                 *       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description The request body is larger than this operation accepts. */
         ContentTooLarge: {
             headers: {
@@ -9133,7 +9159,9 @@ export interface operations {
             query?: {
                 create_if_absent?: boolean;
             };
-            header?: never;
+            header?: {
+                "if-match"?: string | null;
+            };
             path: {
                 project_id: string;
             };
@@ -9159,6 +9187,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["UnprocessableContent"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];

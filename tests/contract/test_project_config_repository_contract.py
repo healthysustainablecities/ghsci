@@ -13,13 +13,18 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci._hashing import canonical_digest
 from ghsci.settings import (
     CountryReference,
     CRSReference,
     ProjectConfig,
     RegionFromPlace,
 )
-from ghsci.storage.errors import NotFoundError, PreconditionFailedError
+from ghsci.storage.errors import (
+    DraftChangedError,
+    NotFoundError,
+    PreconditionFailedError,
+)
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
@@ -250,6 +255,36 @@ def test_save_draft_overwrites_and_syncs_identity(
     assert repo.get_draft(pid) == updated
     record = repo.get_project(pid)
     assert (record.name, record.codename) == ("Atlas 2", "atlas2")
+
+
+@pytest.mark.contract
+def test_save_draft_refuses_to_replace_a_draft_its_sender_has_not_seen(
+    repo: Any,
+) -> None:
+    pid = uuid4()
+
+    def save(config: dict[str, Any], replaces: str | None) -> None:
+        repo.save_draft(
+            pid,
+            name="Atlas",
+            codename="atlas",
+            config=config,
+            create_if_absent=True,
+            replaces=replaces,
+        )
+
+    read = _partial_draft()
+    save(read, None)
+    first = {**read, "target_year": 2030}
+    save(first, canonical_digest(read))
+    with pytest.raises(DraftChangedError):
+        save({**read, "description": "from the other tab"}, canonical_digest(read))
+    assert repo.get_draft(pid) == first
+    # A retry of the save whose answer was lost is not a conflict with itself.
+    save(first, canonical_digest(read))
+    # No version named: replaces whatever is stored.
+    save(read, None)
+    assert repo.get_draft(pid) == read
 
 
 @pytest.mark.contract

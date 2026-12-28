@@ -162,6 +162,7 @@ _ALLOW_HEADERS = [
     "traceparent",
     "tracestate",
     "X-Request-ID",
+    "If-Match",
     "If-None-Match",
     "If-Modified-Since",
 ]

@@ -55,6 +55,47 @@ def test_put_then_get_draft_round_trips_partial_config(client: TestClient) -> No
 
 
 @pytest.mark.e2e
+def test_two_tabs_cannot_overwrite_each_other(client: TestClient) -> None:
+    url = f"/api/v1/projects/{uuid4()}/draft"
+    created = client.put(f"{url}?create_if_absent=true", json=_partial())
+    # The tag a save answers with is the one a read gives.
+    both_read = client.get(url).headers["etag"]
+    assert created.headers["etag"] == both_read
+
+    mine = client.put(
+        url, json=_partial("Mine"), headers={"If-Match": f"W/{both_read}"}
+    )
+    assert mine.status_code == 200, mine.text
+    theirs = client.put(url, json=_partial("Theirs"), headers={"If-Match": both_read})
+    assert theirs.status_code == 412, theirs.text
+    assert theirs.json()["code"] == "draft_changed"
+    assert client.get(url).json()["name"] == "Mine"
+
+    again = client.put(
+        url, json=_partial("Again"), headers={"If-Match": mine.headers["etag"]}
+    )
+    assert again.status_code == 200, again.text
+
+
+@pytest.mark.e2e
+def test_the_tag_of_a_save_is_that_of_the_codename_kept(client: TestClient) -> None:
+    client.put(
+        f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true", json=_partial()
+    )
+    url = f"/api/v1/projects/{uuid4()}/draft"
+    second = client.put(f"{url}?create_if_absent=true", json=_partial())
+    assert second.json()["codename"] == "atlas_2"
+    read = client.get(url).headers["etag"]
+    assert second.headers["etag"] == read
+
+    # The page still says "atlas"; a retry of its save is no conflict with itself.
+    changed = _partial() | {"description": "x"}
+    for _ in range(2):
+        again = client.put(url, json=changed, headers={"If-Match": read})
+        assert again.status_code == 200, again.text
+
+
+@pytest.mark.e2e
 def test_draft_requires_identity(client: TestClient) -> None:
     pid = str(uuid4())
     # Missing name+codename → 400 (identity is needed for the projects row).

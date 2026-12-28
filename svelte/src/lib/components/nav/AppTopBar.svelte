@@ -12,7 +12,7 @@
 	import { projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import HelpMenu from '#lib/components/nav/HelpMenu.svelte';
 	import AccountMenu from '#lib/components/nav/AccountMenu.svelte';
-	import { projectRouteOf } from '#lib/nav/paths.js';
+	import { projectRouteOf, settingsHref } from '#lib/nav/paths.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 	import {
 		activeProjectSection,
@@ -166,8 +166,9 @@
 					<DropdownMenu.Separator />
 					<DropdownMenu.Item
 						onSelect={async () => {
-							await projectStore.leave();
-							await goto('/');
+							const { id } = projectStore;
+							// Not saved: the settings say why, and what can be done.
+							await goto((await projectStore.leave()) ? '/' : settingsHref(id, 'general'));
 						}}
 						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 					>

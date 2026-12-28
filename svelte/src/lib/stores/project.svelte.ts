@@ -1,5 +1,6 @@
 import { api } from '#lib/api/client.js';
-import { problemMessage } from '#lib/api/submit.js';
+import { problemMessage, settled } from '#lib/api/submit.js';
+import * as m from '#lib/paraglide/messages.js';
 import { baseLocale, getLocale } from '#lib/paraglide/runtime.js';
 import { tick, untrack } from 'svelte';
 
@@ -55,6 +56,15 @@ import type { ProjectOpenResult } from './project/types';
 // NOT retried — the next edit re-attempts it.
 const RETRY_BASE_MS = 2000;
 const RETRY_MAX_MS = 30000;
+/** A browser refuses a `keepalive` request whose body is over 64 KiB. */
+const fitsKeepalive = (json: string) => new Blob([json]).size < 60_000;
+
+/** A project's settings as the server holds them. `version` is their ETag: a save names
+ *  the one it was made on, and the server refuses to replace any other. */
+interface StoredDraft {
+	config: ProjectDraftConfig;
+	version: string | null;
+}
 
 // Editor → draft write contract. The settings editors deliberately use one of
 // TWO patterns (not three ad-hoc ones), each fit for purpose:
@@ -76,6 +86,15 @@ export class ProjectStore {
 	id = $state<string>('');
 	config = $state<ProjectDraftConfig>(defaultProjectDraft());
 	syncStatus = $state<'synced' | 'saving' | 'error'>('synced');
+	/** Why the last edit is not on the server; null when it is, or is on its way.
+	 *  `outdated`: the settings were changed elsewhere since this page read them, and only
+	 *  `reload` helps. `reason`: what the server refused; null when it did not answer, and
+	 *  the save is tried again. */
+	failure = $state<{ outdated: boolean; reason: string | null } | null>(null);
+	/** Goes up when other settings take the place of the open project's: pages that took
+	 *  them once start over. */
+	loads = $state(0);
+	private version: string | null = null;
 	/** JSON of the document the backend has CONFIRMED saved. Advanced only after
 	 *  a successful PUT — so a failed save is never mistaken for saved (no silent
 	 *  data loss) and the autosave keeps trying until it lands. */
@@ -103,16 +122,24 @@ export class ProjectStore {
 	// to project B after a switch). One timer drives both the debounce and retry.
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 	private pending: { id: string; json: string } | null = null;
+	/** The last save nobody answered. It may have arrived, so it is sent again, as it was,
+	 *  before anything newer: the server takes the same document twice, and its answer
+	 *  names the version the newer one is made on. */
+	private unanswered: { id: string; json: string } | null = null;
+	/** The server holds other settings than `lastSavedJson`: undoing back to those is an
+	 *  edit like any other. */
+	private conflict = false;
 	private retryDelay = RETRY_BASE_MS;
 	private saving: Promise<void> | null = null;
 	private resumed = false;
+	private catchingUp = false;
 	/** Counts the calls to `open`: an answer to one given up is not applied. */
 	private openings = 0;
 	/** What editors hold back for a moment before writing it here. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing is drawn from it
 	private held = new Set<() => unknown>();
 	/** A draft read before the move to its project: see `standBy`. */
-	private standing: { id: string; draft: ProjectDraftConfig } | null = null;
+	private standing: { id: string; draft: StoredDraft } | null = null;
 
 	constructor() {
 		// SSR render: keep static defaults; all persistence is browser-only.
@@ -171,7 +198,38 @@ export class ProjectStore {
 	private cancelSave(): void {
 		clearTimeout(this.saveTimer);
 		this.pending = null;
+		this.unanswered = null;
+		this.conflict = false;
 		this.retryDelay = RETRY_BASE_MS;
+	}
+
+	/** Save this page's settings over the ones saved elsewhere (`failure.outdated`). */
+	async keepMine(): Promise<void> {
+		const { id } = this;
+		await this.saving;
+		if (id !== this.id) return;
+		this.version = null;
+		this.failure = null;
+		await this.saveNow();
+	}
+
+	/** Send what is still waiting. False when the server did not take it: leaving the
+	 *  project now would lose it. */
+	private async settledEdits(): Promise<boolean> {
+		await this.saved();
+		return !this.pending && !this.unanswered;
+	}
+
+	private unsaved(): ProjectOpenResult {
+		return {
+			ok: false,
+			unsaved: true,
+			message: m.project_unsaved({
+				// The name the project is known by: the one on the page may be what was refused.
+				name: (JSON.parse(this.lastSavedJson) as ProjectDraftConfig).name,
+				reason: this.failure?.reason ?? ''
+			})
+		};
 	}
 
 	/** Leave the current project and return to the selector — the public
@@ -188,14 +246,18 @@ export class ProjectStore {
 		this.config = defaultProjectDraft();
 		this.lastSavedJson = JSON.stringify(this.config);
 		this.syncStatus = 'synced';
+		this.failure = null;
+		this.version = null;
 		clearPersistence();
 	}
 
 	/** Close the project a person chose to leave: an edit still waiting is saved
-	 *  first. `close()` alone is for a project that is gone, or another user's. */
-	async leave(): Promise<void> {
-		await this.saved();
+	 *  first, and false says that it could not be, so the project stays open. `close()`
+	 *  alone is for a project that is gone, or another user's. */
+	async leave(): Promise<boolean> {
+		if (!(await this.settledEdits())) return false;
 		this.close();
+		return true;
 	}
 
 	/** Open an existing project (from the selector) and resume it on reload.
@@ -213,14 +275,14 @@ export class ProjectStore {
 		// An edit of the project being left, still waiting for the debounce, is
 		// sent first: committing the new project drops it.
 		const opening = ++this.openings;
-		await this.saved();
-		const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
-			params: { path: { project_id: id } }
-		});
+		const edits = await this.settledEdits();
+		if (opening !== this.openings) return { ok: false, message: '' };
+		if (!edits) return this.unsaved();
+		const { draft, error, response } = await fetchDraft(id);
 		if (opening !== this.openings) return { ok: false, message: '' };
 
-		if (data && !error) {
-			this.commitSavedDraft(id, withDefaults(data as Partial<ProjectDraftConfig>));
+		if (draft) {
+			this.commitSavedDraft(id, draft);
 			return { ok: true };
 		}
 
@@ -229,14 +291,14 @@ export class ProjectStore {
 			// last-applied config, e.g. the bundled Las Palmas), else seed a blank
 			// draft from identity + defaults. Either path persists a draft + the
 			// resume pointer (via adoptAndSave), so it reloads normally.
-			this.cancelSave();
-			this.id = id;
-			this.hydrating = true;
+			let config: ProjectDraftConfig | null;
 			try {
-				await this.adoptFromSnapshotOr(id, { ...defaultProjectDraft(), ...(identity ?? {}) });
-			} finally {
-				this.hydrating = false;
+				config = await seedFromLatestSnapshot(id);
+			} catch (e) {
+				return { ok: false, message: problemMessage(e, 'Could not open the project.') };
 			}
+			if (opening !== this.openings) return { ok: false, message: '' };
+			await this.adoptAndSave(id, config ?? { ...defaultProjectDraft(), ...(identity ?? {}) });
 			return { ok: true };
 		}
 
@@ -251,17 +313,60 @@ export class ProjectStore {
 
 	/** `id`'s draft, or null: the read that `open` starts with, for a page still showing
 	 *  another project. Nothing changes here. */
-	async readDraft(id: string): Promise<ProjectDraftConfig | null> {
-		const { data, error } = await api.GET('/api/v1/projects/{project_id}/draft', {
-			params: { path: { project_id: id } }
-		});
-		return data && !error ? withDefaults(data as Partial<ProjectDraftConfig>) : null;
+	async readDraft(id: string): Promise<StoredDraft | null> {
+		return (await fetchDraft(id)).draft;
+	}
+
+	/** Put the settings the server holds in place of the page's, whose unsaved edits are
+	 *  given up. False when they cannot be read: then nothing changes. */
+	async reload(): Promise<boolean> {
+		const { id } = this;
+		for (;;) {
+			await this.saving; // What was sent cannot be called back.
+			clearTimeout(this.saveTimer); // What was not is not sent now.
+			const { version } = this;
+			const { draft } = await fetchDraft(id);
+			if (id !== this.id) return false;
+			if (!draft) {
+				if (this.pending || this.unanswered) this.retryLater();
+				return false;
+			}
+			if (this.saving || version !== this.version) continue; // Saved meanwhile.
+			this.replace(id, draft);
+			return true;
+		}
+	}
+
+	/** Another tab may have saved while this one was not in use: show its settings before
+	 *  an edit is made on the old ones. An edit under way here comes first. */
+	private async catchUp(): Promise<void> {
+		const { id } = this;
+		if (!id || !this.version || this.hydrating || this.failure || this.catchingUp) return;
+		this.catchingUp = true;
+		try {
+			if (!(await this.saved())) return;
+			const { version } = this;
+			const { draft } = await fetchDraft(id);
+			// An edit made meanwhile goes first; the server says if it is in conflict.
+			if (!draft || id !== this.id || !(await this.saved())) return;
+			if (version === this.version && draft.version !== version) this.replace(id, draft);
+		} finally {
+			this.catchingUp = false;
+		}
+	}
+
+	private replace(id: string, draft: StoredDraft): void {
+		// What an editor holds back belongs to the settings that go: it is written to them
+		// now, or it would be written over the new ones as the editor closes.
+		for (const commit of this.held) void commit();
+		this.commitSavedDraft(id, draft);
+		this.loads += 1;
 	}
 
 	/** Hold `id`'s draft for the page about to show it, which opens it with
 	 *  `openStanding` in the same frame. The caller sends an edit still waiting first
 	 *  (`saved`). */
-	standBy(id: string, draft: ProjectDraftConfig): void {
+	standBy(id: string, draft: StoredDraft): void {
 		this.standing = { id, draft };
 	}
 
@@ -322,6 +427,7 @@ export class ProjectStore {
 				region: normalized.region ?? { kind: 'place', country_code: countryCode }
 			};
 		}
+		if (!(await this.settledEdits())) return this.unsaved();
 		applyGrid(draft, NEW_PROJECT_GRID);
 		// The report starts in its creator's language: every app language is a
 		// report language, and English, the backend's default, needs no key.
@@ -329,7 +435,7 @@ export class ProjectStore {
 		if (language !== baseLocale) draft.reporting = { languages: { [language]: {} } };
 		const result = await this.saveInitialDraft(id, draft, true); // the user asked for a new project
 		if (!result.ok) return result;
-		this.commitSavedDraft(id, draft);
+		this.commitSavedDraft(id, { config: draft, version: result.version });
 		return { ok: true };
 	}
 
@@ -340,11 +446,21 @@ export class ProjectStore {
 			$effect(() => {
 				const currentJson = JSON.stringify(this.config);
 				// Never autosave while loading the authoritative draft — see `hydrating`.
-				if (this.hydrating || !this.id || currentJson === untrack(() => this.lastSavedJson)) return;
+				if (this.hydrating || !this.id) return;
+				const savedJson = untrack(() => this.lastSavedJson);
+				// Already saved, or already on its way.
+				if (currentJson === (this.pending?.json ?? savedJson)) return;
 
 				// Offline cache reflects the latest LOCAL state immediately (the
 				// backend save is what `lastSavedJson` tracks, only on success).
 				writeCachedConfig(currentJson);
+				if (currentJson === savedJson && !this.saving && !this.unanswered && !this.conflict) {
+					// Undone before it was sent: there is nothing left to save.
+					this.cancelSave();
+					this.failure = null;
+					this.syncStatus = 'synced';
+					return;
+				}
 				// Queue a debounced backend save of the latest document.
 				this.pending = { id: this.id, json: currentJson };
 				this.syncStatus = 'saving';
@@ -354,12 +470,19 @@ export class ProjectStore {
 		});
 		// A reload or a closed tab inside the debounce: the last event a page is
 		// sure to see is its becoming hidden, and `keepalive` lets the request
-		// outlive it. (A body over the browser's 64 KiB keepalive limit is
-		// refused, which is a failed save: it is tried again as any other.)
+		// outlive it.
 		document.addEventListener('visibilitychange', () => {
-			if (document.visibilityState !== 'hidden' || !this.pending) return;
+			if (document.visibilityState === 'visible') return void this.catchUp();
+			if (!this.pending) return;
 			clearTimeout(this.saveTimer);
 			void this.flush(true);
+		});
+		window.addEventListener('focus', () => void this.catchUp());
+		// What that request cannot carry, or the server already refused, goes with the
+		// page: the browser asks first.
+		window.addEventListener('beforeunload', (event) => {
+			if (this.pending && (this.failure || this.saving || !fitsKeepalive(this.pending.json)))
+				event.preventDefault();
 		});
 	}
 
@@ -368,7 +491,9 @@ export class ProjectStore {
 	 *    Drop the dangling pointer and fall back to the selector rather than
 	 *    leaving a phantom project "open" — which would re-404 every reload and
 	 *    resurrect a ghost project under that id on the first autosave.
-	 *  - other errors = transient (network/backend down): keep cache/defaults. */
+	 *  - other errors = transient (network/backend down): nothing is open. Kept open, the
+	 *    cached or blank document would be saved over the real one by the next edit. The
+	 *    pointer stays, and the project layout opens the project its address names. */
 	private async hydrate(): Promise<void> {
 		// Suppress autosave for the whole fetch+apply window (see `hydrating`).
 		// Set synchronously here — the constructor's `void this.hydrate()` runs this
@@ -381,65 +506,54 @@ export class ProjectStore {
 		// wrong draft.
 		const pointerId = this.id;
 		try {
-			const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
-				params: { path: { project_id: pointerId } }
-			});
+			const { draft, response } = await fetchDraft(pointerId);
 			if (this.id !== pointerId) return; // superseded by an open() — leave it alone
 			if (response?.status === 404) {
 				// No draft. Try the latest snapshot (a project applied via API has a
 				// snapshot but no draft — don't forget it on resume); only when there's
 				// neither do we drop the dangling pointer and return to the selector.
-				if (!(await this.adoptFromSnapshotOr(pointerId, null))) this.close();
+				const config = await seedFromLatestSnapshot(pointerId);
+				if (this.id !== pointerId) return;
+				if (config) await this.adoptAndSave(pointerId, config);
+				else {
+					// Not `close()`: another project may be opening by now.
+					this.forgetResumed();
+					clearPersistence();
+				}
 				return;
 			}
-			if (error || !data) return; // transient → keep cache/defaults
-			this.applyDraft(data as Partial<ProjectDraftConfig>);
+			if (draft) this.commitSavedDraft(pointerId, draft);
+			else this.forgetResumed();
+		} catch (e) {
+			console.error('Failed to read the project to resume:', e);
+			if (this.id === pointerId) this.forgetResumed();
 		} finally {
 			this.hydrating = false;
 		}
 	}
 
-	/** Merge a fetched draft over defaults and make it the current document +
-	 *  offline cache. The shared success-path of open()/hydrate(); does NOT touch
-	 *  the resume pointer or syncStatus — those differ between the two callers. */
-	private applyDraft(data: Partial<ProjectDraftConfig>): void {
-		this.config = withDefaults(data);
+	private forgetResumed(): void {
+		this.id = '';
+		this.config = defaultProjectDraft();
 		this.lastSavedJson = JSON.stringify(this.config);
-		writeCachedConfig(this.lastSavedJson);
 	}
 
-	/** No draft → adopt the project's latest SNAPSHOT (its real last-applied
-	 *  config) and persist it as a draft; fall back to `fallback` when there is no
-	 *  snapshot. Returns false when both are absent (nothing adopted). Shared by
-	 *  the 404 paths: open() passes identity defaults; hydrate() passes null and
-	 *  closes the phantom project when this returns false. */
-	private async adoptFromSnapshotOr(
-		id: string,
-		fallback: ProjectDraftConfig | null
-	): Promise<boolean> {
-		const config = (await seedFromLatestSnapshot(id)) ?? fallback;
-		if (config === null) return false;
-		await this.adoptAndSave(config);
-		return true;
-	}
-
-	/** Seed `this.config` from a known-good config and persist it immediately —
-	 *  the shared body of open()'s 404-adopt path.
-	 *  Callers set `this.id` first. */
-	private async adoptAndSave(config: ProjectDraftConfig): Promise<void> {
-		this.config = config;
-		this.lastSavedJson = JSON.stringify(config);
-		writePointer(this.id);
-		writeCachedConfig(this.lastSavedJson);
+	/** No draft → take `config` (the latest run's settings, or a new project's) and
+	 *  save it as one. */
+	private async adoptAndSave(id: string, config: ProjectDraftConfig): Promise<void> {
+		this.commitSavedDraft(id, { config, version: null });
 		await this.saveNow();
 	}
 
-	private commitSavedDraft(id: string, config: ProjectDraftConfig): void {
+	private commitSavedDraft(id: string, { config, version }: StoredDraft): void {
 		this.cancelSave();
+		this.hydrating = false;
 		this.id = id;
 		this.config = config;
+		this.version = version;
 		this.lastSavedJson = JSON.stringify(config);
 		this.syncStatus = 'synced';
+		this.failure = null;
 		writePointer(id);
 		writeCachedConfig(this.lastSavedJson);
 	}
@@ -452,16 +566,16 @@ export class ProjectStore {
 		id: string,
 		config: ProjectDraftConfig,
 		createIfAbsent = false
-	): Promise<ProjectOpenResult> {
+	): Promise<{ ok: true; version: string | null } | { ok: false; message: string }> {
 		try {
-			const { error } = await api.PUT('/api/v1/projects/{project_id}/draft', {
+			const { error, response } = await api.PUT('/api/v1/projects/{project_id}/draft', {
 				params: {
 					path: { project_id: id },
 					query: createIfAbsent ? { create_if_absent: true } : undefined
 				},
 				body: config
 			});
-			if (!error) return { ok: true };
+			if (!error) return { ok: true, version: versionOf(response) };
 			return {
 				ok: false,
 				message: problemMessage(error, 'Could not save the project.')
@@ -483,20 +597,19 @@ export class ProjectStore {
 	 *  server does not hold the settings the page shows: a run must not start then,
 	 *  because the server plans it from the draft it holds. */
 	async saved(): Promise<boolean> {
-		if (this.held.size) {
-			await Promise.all([...this.held].map((commit) => commit()));
-			await tick(); // The edit is queued by the autosave effect.
-		}
-		if (this.pending) {
+		if (this.held.size) await Promise.all([...this.held].map((commit) => commit()));
+		await tick(); // An edit is queued by the autosave effect.
+		if (this.pending || this.unanswered) {
 			clearTimeout(this.saveTimer);
 			await this.flush();
 		}
 		return this.syncStatus === 'synced';
 	}
 
-	/** Save the current draft immediately (create / adopt-on-open). */
+	/** Save the current draft immediately, whatever the server holds. */
 	private async saveNow(): Promise<void> {
-		this.pending = { id: this.id, json: this.lastSavedJson };
+		clearTimeout(this.saveTimer);
+		this.pending = { id: this.id, json: JSON.stringify(this.config) };
 		this.syncStatus = 'saving';
 		await this.flush();
 	}
@@ -515,53 +628,78 @@ export class ProjectStore {
 		return this.saving;
 	}
 
-	/** Send `pending` until none is left or one fails. */
+	/** Send what waits until nothing is left or the server does not answer. A refusal
+	 *  stops only the document refused: a newer one may be the correction. */
 	private async saveAll(keepalive: boolean): Promise<void> {
-		for (let pending = this.pending; pending; pending = this.pending) {
-			if (!(await this.save(pending, keepalive))) return;
+		for (let next = this.unanswered ?? this.pending; next; next = this.unanswered ?? this.pending) {
+			if (!(await this.save(next, keepalive))) return;
 		}
 	}
 
-	/** One PUT. False when it failed. */
+	/** One PUT. False when there is nothing more to send for now. */
 	private async save(pending: { id: string; json: string }, keepalive: boolean): Promise<boolean> {
-		let transient: boolean;
+		let transient = true; // no answer, or the server is in trouble: worth a retry
+		let lost = true; // it may have arrived all the same
 		try {
 			const { error, response } = await api.PUT('/api/v1/projects/{project_id}/draft', {
-				params: { path: { project_id: pending.id } },
+				params: {
+					path: { project_id: pending.id },
+					header: this.version ? { 'if-match': this.version } : undefined
+				},
 				// JSON.parse returns `any`; assert the draft shape we serialized.
 				body: JSON.parse(pending.json) as ProjectDraftConfig,
-				keepalive
+				keepalive: keepalive && fitsKeepalive(pending.json)
 			});
 			if (!error) {
 				// Saved. Record it for the still-current project; if a newer edit
 				// arrived mid-request the effect has already queued the next save.
 				this.retryDelay = RETRY_BASE_MS;
-				if (pending.id === this.id) this.lastSavedJson = pending.json;
-				if (this.pending === pending) {
-					this.pending = null;
-					this.syncStatus = 'synced';
+				if (pending.id === this.id) {
+					this.lastSavedJson = pending.json;
+					this.version = versionOf(response);
+					this.failure = null;
+					this.conflict = false;
 				}
+				if (this.unanswered === pending) this.unanswered = null;
+				if (this.pending?.json === pending.json) this.pending = null;
+				if (!this.pending) this.syncStatus = 'synced';
 				return true;
 			}
+			// Another project is open by now: this is not about its settings.
+			if (pending.id !== this.id) return true;
 			const statusCode = response?.status ?? 0;
 			// 404 is now reachable and is NOT transient: the draft endpoint is
 			// update-only, so it means this project was deleted (another tab, another
 			// user) while it was open here. Retrying cannot help, and the old upsert
 			// would have silently undone that delete. Surface the error and stop.
 			transient = statusCode === 0 || statusCode >= 500;
+			lost = [0, 502, 504].includes(statusCode); // a proxy's word, not the server's
+			if (statusCode === 404) this.pending = null; // and nothing is left to keep
+			if (statusCode === 412) this.conflict = true;
+			this.failure = {
+				outdated: statusCode === 412,
+				reason: transient ? null : problemMessage(error)
+			};
 			console.error('Failed to autosave draft to API:', error);
 		} catch (err) {
-			transient = true; // network failure — always worth a retry
+			if (pending.id !== this.id) return true;
+			this.failure = { outdated: false, reason: null };
 			console.error('Failed to autosave draft (network error):', err);
 		}
 
 		this.syncStatus = 'error';
+		this.unanswered = lost ? pending : null;
 		if (transient) {
-			clearTimeout(this.saveTimer);
-			this.saveTimer = setTimeout(() => void this.flush(), this.retryDelay);
-			this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS);
+			this.retryLater();
+			return false;
 		}
-		return false;
+		return !!this.pending && this.pending !== pending;
+	}
+
+	private retryLater(): void {
+		clearTimeout(this.saveTimer);
+		this.saveTimer = setTimeout(() => void this.flush(), this.retryDelay);
+		this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS);
 	}
 }
 
@@ -570,5 +708,21 @@ const withDefaults = (draft: Partial<ProjectDraftConfig>): ProjectDraftConfig =>
 	...defaultProjectDraft(),
 	...draft
 });
+
+/** Without the mark of a proxy that compressed the answer: one version, one name. */
+const versionOf = (response?: Response): string | null =>
+	response?.headers?.get('etag')?.replace(/^W\//, '') ?? null;
+
+/** `id`'s settings, or null and why: a request nobody answered is an error too. */
+async function fetchDraft(id: string) {
+	const { data, error, response } = await settled(
+		api.GET('/api/v1/projects/{project_id}/draft', { params: { path: { project_id: id } } })
+	);
+	const draft: StoredDraft | null =
+		data && !error
+			? { config: withDefaults(data as Partial<ProjectDraftConfig>), version: versionOf(response) }
+			: null;
+	return { draft, error, response };
+}
 
 export const projectStore = new ProjectStore();

@@ -3323,7 +3323,7 @@
           "projects"
         ],
         "summary": "Save Draft",
-        "description": "Persist the project's work-in-progress draft config.\n\nUnlike apply (a complete, validated ``ProjectConfig``), this accepts\na **partial** config object and stores it verbatim. Only ``name`` /\n``codename`` are required (for the ``projects`` identity row); every\nother section is optional. Completeness is validated only at apply.\n\nUpdate-only by default: an unknown ``project_id`` is ``404``. Pass\n``create_if_absent=true`` to create, which is the one call the client\nmakes when the user actually asks for a new project. This used to\nupsert unconditionally, so any writer could conjure a project from any\nid \u2014 a save against a deleted project brought it back under the blank\ndefault name, which is what a stale resume pointer and a tab left open\nacross a delete both did.\n\nA **query parameter**, deliberately not a body field: ``DraftBody`` is\n``extra=\"allow\"`` and the whole body is stored verbatim as the draft\nconfig, so a flag in the body would be persisted as project config.\n\nThis is the one project route the ownership guard cannot ride (\u00a75.1): the\ncreate path must NOT 404 an absent project. Ownership is enforced in-body\ninstead \u2014 an existing project owned by someone else is 404 (fail-closed),\nand a create stamps the authenticated owner on INSERT.\n\nNot quite verbatim: a pasted timetable link is stored without its query\nstring, which may hold its key. The query is sealed in the project's store\nfirst (``GtfsLinkKeys.keep``), and the keys of links the draft no longer\nhas are dropped once it is saved. Without a ring to seal it with, a new\nlink with a query string is refused (``gtfs_link_key_unkept``).",
+        "description": "Persist the project's work-in-progress draft config.\n\nUnlike apply (a complete, validated ``ProjectConfig``), this accepts\na **partial** config object and stores it verbatim. Only ``name`` /\n``codename`` are required (for the ``projects`` identity row); every\nother section is optional. Completeness is validated only at apply.\n\nUpdate-only by default: an unknown ``project_id`` is ``404``. Pass\n``create_if_absent=true`` to create, which is the one call the client\nmakes when the user actually asks for a new project. This used to\nupsert unconditionally, so any writer could conjure a project from any\nid \u2014 a save against a deleted project brought it back under the blank\ndefault name, which is what a stale resume pointer and a tab left open\nacross a delete both did.\n\nA **query parameter**, deliberately not a body field: ``DraftBody`` is\n``extra=\"allow\"`` and the whole body is stored verbatim as the draft\nconfig, so a flag in the body would be persisted as project config.\n\nThis is the one project route the ownership guard cannot ride (\u00a75.1): the\ncreate path must NOT 404 an absent project. Ownership is enforced in-body\ninstead \u2014 an existing project owned by someone else is 404 (fail-closed),\nand a create stamps the authenticated owner on INSERT.\n\n``If-Match`` with the ``ETag`` of the draft the change was made on refuses\n(412 ``draft_changed``) to replace a draft saved by someone else since, so\ntwo tabs open on one project cannot undo each other. Without it the save\nreplaces whatever is stored. The answer carries the new ``ETag``.\n\nNot quite verbatim: a pasted timetable link is stored without its query\nstring, which may hold its key. The query is sealed in the project's store\nfirst (``GtfsLinkKeys.keep``), and the keys of links the draft no longer\nhas are dropped once it is saved. Without a ring to seal it with, a new\nlink with a query string is refused (``gtfs_link_key_unkept``).",
         "operationId": "save_draft",
         "security": [
           {
@@ -3349,6 +3349,22 @@
               "type": "boolean",
               "default": false,
               "title": "Create If Absent"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -3388,6 +3404,9 @@
           "409": {
             "$ref": "#/components/responses/Conflict"
           },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
           },
@@ -3404,7 +3423,7 @@
           "projects"
         ],
         "summary": "Get Draft",
-        "description": "The project's current draft config. 404s distinguish an unknown\nproject (``not_found``) from a project that has no draft yet\n(``no_draft``); the web store hydrates from defaults on either.\n\nYAML rendering is served by the stateless ``POST /api/v1/config/annotate``\n(which renders the *current* client config, not the persisted draft).",
+        "description": "The project's current draft config, with the ``ETag`` a save of a change\nto it sends back in ``If-Match``. 404s distinguish an unknown\nproject (``not_found``) from a project that has no draft yet\n(``no_draft``); the web store hydrates from defaults on either.\n\nYAML rendering is served by the stateless ``POST /api/v1/config/annotate``\n(which renders the *current* client config, not the persisted draft).",
         "operationId": "get_draft",
         "security": [
           {
@@ -19988,6 +20007,25 @@
                 "requested_generation": "g1",
                 "current_generation": "g2"
               }
+            }
+          }
+        }
+      },
+      "PreconditionFailed": {
+        "description": "What ``If-Match`` names is no longer what is stored.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "type": "https://docs.ghsci.org/errors/draft_changed",
+              "title": "Draft Changed",
+              "status": 412,
+              "detail": "The settings were changed elsewhere since they were read.",
+              "code": "draft_changed",
+              "request_id": "4c76dcf9-b5e4-4364-a729-1b956bef4919",
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
             }
           }
         }

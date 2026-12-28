@@ -60,6 +60,12 @@ def _opaque(tag: str) -> str:
     return tag[2:] if tag.startswith("W/") else tag
 
 
+def tag_value(tag: str) -> str | None:
+    """What an ``If-Match`` of one entity tag names, whether or not a compressing
+    proxy weakened it; ``None`` for ``*``, which names whatever is stored."""
+    return None if tag.strip() == "*" else _opaque(tag.strip()).strip('"')
+
+
 def etag_matches(field: str | None, etag: str) -> bool:
     """Whether an ``If-None-Match`` value names ``etag`` (RFC 9110 §13.1.2).
 
