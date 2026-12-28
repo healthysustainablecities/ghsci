@@ -9,6 +9,7 @@
 	// classed by a scale computed client-side from its value summary.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
+	import { untrack } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ChevronDown, Clock, Layers, TriangleAlert } from '@lucide/svelte';
@@ -228,6 +229,12 @@
 		return urlsOf(wanted?.paint).filter((url) => !shown.includes(url));
 	});
 	const next = rasterReady(() => nextUrls);
+	const paintedTileJsons = [
+		useRasterTileJson(() => picture?.paint.rasterUrl ?? null),
+		useRasterTileJson(() => picture?.paint.noneUrl ?? null)
+	];
+	const rasterFailed = $derived(paintedTileJsons.map((one) => one.failed).includes(true));
+	const viewGone = $derived(rasterFailed && !!picture?.access?.view.exploratory);
 	let committed: ResultFrame | null = null; // not reactive: read only by the effect below
 	$effect(() => {
 		const { frame, paintFrame, stagedFrame } = results;
@@ -235,8 +242,9 @@
 		// A new frame came with its tiles in: the controller has waited for them.
 		const arrived = frame !== committed && wanted?.paint === paintFrame;
 		committed = frame;
-		// Nothing is held under the areas: the squares are off the map.
-		if (!frame || areas.published) held = null;
+		// Nothing is held under the areas: the squares are off the map. Nor a view whose
+		// raster is gone, which the controller answers for.
+		if (!frame || areas.published || viewGone) held = null;
 		else if (wanted && (arrived || (ready && !(nextUrls.length && stagedFrame)))) held = wanted;
 	});
 	const stagedFrame = $derived(
@@ -246,6 +254,11 @@
 		next.tilesReady(url);
 		results.tilesReady(url);
 	};
+	// The metric still on screen, picked again: its raster is on the map, not staged there.
+	$effect(() => {
+		const url = results.stagedFrame?.rasterUrl;
+		if (url && urlsOf(picture?.paint).includes(url)) untrack(() => results.tilesReady(url));
+	});
 	/** Another metric than the one on screen is on its way. */
 	const switching = $derived(
 		results.switching || (!!results.frame && picture?.frame.item.slug !== results.frame.item.slug)
@@ -265,12 +278,7 @@
 	);
 	/** Nothing will paint for the chosen metric: its distribution, or the raster the map
 	 *  is given, could not be read. */
-	const paintedTileJson = useRasterTileJson(() => picture?.paint.rasterUrl ?? null);
-	const paintedNoneTileJson = useRasterTileJson(() => picture?.paint.noneUrl ?? null);
-	const mapFailed = $derived.by(() => {
-		const rasters = [paintedTileJson.failed, paintedNoneTileJson.failed];
-		return results.failed || rasters.includes(true);
-	});
+	const mapFailed = $derived(results.failed || rasterFailed);
 
 	// What the panels receive. GETTERS, not a snapshot: each access re-reads its
 	// source, so panels stay reactive without this file duplicating their state.

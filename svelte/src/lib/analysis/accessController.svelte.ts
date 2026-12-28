@@ -108,63 +108,8 @@ export function createAccessController(
 				}
 	);
 	const query = accessAnswerQuery(() => ({ ...input(), ...asked }));
-	/** What an answer is of, whatever its view or distance: another destination's, or another
-	 *  run's, is never shown for it. */
-	const scope = $derived(slot && [slot, input().version, input().areas].join('|'));
-	// Kept while another one is read, or held back by a run (409).
-	let last = $state.raw<{ scope: string; answer: AccessAnswer } | null>(null);
-	$effect(() => {
-		if (scope && query.data) last = { scope, answer: query.data };
-	});
-	const answer = $derived(
-		query.data ?? (last?.scope === scope ? last.answer : null) ?? publishedQuery.data ?? null
-	);
-	const current = $derived(
-		answer?.mode === asked.mode && (asked.mode === 'distance' || answer.threshold === value)
-			? answer
-			: null
-	);
-
-	/** The distance that could not be read; the control then goes back to the answered
-	 *  one. The stored one stays, to be asked for at the next visit. */
-	let refused = $state<{ scope: string; metres: number } | null>(null);
-	$effect(() => {
-		if (
-			asked.mode === 'distance' ||
-			!slot ||
-			!scope ||
-			!query.isError ||
-			query.data ||
-			!answer ||
-			value === null
-		)
-			return;
-		if (isHeldByRun(query.error)) return;
-		refused = { scope, metres: value };
-		chosen = { slot, metres: answer.threshold };
-	});
-	const publishedFailure = lastFailure(publishedQuery);
-	const failure = lastFailure(query);
-	const failed = $derived(
-		(asked.mode === 'distance'
-			? !current && failure.current !== null && !isHeldByRun(failure.current)
-			: refused !== null && refused.scope === scope && refused.metres !== value) ||
-			(!limits && publishedFailure.current !== null && !isHeldByRun(publishedFailure.current))
-	);
-
-	const reading = $derived.by(() => {
-		// All of them first: a query tells only of the fields that were read.
-		const answers = [publishedQuery.data, query.data];
-		const refusals = [publishedFailure.current, failure.current];
-		return (
-			!!scope &&
-			!current &&
-			answers.every((answer) => answer !== null) &&
-			refusals.every((refusal) => refusal === null)
-		);
-	});
-
-	const paint = $derived.by<PaintFrame | null>(() => {
+	/** The squares of `answer`, or null: the published ones, or the areas on the map. */
+	function paintOf(answer: AccessAnswer | null | undefined): PaintFrame | null {
 		const { projectId, areas } = input();
 		// At the published distance the view's squares are the published ones.
 		if (!answer || areas || !answer.view.exploratory) return null;
@@ -180,26 +125,96 @@ export function createAccessController(
 					format: walkReading(horizon_m)
 				}
 			: { rasterUrl: url(raster_key), scale: SHARE_SCALE, transparentBelow: null };
-	});
-	// The server prunes old view rasters: one gone is written again by reading its view
-	// again, once per address.
-	const rasters = [() => paint?.rasterUrl ?? null, () => paint?.noneUrl ?? null].map((url) => ({
-		url,
-		tileJson: useRasterTileJson(url)
-	}));
-	const retried: string[] = []; // not reactive: read only by the effect below
+	}
+	// The server prunes old view rasters: a view whose raster is gone is no answer. It is
+	// read again, which writes the raster, and only then is the raster asked for again:
+	// once per reading, also when a run holds that reading back for a while.
+	const askedPaint = $derived(paintOf(query.data));
+	const rasters = [() => askedPaint?.rasterUrl ?? null, () => askedPaint?.noneUrl ?? null].map(
+		(url) => ({ url, tileJson: useRasterTileJson(url) })
+	);
+	const gone = $derived(rasters.map(({ tileJson }) => tileJson.failed).includes(true));
+	const rastersIn = $derived(
+		!rasters.map(({ url, tileJson }) => !url() || !!tileJson.data).includes(false)
+	);
+	let tried: { urls: string; answer: AccessAnswer } | null = null; // read only by the effect below
+	/** The reading whose raster was gone again. */
+	let abandoned = $state.raw<AccessAnswer | null>(null);
+	const lost = $derived(gone && abandoned === query.data);
 	$effect(() => {
-		const gone = rasters.flatMap(({ url, tileJson }) => {
-			const address = url();
-			return address && tileJson.failed && !retried.includes(address) ? [address] : [];
-		});
-		if (!gone.length) return;
-		retried.push(...gone);
-		void query.refetch().then(() => {
-			for (const url of gone)
-				void queryClient.resetQueries({ queryKey: queryKeys.rasterTileJson(url) });
-		});
+		const answer = query.data;
+		const addresses = rasters.flatMap(({ url }) => url() ?? []);
+		if (!gone || !answer) return;
+		const urls = addresses.join(' ');
+		if (tried?.urls === urls && tried.answer === answer) return;
+		const readAgain = tried?.urls === urls;
+		tried = { urls, answer };
+		if (!readAgain) return void query.refetch();
+		void Promise.all(
+			addresses.map((url) => queryClient.resetQueries({ queryKey: queryKeys.rasterTileJson(url) }))
+		).then(() => (abandoned = answer));
 	});
+	/** What an answer is of, whatever its view or distance: another destination's, or another
+	 *  run's, is never shown for it. */
+	const scope = $derived(slot && [slot, input().version, input().areas].join('|'));
+	// Kept while another one is read, or held back by a run (409).
+	let last = $state.raw<{ scope: string; answer: AccessAnswer } | null>(null);
+	$effect(() => {
+		if (scope && query.data && rastersIn) last = { scope, answer: query.data };
+	});
+	const answer = $derived(
+		(gone ? null : query.data) ??
+			(last?.scope === scope ? last.answer : null) ??
+			publishedQuery.data ??
+			null
+	);
+	const current = $derived(
+		answer?.mode === asked.mode && (asked.mode === 'distance' || answer.threshold === value)
+			? answer
+			: null
+	);
+
+	/** The distance that could not be read; the control then goes back to the answered
+	 *  one. The stored one stays, to be asked for at the next visit. */
+	let refused = $state<{ scope: string; metres: number } | null>(null);
+	$effect(() => {
+		if (
+			asked.mode === 'distance' ||
+			!slot ||
+			!scope ||
+			!(query.isError || lost) ||
+			(query.data && !gone) ||
+			!answer ||
+			value === null
+		)
+			return;
+		if (!lost && isHeldByRun(query.error)) return;
+		refused = { scope, metres: value };
+		chosen = { slot, metres: answer.threshold };
+	});
+	const publishedFailure = lastFailure(publishedQuery);
+	const failure = lastFailure(query);
+	const failed = $derived(
+		(asked.mode === 'distance'
+			? !current && (lost || (failure.current !== null && !isHeldByRun(failure.current)))
+			: refused !== null && refused.scope === scope && refused.metres !== value) ||
+			(!limits && publishedFailure.current !== null && !isHeldByRun(publishedFailure.current))
+	);
+
+	const reading = $derived.by(() => {
+		// All of them first: a query tells only of the fields that were read.
+		const answers = [publishedQuery.data, query.data];
+		const refusals = [publishedFailure.current, failure.current];
+		return (
+			!!scope &&
+			!current &&
+			!lost &&
+			answers.every((answer) => answer !== null) &&
+			refusals.every((refusal) => refusal === null)
+		);
+	});
+
+	const paint = $derived(paintOf(answer));
 
 	return {
 		get value() {

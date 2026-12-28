@@ -75,6 +75,8 @@ export function accessAnswerQuery(
 		return {
 			queryKey,
 			enabled: browser && !!projectId && !!key && !!version,
+			// Each reading is another object: the controller tells a new one by it.
+			structuralSharing: false,
 			queryFn: async ({ signal }): Promise<AccessAnswer | null> => {
 				const asked: AccessViewQuery =
 					mode === 'distance'

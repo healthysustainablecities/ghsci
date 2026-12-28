@@ -3201,15 +3201,18 @@ test('another indicator under Distance: the last walk stays whole until the next
 });
 
 test('from the areas to the squares under Distance, the ones within 500 m are not shown', async () => {
-	setUrl('/projects/p1/analysis?view=distance');
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
 	const map = screen.getByTestId('results-map');
-	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+	await expect.element(map).toHaveAttribute('data-raster-url', PUBLISHED);
 	await screen.getByRole('button', { name: 'Areas' }).click();
 	await screen.getByRole('combobox').selectOptions('Access to a bar');
-	await expect.element(screen.getByTestId('areas-legend')).toBeVisible();
 	await expect.element(map).toHaveAttribute('data-visible', 'false');
+	// Chosen over the areas: the squares' own distance has not been read.
+	await choice(screen, 'Distance').click();
+	await expect
+		.element(screen.getByTestId('areas-legend').getByText('Walking distance (m)'))
+		.toBeVisible();
 	const walks = holdWalks();
 	const shown: (string | null)[] = [];
 	const observer = new MutationObserver(() => {
@@ -3220,8 +3223,11 @@ test('from the areas to the squares under Distance, the ones within 500 m are no
 	onTestFinished(() => observer.disconnect());
 	await screen.getByRole('combobox').selectOptions('');
 	await expect.element(map).toHaveAttribute('data-visible', 'true');
+	await expect.poll(walks.asked).toBe(1);
 	walks.release();
 	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+	// It was watched: the squares did come back, as the walk only.
+	expect(shown).toContain(WALK);
 	expect(shown).not.toContain(PUBLISHED);
 });
 
@@ -3298,13 +3304,126 @@ test('where no street point reached one, the squares without a result are the ma
 	expect(screen.getByTestId('map-failed').query()).toBeNull();
 });
 
-test('a raster of squares without a result that cannot be read says so', async () => {
-	setUrl('/projects/p1/analysis?view=distance');
-	wireAccess('binary', 1, { distance: false, none: true });
-	apiFetch.mockImplementation(() => Promise.resolve(new Response('', { status: 404 })));
+/** The TileJSON of the rasters whose address holds `part` is gone, until `back`. */
+function pruned(part: string) {
+	let gone = true;
+	apiFetch.mockImplementation((url: string) =>
+		Promise.resolve(
+			gone && url.includes(part) ? new Response('', { status: 404 }) : Response.json({ tiles: [] })
+		)
+	);
+	return { back: () => (gone = false) };
+}
+const isWithin = async (screen: Screen) => {
+	await expect
+		.element(screen.getByTestId('results-legend').getByText('People within 500 m of a bar'))
+		.toBeVisible();
+	expect(mapUrl(screen)).toBe(PUBLISHED);
+	expect(screen.getByTestId('map-failed').query()).toBeNull();
+};
+
+test('a walk whose raster is gone never takes the map; after the run it does', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: createAppQueryClient() });
+	await isWithin(screen);
+	const seen = watchMap(screen);
+	const raster = pruned('bar-walk');
+	const answers = get.getMockImplementation()!;
+	let running = false;
+	let refused = 0;
+	get.mockImplementation((path: string, init?: { params?: { query?: AccessQuery } }) => {
+		if (!init?.params?.query?.statistic) return answers(path, init);
+		if (running) {
+			refused += 1;
+			return Promise.resolve({
+				data: undefined,
+				error: { code: 'pipeline_running' },
+				response: { status: 409 }
+			});
+		}
+		// It answers once, before the run takes the project.
+		running = true;
+		return answers(path, init);
+	});
+	await choice(screen, 'Distance').click();
+	await expect.poll(() => refused).toBeGreaterThan(0);
+	await isWithin(screen);
+	expect(screen.getByTestId('access-failed').query()).toBeNull();
+	await expect.element(choice(screen, 'Distance')).toBeChecked();
+
+	raster.back();
+	get.mockImplementation(answers);
+	await expect
+		.poll(() => screen.getByTestId('results-map').element().getAttribute('data-staged-url'), {
+			timeout: 8000
+		})
+		.toBe(WALK);
+	await paintsWalk(screen);
+	expect(seen).toEqual([PUBLISHED, WALK]);
+});
+
+test('a walk whose raster is gone for good leaves the map, and says so', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: createAppQueryClient() });
+	await isWithin(screen);
+	const seen = watchMap(screen);
+	pruned('bar-walk');
+	await choice(screen, 'Distance').click();
+	await expect.element(screen.getByTestId('access-failed')).toBeVisible();
+	await isWithin(screen);
+	expect(seen).toEqual([PUBLISHED]);
+	// The view was read again for it, once.
+	expect(viewCalls().filter((query) => query?.statistic)).toHaveLength(2);
+});
+
+test.each(['walk', 'none'])(
+	'opened on Distance, with its %s raster gone, the published map comes',
+	async (part) => {
+		setUrl('/projects/p1/analysis?view=distance');
+		wireAccess('binary', 1, { none: true });
+		pruned(`bar-${part}`);
+		const screen = await render(Harness, { client: createAppQueryClient() });
+		await expect.element(screen.getByTestId('access-failed')).toBeVisible();
+		await isWithin(screen);
+	}
+);
+
+test('a distance whose raster is gone goes back to the one on the map', async () => {
+	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
+	wireAccess();
+	pruned('view-800');
+	const screen = await render(Harness, { client: createAppQueryClient() });
+	await expect.element(screen.getByTestId('access-failed')).toBeVisible();
+	await isWithin(screen);
+	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '500');
+});
+
+test('the published raster of an access metric that cannot be read says so', async () => {
+	wireAccess();
+	pruned('rs-grid');
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const screen = await render(Harness, { client });
+	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
 	await expect.element(screen.getByTestId('map-failed')).toBeVisible();
+});
+
+test('back to the indicator still on the map, there is nothing to wait for', async () => {
+	setUrl('/projects/p1/analysis?metric=walkability&view=distance');
+	wireAccess();
+	const walks = holdWalks();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-raster-url', '/r/walkability/rs-walk.json');
+	await screen.getByRole('option', { name: 'Bar' }).click();
+	await expect.element(map).toHaveAttribute('data-staged-url', PUBLISHED);
+	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
+	await expect.poll(walks.asked).toBe(1);
+	await expect.element(map).toHaveAttribute('data-waiting', 'Loading Access to a bar…');
+
+	await screen.getByRole('option', { name: 'Walkability' }).click();
+	// Well under the time a raster is given.
+	await expect.poll(() => map.element().getAttribute('data-waiting'), { timeout: 1000 }).toBe('');
+	expect(mapUrl(screen)).toBe('/r/walkability/rs-walk.json');
 });
 
 test('the shares follow the slider with the map, not before it', async () => {

@@ -1,10 +1,12 @@
 <script lang="ts">
 	// Test stub for ResultsMap — no MapLibre/WebGL. Exposes what the page tests assert
 	// (the PAINTED frame, what it waits for, the frame staged behind it) as data
-	// attributes, and a button per staged raster that reports its tiles in, as the real map does.
+	// attributes, and a button per staged raster that reports its tiles in, as the real map
+	// does; like it, it reports by itself one whose TileJSON cannot be read.
 	// It renders the map's extra controls (the layers control), as the real
 	// control group does. Any other props are accepted + ignored.
 	import type { Snippet } from 'svelte';
+	import { useRasterTileJson } from '#lib/api/layers.js';
 	import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
 
 	let {
@@ -30,6 +32,14 @@
 		layerOpacity?: number;
 		controls?: Snippet;
 	} = $props();
+
+	for (const url of [() => staged?.rasterUrl ?? null, () => staged?.noneUrl ?? null]) {
+		const tileJson = useRasterTileJson(url);
+		$effect(() => {
+			const address = url();
+			if (address && tileJson.failed) onTilesReady?.(address);
+		});
+	}
 </script>
 
 <div

@@ -286,11 +286,16 @@ test('a raster the server pruned is written again by reading its view, once', as
 	const { store } = await open();
 	await vi.waitFor(() => expect(store.value).toBe(500));
 	store.set(800);
-	// The published view, the one at 800 m, and that one again.
-	await vi.waitFor(() => expect(reads()).toBe(3));
+	const at800 = () => queries().filter((query) => query.threshold_m === 800).length;
+	// The view at 800 m, and that one again.
+	await vi.waitFor(() => expect(at800()).toBe(2));
 	await vi.waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+	// Gone again: the control goes back to the distance that can be drawn.
+	await vi.waitFor(() => expect(store.failed).toBe(true));
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(500));
+	expect([store.value, store.paint]).toEqual([500, null]);
 	await new Promise((resolve) => setTimeout(resolve, 50));
-	expect(reads()).toBe(3);
+	expect(at800()).toBe(2);
 	expect(apiFetch).toHaveBeenCalledTimes(2);
 });
 
