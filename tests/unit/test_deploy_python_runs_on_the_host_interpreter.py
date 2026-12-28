@@ -74,10 +74,18 @@ def test_the_check_would_catch_one() -> None:
     ]
 
 
-def test_inline_python_in_deploy_sh_is_3_10_too() -> None:
-    """deploy.sh formats the hold message with a python3 -c one-liner."""
-    shell = (_DEPLOY / "deploy.sh").read_text()
-    blocks = re.findall(r"python3 -c '\n(.*?)'\)", shell, re.S)
-    assert blocks, "the hold message's formatter moved; point this test at it"
+@pytest.mark.parametrize(
+    ("script", "inline"),
+    [
+        ("deploy.sh", r"python3 -I -c '\n(.*?)'\)"),  # the hold message
+        ("switch.sh", r"python3 -I - .*?<<'PY'.*?\n(.*?)\nPY\n"),  # the hash check
+    ],
+)
+def test_inline_python_in_the_shell_scripts_is_3_10_too(
+    script: str, inline: str
+) -> None:
+    blocks = re.findall(inline, (_DEPLOY / script).read_text(), re.S)
+    assert blocks, f"the inline Python of {script} moved; point this test at it"
     for block in blocks:
         ast.parse(block, feature_version=(3, 10))
+        assert _newer_uses(ast.parse(block)) == []

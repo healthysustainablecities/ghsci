@@ -197,18 +197,18 @@ def test_new_identity_migrations_take_the_local_identity_snapshot(
 def test_switch_stops_before_the_api_when_the_snapshot_fails(tmp_path: Path) -> None:
     """End to end through switch.sh: the serving release is never stopped."""
     app = tmp_path / "app"
-    _switch_release(app, "old", "server_tokens off; # old\n")
-    _switch_release(app, "new", "server_tokens off; # new\n")
-    _tree(app / "releases" / "old", {f"{_PG}/0001_a.sql": "SELECT 1;"})
+    old = _switch_release(app, "old", "server_tokens off; # old\n")
+    new = _switch_release(app, "new", "server_tokens off; # new\n")
+    _tree(old, {f"{_PG}/0001_a.sql": "SELECT 1;"})
     _tree(
-        app / "releases" / "new",
+        new,
         {f"{_PG}/0001_a.sql": "SELECT 1;", f"{_PG}/0002_b.sql": "SELECT 2;"},
     )
-    (app / "current").symlink_to(app / "releases" / "old")
+    (app / "current").symlink_to(old)
     etc = tmp_path / "etc"
     (etc / "systemd").mkdir(parents=True)
     (etc / "nginx").mkdir(parents=True)
-    shutil.copy(app / "releases/old/source/deploy/nginx/ghsci-app.conf", etc / "nginx")
+    (etc / "nginx" / "ghsci-app.conf").write_text("server_tokens off; # old\n")
     stubs = {
         **_STUBS,
         "sudo": _HOST_STUBS["sudo"],
@@ -222,7 +222,7 @@ def test_switch_stops_before_the_api_when_the_snapshot_fails(tmp_path: Path) -> 
     backup_env.write_text("GHSCI_BACKUP_PG_PORT=5433\n")
 
     proc = subprocess.run(
-        ["bash", str(_DEPLOY / "switch.sh"), "new"],
+        ["bash", str(_DEPLOY / "switch.sh"), new.name],
         capture_output=True,
         text=True,
         timeout=120,
@@ -234,6 +234,7 @@ def test_switch_stops_before_the_api_when_the_snapshot_fails(tmp_path: Path) -> 
             "STATE": str(tmp_path / "state"),
             "INCR_RC": "1",
             "GHSCI_APP_DIR": str(app),
+            "GHSCI_PULL_ROOT": str(tmp_path / "pull"),
             "GHSCI_DEPLOY_LOCK_HELD": "1",
             "GHSCI_SYSTEMD_DIR": str(etc / "systemd"),
             "GHSCI_NGINX_DIR": str(etc / "nginx"),
@@ -249,5 +250,5 @@ def test_switch_stops_before_the_api_when_the_snapshot_fails(tmp_path: Path) -> 
     host = log.read_text()
     assert "start ghsci-pg-backup-incr.service" in host
     assert "stop ghsci-api" not in host
-    assert Path(os.readlink(app / "current")).name == "old"
+    assert Path(os.readlink(app / "current")).name == old.name
     assert not (app / ".apply-blocked").exists()

@@ -90,7 +90,7 @@ pull_deploy() {
     target="$(git -C "$repo" rev-parse "origin/$branch^{commit}")"
   fi
   if [ -f "$APP_DIR/current/release-manifest.json" ]; then
-    live="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' \
+    live="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' \
       "$APP_DIR/current/release-manifest.json" 2>/dev/null || true)"
   fi
   if [ -n "$approved" ]; then
@@ -187,16 +187,15 @@ pull_deploy() {
   chmod 0710 "$pull_root"
   chmod 0750 "$work"
   # The candidate's own deploy scripts, extracted by root from the commit itself:
-  # root runs nothing a less privileged user could have edited. The release the
-  # service user builds is chowned to root below, before root runs anything in it.
+  # root runs nothing a less privileged user could have edited.
   mkdir "$work/builder"
   git -C "$repo" archive "$target" deploy | tar -x -C "$work/builder"
 
   # A release already built from this commit (a rollback, or a retry after a
   # failed switch) is switched to as is.
-  for manifest in "$APP_DIR"/releases/*/release-manifest.json; do
+  for manifest in "$APP_DIR"/releases/*-"${target:0:8}"/release-manifest.json; do
     [ -f "$manifest" ] || continue
-    if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commit",""))' "$manifest")" = "$target" ]; then
+    if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commit",""))' "$manifest")" = "$target" ]; then
       id="$(basename "$(dirname "$manifest")")"
     fi
   done
@@ -217,9 +216,10 @@ pull_deploy() {
     chown "$service_user:$service_user" "$pull_root/build-home"
     # `nice`: people using the site come before the build. Not the switch, whose
     # length is the downtime.
-    if ! nice -n 10 runuser -u "$service_user" -- env HOME="$pull_root/build-home" \
+    # A session of its own, no stdin and no lock: as `as_service` in switch.sh.
+    if ! nice -n 10 setsid -w runuser -u "$service_user" -- env HOME="$pull_root/build-home" \
       GHSCI_SOURCE_TARBALL="$work/source.tar" GHSCI_DEPLOY_LOCK_HELD=1 GHSCI_APP_DIR="$APP_DIR" \
-      "$work/builder/deploy/release.sh" "$target" "$id"; then
+      "$work/builder/deploy/release.sh" "$target" "$id" </dev/null 9>&-; then
       printf '%s failed\n' "$target" > "$state"
       echo "FAIL: building $target failed; production is unchanged" >&2
       return 1
@@ -227,14 +227,15 @@ pull_deploy() {
   else
     echo "==> Reusing release $id, already built from $target"
   fi
-  # Root owns what root runs. The service user built the release and the API runs
-  # as that user, so left as built, code execution in the API could edit the
-  # venv, units and deploy scripts that switch.sh runs and installs as root. The
-  # group keeps read and execute. Every release, since a rollback switches to an
-  # older one; `releases/` itself stays the service user's, for the next build.
+  # The service user built the release and the API runs as that user, so left as
+  # built, code execution in the API could edit the code it runs next. The group
+  # keeps read and execute. Every release, since a rollback switches to an older
+  # one; `releases/` itself stays the service user's, for the next build. So root
+  # still runs nothing from a release (switch.sh), and follows no link a build may
+  # have planted here: `-h`, and no trailing slash.
   local release
   for release in "$APP_DIR"/releases/*/; do
-    chown -R "root:$service_user" "$release"
+    chown -hR "root:$service_user" "${release%/}"
   done
 
   # The candidate's own linter, extracted by root with the rest of its deploy
@@ -249,7 +250,7 @@ pull_deploy() {
       local why
       if [ "$lint_rc" -eq 3 ]; then
         # The host python3 (3.10 on hpc4ai): no 3.12-only f-string quoting.
-        why="$(printf '%s' "$verdict" | python3 -c '
+        why="$(printf '%s' "$verdict" | python3 -I -c '
 import json, sys
 v = json.load(sys.stdin)
 items = sorted(v["new_destructive"].items())
@@ -270,7 +271,7 @@ print("; ".join("%s (%s)" % (m, ", ".join(r)) for m, r in items) or v["reason"])
 
   echo "==> Switching to $id"
   local switch_rc=0
-  GHSCI_DRAIN_TIMEOUT_S="$drain" "$work/builder/deploy/switch.sh" "$id" || switch_rc=$?
+  GHSCI_SWITCH_COMMIT="$target" GHSCI_DRAIN_TIMEOUT_S="$drain" "$work/builder/deploy/switch.sh" "$id" || switch_rc=$?
   if [ "$switch_rc" -eq 75 ]; then
     # Work was still running when the drain gave up; nothing was stopped and the
     # release is fine, so the timer tries again. ops-status.yml goes red meanwhile.
@@ -297,11 +298,12 @@ prune_releases() {
   echo "==> Pruning old releases (keeping $KEEP)"
   # Release ids are timestamp-prefixed, so `ls` sorts them correctly.
   # shellcheck disable=SC2012
-  ls -1 "$APP_DIR/releases" 2>/dev/null | sort -r | tail -n "+$((KEEP + 1))" | while read -r old; do
+  # Only plain ids: the service user can create any name here, one with a newline
+  # reads as an empty line, and `rm -rf releases/` would remove every release.
+  ls -1 "$APP_DIR/releases" 2>/dev/null | { grep -xE '[A-Za-z0-9][A-Za-z0-9._-]*' || true; } | sort -r | tail -n "+$((KEEP + 1))" | while read -r old; do
     [ "$old" = "$live" ] && continue
     [ "$old" = "$prev" ] && continue
     echo "    removing $old"
-    chmod -R u+w "$APP_DIR/releases/$old" 2>/dev/null || true
     rm -rf "${APP_DIR:?}/releases/$old"
   done
 }
@@ -311,8 +313,9 @@ collect_assets() {
   local id="$1" as_user="$2"
   [ -d "$ASSET_STORE" ] || return 0
   echo "==> Collecting unreferenced frontend assets (grace: ${ASSET_KEEP_DAYS}d)"
-  runuser -u "$as_user" -- "$APP_DIR/releases/$id/venv/bin/python" -m ghsci.tools.frontend_assets gc \
-    "$ASSET_STORE" --releases "$APP_DIR/releases" --keep-days "$ASSET_KEEP_DAYS" --apply
+  setsid -w runuser -u "$as_user" -- "$APP_DIR/releases/$id/venv/bin/python" -m ghsci.tools.frontend_assets gc \
+    "$ASSET_STORE" --releases "$APP_DIR/releases" --keep-days "$ASSET_KEEP_DAYS" --apply \
+    </dev/null 9>&-
 }
 
 # Only a signed commit ships (plan SEC-2). Every commit on main is a pull request

@@ -42,6 +42,7 @@ printf '{"commit": "%s"}' "$1" > "$R/release-manifest.json"
 _SWITCH = """#!/usr/bin/env bash
 set -eu
 echo "switch $1" >> "$LOG"
+echo "switch commit $GHSCI_SWITCH_COMMIT" >> "$LOG"
 echo "switch nice $(ps -o nice= -p $$ | tr -d " ")" >> "$LOG"
 [ "${SWITCH_RC:-0}" = 0 ] || exit "$SWITCH_RC"
 ln -sfn "$GHSCI_APP_DIR/releases/$1" "$GHSCI_APP_DIR/current.tmp"
@@ -51,6 +52,7 @@ mv "$GHSCI_APP_DIR/current.tmp" "$GHSCI_APP_DIR/current"
 _STUBS = {
     "id": '#!/usr/bin/env bash\nif [ "$1" = "-u" ]; then echo 0; exit 0; fi\nexec /usr/bin/id "$@"\n',
     "runuser": '#!/usr/bin/env bash\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n',
+    "setsid": '#!/usr/bin/env bash\nshift\nexec "$@"\n',  # macOS has none
     "systemctl": '#!/usr/bin/env bash\nprintf "systemctl %s\\n" "$*" >> "$LOG"\n',
     "chgrp": '#!/usr/bin/env bash\nprintf "chgrp %s\\n" "$*" >> "$LOG"\n',
     "chown": '#!/usr/bin/env bash\nprintf "chown %s\\n" "$*" >> "$LOG"\n',
@@ -200,7 +202,8 @@ def test_the_service_user_can_reach_its_build_and_no_one_else_can(box: Box) -> N
 
 
 def _chowned_to_root_before_switch(log: str, release: str, app: Path) -> bool:
-    chown = f"chown -R root:ghsci {app}/releases/{release}/"
+    # -h and no trailing slash: a link the build planted is not followed.
+    chown = f"chown -hR root:ghsci {app}/releases/{release}\n"
     return chown in log and log.index(chown) < log.index(f"switch {release}")
 
 
@@ -216,19 +219,21 @@ def test_root_owns_a_built_release_before_running_anything_in_it(box: Box) -> No
     assert rc == 0, out
     release = (box.app / "current").resolve().name
     assert _chowned_to_root_before_switch(box.host(), release, box.app), box.host()
+    # switch.sh refuses a release whose manifest names another commit.
+    assert f"switch commit {box.c[2]}" in box.host()
 
 
 def test_root_owns_a_reused_release_too(box: Box) -> None:
     """A release built before root owned them is fixed when it is switched to."""
     box.live_on(box.c[2], "new")
-    old = box.app / "releases" / "old"
+    old = box.app / "releases" / f"old-{box.c[0][:8]}"
     old.mkdir()
     (old / "release-manifest.json").write_text(json.dumps({"commit": box.c[0]}))
 
     rc, out = box.run(box.c[0])
 
     assert rc == 0, out
-    assert _chowned_to_root_before_switch(box.host(), "old", box.app), box.host()
+    assert _chowned_to_root_before_switch(box.host(), old.name, box.app), box.host()
 
 
 def test_nothing_happens_while_production_is_already_live(box: Box) -> None:
@@ -390,7 +395,7 @@ def test_a_manual_rollback_deploys_and_pauses_the_timer(box: Box) -> None:
 
 def test_a_release_already_built_from_the_commit_is_reused(box: Box) -> None:
     box.live_on(box.c[2], "new")
-    old = box.app / "releases" / "old"
+    old = box.app / "releases" / f"old-{box.c[0][:8]}"
     old.mkdir()
     (old / "release-manifest.json").write_text(json.dumps({"commit": box.c[0]}))
 
@@ -610,3 +615,21 @@ def test_a_person_deploying_a_destructive_commit_by_hand_is_told_it_did_not_ship
 
     assert rc == 0, out
     assert box.live() == target
+
+
+def test_pruning_ignores_names_that_are_not_release_ids(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The service user can create any name in `releases/`. One with a newline read
+    as an empty line, and `rm -rf releases/` would have removed every release."""
+    box.live_on(box.c[0])
+    box.promote(box.c[2])
+    for name in ("\n\n", "0 x", "1"):
+        (box.app / "releases" / name).mkdir()
+
+    monkeypatch.setenv("GHSCI_KEEP_RELEASES", "1")
+    rc, out = box.run()
+
+    assert rc == 0, out
+    left = {path.name for path in (box.app / "releases").iterdir()}
+    assert {"\n\n", "0 x", "live"} <= left and "1" not in left
