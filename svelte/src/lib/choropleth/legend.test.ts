@@ -65,7 +65,7 @@ describe('legendClasses', () => {
 	});
 
 	it('leaves the ends open where values can pass the limits', () => {
-		const rows = legendClasses({ ...SCALE, open: true }, null);
+		const rows = legendClasses({ ...SCALE, open: 'both' }, null);
 		expect(rows.map(({ low, high, open }) => [low, high, open])).toEqual([
 			[0, 20, 'below'],
 			[20, 40, undefined],

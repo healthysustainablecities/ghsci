@@ -156,7 +156,7 @@ describe('areaScale', () => {
 		const scale = areaScale(rows([0.4, 1, 8]), 'z_score', ramp, [-6, 6]);
 
 		expect(scale.breaks.map((b) => Math.round(b * 10) / 10)).toEqual([-3.6, -1.2, 1.2, 3.6]);
-		expect(scale.open).toBe(true);
+		expect(scale.open).toBe('both');
 	});
 
 	it('gives a single area a single class', () => {

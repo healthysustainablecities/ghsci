@@ -5,6 +5,7 @@
 // both consume the `ChoroplethScale` produced here.
 export { DEFAULT_CLASSIFICATION, type Classification } from './classification';
 export { choroplethScale, type ChoroplethScale } from './scale';
-export { emptyBelowFor, fixedScaleFor, isCount } from './fixedScales';
+export { emptyBelowFor, fixedScaleFor, isCount, PERCENT_BREAKS } from './fixedScales';
 export { legendClasses, type ClassTally, type LegendClass } from './legend';
 export { distributionBars, distributionLimits, type DistributionBar } from './distribution';
+export { foldClasses, kilometres, walkingBars, walkingScale, walkingText } from './walking';

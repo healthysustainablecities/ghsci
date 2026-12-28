@@ -4,14 +4,16 @@
 // Elsewhere the breaks come from the data (`classify`), so a city's map uses every
 // colour (docs/adr/0032). A unit with real ends does not need that: 0 and 100 are
 // where a share stops, not the lowest and highest of a sample, and fifths of the
-// squares fail where half of them hold one value. The class count is pinned with the
-// ends: five equal classes give the round 0/20/40/60/80/100 a reader can hold.
+// squares fail where half of them hold one value. Shares have as many equal classes as
+// other maps have (`CLASSES`); the rest are pinned at five, where a limit or the middle
+// class has a meaning of its own.
 // `ghsci.reports.figures` (`MAP_KINDS`) classes the same maps the same way in print.
 //
 // A saturated metric still paints mostly one colour: 91% of Turin's cells are at
 // exactly 100 for mapped-transit access, and no classifier can show variation that is
 // not there.
-import type { Classification } from './classification';
+import { CLASSES } from '#lib/colours/index.js';
+import { classify, type Classification } from './classification';
 import type { ChoroplethScale } from './scale';
 
 /** A constant ruler: the extent the classes span, how they divide it, and what the
@@ -22,18 +24,22 @@ interface FixedScale {
 	ends?: Pick<ChoroplethScale, 'open' | 'whole'>;
 }
 
+const SHARES: Classification = { method: 'equal', classes: CLASSES };
 const FIFTHS: Classification = { method: 'equal', classes: 5 };
+
+/** Where the classes of a share, 0 to 100 %, meet. */
+export const PERCENT_BREAKS: readonly number[] = classify([], SHARES, [0, 100]);
 
 /** Keyed by the `unit` token carried on every indicator result row (the machine token,
  *  e.g. `percent_0_100` — not the reader-facing `unit_label`, "% with access"). Units
  *  absent here classify from their data, as before. */
 const FIXED_SCALES: Record<string, FixedScale> = {
-	percent: { domain: [0, 100], classification: FIFTHS },
-	percent_0_100: { domain: [0, 100], classification: FIFTHS },
+	percent: { domain: [0, 100], classification: SHARES },
+	percent_0_100: { domain: [0, 100], classification: SHARES },
 	// Per-cell access scores (binary 0/100 or the soft-threshold sigmoid) share
-	// the percent ruler deliberately: same domain, same 5 classes, so maps stay
+	// the percent ruler deliberately: same domain, same classes, so maps stay
 	// comparable across projects and scoring modes.
-	score_0_100: { domain: [0, 100], classification: FIFTHS },
+	score_0_100: { domain: [0, 100], classification: SHARES },
 	// The vegetation index of a satellite layer. Its breaks fall on 0.2, the line the
 	// app itself draws for "green", and bare ground or water below 0 joins the lowest
 	// class: what matters on this map is how green, not how far below none.
@@ -63,7 +69,7 @@ export function fixedScaleFor(
 	range: readonly [number, number] | null = null
 ): FixedScale | null {
 	if (range) {
-		const ends = range.every(Number.isInteger) ? { open: true } : { whole: true };
+		const ends = range.every(Number.isInteger) ? { open: 'both' as const } : { whole: true };
 		return { domain: range, classification: FIFTHS, ends };
 	}
 	if (!unit) return null;

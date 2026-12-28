@@ -26,7 +26,7 @@ import type { Component } from 'svelte';
 import type { CityFigure } from '#lib/api/citySummary.js';
 import { windowDays, type TimeWindow } from '#lib/api/gtfs.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
-import { choroplethScale, DEFAULT_CLASSIFICATION } from '#lib/choropleth/index.js';
+import { choroplethScale, DEFAULT_CLASSIFICATION, PERCENT_BREAKS } from '#lib/choropleth/index.js';
 import { scaleColours, type ScaleName } from '#lib/colours/index.js';
 import { benchmarkMark } from '#lib/components/layers/benchmark.js';
 import * as m from '#lib/paraglide/messages.js';
@@ -41,9 +41,9 @@ export type MeasureMap = {
 	 *  input layer of the map. */
 	source: { access: string } | { grid: string } | { layer: string };
 	title: string;
-	/** Class breaks in the raster's unit; null: the city's own fifths, which are the
+	/** Class breaks in the raster's unit; null: the city's own quantiles, which are the
 	 *  classes Analysis and the PDF report give the same values. */
-	breaks: number[] | null;
+	breaks: readonly number[] | null;
 	scale: ScaleName;
 	/** A low value is the scale's dark end: near is better served. */
 	reversed?: boolean;
@@ -155,7 +155,7 @@ function walkTo(
 const gridMap = (
 	grid: string,
 	title: () => string,
-	breaks: number[] | null,
+	breaks: readonly number[] | null,
 	scale: ScaleName,
 	more: (input: TopicInput) => Partial<MeasureMap> = () => ({})
 ): Row['map'] => {
@@ -278,12 +278,7 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				name: m.measure_vegetation,
 				text: share,
 				statement: () => m.measure_vegetation_statement(),
-				map: gridMap(
-					'grid_green_cover_pct',
-					m.measure_vegetation_map,
-					[20, 40, 60, 80],
-					'vegetation'
-				)
+				map: gridMap('grid_green_cover_pct', m.measure_vegetation_map, PERCENT_BREAKS, 'vegetation')
 			},
 			{
 				slug: TEMPERATURE,

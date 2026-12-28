@@ -8,7 +8,7 @@
 // or an extent is never offered: on polygons of unequal size it paints their size. And
 // the classes are pinned, whatever the reader's map preference: quantiles over eight
 // areas would colour by rank, spreading 71.0 to 71.7 across the whole ramp. Percentages keep the city map's 0-100 ruler; the rest are
-// five equal bands between the lowest area and the highest.
+// equal bands between the lowest area and the highest.
 import { bisectRight } from 'd3-array';
 import type { AreaSummary } from '#lib/api/areaSummary.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
@@ -19,10 +19,11 @@ import {
 	type Classification,
 	type ClassTally
 } from '#lib/choropleth/index.js';
+import { CLASSES } from '#lib/colours/index.js';
 import { csvCell } from '#lib/components/compare/compare.js';
 
 const POPULATION = 'area_population';
-const EQUAL_BANDS: Classification = { method: 'equal', classes: 5 };
+const EQUAL_BANDS: Classification = { method: 'equal', classes: CLASSES };
 
 export type AreaMeasure = {
 	slug: string;

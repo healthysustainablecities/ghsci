@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -72,3 +74,50 @@ def test_the_study_area_is_the_layer_s_colour() -> None:
 def test_the_file_ships_with_the_package() -> None:
     project = tomllib.loads((_ROOT / "pyproject.toml").read_text())
     assert "colours.json" in project["tool"]["setuptools"]["package-data"]["ghsci"]
+
+
+def test_the_number_of_classes_is_the_file_s() -> None:
+    assert colours.CLASSES == _FILE["classes"]
+    n = _FILE["classes"]
+    assert colours.percent_breaks() == pytest.approx([100 * k / n for k in range(1, n)])
+
+
+_SEVEN_CLASSES = """
+import re
+import shapely
+from ghsci import colours
+
+colours.CLASSES = 7  # before the report reads it, as from the file
+from ghsci.reports import classes, figures
+
+def drawn(name, values, by_areas=False):
+    cells = [(shapely.box(i, 0, i + 1, 1), v) for i, v in enumerate(values)]
+    return figures.report_map(name, cells, None, by_areas=by_areas)
+
+for name, by_areas in [
+    ("public_transport", False),
+    ("green_cover", False),
+    ("heat_vulnerability", True),
+    ("population_density", False),
+    ("population_density", True),
+]:
+    report = drawn(name, range(0, 101, 2), by_areas)
+    assert len(report.breaks) == 6, name
+    bar = figures.colour_bar(figures.map_kind(name, by_areas), report)
+    assert len(set(bar.bands)) == 7, name
+    assert set(bar.bands) <= set(re.findall("#[0-9a-f]{6}", report.svg)), name
+
+heat = drawn("heat_vulnerability", [1, 2, 3, 4, 5])
+assert heat.breaks == (1.5, 2.5, 3.5, 4.5)
+bar = figures.colour_bar(figures.map_kind("heat_vulnerability", False), heat)
+assert list(bar.bands) == colours.sample("heat", 5)
+"""
+
+
+def test_the_report_follows_the_number_of_classes() -> None:
+    """All but heat vulnerability by grid, a class for each value from 1 to 5. In a
+    program of its own: the report's maps are set when it is imported."""
+    done = subprocess.run(  # noqa: S603 - fixed program
+        [sys.executable, "-c", _SEVEN_CLASSES], capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr

@@ -45,7 +45,7 @@ export function legendClasses(scale: ChoroplethScale, tally: ClassTally | null):
 				: scale.whole
 					? Math.floor(scale.max)
 					: scale.max,
-		...(scale.open && last > 0 && index === 0 && { open: 'below' as const }),
+		...(scale.open === 'both' && last > 0 && index === 0 && { open: 'below' as const }),
 		...(scale.open && last > 0 && index === last && { open: 'above' as const }),
 		cells: counted?.cells[index] ?? null,
 		share: counted?.population && people > 0 ? counted.population[index] / people : null

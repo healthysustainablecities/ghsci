@@ -1,4 +1,6 @@
 {
+  "classes": 5,
+  "walking_distance_km": [0.25, 0.5, 1, 1.5, 2],
   "scales": {
     "access": ["#fde725", "#7ad151", "#22a884", "#2a788e", "#414487"],
     "amount": ["#c9c9e2", "#a6a4ce", "#857fbb", "#6950a3", "#501f8c"],
