@@ -449,7 +449,7 @@
 				<Layers />
 			</Popover.Trigger>
 			<Popover.Content
-				side="right"
+				side="left"
 				align="center"
 				sideOffset={8}
 				collisionPadding={8}

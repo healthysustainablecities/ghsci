@@ -1,4 +1,4 @@
-import type { Locator } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
 	ARTIFACT_SCENARIOS,
 	FIXTURE_PROJECT_ID,
@@ -113,42 +113,70 @@ test("the access map's switch and its legend's buttons are big enough to touch",
 	}
 });
 
-test("the map's buttons stay reachable with the legend's classes open", async ({ page }) => {
+/** With the legend's classes open, the map's buttons can be pressed, touch no other
+ *  control, and open what they open whole. */
+async function buttonsStayFree(page: Page, width: number, height: number) {
 	// Searched past the last limit: the legend then has its longest notes.
 	await installArtifactFixture(page, {
 		...ARTIFACT_SCENARIOS.current,
 		walkingAccess: true,
 		searchLimit: 3000
 	});
-	for (const width of [375, 320]) {
-		await page.setViewportSize({ width, height: 667 });
-		await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
-		const legend = page.getByTestId('results-legend');
-		await expect(legend.getByText('Walking distance (km)', { exact: true })).toBeVisible();
-		await legend.getByRole('button', { name: 'Show classes' }).tap();
-		await expect(legend.getByRole('row')).toHaveCount(7);
-		await expect(legend.getByText(/the search limit/)).toBeVisible();
-		await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+	await page.setViewportSize({ width, height });
+	await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
+	const legend = page.getByTestId('results-legend');
+	await expect(legend.getByText('Walking distance (km)', { exact: true })).toBeVisible();
+	await legend.getByRole('button', { name: 'Show classes' }).click();
+	await expect(legend.getByRole('row')).toHaveCount(7);
+	await expect(legend.getByText(/the search limit/)).toBeVisible();
+	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
 
-		const buttons = page.locator('[aria-label="Map controls"] button');
-		await expect(buttons).toHaveCount(3);
-		const covered = await buttons.evaluateAll((all) =>
-			all.flatMap((one) => {
-				const { x, y, width, height } = one.getBoundingClientRect();
-				const hit = document.elementFromPoint(x + width / 2, y + height / 2);
-				return one.contains(hit) ? [] : [one.getAttribute('aria-label')];
-			})
-		);
-		expect(covered, `at ${width} px`).toEqual([]);
+	const group = page.locator('[aria-label="Map controls"]');
+	await expect(group.getByRole('button')).toHaveCount(3);
+	const covered = await group.getByRole('button').evaluateAll((all) =>
+		all.flatMap((one) => {
+			const { x, y, width, height } = one.getBoundingClientRect();
+			const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+			return one.contains(hit) ? [] : [one.getAttribute('aria-label')];
+		})
+	);
+	expect(covered).toEqual([]);
 
-		// The layers open beside their button, whole.
-		await page.getByRole('button', { name: 'Input layers' }).tap();
-		const layers = page.locator('[data-slot="popover-content"]');
-		await expect(layers.getByRole('checkbox').first()).toBeInViewport({ ratio: 1 });
-		const { x, width: wide } = (await layers.boundingBox())!;
-		expect(x).toBeGreaterThanOrEqual(0);
-		expect(x + wide).toBeLessThanOrEqual(width);
+	const at = (await group.boundingBox())!;
+	const zoom = page.locator('.maplibregl-ctrl-group');
+	for (const other of [zoom, page.locator('[data-slot="access-distance"]')]) {
+		const box = (await other.boundingBox())!;
+		const apart =
+			at.x + at.width < box.x ||
+			box.x + box.width < at.x ||
+			at.y + at.height < box.y ||
+			box.y + box.height < at.y;
+		expect(apart, `${JSON.stringify(at)} and ${JSON.stringify(box)}`).toBe(true);
 	}
+
+	await group.getByRole('button', { name: 'Input layers' }).click();
+	const layers = page.locator('[data-slot="popover-content"]');
+	await expect(layers.getByRole('checkbox').first()).toBeVisible();
+	await expect(layers).toBeInViewport({ ratio: 1 });
+	await page.keyboard.press('Escape');
+	await expect(layers).toHaveCount(0);
+	await group.getByRole('button', { name: 'Map display' }).click();
+	await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
+}
+
+for (const [width, height] of [
+	[375, 667],
+	[320, 667]
+])
+	test(`the map's buttons stay free of the open legend: ${width} px wide`, async ({ page }) => {
+		await buttonsStayFree(page, width, height);
+	});
+
+test.describe('with a mouse', () => {
+	test.use({ hasTouch: false, isMobile: false });
+	test("the map's buttons stay free of the open legend: 1280 x 720", async ({ page }) => {
+		await buttonsStayFree(page, 1280, 720);
+	});
 });
 
 test('the small chart of the walks leaves room above its tallest bar', async ({ page }) => {
