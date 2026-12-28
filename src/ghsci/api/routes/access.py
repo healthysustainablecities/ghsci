@@ -97,11 +97,13 @@ class AccessViewResponse(BaseModel):
     """The key of the squares' share at the view's threshold and scoring, served by
     the raster routes (``/rasters/{key}.json``); ``None`` for an area file's view."""
     distance_raster_key: str | None
-    """The key of the squares' median nearest distance, in metres, at the view;
-    ``None`` for an area file's view."""
+    """The key of the squares' median walking distance, in metres, over all their
+    street points, one that reaches nothing counting as the farthest; no value where
+    it is past the search. ``None`` for an area file's view, and with no such square."""
     no_result_raster_key: str | None
-    """The key of the squares with sample points none of which has a distance
-    (value ``1.0``, no value elsewhere); ``None`` for an area file's view."""
+    """The key of the squares whose median walking distance is past the search
+    (value ``1.0``, no value elsewhere). ``None`` for an area file's view, and with no
+    such square."""
 
 
 @lru_cache(maxsize=4)

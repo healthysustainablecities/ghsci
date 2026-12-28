@@ -23,6 +23,7 @@ from typing import Any
 from uuid import uuid4
 
 import numpy as np
+import pyarrow.parquet as pq
 import pytest
 import rasterio
 from fastapi.testclient import TestClient
@@ -397,6 +398,18 @@ def _view_key(city: City, threshold_m: int) -> str:
     )
 
 
+def _drawn(city: City, path: Path) -> dict[Any, float]:
+    """The squares the raster at ``path`` has a value for."""
+    with rasterio.open(path) as src:
+        value = src.read(1)
+    index = city.project.grid_layers._need_index()
+    return {
+        fid: float(v)
+        for fid, v in zip(index.ids, value[index.rows, index.cols], strict=True)
+        if not np.isnan(v)
+    }
+
+
 def _views(city: City) -> list[Path]:
     return list((city.root / "rasters" / "views").glob("*.tif"))
 
@@ -417,14 +430,7 @@ def test_view_raster_matches_cell_values(city: City) -> None:
     assert _ok(city, "convenience", unit=f"area:{city.file_id}")["raster_key"] is None
     files = rasters.raster_files(city.root, body["raster_key"])
     assert files is not None and files.rule == "weighted"
-    with rasterio.open(files.value) as src:
-        value = src.read(1)
-    index = city.project.grid_layers._need_index()
-    drawn = {
-        fid: float(v)
-        for fid, v in zip(index.ids, value[index.rows, index.cols], strict=True)
-        if not np.isnan(v)
-    }
+    drawn = _drawn(city, files.value)
     expected = square_values(
         city.project,
         "convenience",
@@ -650,30 +656,11 @@ def test_distance_and_no_result_rasters_do_not_follow_the_threshold(
     assert near[2] != far[2]
 
 
-def test_no_result_raster_marks_only_squares_whose_points_all_lack_a_distance() -> None:
-    from ghsci.indicators.access_views import PointCells, raster_cell_values
-
-    nan = float("nan")
-    cells = ["A", "B", "C", "D"]  # C holds no sample point
-    covering = np.array([0, 0, 1, 1, -1, 3, 3, 3, 3])
-    distances = [
-        np.array([nan, nan, nan, 300.0, 50.0, 90.0, nan, nan, 10.0]),
-        np.array([nan, nan, nan, nan, nan, nan, nan, 40.0, 20.0]),
-    ]
-    point_cells = PointCells(cells=cells, covering=covering)  # type: ignore[arg-type]
-    assert raster_cell_values("no_result", distances, point_cells) == {"A": 1.0}
-    assert raster_cell_values("distance", distances, point_cells) == {
-        "B": 300.0,
-        "D": 40.0,
-    }
-
-
 def test_a_square_with_no_distance_is_drawn_only_in_the_no_result_raster(
     city: City, tmp_path: Path
 ) -> None:
     import pyarrow as pa
     import pyarrow.compute as pc
-    import pyarrow.parquet as pq
 
     # The published per-point file, with every distance of one square left out.
     table = pq.read_table(city.per_point)
@@ -702,21 +689,46 @@ def test_a_square_with_no_distance_is_drawn_only_in_the_no_result_raster(
     assert response.status_code == 200, response.text
     files = rasters.raster_files(city.root, key)
     assert files is not None and files.rule == "mean"
-    with rasterio.open(files.value) as src:
-        value = src.read(1)
-    index = city.project.grid_layers._need_index()
-    drawn = {
-        fid: float(v)
-        for fid, v in zip(index.ids, value[index.rows, index.cols], strict=True)
-        if not np.isnan(v)
-    }
+    drawn = _drawn(city, files.value)
     [square] = drawn
     assert drawn[square] == 1.0 and str(square) == target
-    distances = square_values(
+    medians = square_values(
         city.project,
         "convenience",
-        view,
-        raster="distance",
+        view.model_copy(update={"statistic": "median_distance"}),
         **kwargs,
     )
-    assert square not in distances and distances
+    assert [fid for fid, m in medians.items() if m is None] == [square]
+
+
+def test_the_two_rasters_draw_the_median_of_all_points(city: City) -> None:
+    """A street point that reaches nothing counts as the farthest: a square with too
+    many of them is past the search, though some of its points reach a bar."""
+    kwargs: dict[str, Any] = {
+        "network_mode": city.network_mode,
+        "per_point": city.per_point,
+    }
+    distance, no_result = (
+        _drawn(city, rasters._view_path(city.root, key.removeprefix("view-")))
+        for raster in ("distance", "no_result")
+        if (
+            key := rasters.view_raster_key(
+                city.project, city.root, SHORT, _share(500), raster=raster, **kwargs
+            )
+        )
+    )
+    medians = square_values(
+        city.project,
+        SHORT,
+        _share(500).model_copy(update={"statistic": "median_distance"}),
+        **kwargs,
+    )
+    within = {fid: m for fid, m in medians.items() if m is not None and m <= 600}
+    assert distance and distance == pytest.approx(within, abs=1e-3)
+    assert no_result == dict.fromkeys(medians.keys() - within.keys(), 1.0)
+
+    points = pq.read_table(
+        city.per_point, columns=["grid_id", distance_slug(SHORT)]
+    ).to_pylist()
+    reached = {p["grid_id"] for p in points if p[distance_slug(SHORT)] is not None}
+    assert reached & {str(fid) for fid in no_result}
