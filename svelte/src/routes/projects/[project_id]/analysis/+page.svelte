@@ -590,7 +590,9 @@
 			<div
 				class={[
 					'pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-2',
-					showAccessControl || distribution ? 'top-16 max-sm:top-28' : 'top-4 max-sm:top-16'
+					showAccessControl || distribution ? 'top-16' : 'top-4',
+					// On a phone the access bar has two lines (AccessDistanceControl).
+					showAccessControl ? 'max-sm:top-36' : distribution ? 'max-sm:top-28' : 'max-sm:top-16'
 				]}
 			>
 				{#if results.refreshing && !areaFrame && results.indicatorVisible}

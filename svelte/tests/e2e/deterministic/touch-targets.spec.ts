@@ -191,6 +191,28 @@ test('the small chart of the walks leaves room above its tallest bar', async ({ 
 		);
 		return { room: Math.min(...tops) - top, height };
 	});
-	expect(height).toBe(40);
+	// On a phone the switch has a line of its own above the chart.
+	expect(height).toBe(72);
 	expect(room).toBeGreaterThanOrEqual(4);
+});
+
+test("what the map says stands below the access map's bar", async ({ page }) => {
+	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+	await page.setViewportSize({ width: 375, height: 667 });
+	await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
+	const slider = page.getByRole('slider', { name: /^Walking distance/ });
+	await expect(slider).toBeVisible();
+	await page.waitForLoadState('networkidle');
+	// Another distance, whose raster is not written yet.
+	const answer = await page.evaluate(
+		async (address) => (await fetch(address)).json(),
+		`/api/v1${PROJECT}/access/healthcare/view?breaks=20&breaks=40&breaks=60&breaks=80`
+	);
+	await page.route(/\/access\/healthcare\/view/, (route) =>
+		route.fulfill({ json: { ...answer, exploratory: true, raster_key: null } })
+	);
+	await slider.press('ArrowRight');
+	const said = (await page.getByTestId('map-blocked').boundingBox())!;
+	const bar = (await page.locator('[data-slot="map-range-control"]').boundingBox())!;
+	expect(said.y).toBeGreaterThanOrEqual(bar.y + bar.height);
 });

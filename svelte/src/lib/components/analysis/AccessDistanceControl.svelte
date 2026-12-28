@@ -79,7 +79,14 @@
 		group?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
 	}
 
-	const bar = $derived(cn('gap-2 px-3 max-sm:text-xs lg:w-[32rem] lg:gap-3 lg:px-4', className));
+	// On a phone the switch has a line of its own at the top of the bar (`views`), and the
+	// slider or the chart the whole width under it: a finger needs the longer track.
+	const bar = $derived(
+		cn(
+			'gap-2 px-3 max-sm:h-18 max-sm:rounded-2xl max-sm:pt-7 max-sm:text-xs lg:w-[32rem] lg:gap-3 lg:px-4',
+			className
+		)
+	);
 </script>
 
 {#snippet views()}
@@ -89,7 +96,7 @@
 		onValueChange={(next) => void choose(next as AccessMode)}
 		orientation="horizontal"
 		aria-label={msg.access_view_show()}
-		class="flex gap-2.5 border-r pr-2 lg:pr-3"
+		class="flex gap-2.5 border-r pr-2 max-sm:absolute max-sm:top-0.5 max-sm:border-r-0 lg:pr-3"
 	>
 		{#each [{ value: 'within', label: msg.access_view_within() }, { value: 'distance', label: msg.access_view_distance() }] as option (option.value)}
 			<RadioGroup.Item value={option.value}>
@@ -163,7 +170,8 @@
 		class={bar}
 	>
 		{@render views()}
-		<div class="min-w-12 flex-1">
+		<!-- On a phone, room for the half of the last limit that hangs over the chart's end. -->
+		<div class="min-w-12 flex-1 max-sm:pr-2">
 			{#if bars}{@render chart(bars, 'small')}{/if}
 		</div>
 	</MapControlBar>

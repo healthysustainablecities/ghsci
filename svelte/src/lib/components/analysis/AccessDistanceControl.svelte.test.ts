@@ -122,21 +122,56 @@ test('the arrow keys change the view and keep the focus on the choice', async ()
 	await expect.element(screen.getByRole('radio', { name: 'Within' })).toHaveFocus();
 });
 
-test.each(['within', 'distance'] as const)(
-	'on a phone the bar holds %s on one line',
-	async (mode) => {
-		await page.viewport(375, 812);
-		const screen = await render(AccessDistanceControl, {
-			...props(mode),
-			value: 2000,
-			// Where the page puts it: clear of the map's buttons.
-			class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
-		});
+test('on a phone the switch stands above the slider or the chart, in a bar of one height', async () => {
+	await page.viewport(375, 812);
+	const given = {
+		...props('within'),
+		value: 2000,
+		// Where the page puts it: clear of the map's buttons.
+		class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
+	};
+	const screen = await render(AccessDistanceControl, given);
+	const box = (selector: string) =>
+		document.querySelector<HTMLElement>(selector)!.getBoundingClientRect();
+	/** The bar's height, and where the switch stands in it, above `content`. */
+	async function measured(content: string) {
 		await expect.element(screen.getByRole('radio', { name: 'Distance' })).toBeVisible();
-		if (mode === 'distance') await expect.element(screen.getByRole('img')).toBeVisible();
+		await expect.poll(() => document.querySelector(content)).not.toBeNull();
 		const bar = document.querySelector<HTMLElement>('[data-slot]')!;
-		expect(bar.getBoundingClientRect().right).toBeLessThanOrEqual(375 - 56);
-		expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
-		expect(bar.textContent).not.toContain('min');
+		const show = box('[role="radiogroup"]');
+		expect.soft(show.bottom).toBeLessThanOrEqual(box(content).top);
+		expect.soft(bar.getBoundingClientRect().right).toBeLessThanOrEqual(375 - 56);
+		expect.soft(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+		expect.soft(bar.scrollHeight).toBeLessThanOrEqual(bar.clientHeight);
+		return { height: bar.getBoundingClientRect().height, left: show.left, top: show.top };
 	}
-);
+	const within = await measured('[data-slot="slider"]');
+	// 38 steps of 50 m: about 4 px each, for a finger.
+	expect.soft(box('[data-slot="slider"]').width).toBeGreaterThanOrEqual(150);
+	await expect.element(screen.getByText('2,000 m', { exact: true })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '80.5 %' })).toBeVisible();
+
+	await screen.rerender({ ...given, ...props('distance') });
+	expect.soft(await measured('[role="img"]')).toEqual(within);
+	// The last limit under the bars stays clear of the line before the readout.
+	const divider = document
+		.querySelector('[data-slot="access-distance"] > :last-child')!
+		.getBoundingClientRect().left;
+	const ends = [...document.querySelectorAll('[data-end]')];
+	expect(ends).toHaveLength(2);
+	expect.soft(ends[1].getBoundingClientRect().right).toBeLessThan(divider);
+});
+
+test('from 640 px up the bar is one line', async () => {
+	await page.viewport(640, 812);
+	for (const mode of ['within', 'distance'] as const) {
+		const screen = await render(AccessDistanceControl, props(mode));
+		await expect.element(screen.getByRole('radio', { name: 'Distance' })).toBeVisible();
+		const [bar, show] = ['[data-slot]', '[role="radiogroup"]'].map((selector) =>
+			document.querySelector(selector)!.getBoundingClientRect()
+		);
+		expect(bar.height).toBe(40);
+		expect(show.top + show.height / 2).toBeCloseTo(bar.top + 20, 0);
+		await screen.unmount();
+	}
+});
