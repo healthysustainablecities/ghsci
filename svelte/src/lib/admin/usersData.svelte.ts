@@ -8,6 +8,7 @@ import type { components } from '#lib/api/schema.js';
 import { pollInterval } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { problemMessage, throwApiProblem } from '#lib/api/submit.js';
+import * as m from '#lib/paraglide/messages.js';
 
 type SweepStatus = components['schemas']['UsageRefreshStatus'];
 
@@ -18,7 +19,7 @@ export function adminUsersQuery() {
 		queryKey: queryKeys.adminUsers(),
 		queryFn: async () => {
 			const { data, error, response } = await api.GET('/api/v1/admin/users', {});
-			if (error || !data) throwApiProblem(error, response, 'Could not load users.');
+			if (error || !data) throwApiProblem(error, response, m.admin_users_load_failed());
 			// A response without the summary is treated as incomplete: one page
 			// silently filtered and exported as if it were everything is worse
 			// than saying so.
@@ -39,7 +40,7 @@ export function sweepStatusQuery(enabled: () => boolean) {
 		enabled: enabled(),
 		queryFn: async (): Promise<SweepStatus | null> => {
 			const { data, error, response } = await api.GET('/api/v1/admin/users/usage/refresh', {});
-			if (error) throwApiProblem(error, response, 'Could not read storage measurement progress.');
+			if (error) throwApiProblem(error, response, m.admin_storage_progress_failed());
 			return data ?? null;
 		},
 		refetchInterval: pollInterval<SweepStatus | null>((sweep) => (sweep?.running ? 2000 : false))
@@ -57,16 +58,12 @@ export function useAdminActions() {
 			const { error } = await withRecentMfa(() =>
 				api.PATCH('/api/v1/admin/users/{user_id}', { params: { path: { user_id: userId } }, body })
 			);
-			if (error) return problemMessage(error, 'Could not update that user.');
+			if (error) return problemMessage(error, m.admin_user_update_failed());
 			await refresh();
 			return null;
 		}
 	};
 }
-
-/** What the dialog says before {@link startUserDeletion}. */
-export const DELETE_USER_WARNING =
-	'This permanently deletes the account, every project it owns, and all of their data and uploads. It cannot be undone, and once started it cannot be cancelled. Type the address to confirm.';
 
 /** Close an account. The answer is a 202: the account is ALREADY frozen — disabled,
  *  sessions revoked — and the rest runs in the background, as the operation returned. */
@@ -79,7 +76,7 @@ export async function startUserDeletion(
 			body: { confirm_email: user.email }
 		})
 	);
-	if (error || !data) return { error: problemMessage(error, 'Could not start that deletion.') };
-	toast.success(`Deleting ${user.email}. This cannot be undone or cancelled.`);
+	if (error || !data) return { error: problemMessage(error, m.admin_user_delete_failed()) };
+	toast.success(m.admin_user_deleting({ email: user.email }));
 	return { operationId: data.operation_id };
 }

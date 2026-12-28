@@ -1,6 +1,7 @@
 import { api } from '#lib/api/client.js';
 import { settled } from '#lib/api/submit.js';
 import { unansweredMessage } from '#lib/auth/credentials.js';
+import * as m from '#lib/paraglide/messages.js';
 
 // Re-verification for the recent-MFA window (§4.9).
 //
@@ -54,8 +55,7 @@ class RecentMfa {
 			// Stay open. A mistyped code is the common case, and closing would
 			// throw away the action the administrator was in the middle of.
 			this.error =
-				unansweredMessage(response) ??
-				(recovery ? 'That recovery code is not valid.' : 'That code is not valid.');
+				unansweredMessage(response) ?? (recovery ? m.mfa_recovery_invalid() : m.mfa_code_invalid());
 			return;
 		}
 		this.#settle(true);

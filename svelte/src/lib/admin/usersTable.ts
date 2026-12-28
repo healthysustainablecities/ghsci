@@ -8,6 +8,7 @@
 
 import type { ReadonlyURL } from '$app/state';
 import type { components } from '#lib/api/schema.js';
+import * as m from '#lib/paraglide/messages.js';
 import { compareText } from '#lib/utils.js';
 
 export type UserRow = components['schemas']['ghsci__api__routes__admin__users__UserOut'];
@@ -22,11 +23,11 @@ export function displayStatus(row: UserRow): string {
 	return row.deletion_stage === 'failed' ? 'deletion_failed' : 'deleting';
 }
 
-export const STATUS_LABELS: Record<string, string> = {
-	active: 'Active',
-	disabled: 'Disabled',
-	deleting: 'Deleting',
-	deletion_failed: 'Deletion failed'
+export const STATUS_LABELS: Record<string, () => string> = {
+	active: m.admin_users_status_active,
+	disabled: m.admin_users_status_disabled,
+	deleting: m.admin_users_status_deleting,
+	deletion_failed: m.admin_users_status_deletion_failed
 };
 
 /** An administrator `require_admin` refuses on every admin route: the row looks like a
@@ -39,17 +40,15 @@ export const isUnenrolledAdmin = (row: UserRow): boolean =>
  * shield — and this is what it gives assistive tech and the hover tooltip
  * instead. An icon with no name is a decoration, not a column. */
 export function roleLabel(row: UserRow): string {
-	if (row.role !== 'admin') return 'Member';
-	return isUnenrolledAdmin(row) ? 'Administrator — no TOTP' : 'Administrator';
+	if (row.role !== 'admin') return m.account_role_member();
+	return isUnenrolledAdmin(row) ? m.admin_role_admin_no_totp() : m.admin_role_admin();
 }
 
 /** The tooltip: the label, plus the CONSEQUENCE where there is one. `no TOTP`
  * names a symptom; "every admin route refuses this account" is the thing an
  * administrator has to act on. */
 export function roleTitle(row: UserRow): string {
-	return isUnenrolledAdmin(row)
-		? 'Administrator — no TOTP, so every admin route refuses this account'
-		: roleLabel(row);
+	return isUnenrolledAdmin(row) ? m.admin_role_admin_no_totp_hint() : roleLabel(row);
 }
 
 /** Badge variant per status, mapped to the app's SEMANTIC colour tokens rather
@@ -71,7 +70,7 @@ type Column = {
 	key: string;
 	/** What appears in the URL. One vocabulary, so a bookmarked `?sort=` keeps working. */
 	token: string;
-	label: string;
+	label: () => string;
 	sortable: boolean;
 	/** Right-aligned numerics read better against their header. */
 	numeric?: boolean;
@@ -89,13 +88,13 @@ type Column = {
 // The set an administrator compares across rows. What is about ONE account (runs, last
 // run, date joined) is on its page, which the address links to.
 export const COLUMNS: Column[] = [
-	{ key: 'account', token: 'email', label: 'Account', sortable: true },
-	{ key: 'role', token: 'role', label: 'Role', sortable: true },
-	{ key: 'status', token: 'status', label: 'Status', sortable: true },
+	{ key: 'account', token: 'email', label: m.admin_users_account, sortable: true },
+	{ key: 'role', token: 'role', label: m.admin_role, sortable: true },
+	{ key: 'status', token: 'status', label: m.admin_status, sortable: true },
 	{
 		key: 'projects',
 		token: 'projects',
-		label: 'Projects',
+		label: m.admin_projects,
 		sortable: true,
 		numeric: true,
 		responsive: 'hidden @min-[640px]:table-cell'
@@ -103,7 +102,7 @@ export const COLUMNS: Column[] = [
 	{
 		key: 'storage',
 		token: 'storage',
-		label: 'Storage',
+		label: m.admin_storage,
 		sortable: true,
 		numeric: true,
 		responsive: 'hidden @min-[760px]:table-cell'
@@ -111,11 +110,11 @@ export const COLUMNS: Column[] = [
 	{
 		key: 'last_login',
 		token: 'last_login',
-		label: 'Last login',
+		label: m.admin_users_last_login,
 		sortable: true,
 		responsive: 'hidden @min-[880px]:table-cell'
 	},
-	{ key: 'actions', token: '', label: 'Actions', sortable: false }
+	{ key: 'actions', token: '', label: m.admin_actions, sortable: false }
 ];
 
 const SORT_TOKENS = COLUMNS.filter((c) => c.sortable).map((c) => c.token);
@@ -125,9 +124,9 @@ const SORT_TOKENS = COLUMNS.filter((c) => c.sortable).map((c) => c.token);
  * Not just the column labels: `joined` is the DEFAULT sort and is no longer a
  * column, so a lookup over COLUMNS alone would announce "sorted by , descending"
  * on the view every administrator sees first. */
-export const SORT_LABELS: Record<string, string> = {
+export const SORT_LABELS: Record<string, () => string> = {
 	...Object.fromEntries(COLUMNS.filter((c) => c.sortable).map((c) => [c.token, c.label])),
-	joined: 'date joined'
+	joined: m.admin_users_date_joined
 };
 
 /** Responsive class per column key, for the cells under each header. */

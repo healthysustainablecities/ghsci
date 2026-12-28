@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 	// Typed shape, not a bare Record: the tests reach into `page.items` to flip
 	// a role or null out a usage field.
 	page: {} as { items: ReturnType<typeof row>[] } & Record<string, unknown>,
+	usersFail: false,
 	projects: [] as { id: string; codename: string; name: string }[],
 	patch: vi.fn(),
 	del: vi.fn(),
@@ -68,7 +69,9 @@ vi.mock('#lib/api/client.js', () => ({
 			Promise.resolve(
 				path.endsWith('/projects')
 					? { data: mocks.projects, error: undefined }
-					: { data: mocks.page, error: undefined }
+					: mocks.usersFail
+						? { data: undefined, error: {} }
+						: { data: mocks.page, error: undefined }
 			),
 		PATCH: mocks.patch,
 		DELETE: mocks.del,
@@ -81,7 +84,8 @@ vi.mock('#lib/stores/auth.svelte.js', () => ({
 }));
 
 import { QueryClient } from '@tanstack/svelte-query';
-import UsersPanelHarness from './UsersPanelHarness.svelte';
+import ClientHarness from './ClientHarness.svelte';
+import UsersPanel from './UsersPanel.svelte';
 
 // Query-layer reads make retries a knob: OFF in tests so an error mock fails
 // once, not after three background retries.
@@ -92,6 +96,7 @@ function freshClient(): QueryClient {
 beforeEach(() => {
 	resetRoute();
 	mocks.projects = [];
+	mocks.usersFail = false;
 	mocks.page = {
 		items: [
 			// Newest first is the default sort, so the administrator's own row is
@@ -140,7 +145,7 @@ test('an administrator cannot act on their own row', async () => {
 	// A courtesy, not the enforcement — the server refuses self-deletion and
 	// the last active administrator regardless. But offering a button that is
 	// certain to 409 is just a worse error message.
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 
 	await expect.element(screen.getByText('(you)')).toBeInTheDocument();
 	for (const name of ['Disable', 'Demote', 'Delete']) {
@@ -162,7 +167,7 @@ test('an administrator without confirmed TOTP is flagged', async () => {
 	// a destructive badge; the ACCESSIBLE one is the name below, and that is what
 	// is asserted — an icon swap alone would leave a screen reader with "Admin".
 	mocks.page.items[1].role = 'admin';
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 	await expect.element(screen.getByText('Administrator — no TOTP')).toBeInTheDocument();
@@ -172,7 +177,7 @@ test('an administrator without confirmed TOTP is flagged', async () => {
 test('deleting requires typing the address, and sends it as confirmation', async () => {
 	// The one action with no undo. A row in a table is not something anybody
 	// can sanity-check, so the address is typed and echoed to the server.
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	// The list loads asynchronously; wait for the row before reaching into the
 	// DOM, or the row is undefined and the failure reads as a missing button.
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
@@ -196,7 +201,7 @@ test('deleting requires typing the address, and sends it as confirmation', async
 });
 
 test('disable sends only the status it changes', async () => {
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await (await rowAction(screen, 1, 'Disable')).click();
@@ -207,7 +212,7 @@ test('disable sends only the status it changes', async () => {
 test('promote sends only the role it changes', async () => {
 	// Its own test rather than a second click in the one above: the first call
 	// reloads the list, and racing the reload only proves the test is patient.
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await (await rowAction(screen, 1, 'Promote')).click();
@@ -228,14 +233,14 @@ test('promote sends only the role it changes', async () => {
 
 test('the filter lives in the URL, so it survives a reload and a shared link', async () => {
 	resetRoute('http://localhost/admin?role=admin');
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 
 	await expect.element(screen.getByText('admin@example.org')).toBeInTheDocument();
 	expect(screen.container.querySelectorAll('tbody tr')).toHaveLength(1);
 });
 
 test('sorting writes the URL and toggles direction on the second activation', async () => {
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: /Sort by Account/ }).click();
@@ -257,7 +262,7 @@ test('sorting writes the URL and toggles direction on the second activation', as
 
 test('aria-sort marks exactly one column, and it is the sorted one', async () => {
 	resetRoute('http://localhost/admin?sort=email&order=asc');
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	const sorted = screen.container.querySelectorAll('th[aria-sort]');
@@ -270,7 +275,7 @@ test('a junk sort or page in the URL is rejected, not obeyed', async () => {
 	// A query string is exactly as untrusted as a form, even though it never
 	// reaches SQL: `sort` selects a comparator and `page` slices an array.
 	resetRoute('http://localhost/admin?sort=DROP+TABLE&page=99&per=99999');
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	// Falls back to the default sort and clamps to the only page that exists.
@@ -281,7 +286,7 @@ test('a junk sort or page in the URL is rejected, not obeyed', async () => {
 // --- table semantics --------------------------------------------------
 
 test('the table is navigable: scoped headers, a caption and a focusable scroll region', async () => {
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	// Every header scoped: without `scope` a screen reader gives no column
@@ -306,7 +311,7 @@ test('the route to an account is named, not just an arrow', async () => {
 	// accessible name is the whole of what a screen-reader user gets. "Open
 	// account" alone would be ambiguous in a list of accounts — it carries the
 	// address, which is the only thing that distinguishes one row from the next.
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	const link = screen.container
@@ -320,12 +325,12 @@ test('the route to an account is named, not just an arrow', async () => {
 
 test('no matches and no accounts are different screens', async () => {
 	resetRoute('http://localhost/admin?q=nobody');
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText(/No users match those filters/)).toBeInTheDocument();
 
 	mocks.page = { items: [], summary: summary({ total: 0, active: 0, admins: 0 }) };
 	resetRoute();
-	const empty = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const empty = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(empty.getByText(/No accounts yet/)).toBeInTheDocument();
 });
 
@@ -335,7 +340,7 @@ test('a broken administrator account is a banner, not a statistic', async () => 
 	// `require_admin` refuses these on every admin route, so the count is an
 	// alert: the filter it offers must isolate exactly those accounts.
 	mocks.page.summary = summary({ admins_without_totp: 1 });
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 
 	await expect.element(screen.getByText(/cannot use the admin surface/)).toBeInTheDocument();
 	await screen.getByRole('button', { name: 'Show them' }).click();
@@ -345,13 +350,13 @@ test('a broken administrator account is a banner, not a statistic', async () => 
 
 test('a stopped deletion is surfaced, because only an administrator can resume it', async () => {
 	mocks.page.summary = summary({ deletion_failed: 1 });
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText(/stopped and needs attention/)).toBeInTheDocument();
 });
 
 test('a response without the summary is treated as incomplete', async () => {
 	mocks.page = { items: [row()], projects_partial: false, truncated: false };
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText('This list is incomplete')).toBeInTheDocument();
 });
 
@@ -359,7 +364,7 @@ test('a response without the summary is treated as incomplete', async () => {
 
 test('the export sends the filtered ids, in the order shown', async () => {
 	resetRoute('http://localhost/admin?sort=email&order=asc');
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: /Export 2 users/ }).click();
@@ -373,7 +378,7 @@ test('degraded project counts render as unknown, not as zero', async () => {
 		row({ usage: { projects_owned: null, workflow_runs: 3, last_run_at: null } })
 	];
 	mocks.page.projects_partial = true;
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
 
 	await expect.element(screen.getByText(/Project counts are unavailable/)).toBeInTheDocument();
 	// The Projects cell is an em dash, never a 0: the count is unknown, and an
@@ -385,4 +390,21 @@ test('degraded project counts render as unknown, not as zero', async () => {
 	// The gate is DuckDB-only, so run activity is untouched by the degradation —
 	// but the table does not carry it. It is on the account page, which the row
 	// links to; `UserDetail.svelte.test.ts` covers that it renders there.
+});
+
+test('a list that could not be read is not called empty', async () => {
+	mocks.usersFail = true;
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
+	await expect.element(screen.getByText('Could not load users.')).toBeInTheDocument();
+	expect(screen.getByText(/No accounts yet/).elements()).toHaveLength(0);
+
+	mocks.usersFail = false;
+	await screen.getByRole('button', { name: 'Try again' }).click();
+	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
+});
+
+test('the role filter is written to the URL', async () => {
+	const screen = await render(ClientHarness, { client: freshClient(), component: UsersPanel });
+	await screen.getByRole('radio', { name: 'Administrators' }).click();
+	expect(routeState.url.searchParams.get('role')).toBe('admin');
 });

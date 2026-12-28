@@ -1,25 +1,26 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
-	import { DELETE_USER_WARNING, startUserDeletion } from '#lib/admin/usersData.svelte.js';
+	import { startUserDeletion, useAdminActions } from '#lib/admin/usersData.svelte.js';
 	import { isUnenrolledAdmin } from '#lib/admin/usersTable.js';
 	import { api } from '#lib/api/client.js';
 	import type { components } from '#lib/api/schema.js';
-	import { problemMessage } from '#lib/api/submit.js';
+	import { problemMessage, settled } from '#lib/api/submit.js';
 	import UserDeletionProgress from '#lib/components/admin/UserDeletionProgress.svelte';
 	import UserProjects from '#lib/components/admin/UserProjects.svelte';
 	import UserRoleBadge from '#lib/components/admin/UserRoleBadge.svelte';
 	import UserStatusBadge from '#lib/components/admin/UserStatusBadge.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card } from '#lib/components/ui/card/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { formatBytes, formatDateTime } from '#lib/utils.js';
 	import {
 		Ban,
-		Check,
 		ChevronLeft,
 		Copy,
 		FolderOpen,
@@ -43,13 +44,13 @@
 	let { userId }: { userId: string } = $props();
 
 	let detail = $state.raw<components['schemas']['UserDetailOut'] | null>(null);
-	let loaded = $state(false);
+	let loadFailed = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let confirmOpen = $state(false);
 	let operations = $state<string[]>([]);
-	let copied = $state(false);
 
+	const actions = useAdminActions();
 	const user = $derived(detail?.user ?? null);
 	const isSelf = $derived(user?.id === authStore.user?.id);
 
@@ -58,38 +59,29 @@
 	const backHref = $derived(`/admin${page.url.search}`);
 
 	async function load() {
-		const { data, error: err } = await api.GET('/api/v1/admin/users/{user_id}', {
-			params: { path: { user_id: userId } }
-		});
-		loaded = true;
-		if (err) {
-			error = problemMessage(err, 'Could not load that account.');
-			return;
-		}
-		detail = data;
-		error = null;
+		loadFailed = null;
+		const { data, error: err } = await settled(
+			api.GET('/api/v1/admin/users/{user_id}', { params: { path: { user_id: userId } } })
+		);
+		if (err || !data) loadFailed = problemMessage(err, m.admin_user_load_failed());
+		else detail = data;
 	}
 
 	$effect(() => {
 		void load();
 	});
 
+	/** This account differs now, here and in the users table. */
+	async function changed() {
+		await Promise.all([load(), actions.refresh()]);
+	}
+
 	async function patch(body: Record<string, string>) {
 		if (!user) return;
-		error = null;
 		busy = true;
-		const { error: err } = await withRecentMfa(() =>
-			api.PATCH('/api/v1/admin/users/{user_id}', {
-				params: { path: { user_id: user.id } },
-				body
-			})
-		);
+		error = await actions.patchUser(user.id, body);
 		busy = false;
-		if (err) {
-			error = problemMessage(err, 'Could not update that account.');
-			return;
-		}
-		await load();
+		if (!error) await load();
 	}
 
 	async function confirmDelete() {
@@ -103,25 +95,15 @@
 			return;
 		}
 		operations = [...operations, started.operationId];
-		await load();
-	}
-
-	async function copyId() {
-		if (!user) return;
-		// Load-bearing, not a convenience: the audit log records `actor_id` and
-		// `target_id` as opaque UUIDs and nothing else, so this is how a journald
-		// line gets mapped back to a person.
-		await navigator.clipboard.writeText(user.id);
-		copied = true;
-		setTimeout(() => (copied = false), 1500);
+		await changed();
 	}
 
 	const authMethod = $derived(
 		detail === null
 			? ''
 			: detail.oauth_providers.length === 0
-				? 'Password'
-				: `Password and ${detail.oauth_providers.join(', ')}`
+				? m.admin_user_password()
+				: m.admin_user_password_and({ providers: detail.oauth_providers.join(', ') })
 	);
 
 	type Stat = { label: string; value: string; icon: Component; hint: string };
@@ -134,30 +116,32 @@
 			? []
 			: [
 					{
-						label: 'Projects owned',
+						label: m.admin_user_projects_owned(),
 						value: String(user.usage.projects_owned ?? '—'),
 						icon: FolderOpen,
 						hint: ''
 					},
 					{
-						label: 'Workflow runs',
+						label: m.admin_user_runs(),
 						value: String(user.usage.workflow_runs ?? '—'),
 						icon: Play,
-						hint: 'Runs on projects that still exist. Deleting a project removes its run history.'
+						hint: m.admin_user_runs_hint()
 					},
 					{
-						label: 'Storage',
+						label: m.admin_storage(),
 						// Never `0 B` for an unmeasured account: it may hold gigabytes nobody
 						// has walked yet, and a confident zero is a worse answer than an
 						// absent one.
 						value: formatBytes(user.usage.storage_bytes),
 						icon: HardDrive,
 						hint: user.usage.storage_measured_at
-							? `Measured ${formatDateTime(user.usage.storage_measured_at)}`
-							: 'No sweep has measured this account yet.'
+							? m.admin_storage_measured_on({
+									date: formatDateTime(user.usage.storage_measured_at)
+								})
+							: m.admin_storage_no_sweep()
 					},
 					{
-						label: 'Last sign-in',
+						label: m.admin_user_last_sign_in(),
 						value: formatDateTime(user.last_login_at),
 						icon: LogIn,
 						hint: ''
@@ -170,13 +154,21 @@
 		detail?.storage == null
 			? []
 			: [
-					{ label: 'Uploads', bytes: detail.storage.uploads_bytes, colour: 'var(--busy)' },
 					{
-						label: 'Project data',
+						label: m.admin_user_uploads(),
+						bytes: detail.storage.uploads_bytes,
+						colour: 'var(--busy)'
+					},
+					{
+						label: m.admin_user_project_data(),
 						bytes: detail.storage.project_data_bytes,
 						colour: 'var(--ok)'
 					},
-					{ label: 'Artifacts', bytes: detail.storage.artifacts_bytes, colour: 'var(--attention)' }
+					{
+						label: m.admin_user_artifacts(),
+						bytes: detail.storage.artifacts_bytes,
+						colour: 'var(--attention)'
+					}
 				]
 	);
 
@@ -188,55 +180,54 @@
 		user === null
 			? []
 			: [
-					{ term: 'Display name', value: user.display_name ?? '—' },
+					{ term: m.admin_user_display_name(), value: user.display_name ?? '—' },
 					{
-						term: 'Email',
-						value: user.email_verified ? user.email : `${user.email} (unverified)`
+						term: m.admin_email(),
+						value: user.email_verified
+							? user.email
+							: m.admin_user_email_unverified({ email: user.email })
 					},
-					{ term: 'Sign-in method', value: authMethod },
-					{ term: 'Two-factor', value: user.totp_confirmed ? 'Enrolled' : 'Not enrolled' },
-					{ term: 'Joined', value: formatDateTime(user.created_at) },
-					{ term: 'Last run', value: formatDateTime(user.usage.last_run_at) }
+					{ term: m.admin_user_sign_in_method(), value: authMethod },
+					{
+						term: m.admin_user_two_factor(),
+						value: user.totp_confirmed ? m.admin_user_enrolled() : m.admin_user_not_enrolled()
+					},
+					{ term: m.admin_user_joined(), value: formatDateTime(user.created_at) },
+					{ term: m.admin_user_last_run(), value: formatDateTime(user.usage.last_run_at) }
 				]
 	);
 </script>
 
 <section class="space-y-6">
-	<nav aria-label="Breadcrumb">
+	<nav aria-label={m.settings_breadcrumb_label()}>
 		<a
 			href={backHref}
 			class="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-sm"
 		>
 			<ChevronLeft class="size-4" aria-hidden="true" />
-			Users
+			{m.admin_users()}
 		</a>
 	</nav>
 
-	{#if error}
+	{#if loadFailed}
 		<InlineMessage
 			variant="error"
-			title={error}
-			actionLabel="Try again"
+			title={loadFailed}
+			actionLabel={m.try_again()}
 			onAction={() => void load()}
 		/>
 	{/if}
+	{#if error}
+		<InlineMessage variant="error" title={error} />
+	{/if}
 
-	{#if !loaded}
-		<div class="space-y-4">
-			<Skeleton class="h-9 w-72" />
-			<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-				{#each [0, 1, 2, 3] as index (index)}
-					<Skeleton class="h-20 w-full" />
-				{/each}
-			</div>
-			<Skeleton class="h-48 w-full" />
-		</div>
-	{:else if user}
+	{#if user}
 		{#each operations as operationId (operationId)}
 			<UserDeletionProgress
 				{operationId}
 				onfinished={() => {
 					operations = operations.filter((id) => id !== operationId);
+					void actions.refresh();
 					void goto(backHref);
 				}}
 			/>
@@ -264,10 +255,10 @@
 				>
 					{#if user.status === 'active'}
 						<Ban aria-hidden="true" />
-						Disable account
+						{m.admin_user_disable()}
 					{:else}
 						<Power aria-hidden="true" />
-						Enable account
+						{m.admin_user_enable()}
 					{/if}
 				</Button>
 				<Button
@@ -278,10 +269,10 @@
 				>
 					{#if user.role === 'admin'}
 						<ShieldMinus aria-hidden="true" />
-						Demote to member
+						{m.admin_user_demote()}
 					{:else}
 						<ShieldPlus aria-hidden="true" />
-						Promote to administrator
+						{m.admin_user_promote()}
 					{/if}
 				</Button>
 			</div>
@@ -290,17 +281,17 @@
 		{#if isUnenrolledAdmin(user)}
 			<InlineMessage
 				variant="error"
-				title="This administrator cannot use the admin surface"
-				description="TOTP enrollment is unconfirmed, so every admin route refuses this account until it is enrolled."
+				title={m.admin_user_no_totp()}
+				description={m.admin_user_no_totp_description()}
 			/>
 		{/if}
 
 		{#if detail?.projects_partial}
 			<InlineMessage
 				variant="info"
-				title="Project counts are unavailable"
-				description="The database is busy, so this account is shown without its project count."
-				actionLabel="Try again"
+				title={m.admin_users_counts_unavailable()}
+				description={m.admin_user_count_unavailable_description()}
+				actionLabel={m.try_again()}
 				onAction={() => void load()}
 			/>
 		{/if}
@@ -319,46 +310,42 @@
 		</dl>
 
 		<div class="grid gap-4 lg:grid-cols-2">
-			<div class="rounded-lg border p-4">
-				<h3 class="text-muted-foreground mb-3 text-2xs font-semibold tracking-wide uppercase">
-					Identity
+			<Card>
+				<h3 class="text-muted-foreground text-2xs font-semibold tracking-wide uppercase">
+					{m.admin_user_identity()}
 				</h3>
 				<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
 					{#each identity as item (item.term)}
 						<dt class="text-muted-foreground">{item.term}</dt>
 						<dd class="break-all">{item.value}</dd>
 					{/each}
-					<dt class="text-muted-foreground">Account id</dt>
+					<dt class="text-muted-foreground">{m.admin_user_id()}</dt>
 					<dd class="flex items-center gap-1.5">
 						<code class="font-mono text-xs break-all">{user.id}</code>
-						<Button
+						<CopyButton
 							variant="ghost"
-							size="icon-xs"
+							size="xs"
 							class="text-muted-foreground shrink-0"
-							title="Copy account id"
-							onclick={copyId}
+							aria-label={m.admin_user_copy_id()}
+							text={user.id}
 						>
-							{#if copied}
-								<Check class="text-ok-foreground" aria-hidden="true" />
-							{:else}
-								<Copy aria-hidden="true" />
-							{/if}
-							<span class="sr-only">{copied ? 'Account id copied' : 'Copy account id'}</span>
-						</Button>
+							<Copy aria-hidden="true" />
+							{m.tokens_copy()}
+						</CopyButton>
 					</dd>
 				</dl>
-			</div>
+			</Card>
 
-			<div class="rounded-lg border p-4">
-				<h3 class="text-muted-foreground mb-3 text-2xs font-semibold tracking-wide uppercase">
-					Storage
+			<Card>
+				<h3 class="text-muted-foreground text-2xs font-semibold tracking-wide uppercase">
+					{m.admin_storage()}
 				</h3>
 				{#if detail?.storage}
 					<p class="mb-1 text-xl font-semibold tabular-nums">
 						{formatBytes(detail.storage.total_bytes)}
 					</p>
 					<p class="text-muted-foreground mb-3 text-xs">
-						Measured {formatDateTime(detail.storage.measured_at)}
+						{m.admin_storage_measured_on({ date: formatDateTime(detail.storage.measured_at) })}
 					</p>
 					<!-- Decorative: every segment is named with its size in the list
 						 below, so the bar adds proportion, not information. -->
@@ -384,35 +371,34 @@
 					</dl>
 				{:else}
 					<p class="text-muted-foreground text-sm">
-						Not measured. Run <span class="text-foreground">Measure all</span> from the users list to
-						walk every account's files.
+						{m.admin_storage_unmeasured({ action: m.admin_storage_measure_all() })}
 					</p>
 				{/if}
-			</div>
+			</Card>
 		</div>
 
-		<div class="rounded-lg border p-4">
-			<h3 class="text-muted-foreground mb-3 text-2xs font-semibold tracking-wide uppercase">
-				Projects{user.usage.projects_owned === null ? '' : ` (${user.usage.projects_owned})`}
+		<Card>
+			<h3 class="text-muted-foreground text-2xs font-semibold tracking-wide uppercase">
+				{user.usage.projects_owned === null
+					? m.admin_projects()
+					: m.admin_user_projects_count({ count: user.usage.projects_owned })}
 			</h3>
-			<UserProjects userId={user.id} />
-		</div>
+			<UserProjects userId={user.id} ontransferred={() => void changed()} />
+		</Card>
 
 		<!-- Its own block, and last: the actions in the header can be undone, this
 			 cannot. It says what it does, THEN offers to do it. -->
-		<div class="border-destructive/40 rounded-lg border p-4">
+		<Card class="border-destructive/40">
 			<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
 				<div class="space-y-1">
-					<h3 class="text-sm font-medium">Delete this account</h3>
+					<h3 class="text-sm font-medium">{m.admin_user_delete_title()}</h3>
 					{#if isSelf}
 						<p class="text-muted-foreground text-xs">
-							You cannot delete your own account: it would revoke your session mid-operation and
-							leave nobody able to resume it.
+							{m.admin_user_delete_self()}
 						</p>
 					{:else}
 						<p class="text-muted-foreground text-xs">
-							Removes the account, every project it owns, and all of their data and uploads. It
-							cannot be undone or cancelled once it starts.
+							{m.admin_user_delete_description()}
 						</p>
 					{/if}
 				</div>
@@ -424,18 +410,28 @@
 					onclick={() => (confirmOpen = true)}
 				>
 					<Trash2 aria-hidden="true" />
-					Delete account
+					{m.admin_user_delete()}
 				</Button>
 			</div>
+		</Card>
+	{:else if !loadFailed}
+		<div class="space-y-4">
+			<Skeleton class="h-9 w-72" />
+			<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+				{#each [0, 1, 2, 3] as index (index)}
+					<Skeleton class="h-20 w-full" />
+				{/each}
+			</div>
+			<Skeleton class="h-48 w-full" />
 		</div>
 	{/if}
 </section>
 
 <ConfirmDialog
 	bind:open={confirmOpen}
-	title={`Delete ${user?.email ?? ''}?`}
-	description={DELETE_USER_WARNING}
-	confirmLabel="Delete account"
+	title={m.admin_user_delete_confirm_title({ email: user?.email ?? '' })}
+	description={m.admin_user_delete_warning()}
+	confirmLabel={m.admin_user_delete()}
 	requireText={user?.email ?? ''}
 	onconfirm={confirmDelete}
 />

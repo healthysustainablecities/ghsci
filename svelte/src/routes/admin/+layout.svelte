@@ -7,6 +7,7 @@
 	import { adminHref, adminSections, isAdminSectionActive } from '#lib/admin/sections.js';
 	import RecentMfaDialog from '#lib/components/admin/RecentMfaDialog.svelte';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { cn } from '#lib/utils.js';
 
@@ -16,10 +17,10 @@
 <div class="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-10">
 	<div>
 		<h1 class="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
-			Administration
+			{m.account_administration()}
 		</h1>
 		<!-- `overflow-x-auto`: a tab row that wraps moves the content under it. -->
-		<nav class="overflow-x-auto border-b" aria-label="Administration sections">
+		<nav class="overflow-x-auto border-b" aria-label={m.admin_sections_label()}>
 			<ul class="-mb-px flex items-center gap-1">
 				{#each adminSections as section (section.slug)}
 					{@const href = adminHref(section.slug)}
@@ -35,7 +36,7 @@
 									: 'text-muted-foreground hover:text-foreground border-transparent'
 							)}
 						>
-							{section.label}
+							{section.label()}
 						</a>
 					</li>
 				{/each}
@@ -45,7 +46,7 @@
 
 	<div class="min-w-0">
 		{#if !authStore.isAdmin}
-			<InlineMessage variant="error" title="Administrator access required." />
+			<InlineMessage variant="error" title={m.admin_required()} />
 		{:else}
 			{@render children()}
 		{/if}

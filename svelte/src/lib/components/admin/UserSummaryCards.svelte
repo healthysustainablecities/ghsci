@@ -2,6 +2,7 @@
 	import type { Component } from 'svelte';
 	import { CircleSlash, FolderOpen, HardDrive, ShieldCheck, Users } from '@lucide/svelte';
 	import type { UserSummary } from '#lib/admin/usersTable.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { formatBytes } from '#lib/utils.js';
 
 	// Always GLOBAL and unfiltered — labelled as such, because four numbers over
@@ -33,49 +34,51 @@
 	function buildTiles(s: UserSummary): Tile[] {
 		return [
 			{
-				label: 'Users',
+				label: m.admin_users(),
 				value: String(s.total),
-				note: s.total_new_30d > 0 ? `+${s.total_new_30d} in 30 days` : '',
+				note: s.total_new_30d > 0 ? m.admin_users_new({ count: s.total_new_30d }) : '',
 				patch: { q: '', role: 'all', status: 'all', totp: 'all' },
-				hint: 'Clear all filters',
+				hint: m.admin_users_clear_all_hint(),
 				icon: Users
 			},
 			{
-				label: 'Administrators',
+				label: m.admin_users_administrators(),
 				value: String(s.admins),
 				note: '',
 				patch: { role: 'admin' },
-				hint: 'Show administrators',
+				hint: m.admin_users_admins_hint(),
 				icon: ShieldCheck
 			},
 			{
-				label: 'Disabled',
+				label: m.admin_users_disabled_tile(),
 				value: String(s.disabled),
 				note: '',
 				patch: { status: 'disabled' },
-				hint: 'Show disabled accounts',
+				hint: m.admin_users_disabled_hint(),
 				icon: CircleSlash
 			},
 			{
-				label: 'Projects',
+				label: m.admin_projects(),
 				value: String(s.projects_owned ?? '—'),
-				note: s.projects_unattributed ? `${s.projects_unattributed} with no owner` : '',
+				note: s.projects_unattributed
+					? m.admin_users_no_owner({ count: s.projects_unattributed })
+					: '',
 				// A sort, not a filter: "which accounts hold the most" is the
 				// question, and there is nothing to filter projects down to.
 				patch: { sort: 'projects', order: 'desc' },
-				hint: 'Sort by projects owned',
+				hint: m.admin_users_projects_hint(),
 				icon: FolderOpen
 			},
 			{
-				label: 'Storage',
+				label: m.admin_storage(),
 				// Em dash until a sweep has run: nobody has measured, which is not
 				// the same as nobody holding anything.
 				value: formatBytes(s.storage_bytes),
 				// The sum of MEASURED accounts only — unowned projects and legacy
 				// flat uploads belong to nobody and are counted by System > Storage.
-				note: s.storage_bytes === null ? 'not measured' : 'measured accounts only',
+				note: s.storage_bytes === null ? m.measure_none() : m.admin_users_measured_only(),
 				patch: { sort: 'storage', order: 'desc' },
-				hint: 'Sort by storage used',
+				hint: m.admin_users_storage_hint(),
 				icon: HardDrive
 			}
 		];
@@ -85,8 +88,8 @@
 {#if summary}
 	<div>
 		<h3 class="text-muted-foreground mb-2 text-xs font-medium">
-			Across all accounts
-			<span class="sr-only">— these totals ignore the filters below</span>
+			{m.admin_users_across()}
+			<span class="sr-only">{m.admin_users_across_note()}</span>
 		</h3>
 		<div class="grid grid-cols-2 gap-2 lg:grid-cols-5">
 			{#each buildTiles(summary) as tile (tile.label)}

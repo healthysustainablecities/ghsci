@@ -165,10 +165,12 @@ test('Dismiss and revoke kills the invitation, not just the row', async () => {
 
 	await screen.getByRole('button', { name: 'Invite', exact: true }).click();
 	await screen.getByRole('button', { name: 'Dismiss and revoke' }).click();
+	expect(mocks.del).not.toHaveBeenCalled();
+	await screen.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click();
 
+	await expect.poll(() => issuedInvites.list).toEqual([]);
 	expect(mocks.del.mock.calls[0][0]).toBe('/api/v1/admin/invites/{invite_id}');
 	expect(mocks.del.mock.calls[0][1].params.path).toEqual({ invite_id: 'i-9' });
-	expect(issuedInvites.list).toEqual([]);
 });
 
 test('Load more asks for the next page by its page_token', async () => {
@@ -193,10 +195,31 @@ test('Load more asks for the next page by its page_token', async () => {
 
 test('the chosen filter is exposed, not only drawn', async () => {
 	const screen = await render(AccessRequestsPanel);
-	const invited = screen.getByRole('button', { name: 'invited' });
-	await expect
-		.element(screen.getByRole('button', { name: 'pending' }))
-		.toHaveAttribute('aria-pressed', 'true');
+	const invited = screen.getByRole('radio', { name: 'Invited' });
+	await expect.element(screen.getByRole('radio', { name: 'Pending' })).toBeChecked();
 	await invited.click();
-	await expect.element(invited).toHaveAttribute('aria-pressed', 'true');
+	await expect.element(invited).toBeChecked();
+});
+
+test('a list on its way is not called empty, whichever filter asked for it', async () => {
+	mocks.items = [];
+	const screen = await render(AccessRequestsPanel);
+	await expect.element(screen.getByText('Nothing pending.')).toBeInTheDocument();
+
+	mocks.get.mockReturnValue(new Promise(() => {}));
+	await screen.getByRole('radio', { name: 'Invited' }).click();
+
+	await expect.element(screen.getByText('Loading access requests…')).toBeInTheDocument();
+	expect(screen.getByText(/^Nothing/).elements()).toHaveLength(0);
+});
+
+test('a failed first load offers Try again', async () => {
+	mocks.get.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+	const screen = await render(AccessRequestsPanel);
+
+	await expect.element(screen.getByText('Could not load access requests.')).toBeInTheDocument();
+	expect(screen.getByText(/^Nothing/).elements()).toHaveLength(0);
+	await screen.getByRole('button', { name: 'Try again' }).click();
+
+	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 });

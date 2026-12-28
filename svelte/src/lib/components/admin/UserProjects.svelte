@@ -4,12 +4,12 @@
 	import type { UserRow } from '#lib/admin/usersTable.js';
 	import { api } from '#lib/api/client.js';
 	import type { components } from '#lib/api/schema.js';
-	import { problemMessage } from '#lib/api/submit.js';
+	import { problemMessage, settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import { QueryState } from '#lib/components/ui/query-state/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	// What one account owns, and the one thing that can be done about it without
@@ -26,24 +26,30 @@
 	// Transfer targets are loaded on first use, never up front: this renders on the
 	// account page, which knows one user and would otherwise have to fetch the whole
 	// console to fill a dropdown nobody may open.
-	let { userId }: { userId: string } = $props();
+	let { userId, ontransferred }: { userId: string; ontransferred?: () => void } = $props();
 
 	let candidates = $state.raw<UserRow[] | null>(null);
+	let candidatesFailed = $state(false);
+	let askingCandidates = false;
 	// The empty row is the resting state — a transfer only arms once a
 	// destination is picked, and the Transfer button stays disabled until then.
 	const transferOptions = $derived([
-		{ value: '', label: 'Transfer to…' },
+		{ value: '', label: m.admin_transfer_choose() },
 		...(candidates ?? []).map((candidate) => ({ value: candidate.id, label: candidate.email }))
 	]);
 
 	async function loadCandidates() {
-		if (candidates !== null) return;
-		const { data } = await api.GET('/api/v1/admin/users', {});
-		candidates = (data?.items ?? []).filter((u) => u.id !== userId && u.status === 'active');
+		// Opening the list fires both a press and a focus.
+		if (candidates || askingCandidates) return;
+		askingCandidates = true;
+		const { data } = await settled(api.GET('/api/v1/admin/users', {}));
+		askingCandidates = false;
+		candidatesFailed = !data;
+		if (data) candidates = data.items.filter((u) => u.id !== userId && u.status === 'active');
 	}
 
-	let projects = $state.raw<Project[]>([]);
-	let loading = $state(true);
+	let projects = $state.raw<Project[] | null>(null);
+	let loadFailed = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
 	//: Destination per project row, so two transfers in a row do not inherit
@@ -51,13 +57,16 @@
 	let destination = $state<Record<string, string>>({});
 
 	async function load() {
-		loading = true;
-		const { data, error: err } = await api.GET('/api/v1/admin/users/{user_id}/projects', {
-			params: { path: { user_id: userId } }
-		});
-		loading = false;
-		if (err) {
-			error = problemMessage(err, 'Could not load that account’s projects.');
+		loadFailed = null;
+		const { data, error: err } = await settled(
+			api.GET('/api/v1/admin/users/{user_id}/projects', {
+				params: { path: { user_id: userId } }
+			})
+		);
+		if (err || !data) {
+			const message = problemMessage(err, m.admin_transfer_projects_failed());
+			if (projects) error = message;
+			else loadFailed = message;
 			return;
 		}
 		projects = data;
@@ -93,10 +102,11 @@
 			// 409 `destination_codename_conflict` when the destination already owns a
 			// project of that codename — codenames are immutable after creation, so
 			// the server refuses rather than silently renaming an activated project.
-			error = problemMessage(err, `Could not transfer “${project.name}”.`);
+			error = problemMessage(err, m.admin_transfer_failed({ project: project.name }));
 			return;
 		}
-		toast.success(`“${project.name}” transferred.`);
+		toast.success(m.admin_transfer_done({ project: project.name }));
+		ontransferred?.();
 		await load();
 	}
 
@@ -107,7 +117,7 @@
 	// action on this page which really is irreversible.
 	let confirming = $state<Project | null>(null);
 	let confirmOpen = $state(false);
-	const emailOf = (id: string) => candidates?.find((c) => c.id === id)?.email ?? 'that account';
+	const emailOf = (id: string) => candidates?.find((c) => c.id === id)?.email ?? '';
 
 	function askTransfer(project: Project) {
 		if (!destination[project.id]) return;
@@ -121,72 +131,65 @@
 		<InlineMessage variant="error" title={error} />
 	{/if}
 
-	{#if loading}
-		<LoadingState size="inline" message={m.user_projects_loading()} />
-	{:else if projects.length > 0}
-		<!-- A `p-2` frame with rounded items nested inside, the item radius being the card's minus the frame
-			 padding so the corners stay concentric. Rows here are NOT hover targets —
-			 only the Select and the Transfer button do anything — so the hover band is
-			 deliberately left off rather than implying a clickable row. -->
-		<div class="bg-card text-card-foreground rounded-2xl border p-2 shadow-sm">
-			<ul class="space-y-2">
-				{#each projects as project (project.id)}
-					<li
-						class="relative flex flex-wrap items-center justify-between gap-2 rounded-md px-4 py-2"
-					>
-						<div class="min-w-0">
-							<p class="truncate text-sm font-medium">{project.name}</p>
-							<p class="text-muted-foreground truncate font-mono text-xs">{project.codename}</p>
-						</div>
-						<div class="flex shrink-0 items-center gap-2">
-							<label class="sr-only" for={`dst-${project.id}`}>Transfer to</label>
-							<Select
-								id={`dst-${project.id}`}
-								bind:value={destination[project.id]}
-								class="w-56"
-								options={transferOptions}
-								onfocus={loadCandidates}
-								onpointerdown={loadCandidates}
-							/>
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={busy !== null || !destination[project.id]}
-								onclick={() => askTransfer(project)}
-							>
-								{busy === project.id ? 'Transferring…' : 'Transfer'}
-							</Button>
-						</div>
-					</li>
-				{/each}
-			</ul>
-		</div>
+	{#if candidatesFailed}
+		<InlineMessage
+			variant="error"
+			title={m.admin_transfer_recipients_failed()}
+			actionLabel={m.try_again()}
+			onAction={() => void loadCandidates()}
+		/>
 	{/if}
+
+	<QueryState
+		loading={!projects}
+		loadingMessage={m.user_projects_loading()}
+		failed={loadFailed}
+		onretry={() => void load()}
+	>
+		<ul class="divide-y">
+			{#each projects ?? [] as project (project.id)}
+				<li class="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0">
+					<div class="min-w-0">
+						<p class="truncate text-sm font-medium">{project.name}</p>
+						<p class="text-muted-foreground truncate font-mono text-xs">{project.codename}</p>
+					</div>
+					<div class="flex shrink-0 items-center gap-2">
+						<label class="sr-only" for={`dst-${project.id}`}>{m.admin_transfer_to()}</label>
+						<Select
+							id={`dst-${project.id}`}
+							bind:value={destination[project.id]}
+							class="w-56"
+							options={transferOptions}
+							onfocus={loadCandidates}
+							onpointerdown={loadCandidates}
+						/>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={busy !== null || !destination[project.id]}
+							onclick={() => askTransfer(project)}
+						>
+							{busy === project.id ? m.admin_transfer_running() : m.admin_transfer()}
+						</Button>
+					</div>
+				</li>
+			{/each}
+		</ul>
+	</QueryState>
 </div>
 
 <ConfirmDialog
 	bind:open={confirmOpen}
-	title="Transfer ownership?"
+	title={m.admin_transfer_title()}
 	description={confirming
-		? `“${confirming.name}” moves to ${emailOf(destination[confirming.id])}, together with the uploads it references. Transferring back is possible; a project with a running workflow is refused.`
+		? m.admin_transfer_description({
+				project: confirming.name,
+				email: emailOf(destination[confirming.id])
+			})
 		: ''}
-	confirmLabel="Transfer"
+	confirmLabel={m.admin_transfer()}
 	destructive={false}
 	onconfirm={async () => {
 		if (confirming) await transfer(confirming);
 	}}
 />
-
-<style>
-	/* The separator is drawn in the GAP above each row but the first, not on the
-	   row itself, so it lines up with the text and cannot be clipped by a row's own
-	   rounded corners the way a `divide-y` hairline is. */
-	li + li::before {
-		content: '';
-		position: absolute;
-		inset-inline: 1rem;
-		top: -0.25rem;
-		height: 1px;
-		background: var(--border);
-	}
-</style>

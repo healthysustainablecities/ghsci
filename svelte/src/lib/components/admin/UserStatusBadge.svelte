@@ -30,5 +30,5 @@
 	{:else}
 		<TriangleAlert aria-hidden="true" />
 	{/if}
-	{STATUS_LABELS[state] ?? state}
+	{STATUS_LABELS[state]?.() ?? state}
 </Badge>

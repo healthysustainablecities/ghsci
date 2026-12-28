@@ -2,8 +2,10 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { recentMfa } from '#lib/admin/recentMfa.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// Mounted once per route surface that can start a challenge: by the admin
 	// layout for its panels, by the project maintenance page for the global
@@ -47,16 +49,15 @@
 <AlertDialog.Root bind:open={() => recentMfa.open, (open) => !open && cancel()}>
 	<AlertDialog.Overlay />
 	<AlertDialog.Content class="max-w-sm">
-		<AlertDialog.Title>Confirm it is you</AlertDialog.Title>
+		<AlertDialog.Title>{m.mfa_title()}</AlertDialog.Title>
 		<AlertDialog.Description>
-			This action changes accounts or access, so it needs a fresh check. You stay signed in, and it
-			retries by itself.
+			{m.mfa_description()}
 		</AlertDialog.Description>
 
 		<form class="space-y-4" onsubmit={submit}>
 			<div class="space-y-2">
 				<Label for="recent-mfa-code">
-					{useRecovery ? 'Recovery code' : 'Authentication code'}
+					{useRecovery ? m.mfa_recovery_code() : m.mfa_code()}
 				</Label>
 				<!-- Focused on open: the dialog interrupted something, and the one
 						 thing to do here is type a code. -->
@@ -66,12 +67,12 @@
 					autocomplete="one-time-code"
 					inputmode={useRecovery ? 'text' : 'numeric'}
 					placeholder={useRecovery ? '' : '123456'}
+					aria-invalid={!!recentMfa.error}
+					aria-describedby={recentMfa.error ? 'recent-mfa-error' : undefined}
 					autofocus
 					required
 				/>
-				{#if recentMfa.error}
-					<p class="text-destructive text-xs" role="alert">{recentMfa.error}</p>
-				{/if}
+				<FieldError id="recent-mfa-error" message={recentMfa.error} />
 			</div>
 
 			<div class="flex items-center justify-between gap-2">
@@ -83,17 +84,19 @@
 						code = '';
 					}}
 				>
-					{useRecovery ? 'Use your authenticator' : 'Use a recovery code'}
+					{useRecovery ? m.mfa_use_authenticator() : m.mfa_use_recovery()}
 				</button>
 				<div class="flex gap-2">
-					<Button type="button" variant="outline" size="sm" onclick={cancel}>Cancel</Button>
+					<Button type="button" variant="outline" size="sm" onclick={cancel}>
+						{m.confirm_cancel()}
+					</Button>
 					<Button
 						type="submit"
 						size="sm"
 						disabled={recentMfa.busy || !code.trim()}
 						loading={recentMfa.busy}
 					>
-						{recentMfa.busy ? 'Checking…' : 'Confirm'}
+						{recentMfa.busy ? m.mfa_checking() : m.mfa_confirm()}
 					</Button>
 				</div>
 			</div>

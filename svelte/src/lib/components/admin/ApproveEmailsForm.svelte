@@ -19,6 +19,8 @@
 	import type { components } from '#lib/api/schema.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -31,14 +33,14 @@
 
 	// An approval is a member invitation created with no mail: the colleague
 	// signs in with Google/GitHub and the verified address does the rest.
-	const LABELS: Record<Item['outcome'], string> = {
-		approved: 'approved',
-		already_member: 'already a member',
-		already_approved: 'already approved',
-		conflicting_invitation: 'has another pending invitation',
-		domain_not_allowed: 'domain not allowed',
-		invalid: 'invalid',
-		rate_limited: 'rate limited'
+	const OUTCOMES: Record<Item['outcome'], (counted: { count: number }) => string> = {
+		approved: m.admin_approve_outcome_approved,
+		already_member: m.admin_approve_outcome_already_member,
+		already_approved: m.admin_approve_outcome_already_approved,
+		conflicting_invitation: m.admin_approve_outcome_conflicting,
+		domain_not_allowed: m.admin_approve_outcome_domain,
+		invalid: m.admin_approve_outcome_invalid,
+		rate_limited: m.admin_approve_outcome_rate_limited
 	};
 
 	let text = $state('');
@@ -46,16 +48,17 @@
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let items = $state.raw<Item[] | null>(null);
-	let copied = $state(false);
 
+	// For the person approved, whose language is not known: in English, like the
+	// invitation email.
 	const message = $derived(
 		`Sign in at ${location.origin} with the email address this message was sent to — with Google, or by creating an account with that address.`
 	);
 	const summary = $derived.by(() => {
-		const counts: Record<string, number> = {};
+		const counts: Partial<Record<Item['outcome'], number>> = {};
 		for (const item of items ?? []) counts[item.outcome] = (counts[item.outcome] ?? 0) + 1;
 		return Object.entries(counts)
-			.map(([outcome, n]) => `${n} ${LABELS[outcome as Item['outcome']] ?? outcome}`)
+			.map(([outcome, count]) => OUTCOMES[outcome as Item['outcome']]({ count }))
 			.join(' · ');
 	});
 	const invalid = $derived((items ?? []).filter((item) => item.outcome === 'invalid'));
@@ -76,17 +79,11 @@
 		);
 		busy = false;
 		if (err || !data) {
-			error = problemMessage(err, 'Could not approve those emails.');
+			error = problemMessage(err, m.admin_approve_failed());
 			return;
 		}
 		items = data.items;
-		copied = false;
 		onapproved?.();
-	}
-
-	async function copy() {
-		await navigator.clipboard.writeText(message);
-		copied = true;
 	}
 </script>
 
@@ -101,7 +98,17 @@
 	<form class="space-y-3" onsubmit={submit}>
 		<div class="space-y-2">
 			<Label for="approve-emails">{m.admin_approve_emails_label()}</Label>
-			<Textarea id="approve-emails" bind:value={text} rows={4} />
+			<Textarea
+				id="approve-emails"
+				bind:value={text}
+				rows={4}
+				aria-invalid={tooMany}
+				aria-describedby={tooMany ? 'approve-emails-error' : undefined}
+			/>
+			<FieldError
+				id="approve-emails-error"
+				message={tooMany && m.admin_approve_too_many({ count })}
+			/>
 		</div>
 		<div class="flex flex-wrap items-end gap-3">
 			<div class="space-y-2">
@@ -112,16 +119,11 @@
 				{m.admin_approve_submit()}
 			</Button>
 		</div>
-		{#if tooMany}
-			<InlineMessage variant="error" title={m.admin_approve_too_many({ count })} />
-		{/if}
 	</form>
 
 	<div class="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
 		<span>{message}</span>
-		<Button type="button" variant="outline" size="sm" onclick={copy}>
-			{copied ? 'Copied' : 'Copy'}
-		</Button>
+		<CopyButton type="button" text={message}>{m.tokens_copy()}</CopyButton>
 	</div>
 
 	{#if items}

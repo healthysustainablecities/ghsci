@@ -1,9 +1,11 @@
 // What an invitation row MEANS, kept out of the component so it can be tested, plus
-// what both minting panels share (`rateLimitMessage`, `revokeInvite`, `mailtoInvite`).
+// what both minting panels share (`rateLimitMessage`, `revocation`, `mailtoInvite`).
 
 import { api } from '#lib/api/client.js';
 import { problemMessage } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
+import type { ConfirmableAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
+import * as m from '#lib/paraglide/messages.js';
 
 export type Invite = components['schemas']['InviteOut'];
 /** What a single mint attempt reported, as returned by create/resend/convert.
@@ -25,48 +27,67 @@ export function isDeletedAccount(invite: Invite): boolean {
 }
 
 export function emailLabel(invite: Invite): string {
-	return isDeletedAccount(invite) ? '(deleted account)' : invite.email;
+	return isDeletedAccount(invite) ? m.admin_invites_deleted_account() : invite.email;
 }
+
+type BadgeVariant = 'ok' | 'busy' | 'destructive' | 'outline';
+export type InviteState = 'accepted' | 'revoked' | 'expired' | 'pending';
 
 /** NOT named `state`: that name shadows the `$state` rune inside a component,
  * and every `$state(...)` there silently becomes a store subscription. */
-export function inviteState(invite: Invite): string {
-	if (invite.accepted_at) return 'Accepted';
-	if (invite.revoked_at) return 'Revoked';
-	return new Date(invite.expires_at) < new Date() ? 'Expired' : 'Pending';
+export function inviteState(invite: Invite): InviteState {
+	if (invite.accepted_at) return 'accepted';
+	if (invite.revoked_at) return 'revoked';
+	return new Date(invite.expires_at) < new Date() ? 'expired' : 'pending';
 }
+
+export const STATES: Record<InviteState, { label: () => string; variant: BadgeVariant }> = {
+	accepted: { label: m.admin_invites_state_accepted, variant: 'ok' },
+	pending: { label: m.admin_invites_state_pending, variant: 'busy' },
+	expired: { label: m.admin_invites_state_expired, variant: 'outline' },
+	revoked: { label: m.admin_invites_state_revoked, variant: 'destructive' }
+};
 
 export function isLive(invite: Invite): boolean {
 	return !invite.accepted_at && !invite.revoked_at;
 }
 
-export const STATE_VARIANTS: Record<string, 'ok' | 'busy' | 'destructive' | 'outline'> = {
-	Accepted: 'ok',
-	Pending: 'busy',
-	Expired: 'outline',
-	Revoked: 'destructive'
-};
+type DeliveryState = DeliveryOutcome | 'address_rejected' | 'not_attempted' | 'outcome_unknown';
 
-/** The label of what one attempt did: the issued-link panel's, which holds a response
- * and not a row, and the row's own. */
-export const OUTCOME_LABEL: Record<DeliveryOutcome, string> = {
-	manual: 'Manual delivery',
-	relay_sent: 'SMTP relay accepted',
-	relay_failed: 'SMTP delivery failed'
+/** What each outcome is called, and the sentence under it. `relay_sent` must not
+ * overclaim: there is no bounce processing, so a message binned by a recipient's filter
+ * looks like a read one. */
+export const DELIVERY: Record<
+	DeliveryState,
+	{ label: () => string; hint: () => string; variant: BadgeVariant }
+> = {
+	manual: {
+		label: m.admin_delivery_manual,
+		hint: m.admin_delivery_manual_hint,
+		variant: 'outline'
+	},
+	relay_sent: { label: m.admin_delivery_sent, hint: m.admin_delivery_sent_hint, variant: 'ok' },
+	relay_failed: {
+		label: m.admin_delivery_failed,
+		hint: m.admin_delivery_failed_hint,
+		variant: 'destructive'
+	},
+	address_rejected: {
+		label: m.admin_delivery_rejected,
+		hint: m.admin_delivery_rejected_hint,
+		variant: 'destructive'
+	},
+	not_attempted: {
+		label: m.admin_delivery_not_attempted,
+		hint: m.admin_delivery_not_attempted_hint,
+		variant: 'outline'
+	},
+	outcome_unknown: {
+		label: m.admin_delivery_unknown,
+		hint: m.admin_delivery_unknown_hint,
+		variant: 'busy'
+	}
 };
-
-/** The sentence under the label. `relay_sent` must not overclaim: there is no bounce
- * processing, so a message binned by a recipient's filter looks like a read one. */
-export const OUTCOME_HINT: Record<DeliveryOutcome, string> = {
-	manual: 'Email prepared in your mail application — sending is yours to do.',
-	relay_sent: 'SMTP relay accepted the message. There is no delivery confirmation beyond that.',
-	relay_failed: 'SMTP delivery failed — use the prepared email. The invitation itself still works.'
-};
-
-/** A hard rejection at RCPT TO: the ONLY bounce signal a deployment without bounce
- * processing can ever get, so it is not folded into the generic failure. */
-const isAddressRejected = (invite: Invite) =>
-	invite.delivery_state === 'relay_failed' && invite.delivery_error === 'recipient_refused';
 
 /** What delivery did, for the CURRENT token.
  *
@@ -74,54 +95,50 @@ const isAddressRejected = (invite: Invite) =>
  * separates them, which is why that field is on the wire: NULL means nothing
  * has been attempted (freshly created, freshly resent, or predating the
  * delivery columns), and non-null means an attempt was in flight when the
- * process stopped. */
-export function deliveryLabel(invite: Invite): string {
+ * process stopped.
+ *
+ * A hard rejection at RCPT TO is the ONLY bounce signal a deployment without bounce
+ * processing can ever get, so it is not folded into the generic failure. */
+export function deliveryState(invite: Invite): DeliveryState {
 	if (invite.delivery_state === 'unknown')
-		return invite.delivery_last_attempt_at ? 'Outcome unknown' : 'Not attempted';
-	return isAddressRejected(invite) ? 'Address rejected' : OUTCOME_LABEL[invite.delivery_state];
+		return invite.delivery_last_attempt_at ? 'outcome_unknown' : 'not_attempted';
+	if (invite.delivery_state === 'relay_failed' && invite.delivery_error === 'recipient_refused')
+		return 'address_rejected';
+	return invite.delivery_state;
 }
-
-export function deliveryHint(invite: Invite): string {
-	if (invite.delivery_state === 'unknown')
-		return invite.delivery_last_attempt_at
-			? 'An attempt was in progress and its result was never recorded.'
-			: 'Nothing has been sent for the current link.';
-	return isAddressRejected(invite)
-		? 'The mail server rejected that address. Check it before issuing a new link.'
-		: OUTCOME_HINT[invite.delivery_state];
-}
-
-export const DELIVERY_VARIANTS: Record<string, 'ok' | 'busy' | 'destructive' | 'outline'> = {
-	'SMTP relay accepted': 'ok',
-	'Manual delivery': 'outline',
-	'Not attempted': 'outline',
-	'Outcome unknown': 'busy',
-	'SMTP delivery failed': 'destructive',
-	'Address rejected': 'destructive'
-};
 
 /** The 429 of both minting panels, in words: the refusal is about TIME, not permission.
  * `null` for any other status, so a caller writes `rateLimitMessage(...) ?? problemMessage(...)`.
  */
-export function rateLimitMessage(response: Response | undefined, what: string): string | null {
+export function rateLimitMessage(response: Response | undefined, refused: string): string | null {
 	if (response?.status !== 429) return null;
-	const after = Number(response.headers.get('Retry-After'));
-	const wait = Number.isFinite(after) && after > 0 ? ` Try again in ${waitLabel(after)}.` : '';
-	return `Too many invitations for that address in the last hour, so ${what} was refused.${wait}`;
+	const minutes = Math.ceil(Number(response.headers.get('Retry-After')) / 60);
+	if (!(minutes > 0)) return refused;
+	const wait =
+		minutes === 1 ? m.admin_invites_wait_one() : m.admin_invites_wait_many({ count: minutes });
+	return `${refused} ${wait}`;
 }
 
-/** Revoke an invitation, from the table row or the issued-link panel. Returns the
- * message to show, or `null` on success. */
-export async function revokeInvite(inviteId: string): Promise<string | null> {
-	const { error } = await api.DELETE('/api/v1/admin/invites/{invite_id}', {
-		params: { path: { invite_id: inviteId } }
-	});
-	return error ? problemMessage(error, 'Could not revoke that invitation.') : null;
-}
-
-function waitLabel(seconds: number): string {
-	const minutes = Math.ceil(seconds / 60);
-	return minutes <= 1 ? 'a minute' : `${minutes} minutes`;
+/** Revoking an invitation, as the table row and the issued-link panel both ask it. */
+export function revocation(
+	invite: { id: string; email: string; purpose: string },
+	done: () => unknown
+): ConfirmableAction {
+	return {
+		title: m.admin_invites_revoke_title({ email: invite.email }),
+		description:
+			invite.purpose === 'account_recovery'
+				? m.admin_invites_revoke_recovery_description()
+				: m.admin_invites_revoke_description(),
+		confirmLabel: m.tokens_revoke(),
+		run: async () => {
+			const { error } = await api.DELETE('/api/v1/admin/invites/{invite_id}', {
+				params: { path: { invite_id: invite.id } }
+			});
+			if (error) throw new Error(problemMessage(error, m.admin_invites_revoke_failed()));
+			await done();
+		}
+	};
 }
 
 /** A `mailto:` the administrator can open in their own client.
@@ -129,6 +146,9 @@ function waitLabel(seconds: number): string {
  * Duplicates the server's rendering deliberately: returning the composed body
  * from the API would put a second copy of the token on the wire, and this is
  * also the preview — what the administrator sees IS what they will send.
+ *
+ * In English whatever language the app is in: the language of the person invited is
+ * not known, and the server's own message is in English.
  *
  * `encodeURIComponent` is load-bearing, not hygiene. The invite URL carries its
  * token in a FRAGMENT, and a bare `#` inside a `mailto:` ends the URL there —
