@@ -38,6 +38,7 @@ from ghsci.storage.interfaces.workflow import (
     PhaseOutputRepository,
     PhaseOutputRow,
     PhaseRunRow,
+    TaskRunRow,
     WorkflowRepository,
 )
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -151,6 +152,7 @@ def indicator_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> An
                 ),
                 completed_task_keys=sorted(t.node_ref for t in completed),
                 completed_tasks=completed,
+                failed_indicators=_failed_indicators(stored),
                 source_update_mode=workflow.source_update_mode,
                 code_version=code_version(),
                 created_by="workflow",
@@ -199,6 +201,7 @@ def indicator_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> An
                 event_bus=context.event_bus,
                 lineage_emitter=_lineage_emitter(context),
                 completed_task_keys=_completed_keys(workflows, phase),
+                failed_indicators=_failed_indicators(stored),
                 serving=ServingArtifactConfig.from_spatial_serving(
                     (
                         context.deployment.spatial_serving
@@ -748,6 +751,15 @@ def _completed_keys(workflows: WorkflowRepository, phase: PhaseRunRow) -> set[st
         task.task_key
         for task in workflows.list_tasks(phase.id)
         if task.status == "succeeded"
+    }
+
+
+def _failed_indicators(stored: list[TaskRunRow]) -> dict[str, str]:
+    """The indicators that failed before the phase was interrupted, with the reason."""
+    return {
+        task.node_ref: task.error or "failed before the run was interrupted"
+        for task in stored
+        if task.task_kind == "indicator_compute" and task.status == "failed"
     }
 
 

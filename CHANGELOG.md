@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A run in which an indicator failed, and which the app's restart then interrupted just after its results were published, no longer ends as failed when it is taken up again. The indicator that failed stays "not computed" until the next run.
 - An uploaded boundary, area or population file is checked to be what its name says, and to hold all of its own data, when it is uploaded and again when it is used. A population file must be a GeoTIFF (`.tif` or `.tiff`). A file that fails is refused with the reason; exporting it again as GeoPackage (without views), GeoJSON or GeoTIFF is enough.
 - Settings are no longer lost or replaced without a word. Two tabs, or two people, on one project used to overwrite each other: the second one is now told that the settings changed, and chooses to load the latest or keep its own. A project that could not be read when its page was opened could be saved over with old or blank settings: it now stays closed, with "Try again". A change the server refuses says why, and stays until it is corrected or discarded, also when you go to another project. A change undone at once is not saved.
 - The Las Palmas example's description is one short line. Where the built-in copy is installed (sign-in off), its prepared data are cleared once, so it needs one run after the update; projects made from the example keep their data and their description.

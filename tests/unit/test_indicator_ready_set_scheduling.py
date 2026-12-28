@@ -228,3 +228,19 @@ def test_a_generation_skipped_by_a_failed_upstream_still_releases_its_dependents
 
     assert repo.statuses == {"a": "failed", "b": "skipped", "c": "skipped"}
     assert (len(succeeded), any_failed, cancelled) == (0, True, False)
+
+
+def test_an_indicator_that_failed_before_the_restart_is_not_tried_again() -> None:
+    """Its dependents are skipped, as when it failed; the others still run."""
+    failed = _task("a")
+    dependent = _task("b", depends_on=[failed.id])
+    plan = _plan([failed, dependent, _task("c")])
+    orch, repo = _orchestrator(plan, failed_indicators={"a": "a bug"})
+    worker = _FakeWorker()
+
+    succeeded, any_failed, cancelled = orch._dispatch_indicators(RUN, plan, worker)
+
+    assert worker.ran == ["c"]
+    assert repo.statuses == {"b": "skipped", "c": "succeeded"}
+    assert (set(succeeded), any_failed, cancelled) == ({"c"}, True, False)
+    assert orch._failure_summary() == "a: a bug"
