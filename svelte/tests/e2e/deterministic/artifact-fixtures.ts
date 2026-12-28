@@ -105,7 +105,7 @@ export const ARTIFACT_SCENARIOS = {
 		results: 'running',
 		hasLayers: true
 	}),
-	current: artifactScenario(/^up to date$/i, {
+	current: artifactScenario(/explore results/i, {
 		overall: 'current',
 		mapLayers: 'current',
 		indicators: 'current',
@@ -113,7 +113,7 @@ export const ARTIFACT_SCENARIOS = {
 		hasLayers: true,
 		hasRenderableResults: true
 	}),
-	current_satellite: artifactScenario(/^up to date$/i, {
+	current_satellite: artifactScenario(/explore results/i, {
 		overall: 'current',
 		mapLayers: 'current',
 		indicators: 'current',
@@ -123,7 +123,7 @@ export const ARTIFACT_SCENARIOS = {
 		openSpaces: 4,
 		satellite: true
 	}),
-	current_open_spaces: artifactScenario(/^up to date$/i, {
+	current_open_spaces: artifactScenario(/explore results/i, {
 		overall: 'current',
 		mapLayers: 'current',
 		indicators: 'current',
@@ -171,7 +171,7 @@ export const ARTIFACT_SCENARIOS = {
 		hasLayers: true,
 		hasRenderableResults: true
 	}),
-	current_without_map_results: artifactScenario(/^up to date$/i, {
+	current_without_map_results: artifactScenario(/explore results/i, {
 		overall: 'current',
 		mapLayers: 'current',
 		indicators: 'current',
