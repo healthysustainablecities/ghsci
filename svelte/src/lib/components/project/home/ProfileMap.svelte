@@ -13,6 +13,7 @@
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { formatHeadline } from '#lib/utils.js';
 	import type { MapFrame, MapRaster } from './profileMap.js';
 	import { formatOf, scaleFor, type MeasureMap } from './topics.js';
 
@@ -76,6 +77,7 @@
 			benchmark,
 			format: formatOf(measure, scale),
 			formatUnit,
+			formatBar: walk ? undefined : formatHeadline,
 			...walk,
 			notes: [...(measure.streets ? [m.about_blank_squares()] : []), ...(walk?.notes ?? [])]
 		};

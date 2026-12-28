@@ -35,6 +35,7 @@
 		fullName,
 		format = formatHeadline,
 		formatUnit = format,
+		formatBar = format,
 		notes = [],
 		classes = null,
 		counting = false,
@@ -53,10 +54,12 @@
 		title: string;
 		/** What the title leaves out; shown with the classes. */
 		fullName: string;
-		/** A limit under the bar. */
+		/** A limit. */
 		format?: (value: number) => string;
 		/** A limit with its unit, where a class is named: "0–0.25 km". */
 		formatUnit?: (value: number) => string;
+		/** A limit under the bar, where a long number has no room. */
+		formatBar?: (value: number) => string;
 		/** What the colours leave unsaid; shown with the classes. */
 		notes?: string[];
 		/** Each class's cells and people; null until counted, or if they cannot be. */
@@ -84,7 +87,7 @@
 	/** A column without figures, or any on their way, is left out. */
 	const counted = $derived(counting || rows.some((row) => row.cells !== null));
 	const shared = $derived(counting || rows.some((row) => row.share !== null));
-	const limits = $derived(legendLimits(scale, format));
+	const limits = $derived(legendLimits(scale, formatBar));
 	const mark = $derived(benchmark === null ? null : benchmarkMark(benchmark, scale));
 	const along = (at: number) => `${(at / rows.length) * 100}%`;
 	let expanded = $state(false);
@@ -96,7 +99,7 @@
 <div class="space-y-1">
 	<!-- On a touch screen the buttons take a line of their own where the title needs the room. -->
 	<div class="flex items-start gap-0.5 pointer-coarse:flex-wrap pointer-coarse:items-center">
-		<div class="min-w-0 flex-1 basis-32 pt-0.5 text-xs font-medium break-words">
+		<div class="min-w-0 flex-1 basis-30 pt-0.5 text-xs font-medium break-words">
 			{#if stale}
 				<span
 					class="mr-1 inline-block size-1.5 rounded-full align-middle {conditionDotClass(

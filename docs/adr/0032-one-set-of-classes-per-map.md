@@ -61,7 +61,8 @@ five classes on the web and as a continuous scale in print.
   The last class holds every longer walk, and the squares whose walk is past the search.
   A square's walk is the median over all its street points; one that reaches nothing
   counts as the farthest.
-- **The number of classes and the walking limits are in `src/ghsci/colours.json`**, read by
-  the web app and the report. The number holds for shares and for maps classed by the
+- **The number of classes and the walking limits are in `src/ghsci/colours.json`.** The web
+  app and the report read the number; only the web app reads the limits, as the report has
+  no walking map. The number holds for shares and for maps classed by the
   city's own values. Heat vulnerability, walkability and the vegetation index stay at
   five, where a limit or the middle class has a meaning of its own.

@@ -26,7 +26,7 @@ export type MapFrame = Pick<MapRaster, 'tally' | 'resultSetId'> & {
 	scale: ChoroplethScale;
 	legend: Pick<
 		ComponentProps<typeof GraduatedLegend>,
-		'title' | 'fullName' | 'about' | 'notes' | 'format' | 'formatUnit' | 'benchmark'
+		'title' | 'fullName' | 'about' | 'notes' | 'format' | 'formatUnit' | 'formatBar' | 'benchmark'
 	>;
 	/** The map in words. */
 	label: string;

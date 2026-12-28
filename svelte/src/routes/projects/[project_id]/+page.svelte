@@ -657,6 +657,7 @@
 					<!-- The ground of the map's own curtain, so that one becomes the other. -->
 					<div class="bg-card absolute inset-0"></div>
 				{:else if mapArea}
+					<!-- Room under the city for the closed legend: up to 125 px on a touch screen. -->
 					<ProfileMap
 						projectId={projectStore.id}
 						name={cfg.name}
@@ -668,8 +669,8 @@
 						{credits}
 						wide={wide.current}
 						padding={wide.current
-							? { top: 64, left: 64, right: large.current ? 440 : 376, bottom: 120 }
-							: { top: 64, left: 16, right: 56, bottom: 112 }}
+							? { top: 64, left: 64, right: large.current ? 440 : 376, bottom: 140 }
+							: { top: 64, left: 16, right: 56, bottom: 136 }}
 					/>
 					<AddressLookup projectId={projectStore.id} city={cfg.name} bind:pin bind:walks />
 				{:else}

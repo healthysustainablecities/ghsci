@@ -1,6 +1,7 @@
 // Layout guards for the legend: they need REAL styles (app.css), since every other
 // component test runs unstyled, where `truncate` and `pointer-coarse:` are inert.
 import '../../../app.css';
+import type { ComponentProps } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import { expect, onTestFinished, test } from 'vitest';
 import { cdp } from 'vitest/browser';
@@ -8,7 +9,14 @@ import GraduatedLegend from './GraduatedLegend.svelte';
 import { kilometres, kilometresText, walkingScale } from '#lib/choropleth/index.js';
 
 /** The legend with every button it can have, in the analysis page's card. */
-async function open(title: string) {
+async function open(
+	title: string,
+	more: Partial<ComponentProps<typeof GraduatedLegend>> = {
+		opacity: 0.8,
+		onOpacity: () => {},
+		onToggleVisible: () => {}
+	}
+) {
 	const screen = await render(GraduatedLegend, {
 		scale: walkingScale(2000),
 		title,
@@ -16,9 +24,7 @@ async function open(title: string) {
 		about: { summary: 'What it says.' },
 		format: kilometres,
 		formatUnit: kilometresText,
-		opacity: 0.8,
-		onOpacity: () => {},
-		onToggleVisible: () => {}
+		...more
 	});
 	(screen.container as HTMLElement).className = 'w-60 border p-2.5';
 	await expect.element(screen.getByText(title, { exact: true })).toBeVisible();
@@ -61,12 +67,31 @@ test('one joined bar with a line at each end, each limit under its joint', async
 	limits.slice(1).forEach((one, i) => expect(one.left).toBeGreaterThan(limits[i].right));
 });
 
-test('on a touch screen its buttons are 44 px and the title keeps its room', async () => {
+async function touchScreen() {
 	await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 	onTestFinished(async () => {
 		await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: false });
 	});
 	await expect.poll(() => matchMedia('(pointer: coarse)').matches).toBe(true);
+}
+
+test('on a touch screen the two buttons of the Overview stay beside a short title', async () => {
+	await touchScreen();
+	const screen = await open('Walking distance (km)', {});
+	const buttons = screen.getByRole('button').elements().map(box);
+	expect(buttons).toHaveLength(2);
+	const title = box(screen.getByText('Walking distance (km)', { exact: true }).element());
+	for (const one of buttons) {
+		expect(one.height).toBeGreaterThanOrEqual(43.9);
+		// Beside the title, which adds nothing to their height.
+		expect(one.top).toBeLessThanOrEqual(title.top);
+		expect(one.bottom).toBeGreaterThanOrEqual(title.bottom);
+		expect(one.left).toBeGreaterThanOrEqual(title.right);
+	}
+});
+
+test('on a touch screen its buttons are 44 px and the title keeps its room', async () => {
+	await touchScreen();
 	const screen = await open('Residents within 1,500 m (%)');
 	const buttons = screen.getByRole('button').elements();
 	expect(buttons).toHaveLength(4);

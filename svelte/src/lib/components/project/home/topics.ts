@@ -370,7 +370,7 @@ export function scaleFor(
 	};
 }
 
-/** How the legend of `map` writes a limit of its `scale`. */
+/** How the legend's table writes a limit of the `scale` of `map`: in full. */
 export const formatOf = (map: MeasureMap, scale: ChoroplethScale) =>
 	distinctly(scale.breaks, map.digits);
 

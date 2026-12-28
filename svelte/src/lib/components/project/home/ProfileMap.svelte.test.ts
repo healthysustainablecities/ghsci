@@ -245,6 +245,18 @@ test('a grid result has its squares and residents counted at the limits of its m
 	await expect.element(screen.getByText(/no street points/)).toBeVisible();
 });
 
+test('the bar has every limit, in short as on Analysis, and the table each in full', async () => {
+	vi.mocked(fetch).mockImplementation(async () =>
+		Response.json({ percentiles: [0, 2000, 4000, 6000, 8000, 10_000] })
+	);
+	await mount({ measure: DENSITY, raster: known(url('density')) });
+	await expect.poll(table, { timeout: 10_000 }).toHaveLength(5);
+	expect(
+		[...document.querySelectorAll('[data-legend-limit]')].map((one) => one.textContent!.trim())
+	).toEqual(['0', '2k', '4k', '6k', '8k', '10k']);
+	expect(table().slice(0, 2)).toEqual([['0–2,000'], ['2,000–4,000']]);
+});
+
 test('counts that cannot be read leave the limits alone', async () => {
 	const raster = known(url('density'), { resultSetId: 'rs-1' });
 	await mount({ measure: DENSITY, raster });
