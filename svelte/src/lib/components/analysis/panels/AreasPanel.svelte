@@ -1,12 +1,15 @@
 <script lang="ts">
 	// Panel: the user's own areas. Pick a measure and the map colours each area by
 	// it; the list says the same in numbers, with the people behind each and the
-	// whole city on top to read them against. The CSV has every figure.
+	// whole city on top to read them against, or as walking distances, which have no
+	// figure for the city. The CSV has every published figure.
 	import { Download } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import type { AreasController } from '#lib/analysis/areasController.svelte.js';
 	import type { AreaSummary } from '#lib/api/areaSummary.js';
+	import type { AreaRow } from '#lib/components/analysis/areaModel.js';
+	import { walkingText } from '#lib/choropleth/index.js';
 	import { formatHeadline, formatNumber } from '#lib/utils.js';
 	import * as msg from '#lib/paraglide/messages.js';
 
@@ -20,6 +23,12 @@
 	]);
 	const figure = (value: number | null) =>
 		value === null ? '—' : formatHeadline(value, measure?.unitLabel);
+	const reading = ({ value, beyond }: AreaRow) => {
+		if (areas.horizon === null || (value === null && !beyond)) return figure(value);
+		return value === null
+			? msg.access_more_than({ distance: walkingText(areas.horizon) })
+			: walkingText(value);
+	};
 	const people = (value: number | null) => (value === null ? '—' : formatHeadline(value, 'people'));
 	// The areas' residents against the city's, said as the report says it.
 	const addUp = $derived(areas.addUp);
@@ -62,7 +71,7 @@
 		value={measure?.slug ?? NONE}
 		onvalue={(slug: string) => areas.select(slug || null)}
 		{options}
-		description={msg.areas_reading()}
+		description={areas.horizon === null ? msg.areas_reading() : undefined}
 	/>
 
 	{#if addUpNote}
@@ -83,7 +92,9 @@
 			<tr>
 				<th scope="col" class="pb-1 text-left font-medium">{msg.areas_column_area()}</th>
 				{#if measure}
-					<th scope="col" class="pb-1 pl-2 text-right font-medium">{measure.unitLabel}</th>
+					<th scope="col" class="pb-1 pl-2 text-right font-medium">
+						{areas.horizon === null ? measure.unitLabel : msg.access_walking_distance()}
+					</th>
 				{/if}
 				<th scope="col" class="pb-1 pl-2 text-right font-medium">{msg.legend_column_people()}</th>
 			</tr>
@@ -107,7 +118,7 @@
 						{/if}
 					</th>
 					{#if measure}
-						<td class="py-1 pl-2 text-right">{figure(row.value)}</td>
+						<td class="py-1 pl-2 text-right">{reading(row)}</td>
 					{/if}
 					<td class="py-1 pl-2 text-right">{people(row.people)}</td>
 				</tr>

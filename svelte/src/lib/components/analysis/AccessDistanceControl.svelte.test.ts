@@ -1,0 +1,134 @@
+// Real styles: one test measures the bar on a phone.
+import '../../../app.css';
+import { render } from 'vitest-browser-svelte';
+import { afterEach, expect, test, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import type { AccessController } from '#lib/analysis/accessController.svelte.js';
+import type { AccessMode, AccessView } from '#lib/api/access.js';
+import { walkingBars, walkingScale } from '#lib/choropleth/index.js';
+import AccessDistanceControl from './AccessDistanceControl.svelte';
+
+const view = (horizon_m = 2000) =>
+	({
+		destination: 'bar',
+		horizon_m,
+		published: { threshold_m: 500, scoring: 'binary', statistic: 'share_within' },
+		groups: [{ feature_id: 'r', name: null, value: 80.5 }]
+	}) as unknown as AccessView;
+/** A tenth of the residents in the first bar, the rest in the last. */
+function answered(mode: AccessMode, horizon = 2000): AccessController {
+	const breaks = walkingBars(horizon);
+	return {
+		mode,
+		failed: false,
+		current: { mode, threshold: 500, view: view(horizon), areaGroups: null },
+		tally:
+			mode === 'distance'
+				? {
+						breaks,
+						cells: [...breaks, 0].map(() => 1),
+						population: [10, ...breaks.slice(1).map(() => 0), 90]
+					}
+				: null,
+		set: vi.fn()
+	} as unknown as AccessController;
+}
+const props = (mode: AccessMode, horizon = 2000) => ({
+	access: answered(mode, horizon),
+	mode,
+	onMode: vi.fn(),
+	value: 500,
+	view: view(horizon)
+});
+const bars = () => [...document.querySelectorAll('[role="img"] [data-bar]')];
+
+afterEach(() => page.viewport(1280, 800));
+
+test('Within shows the slider and the city’s share', async () => {
+	const given = props('within');
+	const screen = await render(AccessDistanceControl, given);
+	const show = screen.getByRole('radiogroup', { name: 'Show' });
+	await expect.element(show.getByRole('radio', { name: 'Within' })).toBeChecked();
+	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '500');
+	await expect.element(screen.getByRole('button', { name: '80.5 %' })).toBeVisible();
+	expect(bars()).toEqual([]);
+	await show.getByRole('radio', { name: 'Distance' }).click();
+	expect(given.onMode).toHaveBeenCalledExactlyOnceWith('distance');
+});
+
+test('Distance shows the small chart in the map’s colours, and Residents opens the full one', async () => {
+	const screen = await render(AccessDistanceControl, props('distance'));
+	await expect.element(screen.getByRole('radio', { name: 'Distance' })).toBeChecked();
+	await expect.element(screen.getByRole('img', { name: 'Walk to the nearest bar' })).toBeVisible();
+	expect(screen.getByRole('slider').query()).toBeNull();
+	const { colors } = walkingScale(2000);
+	expect(bars()).toHaveLength(17);
+	expect(bars()[0].getAttribute('fill')).toBe(colors[0]);
+	expect(bars()[16].getAttribute('fill')).toBe(colors[5]);
+
+	await screen.getByRole('button', { name: 'Residents' }).click();
+	await expect.element(screen.getByText('Share of residents at each distance')).toBeVisible();
+	const table = screen.getByRole('table', { name: 'Walk to the nearest bar' });
+	const rows = [...(await table.findElement()).querySelectorAll('tbody tr')].map((row) =>
+		[...row.children].map((cell) => cell.textContent?.trim())
+	);
+	expect(rows[0]).toEqual(['Under 125 m', '10%']);
+	// Limits as they are, not rounded: 1.1 km to 1.3 km would be another bar.
+	expect(rows[9][0]).toBe('1,125 m to 1,250 m');
+	expect(rows[16]).toEqual(['2,000 m or more', '90%']);
+	expect(document.body.textContent).not.toMatch(/median|half|typical/i);
+});
+
+test('a short search has no bar past it', async () => {
+	const screen = await render(AccessDistanceControl, props('distance', 1000));
+	await expect.element(screen.getByRole('img')).toBeVisible();
+	expect(bars()).toHaveLength(9);
+	expect(bars()[8].getAttribute('fill')).toBe(walkingScale(1000).colors.at(-1));
+});
+
+test('until the walking distance answers, Distance is chosen and nothing is claimed', async () => {
+	const access = answered('within');
+	const screen = await render(AccessDistanceControl, { ...props('distance'), access });
+	await expect.element(screen.getByRole('radio', { name: 'Distance' })).toBeChecked();
+	expect(screen.getByText('80.5 %').query()).toBeNull();
+	expect(screen.getByRole('button', { name: 'Residents' }).query()).toBeNull();
+	expect(bars()).toEqual([]);
+
+	// It could not be read: the wait is over.
+	await screen.rerender({ access: { ...access, failed: true } as AccessController });
+	await expect.element(screen.getByText('—')).toBeVisible();
+});
+
+test('the arrow keys change the view and keep the focus on the choice', async () => {
+	const given = props('within');
+	const screen = await render(AccessDistanceControl, given);
+	given.onMode.mockImplementation((mode: AccessMode) =>
+		screen.rerender({ mode, access: answered(mode) })
+	);
+	(screen.getByRole('radio', { name: 'Within' }).element() as HTMLElement).focus();
+	await userEvent.keyboard('{ArrowRight}');
+	await expect.element(screen.getByRole('img')).toBeVisible();
+	await expect.element(screen.getByRole('radio', { name: 'Distance' })).toHaveFocus();
+	await userEvent.keyboard('{ArrowLeft}');
+	await expect.element(screen.getByRole('slider')).toBeVisible();
+	await expect.element(screen.getByRole('radio', { name: 'Within' })).toHaveFocus();
+});
+
+test.each(['within', 'distance'] as const)(
+	'on a phone the bar holds %s on one line',
+	async (mode) => {
+		await page.viewport(375, 812);
+		const screen = await render(AccessDistanceControl, {
+			...props(mode),
+			value: 2000,
+			// Where the page puts it: clear of the map's buttons.
+			class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
+		});
+		await expect.element(screen.getByRole('radio', { name: 'Distance' })).toBeVisible();
+		if (mode === 'distance') await expect.element(screen.getByRole('img')).toBeVisible();
+		const bar = document.querySelector<HTMLElement>('[data-slot]')!;
+		expect(bar.getBoundingClientRect().right).toBeLessThanOrEqual(375 - 56);
+		expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+		expect(bar.textContent).not.toContain('min');
+	}
+);

@@ -41,6 +41,8 @@ export type AreaRow = {
 	id: string;
 	name: string;
 	value: number | null;
+	/** Its walk is past the search: there is no figure, but it is farther than any. */
+	beyond: boolean;
 	people: number | null;
 	/** The share of the area as uploaded that lies inside the study region. */
 	analysedShare: number;
@@ -91,19 +93,32 @@ export function areaMeasures(
 }
 
 /** One row per area: by `slug` highest first, areas without a value last. Without a
- *  measure, the file's order. */
-export function areaRows(summary: AreaSummary | undefined, slug: string | null): AreaRow[] {
-	const rows = (summary?.features ?? []).map((feature) => {
+ *  measure, the file's order. With `horizon` the values are walks searched that far:
+ *  nearest first, and one past it is `beyond`. */
+export function areaRows(
+	summary: AreaSummary | undefined,
+	slug: string | null,
+	horizon: number | null = null
+): AreaRow[] {
+	const read = (feature: AreaSummary['features'][number]) =>
+		slug ? figure(feature.properties as Record<string, unknown>, slug) : null;
+	const features = [...(summary?.features ?? [])];
+	const order = horizon === null ? -1 : 1;
+	const rank = (feature: (typeof features)[number]) => read(feature) ?? order * Infinity;
+	if (slug) features.sort((a, b) => order * (rank(a) - rank(b)));
+	return features.map((feature) => {
 		const properties = feature.properties as Record<string, unknown>;
+		const value = read(feature);
+		const beyond = horizon !== null && value !== null && value > horizon;
 		return {
 			id: String(feature.id),
 			name: String(properties.name ?? ''),
-			value: slug ? figure(properties, slug) : null,
+			value: beyond ? null : value,
+			beyond,
 			people: figure(properties, POPULATION),
 			analysedShare: figure(properties, 'analysed_share') ?? 1
 		};
 	});
-	return slug ? rows.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity)) : rows;
 }
 
 /** The classes of a measure over the areas; `ramp` of `classes` colours, `range` the
@@ -124,13 +139,13 @@ export function areaScale(
 }
 
 /** The areas and people in each class. The map's `step`: a value at a break is in
- *  the class above it. */
+ *  the class above it, and a walk past the search in the last. */
 export function areaTally(rows: readonly AreaRow[], scale: ChoroplethScale): ClassTally {
 	const cells = scale.colors.map(() => 0);
 	const population = scale.colors.map(() => 0);
 	for (const row of rows) {
-		if (row.value === null) continue;
-		const index = bisectRight(scale.breaks, row.value);
+		if (row.value === null && !row.beyond) continue;
+		const index = bisectRight(scale.breaks, row.value ?? Infinity);
 		cells[index] += 1;
 		population[index] += row.people ?? 0;
 	}

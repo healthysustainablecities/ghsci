@@ -3,6 +3,8 @@ import { flushSync } from 'svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import type { ProjectWorkspaceManifest } from '#lib/api/workspace.js';
+import { walkingScale } from '#lib/choropleth/index.js';
+import { areaTally } from '#lib/components/analysis/areaModel.js';
 import type { AccessController } from './accessController.svelte.js';
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
@@ -79,22 +81,30 @@ const input = $state({
 	workspace: published(1),
 	opens: false,
 	/** The answered distance's figures, by area; null while none is answered. */
-	groups: null as { feature_id: string; value: number | null }[] | null
+	groups: null as { feature_id: string; value: number | null }[] | null,
+	mode: 'within' as 'within' | 'distance'
 });
 const access = {
 	get answer() {
-		return input.groups && { view: { groups: [{ value: 61 }] }, areaGroups: input.groups };
+		return (
+			input.groups && {
+				mode: input.mode,
+				view: { groups: [{ value: 61 }], horizon_m: 2000 },
+				areaGroups: input.groups
+			}
+		);
 	}
 } as unknown as AccessController;
 
-async function open(onOpen = () => {}) {
+async function open(onOpen = () => {}, onSelect = () => {}) {
 	let areas!: AreasController;
 	await render(InClient, {
 		client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 		setup: () =>
 			(areas = createAreasController(
 				() => ({ projectId: 'p1', workspace: input.workspace, opens: input.opens, access }),
-				onOpen
+				onOpen,
+				onSelect
 			))
 	});
 	await vi.waitFor(() => expect(areas.measures).toHaveLength(2));
@@ -106,7 +116,7 @@ const values = (areas: AreasController) =>
 beforeEach(() => {
 	get.mockReset();
 	serve(7);
-	Object.assign(input, { workspace: published(1), opens: false, groups: null });
+	Object.assign(input, { workspace: published(1), opens: false, groups: null, mode: 'within' });
 	flushSync();
 });
 
@@ -138,6 +148,46 @@ test('an access measure shows the figures of the answered distance', async () =>
 	expect(areas.reference).toContain('61');
 	// Another measure is not read at a distance.
 	areas.select(WALKABILITY);
+	expect(values(areas)).toEqual({ North: 0.5, South: 0.5 });
+});
+
+test('by walking distance the areas read nearest first, those past the search last', async () => {
+	const areas = await open();
+	areas.select(BAR);
+	const published = areas.csv();
+	input.mode = 'distance';
+	input.groups = [
+		{ feature_id: 'a', value: null },
+		{ feature_id: 'b', value: 350 }
+	];
+	expect(areas.rows.map(({ name, value, beyond }) => [name, value, beyond])).toEqual([
+		['South', 350, false],
+		['North', null, true]
+	]);
+	expect(areas.horizon).toBe(2000);
+	// No figure for the city: it would be a median.
+	expect([areas.measure?.cityValue, areas.reference]).toEqual([null, null]);
+	const frame = areas.frame!;
+	expect(frame.scale).toEqual(walkingScale(2000));
+	// The map has no "past the search": its value there falls in the last class.
+	expect(frame.summary.features.map((one) => (one.properties as never)[BAR])).toEqual([2001, 350]);
+	expect(areaTally(areas.rows, frame.scale)).toMatchObject({
+		cells: [0, 1, 0, 0, 0, 1],
+		population: [0, 10, 0, 0, 0, 10]
+	});
+	expect(areas.csv()).toBe(published);
+
+	// Nobody lives in North: no figure, and no class.
+	input.groups = [{ feature_id: 'b', value: 350 }];
+	expect(areas.rows.map(({ name, value, beyond }) => [name, value, beyond])).toEqual([
+		['South', 350, false],
+		['North', null, false]
+	]);
+	expect(areaTally(areas.rows, areas.frame!.scale).cells).toEqual([0, 1, 0, 0, 0, 0]);
+
+	// A measure without a walk keeps its own figures and classes.
+	areas.select(WALKABILITY);
+	expect(areas.horizon).toBeNull();
 	expect(values(areas)).toEqual({ North: 0.5, South: 0.5 });
 });
 

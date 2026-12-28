@@ -2,6 +2,7 @@
 	// A one-row map control for picking a distance: slider, the value, and a
 	// readout whose explanation opens on hover (mouse) or tap. Generic: the
 	// caller supplies every word.
+	import type { Snippet } from 'svelte';
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import MapControlBar from './MapControlBar.svelte';
 
@@ -21,6 +22,7 @@
 		explanation,
 		onCommit,
 		ariaLabel,
+		lead,
 		class: className = ''
 	}: {
 		value: number;
@@ -40,6 +42,8 @@
 		explanation: string | null;
 		onCommit: (v: number) => void;
 		ariaLabel: string;
+		/** What stands before the slider. */
+		lead?: Snippet;
 		/** Placement overrides, merged over the default top-centre spot. */
 		class?: string;
 	} = $props();
@@ -127,6 +131,7 @@
 	details={shown?.html ? sentence : null}
 	class={className}
 >
+	{@render lead?.()}
 	<div class="relative flex min-w-12 flex-1 items-center" onpointerdowncapture={startDrag}>
 		<!-- `exact`: the thumb sits on the dot of the distance it holds. -->
 		<Slider

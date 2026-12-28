@@ -21,7 +21,14 @@ it('shares, and maps classed by their own values, have that many classes', () =>
 		expect(breaksOf(unit)).toHaveLength(6);
 	expect(PERCENT_BREAKS).toEqual(breaksOf('percent'));
 	expect(classify(VALUES, DEFAULT_CLASSIFICATION)).toHaveLength(6);
-	const areas = VALUES.map((value) => ({ id: '', name: '', value, people: 1, analysedShare: 1 }));
+	const areas = VALUES.map((value) => ({
+		id: '',
+		name: '',
+		value,
+		beyond: false,
+		people: 1,
+		analysedShare: 1
+	}));
 	expect(areaScale(areas, 'people_per_km2', () => ['#000']).breaks).toHaveLength(6);
 });
 

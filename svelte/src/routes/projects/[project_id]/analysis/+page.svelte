@@ -9,9 +9,10 @@
 	// classed by a scale computed client-side from its value summary.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
+	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ChevronDown, Clock, Layers, TriangleAlert } from '@lucide/svelte';
-	import { MediaQuery } from 'svelte/reactivity';
+	import { MediaQuery, SvelteURL } from 'svelte/reactivity';
 	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
 	// The side panel's views and the layer list load after the map: they carry the
@@ -39,6 +40,8 @@
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+	import type { AccessMode } from '#lib/api/access.js';
+	import { foldClasses } from '#lib/choropleth/index.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import { areaTally } from '#lib/components/analysis/areaModel.js';
@@ -142,43 +145,70 @@
 				return access;
 			}
 		}),
-		() => (sideView = 'areas')
+		() => (sideView = 'areas'),
+		() => {
+			if (accessMode === 'distance') writeView();
+		}
 	);
 	const areaFrame = $derived(areas.frame);
 	/** The result on the map: the areas' or the grid's. An access one is read at the
 	 *  distance the control holds. */
 	const shownItem = $derived(areas.published ?? results.frame?.item ?? null);
+	// Read once: `replaceState` leaves `page.url` as it was. It stays from one access
+	// metric to the next, and says nothing of a metric without a distance.
+	let accessMode = $state<AccessMode>(
+		page.url.searchParams.get('view') === 'distance' ? 'distance' : 'within'
+	);
+	/** The address opens the map on screen: its metric, and how its access is read. */
+	function writeView() {
+		const url = new SvelteURL(page.url.href);
+		const metric = areas.measure?.key ?? results.selectedFamilyKey;
+		if (metric) url.searchParams.set('metric', metric);
+		if (accessMode === 'distance') url.searchParams.set('view', accessMode);
+		else url.searchParams.delete('view');
+		// A link to an input layer hides the indicator.
+		url.searchParams.delete('layer');
+		replaceState(url, {});
+	}
 	const access = createAccessController(() => ({
 		projectId: projectId(),
 		key: shownItem?.access_key ?? null,
 		version: shownItem?.result_set_id ?? null,
-		areas: areas.published !== null
+		areas: areas.published !== null,
+		mode: accessMode
 	}));
-	/** The threshold control is on the map: an access metric is painted. */
+	/** The access control is on the map: an access metric is painted. */
 	const showAccessControl = $derived(
 		access.answer !== null &&
 			access.value !== null &&
 			(!!areaFrame || (!!frame && !areas.published && results.indicatorVisible))
 	);
-	// The squares at the distance, painted like the published ones (only the address
-	// changes). The next raster loads unseen and shows once its tiles are in.
+	// The squares of the reader's view. The next raster loads unseen and shows, with its
+	// own colours, once its tiles are in.
 	const publishedUrl = $derived(results.paintFrame?.rasterUrl ?? null);
-	const wantedUrl = $derived(access.rasterUrl === undefined ? publishedUrl : access.rasterUrl);
-	let held = $state<{ over: string | null; url: string | null } | null>(null);
-	const shownUrl = $derived(held && held.over === publishedUrl ? held.url : publishedUrl);
+	const wantedUrl = $derived(access.paint ? access.paint.url : publishedUrl);
+	let held = $state.raw<{ over: string | null; paint: typeof access.paint } | null>(null);
+	const shown = $derived(held?.over === publishedUrl ? held.paint : null);
+	const shownUrl = $derived(shown ? shown.url : publishedUrl);
 	const nextUrl = $derived(wantedUrl === shownUrl ? null : wantedUrl);
 	const next = rasterReady(() => nextUrl);
 	$effect(() => {
-		if (next.ready) held = { over: publishedUrl, url: wantedUrl };
+		if (next.ready) held = { over: publishedUrl, paint: access.paint };
 	});
 	const paintFrame = $derived(
-		results.paintFrame && shownUrl !== publishedUrl
-			? { ...results.paintFrame, rasterUrl: shownUrl }
+		results.paintFrame && shown
+			? { ...results.paintFrame, rasterUrl: shown.url, scale: shown.scale }
 			: results.paintFrame
 	);
 	const stagedFrame = $derived(
 		results.stagedFrame ??
-			(results.paintFrame && nextUrl ? { ...results.paintFrame, rasterUrl: nextUrl } : null)
+			(results.paintFrame && nextUrl
+				? {
+						...results.paintFrame,
+						rasterUrl: nextUrl,
+						scale: access.paint?.scale ?? results.paintFrame.scale
+					}
+				: null)
 	);
 	const tilesReady = (url: string) => {
 		next.tilesReady(url);
@@ -217,10 +247,11 @@
 			);
 		},
 		selectFamily(key) {
-			areas.select(null);
 			// The phone's sheet closes once a pick lands.
 			pickerOpen = false;
 			results.selectFamily(key);
+			// After the pick: the address then names it.
+			areas.select(null);
 			// A pick is shown, whatever was hidden before it.
 			results.setIndicatorVisible(true);
 		},
@@ -279,7 +310,7 @@
 		results.selectedFamilyKey ? marks.get(results.selectedFamilyKey) : undefined
 	);
 	const selectedFailed = $derived(selectedMark === 'failed');
-	/** The painted metric's distribution is on the map, where the threshold control
+	/** The painted metric's distribution is on the map, where the access control
 	 *  goes: the server gives an access metric none, so they never meet. */
 	const distribution = $derived(
 		frame?.item.distribution && !areas.published && !selectedFailed && results.indicatorVisible
@@ -431,10 +462,15 @@
 				{/snippet}
 			</svelte:boundary>
 
-			<!-- The walking distance an access metric is read at, while one is painted. -->
+			<!-- How an access metric is read, while one is painted. -->
 			{#if showAccessControl && access.answer && access.value !== null}
 				<AccessDistanceControl
 					{access}
+					mode={accessMode}
+					onMode={(mode) => {
+						accessMode = mode;
+						writeView();
+					}}
 					value={access.value}
 					view={access.answer.view}
 					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
@@ -556,6 +592,7 @@
 				</div>
 			{:else if frame}
 				{@const painted = results.paintedMetric}
+				{@const byDistance = access.mode === 'distance'}
 				<!-- Opaque, so its small text keeps its contrast over any map (WCAG 1.4.3). -->
 				<div
 					data-testid="results-legend"
@@ -565,11 +602,13 @@
 					]}
 				>
 					<GraduatedLegend
-						{scale}
-						classes={results.classes}
-						counting={results.classesPending}
+						scale={paintFrame?.scale ?? scale}
+						classes={byDistance
+							? access.tally && foldClasses(access.tally, paintFrame?.scale.breaks ?? [])
+							: results.classes}
+						counting={!byDistance && results.classesPending}
 						label={(!areas.published && access.legendTitle) || paintedLabel}
-						shareBar={!!frame.item.access_key}
+						shareBar={!!frame.item.access_key && !byDistance}
 						benchmark={frame.item.distribution?.target?.value ?? null}
 						about={painted && !frame.item.access_key
 							? {

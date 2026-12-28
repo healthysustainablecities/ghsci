@@ -1,12 +1,20 @@
-// The walking distance a reader explores the access metric on the map at: kept per
-// project and destination in localStorage (never in the config), starting at the
-// published threshold. Every figure is the access view's and carries the distance it
-// was read at, so an old share is never shown for a new distance.
-import { accessAnswerQuery, type AccessAnswer } from '#lib/api/access.js';
+// How a reader explores the access metric on the map: within a walking distance, or as
+// that distance itself. The first is kept per project and destination in localStorage
+// (never in the config), starting at the published threshold. Every figure is the access
+// view's and carries what it was read at, so an old share is never shown for a new distance.
+import { accessAnswerQuery, type AccessAnswer, type AccessMode } from '#lib/api/access.js';
 import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 import { useRasterTileJson } from '#lib/api/layers.js';
 import { isHeldByRun } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
+import {
+	PERCENT_BREAKS,
+	walkingBars,
+	walkingScale,
+	type ChoroplethScale,
+	type ClassTally
+} from '#lib/choropleth/index.js';
+import { CLASSES, scaleColours } from '#lib/colours/index.js';
 import * as msg from '#lib/paraglide/messages.js';
 import { ACCESS_THRESHOLD_PREFIX } from '#lib/stores/resetAll.js';
 import { formatNumber } from '#lib/utils.js';
@@ -15,29 +23,48 @@ import { useQueryClient } from '@tanstack/svelte-query';
 export const ACCESS_STEP_M = 50;
 export const MIN_THRESHOLD_M = 100;
 
+const SHARE_SCALE: ChoroplethScale = {
+	breaks: [...PERCENT_BREAKS],
+	colors: scaleColours('access', CLASSES),
+	min: 0,
+	max: 100
+};
+
 export interface AccessController {
 	/** The distance the control holds; null until the published one is read. */
 	readonly value: number | null;
 	/** The latest answer, with the distance it was read at; it lags `value` while a
 	 *  read is on its way. */
 	readonly answer: AccessAnswer | null;
-	/** `answer` when it is for `value`, else null (still reading). */
+	/** The view of `answer`, which lags the one asked for as its distance does. */
+	readonly mode: AccessMode;
+	/** `answer` when it is the one asked for, else null (still reading). */
 	readonly current: AccessAnswer | null;
-	/** The last read failed; `value` went back to the answered distance, if any. */
+	/** The last read failed; `value` went back to the answered distance, if it was of one. */
 	readonly failed: boolean;
 	set(metres: number): void;
-	/** The legend's title at the answered distance. */
+	/** The legend's title for the answer. */
 	readonly legendTitle: string | null;
-	/** The squares at the answered distance: a raster's TileJSON, null when the view has
-	 *  none, undefined while the published raster stands. */
-	readonly rasterUrl: string | null | undefined;
+	/** The answer's squares and residents: per class within a distance, per bar of the
+	 *  chart (`walkingBars`) by distance. */
+	readonly tally: ClassTally | null;
+	/** The answer's squares: the TileJSON of their raster, and of the one of those whose
+	 *  walk is past the search, each null when there is none. Null while the published
+	 *  raster stands. */
+	readonly paint: { url: string | null; none: string | null; scale: ChoroplethScale } | null;
 }
 
 /** `key`: the destination of the access metric on the map, or null. `version`: the
  *  published results; new ones are read anew. `areas`: the user's areas are on the map,
  *  so their figures are read too. Call during component init. */
 export function createAccessController(
-	input: () => { projectId: string; key: string | null; version: string | null; areas: boolean }
+	input: () => {
+		projectId: string;
+		key: string | null;
+		version: string | null;
+		areas: boolean;
+		mode: AccessMode;
+	}
 ): AccessController {
 	const queryClient = useQueryClient();
 	const slot = $derived.by(() => {
@@ -46,7 +73,12 @@ export function createAccessController(
 	});
 
 	// Read first: it says where the control starts and how far it goes.
-	const publishedQuery = accessAnswerQuery(() => ({ ...input(), threshold: null }));
+	const publishedQuery = accessAnswerQuery(() => ({
+		...input(),
+		mode: 'within',
+		threshold: null,
+		breaks: PERCENT_BREAKS
+	}));
 	const limits = $derived(publishedQuery.data?.view ?? null);
 
 	/** The distance chosen in this visit, per slot: later than the stored one. */
@@ -61,14 +93,21 @@ export function createAccessController(
 		const reachable = Math.min(metres, limits.horizon_m);
 		return Math.max(MIN_THRESHOLD_M, Math.floor(reachable / ACCESS_STEP_M) * ACCESS_STEP_M);
 	});
-	const query = accessAnswerQuery(() => ({
-		...input(),
-		threshold: value === limits?.published.threshold_m ? null : value
-	}));
-	/** What an answer is of, whatever its distance: another destination's, or another
+	/** The view to read: the walking distance only once the search it is counted up to is known. */
+	const asked = $derived(
+		input().mode === 'distance' && limits
+			? { mode: 'distance' as const, threshold: null, breaks: walkingBars(limits.horizon_m) }
+			: {
+					mode: 'within' as const,
+					threshold: value === limits?.published.threshold_m ? null : value,
+					breaks: PERCENT_BREAKS
+				}
+	);
+	const query = accessAnswerQuery(() => ({ ...input(), ...asked }));
+	/** What an answer is of, whatever its view or distance: another destination's, or another
 	 *  run's, is never shown for it. */
 	const scope = $derived(slot && [slot, input().version, input().areas].join('|'));
-	// Kept while another distance is read, or held back by a run (409).
+	// Kept while another one is read, or held back by a run (409).
 	let last = $state.raw<{ scope: string; answer: AccessAnswer } | null>(null);
 	$effect(() => {
 		if (scope && query.data) last = { scope, answer: query.data };
@@ -76,41 +115,72 @@ export function createAccessController(
 	const answer = $derived(
 		query.data ?? (last?.scope === scope ? last.answer : null) ?? publishedQuery.data ?? null
 	);
-	const current = $derived(answer && answer.threshold === value ? answer : null);
+	const current = $derived(
+		answer?.mode === asked.mode && (asked.mode === 'distance' || answer.threshold === value)
+			? answer
+			: null
+	);
 
 	/** The distance that could not be read; the control then goes back to the answered
 	 *  one. The stored one stays, to be asked for at the next visit. */
 	let refused = $state<{ scope: string; metres: number } | null>(null);
 	$effect(() => {
-		if (!slot || !scope || !query.isError || query.data || !answer || value === null) return;
+		if (
+			asked.mode === 'distance' ||
+			!slot ||
+			!scope ||
+			!query.isError ||
+			query.data ||
+			!answer ||
+			value === null
+		)
+			return;
 		if (isHeldByRun(query.error)) return;
 		refused = { scope, metres: value };
 		chosen = { slot, metres: answer.threshold };
 	});
 	const publishedFailure = lastFailure(publishedQuery);
+	const failure = lastFailure(query);
 	const failed = $derived(
-		(refused !== null && refused.scope === scope && refused.metres !== value) ||
+		(asked.mode === 'distance'
+			? !current && failure.current !== null && !isHeldByRun(failure.current)
+			: refused !== null && refused.scope === scope && refused.metres !== value) ||
 			(!limits && publishedFailure.current !== null && !isHeldByRun(publishedFailure.current))
 	);
 
-	const rasterUrl = $derived.by(() => {
+	const paint = $derived.by(() => {
 		const { projectId, areas } = input();
 		// At the published distance the view's squares are the published ones.
-		if (!answer || areas || !answer.view.exploratory) return undefined;
-		const key = answer.view.raster_key;
-		return key ? `/api/v1/projects/${projectId}/rasters/${key}.json` : null;
+		if (!answer || areas || !answer.view.exploratory) return null;
+		const { raster_key, distance_raster_key, no_result_raster_key, horizon_m } = answer.view;
+		const url = (key: string | null) =>
+			key ? `/api/v1/projects/${projectId}/rasters/${key}.json` : null;
+		return answer.mode === 'distance'
+			? {
+					url: url(distance_raster_key),
+					none: url(no_result_raster_key),
+					scale: walkingScale(horizon_m)
+				}
+			: { url: url(raster_key), none: null, scale: SHARE_SCALE };
 	});
 	// The server prunes old view rasters: one gone is written again by reading its view
 	// again, once per address.
-	const tileJson = useRasterTileJson(() => rasterUrl ?? null);
+	const rasters = [() => paint?.url ?? null, () => paint?.none ?? null].map((url) => ({
+		url,
+		tileJson: useRasterTileJson(url)
+	}));
 	const retried: string[] = []; // not reactive: read only by the effect below
 	$effect(() => {
-		const url = rasterUrl;
-		if (!url || !tileJson.failed || retried.includes(url)) return;
-		retried.push(url);
-		void query
-			.refetch()
-			.then(() => queryClient.resetQueries({ queryKey: queryKeys.rasterTileJson(url) }));
+		const gone = rasters.flatMap(({ url, tileJson }) => {
+			const address = url();
+			return address && tileJson.failed && !retried.includes(address) ? [address] : [];
+		});
+		if (!gone.length) return;
+		retried.push(...gone);
+		void query.refetch().then(() => {
+			for (const url of gone)
+				void queryClient.resetQueries({ queryKey: queryKeys.rasterTileJson(url) });
+		});
 	});
 
 	return {
@@ -119,6 +189,9 @@ export function createAccessController(
 		},
 		get answer() {
 			return answer;
+		},
+		get mode() {
+			return answer?.mode ?? 'within';
 		},
 		get current() {
 			return current;
@@ -133,16 +206,19 @@ export function createAccessController(
 			localStorage.setItem(slot, String(metres));
 		},
 		get legendTitle() {
-			return (
-				answer &&
-				msg.access_threshold_legend({
-					distance: `${formatNumber(answer.threshold)} m`,
-					destination: answer.view.destination_indefinite
-				})
-			);
+			if (!answer) return null;
+			// In metres, as the legend writes the limits of the classes.
+			if (answer.mode === 'distance') return `${msg.access_walking_distance()} (m)`;
+			return msg.access_threshold_legend({
+				distance: `${formatNumber(answer.threshold)} m`,
+				destination: answer.view.destination_indefinite
+			});
 		},
-		get rasterUrl() {
-			return rasterUrl;
+		get tally() {
+			return answer?.view.classes ?? null;
+		},
+		get paint() {
+			return paint;
 		}
 	};
 }

@@ -34,33 +34,60 @@ async function fetchAccessView(
 
 type AccessGroup = AccessView['groups'][number];
 
-/** The views at one distance: the city's, and every area file's groups. */
+/** How a reader sees the access to a destination: the residents within a distance of it,
+ *  or how far the walk to it is. */
+export type AccessMode = 'within' | 'distance';
+
+/** One view: the city's, and every area file's groups. */
 export type AccessAnswer = {
+	mode: AccessMode;
+	/** The distance of a `within` answer; the published one for `distance`. */
 	threshold: number;
 	view: AccessView;
 	areaGroups: AccessGroup[] | null;
 };
 
-/** `key`'s access at `threshold` metres (null: the published one), for the results
- *  `version` names; with `areas`, of the custom areas of every file too. */
+/** `key`'s access within `threshold` metres (null: the published one), or the walking
+ *  distance to it, for the results `version` names, its squares counted at `breaks`;
+ *  with `areas`, of the custom areas of every file too. */
 export function accessAnswerQuery(
 	input: () => {
 		projectId: string;
 		key: string | null;
 		version: string | null;
+		mode: AccessMode;
 		threshold: number | null;
+		breaks: readonly number[];
 		areas: boolean;
 	}
 ) {
 	return createQuery<AccessAnswer | null>(() => {
-		const { projectId, key, version, threshold, areas } = input();
-		const queryKey = queryKeys.accessAnswer(projectId, key ?? '', version ?? '', areas, threshold);
+		const { projectId, key, version, mode, threshold, breaks, areas } = input();
+		const queryKey = queryKeys.accessAnswer(
+			projectId,
+			key ?? '',
+			version ?? '',
+			areas,
+			mode,
+			threshold,
+			breaks
+		);
 		return {
 			queryKey,
 			enabled: browser && !!projectId && !!key && !!version,
 			queryFn: async ({ signal }): Promise<AccessAnswer | null> => {
-				const asked = threshold === null ? {} : { threshold_m: threshold };
-				const view = await fetchAccessView(projectId, key!, asked, signal);
+				const asked: AccessViewQuery =
+					mode === 'distance'
+						? { statistic: 'median_distance' }
+						: threshold === null
+							? {}
+							: { threshold_m: threshold };
+				const view = await fetchAccessView(
+					projectId,
+					key!,
+					{ ...asked, breaks: [...breaks] },
+					signal
+				);
 				if (!view) return null;
 				const files = areas ? view.area_files : [];
 				const areaViews = await Promise.all(
@@ -69,6 +96,7 @@ export function accessAnswerQuery(
 					)
 				);
 				return {
+					mode,
 					threshold: threshold ?? view.published.threshold_m,
 					view,
 					areaGroups: files.length ? areaViews.flatMap((found) => found?.groups ?? []) : null

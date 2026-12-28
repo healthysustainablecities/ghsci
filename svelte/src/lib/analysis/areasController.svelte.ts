@@ -1,6 +1,6 @@
 // The user's own areas on the Analysis page: the measures they can be read by, the one
-// chosen, and what the map and the list draw for it. An access measure is read at the
-// walking distance the access controller holds.
+// chosen, and what the map and the list draw for it. An access measure is read as the
+// access controller has it: within a walking distance, or as that distance.
 import type { AccessController } from '#lib/analysis/accessController.svelte.js';
 import { areaSummaryQuery, type AreaSummary } from '#lib/api/areaSummary.js';
 import { citySummaryQuery } from '#lib/api/citySummary.js';
@@ -19,6 +19,7 @@ import {
 	type AreaMeasure,
 	type AreaRow
 } from '#lib/components/analysis/areaModel.js';
+import { walkingScale } from '#lib/choropleth/index.js';
 import { rangeOfMetric, scaleColours, scaleOfMetric } from '#lib/colours/index.js';
 import * as msg from '#lib/paraglide/messages.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
@@ -31,6 +32,9 @@ export interface AreasController {
 	readonly measure: AreaMeasure | null;
 	/** Its published result, for what the server says of it. */
 	readonly published: WorkspaceIndicatorDescriptor | null;
+	/** How far the walks were searched, when the areas are read by walking distance: their
+	 *  values are then metres. Else null. */
+	readonly horizon: number | null;
 	/** One row per area for that measure, best first; in file order without one.
 	 *  Empty for a project without areas. */
 	readonly rows: AreaRow[];
@@ -53,7 +57,8 @@ export interface AreasController {
 	csv(): string;
 }
 
-/** `onOpen`: the areas have just been opened, once, as `opens` asked.
+/** `onOpen`: the areas have just been opened, once, as `opens` asked. `onSelect`: the
+ *  reader has chosen a measure, or the grid.
  *  Call during component init. */
 export function createAreasController(
 	input: () => {
@@ -63,7 +68,8 @@ export function createAreasController(
 		opens: boolean;
 		access: AccessController;
 	},
-	onOpen: () => void
+	onOpen: () => void,
+	onSelect: () => void
 ): AreasController {
 	const projectId = () => input().projectId;
 	const items = $derived(input().workspace?.area_indicators.items ?? []);
@@ -100,23 +106,28 @@ export function createAreasController(
 	const published = $derived(items.find((item) => item.slug === slug) ?? null);
 	/** The access figures at the distance on screen, for an access measure. */
 	const answer = $derived(published?.access_key ? input().access.answer : null);
+	const horizon = $derived(answer?.mode === 'distance' ? answer.view.horizon_m : null);
 	const measure = $derived.by(() => {
 		const chosen = measures.find((item) => item.slug === slug) ?? null;
+		if (!chosen || !answer) return chosen;
+		if (horizon !== null) return { ...chosen, unitLabel: 'm', cityValue: null };
 		// The areas of an access metric read against the city at the answered distance.
-		return chosen && answer
-			? { ...chosen, cityValue: answer.view.groups[0]?.value ?? null }
-			: chosen;
+		return { ...chosen, cityValue: answer.view.groups[0]?.value ?? null };
 	});
 	const summary = $derived.by(() => {
 		const stored = summaryQuery.data;
 		const groups = answer?.areaGroups;
 		const shown = slug;
 		if (!stored || !groups || !shown) return stored;
-		const values = Object.fromEntries(groups.map((group) => [group.feature_id, group.value]));
+		// A walk past the search has no value: one just past it puts it in the last class.
+		const past = horizon === null ? null : horizon + 1;
+		const values = Object.fromEntries(
+			groups.map((group) => [group.feature_id, group.value ?? past])
+		);
 		return {
 			...stored,
 			features: stored.features.map((feature) => {
-				// No value at this distance: absent, as the summary has it.
+				// No value in this view: absent, as the summary has it.
 				const properties = { ...(feature.properties as Record<string, unknown>) };
 				const value = values[String(feature.id)];
 				if (value == null) delete properties[shown];
@@ -125,9 +136,10 @@ export function createAreasController(
 			})
 		};
 	});
-	const rows = $derived(areaRows(summary, measure?.slug ?? null));
+	const rows = $derived(areaRows(summary, measure?.slug ?? null, horizon));
 	const frame = $derived.by<AreaFrame | null>(() => {
 		if (!summary || !measure) return null;
+		if (horizon !== null) return { summary, measure, scale: walkingScale(horizon) };
 		const { key, topic, unit } = measure;
 		const ramp = (classes: number) => scaleColours(scaleOfMetric(key, topic), classes);
 		return { summary, measure, scale: areaScale(rows, unit, ramp, rangeOfMetric(key)) };
@@ -142,6 +154,9 @@ export function createAreasController(
 		},
 		get published() {
 			return published;
+		},
+		get horizon() {
+			return horizon;
 		},
 		get rows() {
 			return rows;
@@ -166,7 +181,10 @@ export function createAreasController(
 				city: stored.region_population
 			};
 		},
-		select: (next) => (slug = next),
+		select(next) {
+			slug = next;
+			onSelect();
+		},
 		csv: () => (summaryQuery.data ? areaCsv(summaryQuery.data) : '')
 	};
 }
