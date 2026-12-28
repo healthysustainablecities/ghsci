@@ -31,10 +31,10 @@ from starlette.background import BackgroundTask
 from starlette.responses import FileResponse
 
 from ghsci.api.attribution import credit_links, published_credits
+from ghsci.api.class_counts import cell_class_counts, checked_breaks
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.downloads import file_response, geojson_file
 from ghsci.api.etag import NOT_MODIFIED, PRIVATE_REVALIDATE, etagged_json
-from ghsci.api.layers_service import choropleth_values
 from ghsci.api.maintenance_service import clear_indicator_results
 from ghsci.api.map_generation import published_snapshot, resolve_current_map_generation
 from ghsci.api.openapi import content, problem_responses
@@ -53,7 +53,6 @@ from ghsci.api.project_db import (
 from ghsci.distributions import class_totals, painted, percentile_sample
 from ghsci.indicators.methodology import recorded_methodology
 from ghsci.settings.project_config import ProjectConfig
-from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.grid_layers import result_set_values
@@ -68,9 +67,6 @@ router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 #: the drawing feed's feature cap rather than the record lists' 200: a result
 #: set that fitted the unpaged answer this route gave before still arrives whole.
 MAX_VALUES_PAGE = 50_000
-
-_MAX_BREAKS = 24
-"""The most a distribution chart asks for; a legend has at most nine classes."""
 
 
 def _reject_compute_intermediate(rs: Any) -> None:
@@ -243,18 +239,6 @@ class IndicatorValueClassesResponse(BaseModel):
     grain has no population."""
 
 
-def _checked_breaks(breaks: list[float]) -> list[float]:
-    """The breaks of one classification, or 422: finite, strictly increasing and
-    few. Anything else divides no map into classes."""
-    if len(breaks) > _MAX_BREAKS:
-        raise _unprocessable(f"at most {_MAX_BREAKS} breaks")
-    if not all(math.isfinite(b) for b in breaks) or any(
-        later <= earlier for earlier, later in zip(breaks, breaks[1:], strict=False)
-    ):
-        raise _unprocessable("breaks must be finite and strictly increasing")
-    return breaks
-
-
 @router.get(
     "/{project_id}/indicator-results/{result_set_id}/values",
     status_code=status.HTTP_200_OK,
@@ -321,7 +305,7 @@ async def get_indicator_result_values(
         raise _unprocessable("minimum must be finite")
     if breaks is not None and fmt != "classes":
         raise _unprocessable("breaks is supported only for format=classes")
-    cuts = _checked_breaks(breaks or [])
+    cuts = checked_breaks(breaks or [])
 
     def _read() -> (
         IndicatorValuesResponse
@@ -349,15 +333,12 @@ async def get_indicator_result_values(
                 and (floor is None or painted(value) >= floor)
             }
             if fmt == "classes":
-                # The people a class's share is of: each cell's whole population, as
-                # the Population map shows it, not the region-overlap weight a city
-                # figure uses. Only the grid has people.
-                people = (
-                    choropleth_values(project_backend, LAYER_REGISTRY["population"])
+                # Only the grid has people.
+                cells, population = (
+                    cell_class_counts(project_backend, shown, cuts)
                     if grain == "grid_cell"
-                    else None
+                    else class_totals(shown, cuts)
                 )
-                cells, population = class_totals(shown, cuts, people or None)
                 return IndicatorValueClassesResponse(
                     result_set_id=result_set_id,
                     indicator_slug=rs.indicator_slug,

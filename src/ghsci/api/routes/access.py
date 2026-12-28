@@ -12,6 +12,7 @@ and answered with ``exploratory: false``; a client cannot say so itself.
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -21,6 +22,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.attribution import published_generation
+from ghsci.api.class_counts import cell_class_counts, checked_breaks
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import ensure_project_readable, open_project_backend_or_404
@@ -34,6 +36,7 @@ from ghsci.indicators.access_views import (
     region_view,
     scored_key,
     search_horizon,
+    square_values,
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.custom_areas import area_slug
@@ -43,7 +46,7 @@ from ghsci.indicators.builtins.destinations import (
 )
 from ghsci.indicators.registry import indicator_registry
 from ghsci.launch.run_launcher import resolve_paths
-from ghsci.orchestration.rasters import view_raster_key
+from ghsci.orchestration.rasters import past_search, view_raster_key
 from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import FeatureId, ProjectId
@@ -71,6 +74,20 @@ class AreaFile(BaseModel):
     """What ``unit=area:<source_id>`` names."""
     name: str | None
     """The file as uploaded, when known."""
+
+
+class AccessViewClasses(BaseModel):
+    """The squares and residents in each class of the view's map, for its legend."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    breaks: list[float]
+    """The breaks counted at, as asked: ``len(breaks) + 1`` classes, low to high."""
+    cells: list[int]
+    """Squares in each class. A value at a break is in the class above it; a median
+    walk past the search is in the last class."""
+    population: list[float] | None
+    """The residents of each class's squares; ``None`` with no population."""
 
 
 class AccessViewResponse(BaseModel):
@@ -104,6 +121,8 @@ class AccessViewResponse(BaseModel):
     """The key of the squares whose median walking distance is past the search
     (value ``1.0``, no value elsewhere). ``None`` for an area file's view, and with no
     such square."""
+    classes: AccessViewClasses | None
+    """The view's squares counted at ``breaks``; ``None`` when none were given."""
 
 
 @lru_cache(maxsize=4)
@@ -166,6 +185,14 @@ async def get_access_view(
     scoring: Annotated[Scoring | None, Query()] = None,
     slope: Annotated[float | None, Query()] = None,
     statistic: Annotated[Statistic | None, Query()] = None,
+    breaks: Annotated[
+        list[float] | None,
+        Query(
+            description="Count the view's squares and their residents in the classes "
+            "these limits divide them into (repeat the parameter, low to high). "
+            "``unit=region`` only.",
+        ),
+    ] = None,
 ) -> AccessViewResponse:
     """The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or
     per custom area of one file, under the threshold, scoring and statistic asked
@@ -179,8 +206,16 @@ async def get_access_view(
     - 409 ``precondition_failed`` before the analysis has published ``key``'s access,
       or when the published snapshot holds no per-point distances.
     - 422 for a threshold that is not a multiple of 50 m, or beyond the search
-      horizon (named in the detail).
+      horizon (named in the detail); for ``breaks`` that are not finite, strictly
+      increasing and few, or given with an area file.
     """
+    if breaks is not None:
+        checked_breaks(breaks)
+        if unit != "region":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="breaks is supported only for unit=region",
+            )
     ensure_project_readable(request, project_id)
     if access_share_slug(scored_key(key)) not in indicator_registry:
         raise NotFoundError("unknown destination", context={"key": key})
@@ -288,6 +323,35 @@ async def get_access_view(
             raster_key = raster(None)
             distance_key = raster("distance")
             no_result_key = raster("no_result")
+        classes = None
+        if breaks is not None:
+            squares = square_values(
+                backend,
+                key,
+                view,
+                network_mode=network_mode,
+                per_point=per_point,
+                published=is_published,
+                input_cache=cache,
+            )
+            scope = reporting_scope_feature_ids(backend, "grid_cell")
+            if view.statistic == "median_distance":
+                squares = {
+                    fid: math.inf if past_search(value, horizon) else value
+                    for fid, value in squares.items()
+                }
+            cells, population = cell_class_counts(
+                backend,
+                {
+                    fid: value
+                    for fid, value in squares.items()
+                    if value is not None and (scope is None or fid in scope)
+                },
+                breaks,
+            )
+            classes = AccessViewClasses(
+                breaks=breaks, cells=cells, population=population
+            )
         noun, indefinite = destination_names(key)
         return AccessViewResponse(
             key=key,
@@ -308,6 +372,7 @@ async def get_access_view(
             raster_key=raster_key,
             distance_raster_key=distance_key,
             no_result_raster_key=no_result_key,
+            classes=classes,
         )
 
     return await get_db_gate(request).run(_read, label="access:view")

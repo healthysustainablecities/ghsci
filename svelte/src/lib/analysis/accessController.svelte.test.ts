@@ -28,7 +28,8 @@ const view = (key: string, threshold: number, unit = 'region', published = 500):
 	groups: [{ feature_id: unit, name: null, value: threshold / 100 }],
 	raster_key: unit === 'region' ? `${key}-${threshold}` : null,
 	distance_raster_key: null,
-	no_result_raster_key: null
+	no_result_raster_key: null,
+	classes: null
 });
 const ok = (data: unknown) => ({ data, error: undefined, response: { status: 200 } });
 const refused = (code: string, status = 409) => ({

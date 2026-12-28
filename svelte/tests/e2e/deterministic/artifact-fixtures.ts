@@ -1144,7 +1144,8 @@ export async function installArtifactFixture(
 				groups: [],
 				raster_key: null,
 				distance_raster_key: WALK_KEY,
-				no_result_raster_key: null
+				no_result_raster_key: null,
+				classes: null
 			} satisfies components['schemas']['AccessViewResponse']);
 		// The data credits the results map shows before the basemap's.
 		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/attribution`) {

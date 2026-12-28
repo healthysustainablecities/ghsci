@@ -168,6 +168,40 @@ def _ok(city: City, key: str, **params: Any) -> dict[str, Any]:
     return body
 
 
+def _classes(city: City, key: str, breaks: list[float]) -> dict[str, Any]:
+    """The classes of the stored squares' share (``format=classes``)."""
+    result_set = city.current[grid_access_slug(key)]
+    response = city.client.get(
+        f"/api/v1/projects/{city.project_id}/indicator-results/{result_set.id}/values",
+        params={"format": "classes", "breaks": breaks},
+    )
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def _medians(city: City, key: str) -> dict[Any, float | None]:
+    return square_values(
+        city.project,
+        key,
+        _share(500).model_copy(update={"statistic": "median_distance"}),
+        network_mode=city.network_mode,
+        per_point=city.per_point,
+    )
+
+
+def _no_result_squares(city: City, key: str) -> int:
+    """The squares whose median walk is ``None`` or past the search."""
+    horizon = _ok(city, key)["horizon_m"]
+    return sum(m is None or m > horizon for m in _medians(city, key).values())
+
+
+def _squares_with_a_point(city: City, key: str) -> int:
+    """The squares with a street point that the methodology analyses, whether the
+    point reaches ``key`` or not: those the map draws."""
+    return len(_medians(city, key))
+
+
 def _figures(body: dict[str, Any]) -> dict[str, float | None]:
     return {group["feature_id"]: group["value"] for group in body["groups"]}
 
@@ -732,3 +766,55 @@ def test_the_two_rasters_draw_the_median_of_all_points(city: City) -> None:
     ).to_pylist()
     reached = {p["grid_id"] for p in points if p[distance_slug(SHORT)] is not None}
     assert reached & {str(fid) for fid in no_result}
+
+
+# --- The squares and residents in each class of the map. ---
+
+
+def test_the_view_counts_its_squares_at_the_limits_asked(city: City) -> None:
+    breaks: list[float] = [20, 40, 60, 80]
+    view = _ok(city, SHORT, breaks=breaks)["classes"]
+    stored = _classes(city, SHORT, breaks)
+    assert view["breaks"] == breaks
+    assert view["cells"] == stored["cells"]
+    # Sums of the same fractions in another order.
+    assert view["population"] == pytest.approx(stored["population"])
+    assert sum(view["population"]) > 0
+
+
+def test_squares_that_reach_nothing_are_in_the_last_class(city: City) -> None:
+    near = _ok(city, SHORT, statistic="median_distance", breaks=[500, 1000])["classes"]
+    assert near["breaks"] == [500, 1000]
+    assert near["cells"][-1] >= _no_result_squares(city, SHORT) > 0
+    assert sum(near["cells"]) == _squares_with_a_point(city, SHORT)
+
+
+def test_only_squares_in_the_reporting_scope_count(
+    city: City, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    squares = list(_medians(city, SHORT))
+    half = set(squares[: len(squares) // 2])
+
+    def scope(backend: Any, grain: str) -> Any:
+        if grain == "grid_cell":
+            return half
+        return reporting_scope_feature_ids(backend, grain)
+
+    monkeypatch.setattr(access_route, "reporting_scope_feature_ids", scope)
+    body = _ok(city, SHORT, statistic="median_distance", breaks=[500])
+    assert sum(body["classes"]["cells"]) == len(half) < len(squares)
+
+
+def test_no_limits_no_counts(city: City) -> None:
+    assert _ok(city, SHORT)["classes"] is None
+
+
+@pytest.mark.parametrize("breaks", [[2, 1], [1, 1], list(range(25))])
+def test_bad_limits_are_422(city: City, breaks: list[float]) -> None:
+    assert _get(city, SHORT, breaks=breaks).status_code == 422
+
+
+def test_limits_are_of_the_whole_city_only(city: City) -> None:
+    """An area view has no squares of its own."""
+    response = _get(city, SHORT, unit=f"area:{city.file_id}", breaks=[50])
+    assert response.status_code == 422
