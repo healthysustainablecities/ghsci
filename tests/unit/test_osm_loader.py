@@ -266,6 +266,9 @@ def test_osm_prepared_pbf_is_durable_reused_and_checksum_validated(
     loader = OsmLoader()
     raw = loader.fetch_raw(ctx)
     first = loader.standardize(ctx, raw)
+    # A clipped asset proves coverage by its requested bounds, even if the
+    # original header lacked them. The requirement does not change the parse.
+    ctx.params["require_network_coverage"] = True
     second = loader.standardize(ctx, raw)
     prepared = PreparedOsmAsset.model_validate(
         second.metadata_json[PREPARED_OSM_METADATA_KEY]
@@ -1201,3 +1204,26 @@ def test_the_conversion_never_forks_a_process_with_threads(
         multiprocessing.set_start_method(before, force=True)
 
     assert seen == ["forkserver"]
+
+
+@pytest.mark.unit
+def test_legacy_rejects_missing_bounds_before_osm_conversion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.loaders.builtins import osm
+
+    pbf = tmp_path / "tiny.osm.pbf"
+    _write_tiny_pbf(pbf)
+    ctx = _make_ctx(tmp_path)
+    ctx.params.update(source_path=str(pbf), require_network_coverage=True)
+    loader = OsmLoader()
+    raw = loader.fetch_raw(ctx)
+
+    def unexpected(**kwargs: object) -> None:
+        pytest.fail("A source with unknown coverage reached QuackOSM")
+
+    monkeypatch.setattr(osm, "_convert_pbf_to_parquet", unexpected)
+    with pytest.raises(ExpectationSuiteFailed, match="coverage bounds") as error:
+        loader.standardize(ctx, raw)
+    assert error.value.context["error_code"] == "osm_source_coverage_unknown"
+    assert error.value.context["ingestion_run_id"] == str(ctx.ingestion_run_id)
