@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { around } from '#lib/i18n/around.js';
+	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatBytes } from '#lib/utils.js';
 
@@ -19,22 +20,25 @@
 		maxSizeBytes,
 		disabled = false,
 		hint,
-		onselect,
-		onreject
+		error = null,
+		onselect
 	}: {
 		accept?: string;
 		maxSizeBytes?: number;
 		disabled?: boolean;
 		hint?: string;
+		/** Why the file chosen could not be used, from the caller that tried. */
+		error?: string | null;
 		onselect: (file: File) => void;
-		onreject?: (reason: string) => void;
 	} = $props();
 
 	const [promptBefore, promptAfter] = around((choose) => m.dropzone_prompt({ choose }));
 
+	const uid = $props.id();
 	let input: HTMLInputElement;
 	let dragActive = $state(false);
-	let error = $state<string | null>(null);
+	let refused = $state<string | null>(null);
+	const problem = $derived(refused ?? error);
 
 	const acceptedExts = $derived(
 		accept
@@ -60,11 +64,10 @@
 		if (!file) return;
 		const reason = validate(file);
 		if (reason) {
-			error = reason;
-			onreject?.(reason);
+			refused = reason;
 			return;
 		}
-		error = null;
+		refused = null;
 		onselect(file);
 	}
 
@@ -91,6 +94,7 @@
 	<button
 		type="button"
 		{disabled}
+		aria-describedby={problem ? `${uid}-error` : undefined}
 		onclick={() => input.click()}
 		ondragover={onDragOver}
 		ondragleave={() => (dragActive = false)}
@@ -129,7 +133,5 @@
 		onchange={onInputChange}
 	/>
 
-	{#if error}
-		<p class="text-destructive text-sm" role="alert" aria-live="polite">{error}</p>
-	{/if}
+	<FieldError id="{uid}-error" message={problem} />
 </div>

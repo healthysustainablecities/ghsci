@@ -58,7 +58,8 @@
 	--muted-foreground: oklch(0.508 0.016 257);
 	--accent: oklch(0.92 0.008 255);
 	--accent-foreground: oklch(0.22 0.014 258);
-	--destructive: oklch(0.55 0.22 27);
+	/* Dark enough to read on its own 10-15 % tint (WCAG 1.4.3). */
+	--destructive: oklch(0.5 0.21 27);
 	--border: oklch(0.903 0.005 255);
 	--input: oklch(0.878 0.007 255);
 	/* Near-neutral slate, drawn SOLID at 2px by every control. The saturated blue
@@ -205,6 +206,10 @@
 }
 
 @layer base {
+	/* Browsers never let a fieldset be narrower than its longest line. */
+	fieldset {
+		min-width: 0;
+	}
 	* {
 		@apply border-border outline-ring/50;
 	}

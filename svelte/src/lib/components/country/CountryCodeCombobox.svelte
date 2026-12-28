@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { Check, ChevronsUpDown, Search } from '@lucide/svelte';
+	import { Check, ChevronsUpDown } from '@lucide/svelte';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
+	import { SearchField } from '#lib/components/ui/search-field/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { compareText } from '#lib/utils.js';
 
@@ -14,12 +15,15 @@
 		id,
 		value = $bindable(''),
 		countries = [],
+		notice,
 		'aria-describedby': describedBy,
 		onchange
 	}: {
 		id?: string;
 		value?: string;
 		countries?: CountryOption[];
+		/** Why there is no country to choose from, while there is none. */
+		notice?: string | null;
 		'aria-describedby'?: string;
 		onchange?: (code: string) => void;
 	} = $props();
@@ -83,7 +87,7 @@
 		aria-describedby={describedBy}
 		aria-label={name}
 		data-slot="country-code-combobox"
-		class="border-input bg-background hover:bg-accent focus-visible:border-ring focus-visible:ring-ring dark:bg-input/30 flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-sm outline-hidden transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
+		class="border-input bg-background hover:bg-accent focus-visible:border-ring focus-visible:ring-ring dark:bg-input/30 flex h-8 w-full min-w-0 items-center justify-between pointer-coarse:h-11 gap-2 rounded-lg border px-2.5 py-1 text-left text-sm outline-hidden transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
 	>
 		<span class="min-w-0 truncate">
 			{#if selectedCountry}
@@ -108,14 +112,15 @@
 			label={m.country_choose()}
 			shouldFilter={false}
 		>
-			<div class="flex items-center gap-2 border-b px-2.5">
-				<Search class="text-muted-foreground size-4 shrink-0" />
-				<Command.Input
-					bind:value={search}
-					placeholder={m.country_search()}
-					class="placeholder:text-muted-foreground h-9 w-full bg-transparent text-sm outline-hidden"
-				/>
-			</div>
+			<SearchField class="rounded-none border-0 border-b focus-within:ring-0">
+				{#snippet input()}
+					<Command.Input
+						bind:value={search}
+						placeholder={m.country_search()}
+						class="h-full min-w-0 flex-1"
+					/>
+				{/snippet}
+			</SearchField>
 
 			<!-- `Command.List` IS the listbox, so the empty line is its sibling, not its
 				 child — a non-option inside a listbox is read as one. Viewport is what
@@ -137,7 +142,7 @@
 					{/each}
 				</Command.Viewport>
 			</Command.List>
-			<Command.Empty>{m.country_none()}</Command.Empty>
+			<Command.Empty>{notice ?? m.country_none()}</Command.Empty>
 		</Command.Root>
 	</Popover.Content>
 </Popover.Root>

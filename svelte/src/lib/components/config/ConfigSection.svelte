@@ -28,7 +28,7 @@
 		<div class="flex items-center gap-1.5">
 			<h1 class="text-2xl font-semibold tracking-tight">{title}</h1>
 			{#if hint}
-				<HelpHint content={hint} {title} />
+				<HelpHint content={hint} {title} class="pointer-coarse:-my-2.5" />
 			{/if}
 		</div>
 		{#if description}

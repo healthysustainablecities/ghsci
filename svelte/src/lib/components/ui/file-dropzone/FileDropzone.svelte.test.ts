@@ -20,19 +20,16 @@ test('emits the file when type + size are valid', async () => {
 
 test('rejects a disallowed extension and shows an error', async () => {
 	const onselect = vi.fn();
-	const onreject = vi.fn();
-	const screen = await render(FileDropzone, { accept: '.geojson,.gpkg', onselect, onreject });
+	const screen = await render(FileDropzone, { accept: '.geojson,.gpkg', onselect });
 	selectFile(new File(['x'], 'boundary.txt'));
 	expect(onselect).not.toHaveBeenCalled();
-	expect(onreject).toHaveBeenCalledTimes(1);
 	await expect.element(screen.getByRole('alert')).toBeInTheDocument();
 });
 
 test('rejects a file over the size limit', async () => {
 	const onselect = vi.fn();
-	const onreject = vi.fn();
-	await render(FileDropzone, { accept: '.geojson', maxSizeBytes: 10, onselect, onreject });
+	const screen = await render(FileDropzone, { accept: '.geojson', maxSizeBytes: 10, onselect });
 	selectFile(new File(['x'.repeat(50)], 'big.geojson'));
 	expect(onselect).not.toHaveBeenCalled();
-	expect(onreject).toHaveBeenCalledTimes(1);
+	await expect.element(screen.getByRole('alert')).toBeVisible();
 });

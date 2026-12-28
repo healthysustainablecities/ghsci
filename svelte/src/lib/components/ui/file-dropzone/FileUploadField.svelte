@@ -95,6 +95,7 @@
 		{accept}
 		{maxSizeBytes}
 		disabled={disabled || status === 'uploading'}
+		{error}
 		onselect={handleSelect}
 	/>
 
@@ -103,8 +104,5 @@
 			<Spinner class="size-3.5" aria-hidden="true" />
 			{m.upload_uploading({ filename: filename ?? '' })}
 		</p>
-	{/if}
-	{#if error}
-		<p class="text-destructive mt-2 text-sm" role="alert">{error}</p>
 	{/if}
 {/if}
