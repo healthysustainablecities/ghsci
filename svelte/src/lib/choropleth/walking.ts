@@ -54,6 +54,10 @@ export function foldClasses(tally: ClassTally, breaks: readonly number[]): Class
 /** A limit as a scale in km writes it: 0.25, 1.5, 2. */
 export const kilometres = (metres: number): string => formatNumber(metres / 1000);
 
+/** The same with its unit, to end a range: 0.25 km. */
+export const kilometresText = (metres: number): string =>
+	formatNumber(metres / 1000, { style: 'unit', unit: 'kilometer' });
+
 const distanceText = (metres: number, digits: number): string =>
 	Math.round(metres) < 1000
 		? formatNumber(Math.round(metres), { style: 'unit', unit: 'meter' })

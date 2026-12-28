@@ -105,7 +105,15 @@ test('starts at the published distance and remembers the chosen one per project'
 	// One read, and one set of tiles: the published raster is this view's.
 	expect(reads()).toBe(1);
 	expect(first.store.paint).toBeNull();
-	expect(first.store.legendTitle).toMatch(/500 m of a bar/);
+	expect(first.store.legend).toMatchObject({
+		title: 'Residents within 500 m (%)',
+		fullName: 'Residents within 500 m of a bar',
+		about: {
+			summary:
+				"A square's value is the share of its street points within 500 m of a bar. It is not a count of residents."
+		},
+		notes: ['Uncoloured squares have no street to measure from.']
+	});
 	first.store.set(800);
 	await vi.waitFor(() => expect(first.store.current?.threshold).toBe(800));
 	expect(first.store.paint?.rasterUrl).toBe('/api/v1/projects/p1/rasters/bar-800.json');
@@ -315,7 +323,15 @@ test('the walking distance is read at the limits of its chart, and painted from 
 	});
 	expect([350, Infinity].map(store.paint!.format!)).toEqual(['350 m', 'More than 2 km']);
 	expect(store.tally?.breaks).toEqual(walkingBars(2000));
-	expect(store.legendTitle).not.toMatch(/500 m/);
+	expect(store.legend).toMatchObject({
+		title: 'Walking distance (km)',
+		fullName: 'Walk to the nearest bar',
+		about: {
+			summary:
+				"The middle walking distance of the square's street points. A point that reaches nothing within 2 km counts as the farthest."
+		},
+		notes: ['Uncoloured squares have no street to measure from.']
+	});
 });
 
 test('a short search is counted and coloured no further than it went', async () => {
@@ -327,7 +343,24 @@ test('a short search is counted and coloured no further than it went', async () 
 	await vi.waitFor(() => expect(store.mode).toBe('distance'));
 	expect(queries()[1].breaks).toEqual(walkingBars(1000));
 	expect(store.paint?.scale).toEqual(walkingScale(1000));
+	expect(store.legend?.notes).toHaveLength(1);
 });
+
+test.each([
+	[700, '>0.5 km includes squares where nothing was found within 700 m.'],
+	[3000, '>2 km includes squares where nothing was found within 3 km.']
+])(
+	'a search of %i m, past the last limit, says what the last class holds',
+	async (search, note) => {
+		get.mockImplementation((_path: string, { params }: { params: Asked }) =>
+			Promise.resolve(ok(walk('bar', params.query.breaks, 'region', search)))
+		);
+		change({ mode: 'distance' });
+		const { store } = await open();
+		await vi.waitFor(() => expect(store.mode).toBe('distance'));
+		expect(store.legend?.notes[1]).toBe(note);
+	}
+);
 
 test('the shares are counted at the percentages, whatever the slider holds', async () => {
 	const { store } = await open();

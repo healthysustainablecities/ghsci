@@ -1,25 +1,41 @@
 import { render } from 'vitest-browser-svelte';
-import { afterAll, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import GraduatedLegend from './GraduatedLegend.svelte';
-import { choroplethScale, fixedScaleFor } from '#lib/choropleth/index.js';
+import {
+	choroplethScale,
+	fixedScaleFor,
+	kilometres,
+	kilometresText,
+	walkingScale
+} from '#lib/choropleth/index.js';
 
 const RAMP = ['#440154', '#3b518b', '#21918c', '#5ec962', '#fde725'];
+const NAMED = { title: 'Walkability', fullName: 'Walkability' };
+const WALK = {
+	title: 'Walking distance (km)',
+	fullName: 'Walk to the nearest bar',
+	scale: walkingScale(2000),
+	format: kilometres,
+	formatUnit: kilometresText
+};
 
 // One browser context serves every test file, so put the viewport back after.
 const DEFAULT_VIEWPORT = [window.innerWidth, window.innerHeight] as const;
 afterAll(() => page.viewport(DEFAULT_VIEWPORT[0], DEFAULT_VIEWPORT[1]));
-// The analysis page's desktop width: the classes start unfolded.
-beforeEach(() => page.viewport(1280, 800));
 
-test('is a table of its classes: each range, its cells and its share of the people', async () => {
+const texts = (screen: { container: Element }, selector: string) =>
+	[...screen.container.querySelectorAll(selector)].map((one) => one.textContent!.trim());
+
+test('is a table of its classes: each range, its share of the squares and of the residents', async () => {
 	// Turin's mapped-transit access, to shape: saturated at the ceiling, on the
 	// fixed 0–100 ruler's five classes.
 	const pct = fixedScaleFor('percent_0_100')!;
 	const scale = choroplethScale([0, 45, 100], pct.classification, RAMP, pct.domain);
 	const screen = await render(GraduatedLegend, {
 		scale,
-		label: 'Access to public transport (mapped stops)',
+		title: 'Access (%)',
+		fullName: 'Access to public transport (mapped stops)',
 		classes: {
 			breaks: [20, 40, 60, 80],
 			cells: [600, 0, 300, 0, 9100],
@@ -29,16 +45,16 @@ test('is a table of its classes: each range, its cells and its share of the peop
 	const table = screen.getByRole('table', {
 		name: 'Access to public transport (mapped stops) by class'
 	});
-	await expect.element(table).toBeVisible();
+	await expect.element(table).toBeInTheDocument();
 	await expect.element(table.getByRole('columnheader').nth(0)).toHaveTextContent('Value');
-	await expect.element(table.getByRole('columnheader').nth(1)).toHaveTextContent('Cells');
-	await expect.element(table.getByRole('columnheader').nth(2)).toHaveTextContent('People');
+	await expect.element(table.getByRole('columnheader').nth(1)).toHaveTextContent('Squares');
+	await expect.element(table.getByRole('columnheader').nth(2)).toHaveTextContent('Residents');
 	// Low to high, as the map's ramp; a share under 1% is not rounded to nothing.
 	const rows = table.getByRole('row');
-	await expect.element(rows.nth(1)).toHaveAccessibleName('0 to 20 600 <1%');
-	await expect.element(rows.nth(2)).toHaveAccessibleName('20 to 40 0 0%');
-	await expect.element(rows.nth(3)).toHaveAccessibleName('40 to 60 300 2%');
-	await expect.element(rows.nth(5)).toHaveAccessibleName('80 to 100 9.1k 98%');
+	await expect.element(rows.nth(1)).toHaveAccessibleName('0 to 20 6% <1%');
+	await expect.element(rows.nth(2)).toHaveAccessibleName('20 to 40 0% 0%');
+	await expect.element(rows.nth(3)).toHaveAccessibleName('40 to 60 3% 2%');
+	await expect.element(rows.nth(5)).toHaveAccessibleName('80 to 100 91% 98%');
 });
 
 test('says the counts are coming, and shows the ranges meanwhile', async () => {
@@ -46,7 +62,7 @@ test('says the counts are coming, and shows the ranges meanwhile', async () => {
 	const scale = choroplethScale(values, { method: 'equal', classes: 3 }, RAMP);
 	const screen = await render(GraduatedLegend, {
 		scale,
-		label: 'Walkability',
+		...NAMED,
 		classes: null,
 		counting: true
 	});
@@ -56,29 +72,82 @@ test('says the counts are coming, and shows the ranges meanwhile', async () => {
 	await expect.element(table.getByRole('rowheader').nth(2)).toHaveAccessibleName('67 to 100');
 });
 
-test('on a phone the classes start folded into the colour strip, still read as a table', async () => {
-	await page.viewport(375, 740);
-	const values = Array.from({ length: 100 }, (_, i) => i + 1);
-	const scale = choroplethScale(values, { method: 'equal', classes: 3 }, RAMP);
-	const screen = await render(GraduatedLegend, { scale, label: 'Walkability', classes: null });
-	const unfold = screen.getByRole('button', { name: 'Show classes' });
-	await expect.element(unfold).toHaveAttribute('aria-expanded', 'false');
-	// The ends of the ruler show; the rows are the screen reader's.
-	await expect.element(screen.getByText('100', { exact: true })).toBeVisible();
-	const table = screen.getByRole('table', { name: 'Walkability by class' });
-	await expect.element(table.getByRole('rowheader').nth(1)).toHaveAccessibleName('34 to 67');
+test.each([375, 1280])(
+	'at %i px the classes start closed, still read as a table',
+	async (width) => {
+		await page.viewport(width, 740);
+		const values = Array.from({ length: 100 }, (_, i) => i + 1);
+		const scale = choroplethScale(values, { method: 'equal', classes: 3 }, RAMP);
+		const notes = ['Uncoloured squares have no street to measure from.'];
+		const screen = await render(GraduatedLegend, {
+			scale,
+			title: 'Walkability (score)',
+			fullName: 'Walkability',
+			notes
+		});
+		const button = screen.getByRole('button', { name: 'Show classes' });
+		await expect.element(button).toHaveAttribute('aria-expanded', 'false');
+		const table = screen.getByRole('table', { name: 'Walkability by class' });
+		await expect.element(table.getByRole('rowheader').nth(1)).toHaveAccessibleName('34 to 67');
+		expect(table.element().closest('.sr-only')).not.toBeNull();
+		expect(screen.getByText(notes[0]).query()).toBeNull();
 
-	await unfold.click();
-	await expect
-		.element(screen.getByRole('button', { name: 'Hide classes' }))
-		.toHaveAttribute('aria-expanded', 'true');
-	await expect.element(screen.getByText('100', { exact: true })).not.toBeInTheDocument();
+		await button.click();
+		await expect
+			.element(screen.getByRole('button', { name: 'Hide classes' }))
+			.toHaveAttribute('aria-expanded', 'true');
+		expect(table.element().closest('.sr-only')).toBeNull();
+		await expect.element(screen.getByText(notes[0])).toBeVisible();
+		// The title says the name already.
+		expect(screen.getByText('Walkability', { exact: true }).query()).toBeNull();
+		// The bar stays.
+		expect(texts(screen, '[data-legend-limit]')).toEqual(['1', '34', '67', '100']);
+
+		await screen.getByRole('button', { name: 'Hide classes' }).click();
+		expect(screen.getByText(notes[0]).query()).toBeNull();
+	}
+);
+
+test('a walking distance: its limits in km, the rest beyond the last, and both shares', async () => {
+	const tally = {
+		breaks: WALK.scale.breaks,
+		cells: [29, 29, 23, 8, 3, 8],
+		population: [45, 23, 21, 7, 2, 2]
+	};
+	const screen = await render(GraduatedLegend, { ...WALK, classes: tally });
+	await expect.element(screen.getByText(WALK.title)).toBeVisible();
+	expect(texts(screen, '[data-legend-limit]')).toEqual(['0', '0.25', '0.5', '1', '1.5', '2', '>2']);
+	expect(screen.getByText(WALK.fullName).query()).toBeNull();
+
+	await screen.getByRole('button', { name: 'Show classes' }).click();
+	await expect.element(screen.getByText(WALK.fullName)).toBeVisible();
+	expect(texts(screen, 'tbody th [aria-hidden]:not(:empty)')).toEqual([
+		'0–0.25 km',
+		'0.25–0.5 km',
+		'0.5–1 km',
+		'1–1.5 km',
+		'1.5–2 km',
+		'>2 km'
+	]);
+	const rows = screen.getByRole('row');
+	await expect.element(rows.nth(1)).toHaveAccessibleName('0 to 0.25 km 29% 45%');
+	await expect.element(rows.nth(6)).toHaveAccessibleName('2 km or more 8% 2%');
+});
+
+test('areas are counted, not shared out', async () => {
+	const screen = await render(GraduatedLegend, {
+		...WALK,
+		countLabel: 'Areas',
+		classes: { breaks: WALK.scale.breaks, cells: [3, 1, 0, 0, 0, 0], population: null }
+	});
+	await expect.element(screen.getByRole('row').nth(1)).toHaveAccessibleName('0 to 0.25 km 3');
+	await expect.element(screen.getByRole('columnheader').nth(1)).toHaveTextContent('Areas');
 });
 
 test('counts that cannot be had leave the ranges readable, not a table busy for good', async () => {
 	const values = Array.from({ length: 100 }, (_, i) => i + 1);
 	const scale = choroplethScale(values, { method: 'equal', classes: 3 }, RAMP);
-	const screen = await render(GraduatedLegend, { scale, label: 'Walkability', classes: null });
+	const screen = await render(GraduatedLegend, { scale, ...NAMED, classes: null });
 	const table = screen.getByRole('table', { name: 'Walkability by class' });
 	await expect.element(table).toHaveAttribute('aria-busy', 'false');
 	await expect.element(table.getByRole('row').nth(1)).toHaveAccessibleName('1 to 34');
@@ -90,7 +159,7 @@ test('the eye toggles the layer and says which way it goes', async () => {
 	const onToggleVisible = vi.fn();
 	const screen = await render(GraduatedLegend, {
 		scale,
-		label: 'Walkability',
+		...NAMED,
 		visible: false,
 		onToggleVisible
 	});
@@ -106,15 +175,14 @@ const scaleOf = () =>
 	);
 const ABOUT = { summary: 'Measures walkability.', detail: 'Unit x.', basis: 'Basis y.' };
 
-test('collapsed legend: name, info, eye, opacity, expand; no definition text', async () => {
+test('closed: name, info, eye, opacity, classes; no definition text', async () => {
 	const screen = await render(GraduatedLegend, {
 		scale: scaleOf(),
-		label: 'Walkability',
+		...NAMED,
 		about: ABOUT,
 		onToggleVisible: () => {},
 		opacity: 0.8,
-		onOpacity: () => {},
-		collapsed: true
+		onOpacity: () => {}
 	});
 	await expect.element(screen.getByText('Walkability', { exact: true })).toBeVisible();
 	await expect.element(screen.getByRole('button', { name: 'About Walkability' })).toBeVisible();
@@ -128,7 +196,7 @@ test('the opacity button opens a slider that reports its changes', async () => {
 	const onOpacity = vi.fn();
 	const screen = await render(GraduatedLegend, {
 		scale: scaleOf(),
-		label: 'Walkability',
+		...NAMED,
 		opacity: 0.8,
 		onOpacity
 	});
@@ -143,7 +211,7 @@ test('the opacity button opens a slider that reports its changes', async () => {
 test('stale marks the legend and explains itself inside the info popover', async () => {
 	const screen = await render(GraduatedLegend, {
 		scale: scaleOf(),
-		label: 'Walkability',
+		...NAMED,
 		about: ABOUT,
 		stale: true
 	});
@@ -157,23 +225,21 @@ test('stale marks the legend and explains itself inside the info popover', async
 test('a score that can pass its limits says so at both ends', async () => {
 	const { domain, classification, ends } = fixedScaleFor(null, [-6, 6])!;
 	const scale = { ...choroplethScale([0.5, 8], classification, RAMP, domain), ...ends };
-	const screen = await render(GraduatedLegend, { scale, label: 'Walkability', classes: null });
+	const screen = await render(GraduatedLegend, { scale, ...NAMED, classes: null });
 	const names = screen.getByRole('table', { name: 'Walkability by class' }).getByRole('rowheader');
 	await expect.element(names.nth(0)).toHaveAccessibleName('Under -3.6');
 	await expect.element(names.nth(2)).toHaveAccessibleName('-1.2 to 1.2');
 	await expect.element(names.nth(4)).toHaveAccessibleName('3.6 or more');
 
-	await screen.getByRole('button', { name: 'Hide classes' }).click();
-	const strip = screen.getByTestId('legend-ends');
-	await expect.element(strip).toHaveTextContent('Under -3.6 3.6 or more');
+	expect(texts(screen, '[data-legend-limit]')).toEqual(['<-3.6', '-1.2', '1.2', '>3.6']);
 });
 
 test('marks a benchmark where it falls among the classes, and names it', async () => {
 	const values = Array.from({ length: 101 }, (_, i) => i);
 	const scale = choroplethScale(values, { method: 'quantile', classes: 5 }, RAMP);
-	const screen = await render(GraduatedLegend, { scale, benchmark: 50, collapsed: true });
+	const screen = await render(GraduatedLegend, { scale, ...NAMED, benchmark: 50 });
 	await expect.element(screen.getByText('Benchmark 50')).toBeVisible();
 	// Halfway into the third of five classes.
 	const mark = screen.getByTestId('legend-benchmark').element() as HTMLElement;
-	expect(parseFloat(mark.style.marginLeft)).toBeCloseTo(50, 0);
+	expect(parseFloat(mark.style.left)).toBeCloseTo(50, 0);
 });

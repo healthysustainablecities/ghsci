@@ -9,7 +9,11 @@ import { useRasterTileJson } from '#lib/api/layers.js';
 import { isHeldByRun } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import {
+	exactDistance,
+	kilometres,
+	kilometresText,
 	PERCENT_BREAKS,
+	percentText,
 	walkingBars,
 	walkingScale,
 	walkReading,
@@ -32,6 +36,19 @@ const SHARE_SCALE: ChoroplethScale = {
 	max: 100
 };
 
+/** What the legend says of an access answer. */
+export interface AccessLegend {
+	/** Short, with the unit. */
+	title: string;
+	fullName: string;
+	/** What the value of a square is; null where the published score is not a share. */
+	about: { summary: string } | null;
+	/** What the squares' colours, or their absence, leave unsaid. */
+	notes: string[];
+	format?: (value: number) => string;
+	formatUnit: (value: number) => string;
+}
+
 export interface AccessController {
 	/** The distance the control holds; null until the published one is read. */
 	readonly value: number | null;
@@ -48,14 +65,44 @@ export interface AccessController {
 	/** The last read failed; `value` went back to the answered distance, if it was of one. */
 	readonly failed: boolean;
 	set(metres: number): void;
-	/** The legend's title for the answer. */
-	readonly legendTitle: string | null;
+	/** The legend's words for the answer. */
+	readonly legend: AccessLegend | null;
 	/** The answer's squares and residents: per class within a distance, per bar of the
 	 *  chart (`walkingBars`) by distance. */
 	readonly tally: ClassTally | null;
 	/** The answer's squares; those whose walk is past the search are the ones without a
 	 *  result. Null while the published raster stands. */
 	readonly paint: PaintFrame | null;
+}
+
+function legendOf({ mode, threshold, view }: AccessAnswer): AccessLegend {
+	const notes = [msg.about_blank_squares()];
+	if (mode === 'distance') {
+		const limit = walkingScale(view.horizon_m).breaks.at(-1)!;
+		const horizon = exactDistance(view.horizon_m);
+		if (limit < view.horizon_m)
+			notes.push(msg.access_note_beyond({ limit: kilometresText(limit), horizon }));
+		return {
+			title: msg.access_legend_distance(),
+			fullName: msg.access_chart_title({ destination: view.destination }),
+			about: { summary: msg.access_about_distance({ horizon }) },
+			notes,
+			format: kilometres,
+			formatUnit: kilometresText
+		};
+	}
+	const distance = `${formatNumber(threshold)} m`;
+	const destination = view.destination_indefinite;
+	return {
+		title: msg.access_legend_within({ distance }),
+		fullName: msg.access_legend_within_full({ distance, destination }),
+		about:
+			view.published.scoring === 'binary'
+				? { summary: msg.access_about_within({ distance, destination }) }
+				: null,
+		notes,
+		formatUnit: percentText
+	};
 }
 
 /** `key`: the destination of the access metric on the map, or null. `version`: the
@@ -215,6 +262,7 @@ export function createAccessController(
 	});
 
 	const paint = $derived(paintOf(answer));
+	const legend = $derived(answer && legendOf(answer));
 
 	return {
 		get value() {
@@ -241,14 +289,8 @@ export function createAccessController(
 			chosen = { slot, metres };
 			localStorage.setItem(slot, String(metres));
 		},
-		get legendTitle() {
-			if (!answer) return null;
-			// In metres, as the legend writes the limits of the classes.
-			if (answer.mode === 'distance') return `${msg.access_walking_distance()} (m)`;
-			return msg.access_threshold_legend({
-				distance: `${formatNumber(answer.threshold)} m`,
-				destination: answer.view.destination_indefinite
-			});
+		get legend() {
+			return legend;
 		},
 		get tally() {
 			return answer?.view.classes ?? null;

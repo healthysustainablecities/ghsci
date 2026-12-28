@@ -1,6 +1,7 @@
 // The legend's classes: one row per colour of a `ChoroplethScale`, the range it
-// spans and, once counted (`format=classes`), its cells and its share of the
-// people. Pure, like the scale: the legend component only lays the rows out.
+// spans and, once counted (`format=classes`), its cells and its shares of the squares
+// and of the people; and the limits written under its bar. Pure, like the scale: the
+// legend component only lays them out.
 import type { ChoroplethScale } from './scale';
 
 /** Each class's cells and people, for the breaks they were counted at. */
@@ -21,6 +22,8 @@ export interface LegendClass {
 	open?: 'below' | 'above';
 	/** Null until counted, or when the counts are for other breaks. */
 	cells: number | null;
+	/** The class's share of the cells (0–1); null with none to share. */
+	squares: number | null;
 	/** The class's share of the people (0–1); null with no people to share. */
 	share: number | null;
 }
@@ -33,6 +36,7 @@ export function legendClasses(scale: ChoroplethScale, tally: ClassTally | null):
 		tally.breaks.every((stop, index) => stop === scale.breaks[index])
 			? tally
 			: null;
+	const cells = counted?.cells.reduce((sum, n) => sum + n, 0) ?? 0;
 	const people = counted?.population?.reduce((sum, n) => sum + n, 0) ?? 0;
 	const last = scale.colors.length - 1;
 	const lowest = (value: number) => (scale.whole ? Math.ceil(value) : value);
@@ -48,6 +52,64 @@ export function legendClasses(scale: ChoroplethScale, tally: ClassTally | null):
 		...(scale.open === 'both' && last > 0 && index === 0 && { open: 'below' as const }),
 		...(scale.open && last > 0 && index === last && { open: 'above' as const }),
 		cells: counted?.cells[index] ?? null,
+		squares: counted && cells > 0 ? counted.cells[index] / cells : null,
 		share: counted?.population && people > 0 ? counted.population[index] / people : null
 	}));
+}
+
+/** What is written under the legend's bar; `at` is counted in classes along it. */
+export interface LegendLimit {
+	at: number;
+	text: string;
+}
+
+// The bar's length and the least room between two limits, in ems of their text
+// (`text-2xs`): the legend is 15rem wide, with 0.625rem of padding each side.
+const BAR_EM = 13.7 / 0.6875;
+const GAP_EM = 0.3;
+const widthOf = (text: string) =>
+	[...text].reduce((sum, char) => sum + (/[.,\s]/.test(char) ? 0.3 : 0.63), 0);
+
+/** Each limit under its joint and at both ends, an open end as what lies past its limit
+ *  (">2"). Classes of whole numbers are named in their middle instead: their limits
+ *  fall between two values. */
+export function legendLimits(
+	scale: ChoroplethScale,
+	format: (value: number) => string
+): LegendLimit[] {
+	const rows = legendClasses(scale, null);
+	const count = rows.length;
+	const [first, last] = [rows[0], rows[count - 1]];
+	if (scale.whole || (count === 1 && first.low === first.high))
+		return thinned(
+			rows.map(({ low, high }, index) => ({
+				at: index + 0.5,
+				text: low === high ? format(low) : `${format(low)}–${format(high)}`
+			})),
+			count
+		);
+	const joints = rows.slice(1).map(({ low }, index) => ({ at: index + 1, text: format(low) }));
+	return thinned(
+		[
+			{ at: 0, text: first.open === 'below' ? `<${format(first.high)}` : format(first.low) },
+			// Both ends open: they name the joints beside them already.
+			...(scale.open === 'both' ? joints.slice(1, -1) : joints),
+			{ at: count, text: last.open === 'above' ? `>${format(last.low)}` : format(last.high) }
+		],
+		count
+	);
+}
+
+/** Without every second limit where two would touch, but always with both ends. */
+function thinned(limits: LegendLimit[], count: number): LegendLimit[] {
+	const start = ({ at, text }: LegendLimit) =>
+		// Centred on its joint, or against the end it is at.
+		(at / count) * BAR_EM - widthOf(text) * (at === 0 ? 0 : at === count ? 1 : 0.5);
+	const touch = (one: LegendLimit, next: LegendLimit) =>
+		start(one) + widthOf(one.text) + GAP_EM > start(next);
+	if (!limits.some((limit, index) => index > 0 && touch(limits[index - 1], limit))) return limits;
+	const end = limits.length - 1;
+	const kept = limits.filter((_, index) => index % 2 === 0 || index === end);
+	if (kept.length > 2 && touch(kept.at(-2)!, kept.at(-1)!)) kept.splice(-2, 1);
+	return kept;
 }

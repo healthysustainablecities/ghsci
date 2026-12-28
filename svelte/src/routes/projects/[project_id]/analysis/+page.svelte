@@ -9,7 +9,7 @@
 	// classed by a scale computed client-side from its value summary.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
-	import { untrack } from 'svelte';
+	import { untrack, type ComponentProps } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ChevronDown, Clock, Layers, TriangleAlert } from '@lucide/svelte';
@@ -32,7 +32,10 @@
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { getProjectReadiness } from '#lib/settings/readiness.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
-	import { createAccessController } from '#lib/analysis/accessController.svelte.js';
+	import {
+		createAccessController,
+		type AccessLegend
+	} from '#lib/analysis/accessController.svelte.js';
 	import { createAreasController } from '#lib/analysis/areasController.svelte.js';
 	import AnalysisSidePanel, {
 		type SideView
@@ -46,7 +49,7 @@
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import type { AccessMode, AccessView } from '#lib/api/access.js';
-	import { foldClasses, type ClassTally } from '#lib/choropleth/index.js';
+	import { foldClasses, percentText, type ClassTally } from '#lib/choropleth/index.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import { areaTally } from '#lib/components/analysis/areaModel.js';
@@ -182,6 +185,16 @@
 		mode: accessMode
 	}));
 	// --- the squares on screen ------------------------------------------------------
+	type LegendWords = Omit<AccessLegend, 'about' | 'formatUnit'> &
+		Pick<ComponentProps<typeof GraduatedLegend>, 'about' | 'formatUnit'>;
+	/** The legend's words for a metric read as it is. A unit that explains itself in
+	 *  brackets ("score (0 to 100)") is left to the information button. */
+	const wordsOf = (name: string, unit: string): LegendWords => ({
+		title: unit && !unit.includes('(') ? `${name} (${unit})` : name,
+		fullName: name,
+		notes: [],
+		...(unit.startsWith('%') && { formatUnit: percentText })
+	});
 	/** All the page says of the squares on the map. It is held whole: colours, title,
 	 *  shares and chart change together, once the next tiles are in. */
 	type Picture = {
@@ -189,8 +202,7 @@
 		frame: ResultFrame;
 		metric: PickableMetric | null;
 		paint: PaintFrame;
-		/** The legend's title. */
-		title: string;
+		legend: LegendWords;
 		/** The squares and residents per class of `paint`; null while unknown. */
 		classes: ClassTally | null;
 		counting: boolean;
@@ -203,8 +215,9 @@
 	/** The squares of the reader's choice; null while the walking distance is on its way,
 	 *  since the published ones would say something else. */
 	const wanted = $derived.by<Picture | null>(() => {
-		const { frame, paintFrame, paintedMetric, paintedLabel, classes, classesPending } = results;
-		const { paint, legendTitle, reading } = access;
+		const { frame, paintFrame, paintedMetric, paintedLabel, paintedUnit, classes, classesPending } =
+			results;
+		const { paint, legend, reading } = access;
 		if (!frame || !paintFrame) return null;
 		const of = areas.published ? null : answered;
 		if (!areas.published && accessMode === 'distance' && reading) return null;
@@ -214,7 +227,14 @@
 			frame,
 			metric: paintedMetric,
 			paint: painted,
-			title: (of && legendTitle) || paintedLabel,
+			legend: (of && legend) || {
+				...wordsOf(paintedLabel, paintedUnit),
+				about: paintedMetric && {
+					summary: paintedMetric.summary,
+					detail: `${paintedUnit} · ${paintedMetric.paint.grainLabel}`,
+					basis: paintedMetric.paint.basisNote
+				}
+			},
 			classes: of ? of.tally && foldClasses(of.tally, painted.scale.breaks) : classes,
 			counting: !of && classesPending,
 			access: of
@@ -617,12 +637,14 @@
 					</p>
 				{/if}
 			</div>
-			<!-- The legend: name, ⓘ, eye, opacity and the colour strip, folded; its
-				 class table one click away. It stays when the surface is hidden: it is
+			<!-- The legend: title, ⓘ, eye, opacity and the bar of colours; its class
+				 table is one click away. It stays when the surface is hidden: it is
 				 how the surface comes back. -->
 			{#if areaFrame}
 				<!-- No colours to key when the areas overlap: the map draws outlines. -->
 				{#if !areaFrame.summary.file_overlaps}
+					{@const { label, unitLabel } = areaFrame.measure}
+					{@const words = access.legend ?? wordsOf(label, unitLabel)}
 					<div
 						data-testid="areas-legend"
 						class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md"
@@ -630,10 +652,12 @@
 						<GraduatedLegend
 							scale={areaFrame.scale}
 							classes={areaTally(areas.rows, areaFrame.scale)}
-							label={access.legendTitle ?? areaFrame.measure.label}
+							title={words.title}
+							fullName={words.fullName}
+							format={words.format}
+							formatUnit={words.formatUnit}
 							countLabel={msg.legend_column_areas()}
 							reference={areas.reference}
-							collapsed
 						/>
 					</div>
 				{/if}
@@ -657,7 +681,6 @@
 					</span>
 				</div>
 			{:else if picture}
-				{@const { frame, metric: painted, paint } = picture}
 				<!-- Opaque, so its small text keeps its contrast over any map (WCAG 1.4.3). -->
 				<div
 					data-testid="results-legend"
@@ -667,24 +690,15 @@
 					]}
 				>
 					<GraduatedLegend
-						scale={paint.scale}
+						{...picture.legend}
+						scale={picture.paint.scale}
 						classes={picture.classes}
 						counting={picture.counting}
-						label={picture.title}
-						shareBar={!!frame.item.access_key && picture.access?.mode !== 'distance'}
-						benchmark={frame.item.distribution?.target?.value ?? null}
-						about={painted && !frame.item.access_key
-							? {
-									summary: painted.summary,
-									detail: `${painted.paint.unitLabel} · ${painted.paint.grainLabel}`,
-									basis: painted.paint.basisNote
-								}
-							: null}
+						benchmark={picture.frame.item.distribution?.target?.value ?? null}
 						visible={results.indicatorVisible}
 						opacity={surfaceOpacity.value}
 						onOpacity={(value) => surfaceOpacity.set(value)}
 						stale={selectedMark === 'stale'}
-						collapsed
 						onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
 					/>
 				</div>

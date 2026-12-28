@@ -5,6 +5,7 @@ import {
 	exactDistance,
 	foldClasses,
 	kilometres,
+	kilometresText,
 	walkingBars,
 	walkingScale,
 	walkingText,
@@ -52,6 +53,7 @@ test('every class limit is a bar limit, so the bars fold into the classes', () =
 
 test('distances are written in kilometres on the scale and as a reader says them elsewhere', () => {
 	expect([250, 1500, 2000].map(kilometres)).toEqual(['0.25', '1.5', '2']);
+	expect([250, 2000].map(kilometresText)).toEqual(['0.25 km', '2 km']);
 	expect([350, 347.6, 999.7, 1449].map(walkingText)).toEqual(['350 m', '348 m', '1 km', '1.4 km']);
 	expect([700, 1250, 2000].map(exactDistance)).toEqual(['700 m', '1.25 km', '2 km']);
 });

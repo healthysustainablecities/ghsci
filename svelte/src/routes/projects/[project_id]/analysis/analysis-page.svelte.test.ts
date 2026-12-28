@@ -46,10 +46,6 @@ vi.mock('$app/state', async () => await import('../pageMock.svelte'));
 vi.mock('#lib/components/results/ResultsMap.svelte', async () => ({
 	default: (await import('#lib/test/ResultsMapStub.svelte')).default
 }));
-// The legend itself, with the counts it is given: it does not write all of them.
-vi.mock('#lib/components/layers/GraduatedLegend.svelte', async () => ({
-	default: (await import('#lib/test/LegendProbe.svelte')).default
-}));
 
 import Harness from './AnalysisPageTestHarness.svelte';
 import { scaleColours } from '#lib/colours/index.js';
@@ -2806,8 +2802,11 @@ function wireAccess(
 			classes: query.breaks
 				? {
 						breaks: query.breaks,
-						// Under a distance, the distance itself: the counts say what they are of.
-						cells: [...query.breaks, 0].map(() => (walk ? 1 : threshold)),
+						// Within a distance, the shares say which: 25 % and 75 % for 500 m, 40 % and
+						// 60 % for 800 m.
+						cells: walk
+							? [...query.breaks, 0].map(() => 1)
+							: [threshold, 2000 - threshold, 0, 0, 0],
 						population: [...query.breaks, 0].map(() => 10)
 					}
 				: null
@@ -2929,17 +2928,31 @@ test('paints the square map from the view raster_key at the chosen threshold', a
 	await expect.element(screen.getByRole('slider')).not.toBeInTheDocument();
 });
 
-test('legend reads "People within 800 m of a bar" with a 0–100 % bar and nothing else', async () => {
+/** The legend's shares per class, as written: its squares, then its residents. */
+const WITHIN_500 = ['25% 20%', '75% 20%', '0% 20%', '0% 20%', '0% 20%'];
+const sharesIn = (screen: Awaited<ReturnType<typeof render>>) =>
+	[...screen.getByTestId('results-legend').element().querySelectorAll('tbody tr')].map((row) =>
+		[...row.querySelectorAll('td')].map((cell) => cell.textContent.trim()).join(' ')
+	);
+
+test('the legend within a distance: its title, its limits, and what a square’s value is', async () => {
 	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
 	const legend = screen.getByTestId('results-legend');
 
-	await expect.element(legend.getByText('People within 800 m of a bar')).toBeVisible();
-	await expect.element(legend.getByText('0 %', { exact: true })).toBeVisible();
-	await expect.element(legend.getByText('100 %', { exact: true })).toBeVisible();
-	expect(legend.getByRole('table').query()).toBeNull();
-	expect(legend.getByRole('button', { name: /classes/i }).query()).toBeNull();
+	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
+	await expect.element(legend.getByText('Residents within 800 m (%)')).toBeVisible();
+	await legend.getByRole('button', { name: 'Show classes' }).click();
+	await expect.element(legend.getByText('Residents within 800 m of a bar')).toBeVisible();
+	await expect.element(legend.getByText('20–40%')).toBeVisible();
+	await expect
+		.element(legend.getByText('Uncoloured squares have no street to measure from.'))
+		.toBeVisible();
+	await legend.getByRole('button', { name: 'About Residents within 800 m of a bar' }).click();
+	await expect
+		.element(screen.getByText(/^A square's value is the share of its street points within 800 m/))
+		.toBeVisible();
 });
 
 test('area files follow the threshold', async () => {
@@ -3010,7 +3023,7 @@ test('a view without a raster paints nothing, not the published squares, and say
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
 	const legend = screen.getByTestId('results-legend');
-	await expect.element(legend.getByText('People within 1,500 m of a bar')).toBeVisible();
+	await expect.element(legend.getByText('Residents within 1,500 m (%)')).toBeVisible();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	await expect.element(screen.getByTestId('map-blocked')).toBeVisible();
 	// Below the threshold control, not under it.
@@ -3051,13 +3064,15 @@ test('choosing Distance paints the walking distance, and the address says so', a
 	await paintsWalk(screen);
 	const map = screen.getByTestId('results-map');
 	await expect.element(map).toHaveAttribute('data-colors', scaleColours('access', 6, true).join());
-	await expect.element(screen.getByRole('button', { name: 'Residents' })).toBeVisible();
+	await expect
+		.element(screen.getByRole('button', { name: 'Residents', exact: true }))
+		.toBeVisible();
 	expect(screen.getByRole('slider').query()).toBeNull();
 	// Its classes, counted: two bars of 125 m up to 250 m.
 	const legend = screen.getByTestId('results-legend');
 	await expect
 		.element(legend.getByRole('row').nth(1).getByRole('cell').first())
-		.toHaveTextContent('2');
+		.toHaveTextContent('12%');
 
 	await choice(screen, 'Within').click();
 	expect(written()).toEqual({ metric: 'sp_access_bar_score' });
@@ -3156,7 +3171,7 @@ test.each([
 	await expect.element(map).toHaveAttribute('data-waiting', '');
 	// It says what it is.
 	await expect
-		.element(screen.getByTestId('results-legend').getByText('People within 500 m of a bar'))
+		.element(screen.getByTestId('results-legend').getByText('Residents within 500 m (%)'))
 		.toBeVisible();
 	expect(screen.getByTestId('access-failed').query() !== null).toBe(said);
 });
@@ -3211,8 +3226,13 @@ test('from the areas to the squares under Distance, the ones within 500 m are no
 	// Chosen over the areas: the squares' own distance has not been read.
 	await choice(screen, 'Distance').click();
 	await expect
-		.element(screen.getByTestId('areas-legend').getByText('Walking distance (m)'))
+		.element(screen.getByTestId('areas-legend').getByText('Walking distance (km)'))
 		.toBeVisible();
+	// It counts areas, and says nothing of squares.
+	const areasLegend = screen.getByTestId('areas-legend');
+	await areasLegend.getByRole('button', { name: 'Show classes' }).click();
+	await expect.element(areasLegend.getByRole('columnheader', { name: 'Areas' })).toBeVisible();
+	expect(areasLegend.getByText(/squares/i).query()).toBeNull();
 	const walks = holdWalks();
 	const shown: (string | null)[] = [];
 	const observer = new MutationObserver(() => {
@@ -3261,11 +3281,11 @@ test('colours, title, shares and chart change together, once both rasters are in
 	const legend = screen.getByTestId('results-legend');
 	const within = scaleColours('access', 5).join();
 	const old = async () => {
-		await expect.element(legend.getByText('People within 500 m of a bar')).toBeVisible();
+		await expect.element(legend.getByText('Residents within 500 m (%)')).toBeVisible();
 		expect(map.element().getAttribute('data-colors')).toBe(within);
 		expect(map.element().getAttribute('data-none-url')).toBe('');
-		expect(legend.getByTestId('legend-counts').element().textContent).toBe('500,500,500,500,500');
-		expect(screen.getByRole('button', { name: 'Residents' }).query()).toBeNull();
+		await expect.poll(() => sharesIn(screen)).toEqual(WITHIN_500);
+		expect(screen.getByRole('button', { name: 'Residents', exact: true }).query()).toBeNull();
 	};
 	await old();
 	await choice(screen, 'Distance').click();
@@ -3281,10 +3301,19 @@ test('colours, title, shares and chart change together, once both rasters are in
 	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
 	expect(map.element().getAttribute('data-none-url')).toBe(none);
 	expect(map.element().getAttribute('data-colors')).toBe(scaleColours('access', 6, true).join());
-	await expect.element(legend.getByText('Walking distance (m)')).toBeVisible();
+	await expect.element(legend.getByText('Walking distance (km)')).toBeVisible();
 	// 125 m bars, added up to its classes.
-	expect(legend.getByTestId('legend-counts').element().textContent).toBe('2,2,4,4,4,1');
-	await expect.element(screen.getByRole('button', { name: 'Residents' })).toBeVisible();
+	expect(sharesIn(screen)).toEqual([
+		'12% 12%',
+		'12% 12%',
+		'24% 24%',
+		'24% 24%',
+		'24% 24%',
+		'6% 6%'
+	]);
+	await expect
+		.element(screen.getByRole('button', { name: 'Residents', exact: true }))
+		.toBeVisible();
 });
 
 test('where no street point reached one, the squares without a result are the map', async () => {
@@ -3316,7 +3345,7 @@ function pruned(part: string) {
 }
 const isWithin = async (screen: Screen) => {
 	await expect
-		.element(screen.getByTestId('results-legend').getByText('People within 500 m of a bar'))
+		.element(screen.getByTestId('results-legend').getByText('Residents within 500 m (%)'))
 		.toBeVisible();
 	expect(mapUrl(screen)).toBe(PUBLISHED);
 	expect(screen.getByTestId('map-failed').query()).toBeNull();
@@ -3430,14 +3459,14 @@ test('the shares follow the slider with the map, not before it', async () => {
 	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
-	const counts = screen.getByTestId('results-legend').getByTestId('legend-counts');
-	await expect.element(counts).toHaveTextContent('500,500,500,500,500');
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+	await expect.poll(() => sharesIn(screen)).toEqual(WITHIN_500);
 	await expect
 		.element(screen.getByTestId('results-map'))
 		.toHaveAttribute('data-staged-url', '/api/v1/projects/p1/rasters/view-800.json');
-	await expect.element(counts).toHaveTextContent('500,500,500,500,500');
+	expect(sharesIn(screen)).toEqual(WITHIN_500);
 	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
-	await expect.element(counts).toHaveTextContent('800,800,800,800,800');
+	await expect.poll(() => sharesIn(screen)[0]).toBe('40% 20%');
 });
 
 test('picking an indicator within a distance leaves the address alone', async () => {

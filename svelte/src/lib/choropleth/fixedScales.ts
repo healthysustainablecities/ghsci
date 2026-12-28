@@ -13,6 +13,7 @@
 // exactly 100 for mapped-transit access, and no classifier can show variation that is
 // not there.
 import { CLASSES } from '#lib/colours/index.js';
+import { formatNumber } from '#lib/utils.js';
 import { classify, type Classification } from './classification';
 import type { ChoroplethScale } from './scale';
 
@@ -29,6 +30,10 @@ const FIFTHS: Classification = { method: 'equal', classes: 5 };
 
 /** Where the classes of a share, 0 to 100 %, meet. */
 export const PERCENT_BREAKS: readonly number[] = classify([], SHARES, [0, 100]);
+
+/** A limit of a share, 0 to 100, with its sign: 20%. */
+export const percentText = (value: number): string =>
+	formatNumber(value, { style: 'unit', unit: 'percent' });
 
 /** Keyed by the `unit` token carried on every indicator result row (the machine token,
  *  e.g. `percent_0_100` — not the reader-facing `unit_label`, "% with access"). Units
