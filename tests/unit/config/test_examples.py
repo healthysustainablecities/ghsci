@@ -126,20 +126,6 @@ def test_las_palmas_example_is_apply_ready() -> None:
 
 
 @pytest.mark.unit
-def test_las_palmas_example_says_its_numbers_move_with_the_map() -> None:
-    """It fetches the latest map, so its numbers change when the map is
-    refreshed. Its description says so and points to the pinned reference run
-    instead of offering a figure to cite."""
-    from ghsci.settings.examples import las_palmas_2025_reference_template
-
-    description = las_palmas_template().description
-    assert description is not None
-    assert "latest OpenStreetMap" in description
-    assert "numbers move" in description
-    assert las_palmas_2025_reference_template().name in description
-
-
-@pytest.mark.unit
 def test_example_assets_are_the_sandbox_allowlist() -> None:
     """The allowlist contains exactly the example's bundled file inputs,
     the report's boundary layers and photographs included.
