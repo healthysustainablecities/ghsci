@@ -19,7 +19,7 @@ import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 import numpy as np
@@ -742,15 +742,15 @@ def test_the_two_rasters_draw_the_median_of_all_points(city: City) -> None:
         "network_mode": city.network_mode,
         "per_point": city.per_point,
     }
-    distance, no_result = (
-        _drawn(city, rasters._view_path(city.root, key.removeprefix("view-")))
-        for raster in ("distance", "no_result")
-        if (
-            key := rasters.view_raster_key(
-                city.project, city.root, SHORT, _share(500), raster=raster, **kwargs
-            )
+
+    def drawn(raster: Literal["distance", "no_result"]) -> dict[Any, float]:
+        key = rasters.view_raster_key(
+            city.project, city.root, SHORT, _share(500), raster=raster, **kwargs
         )
-    )
+        assert key is not None, f"no {raster} raster: the city has no such square"
+        return _drawn(city, rasters._view_path(city.root, key.removeprefix("view-")))
+
+    distance, no_result = drawn("distance"), drawn("no_result")
     medians = square_values(
         city.project,
         SHORT,
@@ -787,6 +787,64 @@ def test_squares_that_reach_nothing_are_in_the_last_class(city: City) -> None:
     assert near["breaks"] == [500, 1000]
     assert near["cells"][-1] >= _no_result_squares(city, SHORT) > 0
     assert sum(near["cells"]) == _squares_with_a_point(city, SHORT)
+
+
+def test_the_residents_of_a_class_are_those_of_its_squares(city: City) -> None:
+    """The last class also holds the residents of the squares past the search."""
+    horizon = _ok(city, SHORT)["horizon_m"]
+    medians = _medians(city, SHORT)
+    people = city.project.grid_layers.values("population_total")
+    last = {fid for fid, m in medians.items() if m is None or m > horizon or m >= 500}
+    past = {fid for fid in last if (m := medians[fid]) is None or m > horizon}
+    counts = _ok(city, SHORT, statistic="median_distance", breaks=[250, 500])["classes"]
+    assert sum(counts["population"]) == pytest.approx(sum(people[f] for f in medians))
+    assert counts["population"][-1] == pytest.approx(sum(people[f] for f in last))
+    # Both parts of the last class have residents, so neither can go missing unseen.
+    assert 0 < sum(people[f] for f in past) < counts["population"][-1]
+
+
+def test_a_square_without_a_share_is_in_no_class(
+    city: City, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    breaks: list[float] = [20, 40, 60, 80]
+    before = _ok(city, SHORT, breaks=breaks)["classes"]
+    shares = square_values(
+        city.project,
+        SHORT,
+        _share(500),
+        network_mode=city.network_mode,
+        per_point=city.per_point,
+    )
+    # One of the first class, so that it cannot pass for one of the last.
+    blank = next(fid for fid, share in shares.items() if share == 0)
+    monkeypatch.setattr(
+        access_route,
+        "square_values",
+        lambda *args, **kwargs: square_values(*args, **kwargs) | {blank: None},
+    )
+    after = _ok(city, SHORT, breaks=breaks)["classes"]
+    assert after["cells"] == [before["cells"][0] - 1, *before["cells"][1:]]
+    people = city.project.grid_layers.values("population_total")[blank]
+    assert after["population"] == pytest.approx(
+        [before["population"][0] - people, *before["population"][1:]]
+    )
+
+
+def test_the_squares_counted_are_the_squares_coloured(city: City) -> None:
+    """Those of the distance raster and of the no-result one together."""
+    body = _ok(city, SHORT, statistic="median_distance", breaks=[250, 500])
+    drawn: list[set[Any]] = []
+    for name in ("distance_raster_key", "no_result_raster_key"):
+        assert body[name] is not None, name
+        files = rasters.raster_files(city.root, body[name])
+        assert files is not None, name
+        # A tile colours a value inside the reporting scope only.
+        assert files.scope is not None
+        scope = _drawn(city, files.scope)
+        drawn.append({f for f in _drawn(city, files.value) if scope[f] == 1})
+    distance, no_result = drawn
+    assert distance and no_result and not distance & no_result
+    assert sum(body["classes"]["cells"]) == len(distance) + len(no_result)
 
 
 def test_only_squares_in_the_reporting_scope_count(

@@ -34,7 +34,9 @@ for (const path of [
 	test(`buttons are big enough to touch: ${path || '/overview'}`, async ({ page }) => {
 		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
 		await page.goto(PROJECT + path);
-		const buttons = page.locator('main [data-slot="button"]:visible, header nav a');
+		const buttons = page.locator(
+			'main [data-slot="button"]:visible, main [data-testid$="-legend"] button:visible, header nav a'
+		);
 		await expect(buttons.first()).toBeVisible();
 		await page.waitForLoadState('networkidle');
 
@@ -72,4 +74,41 @@ test('the run panel is big enough to touch, and fits the phone', async ({ page }
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(
 		0
 	);
+});
+
+test("the access map's switch and its legend's buttons are big enough to touch", async ({
+	page
+}) => {
+	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+	await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
+	const legend = page.getByTestId('results-legend');
+	const show = page.getByRole('radiogroup', { name: 'Show' });
+	for (const view of ['Within', 'Distance']) {
+		await show.getByRole('radio', { name: view }).tap();
+		await expect(show.getByRole('radio', { name: view })).toBeChecked();
+		// About, hide, opacity and the classes.
+		await expect(legend.getByRole('button')).toHaveCount(4);
+		expect(await tooSmall(legend.getByRole('button'))).toEqual([]);
+		// The two words keep their size: a touch reaches around them instead.
+		const reached = await show.getByRole('radio').evaluateAll((words) =>
+			words.map((word) => {
+				const { x, y, width, height } = word.getBoundingClientRect();
+				const [cx, cy] = [x + width / 2, y + height / 2];
+				/** How far from the centre a touch still lands on the word. */
+				const reach = (dx: number, dy: number) => {
+					let far = 0;
+					const at = (d: number) => document.elementFromPoint(cx + dx * d, cy + dy * d);
+					while (word.contains(at(far + 0.5))) far += 0.5;
+					return far;
+				};
+				return {
+					word: word.textContent!.trim(),
+					width: reach(-1, 0) + reach(1, 0),
+					height: reach(0, -1) + reach(0, 1)
+				};
+			})
+		);
+		expect(reached).toHaveLength(2);
+		expect(reached.filter(({ width, height }) => width < 43.9 || height < 43.9)).toEqual([]);
+	}
 });

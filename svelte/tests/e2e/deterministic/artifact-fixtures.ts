@@ -412,7 +412,10 @@ export const GRID_FIXTURE = {
 				// different values: one's tiles under the other's stops paint wrong.
 				[TRANSIT.slug]: 40 + Math.round(0.6 * (100 - fresh)),
 				[HEALTHCARE.slug]: outside ? NaN : scaled((index * 37) % (SIDE * SIDE))
-			} as Record<string, number>
+			} as Record<string, number>,
+			/** The walk to healthcare in metres; on every ninth square it is past the
+			 *  search. */
+			walk: outside ? NaN : index % 9 === 0 ? Infinity : (index * 97) % 2000
 		};
 	})
 };
@@ -439,8 +442,17 @@ const POPULATION_URL = publishRaster(
 	gridRaster(GRID_FIXTURE.cells.map((cell) => cell.population_total))
 );
 
+/** The walk's two rasters: its metres, and the squares where it is past the search. */
 const WALK_KEY = keyOf('walk');
-publishRaster(WALK_KEY, gridRaster(GRID_FIXTURE.cells.map((_, i) => (i * 97) % 2000)));
+const NO_RESULT_KEY = keyOf('no-result');
+publishRaster(
+	WALK_KEY,
+	gridRaster(GRID_FIXTURE.cells.map(({ walk }) => (walk === Infinity ? NaN : walk)))
+);
+publishRaster(
+	NO_RESULT_KEY,
+	gridRaster(GRID_FIXTURE.cells.map(({ walk }) => (walk === Infinity ? 1 : NaN)))
+);
 
 /** `?format=summary`: exact counts and a 101-point percentile sample. */
 const summaryOf = (resultSetId: string, slug: string) => ({
@@ -464,27 +476,23 @@ const CONFIG_SCHEMA: unknown = JSON.parse(
 	)
 );
 
-/** `?format=classes`: the cells and people in each class the legend draws, counted
- *  from the grid's own cells the way the server counts them (a value at a break
- *  is in the class above it, as the map's `step` paints it). */
-const classesOf = (resultSetId: string, slug: string, breaks: number[]) => {
+/** The cells and people in each class the legend draws, counted from the grid's own
+ *  cells the way the server counts them (a value at a break is in the class above it,
+ *  as the map's `step` paints it; a cell without a value is in none). */
+const classesOf = (
+	valueOf: (cell: (typeof GRID_FIXTURE.cells)[number]) => number,
+	breaks: number[]
+) => {
 	const cells = breaks.map(() => 0).concat(0);
 	const population = breaks.map(() => 0).concat(0);
 	for (const cell of GRID_FIXTURE.cells) {
-		const value = cell.values[slug];
-		if (!Number.isFinite(value)) continue;
+		const value = valueOf(cell);
+		if (Number.isNaN(value)) continue;
 		const index = breaks.filter((stop) => stop <= value).length;
 		cells[index] += 1;
 		population[index] += cell.population_total;
 	}
-	return {
-		result_set_id: resultSetId,
-		indicator_slug: slug,
-		grain: 'grid_cell',
-		breaks,
-		cells,
-		population
-	};
+	return { breaks, cells, population };
 };
 
 /** The grid's manifest entry, as `layers_service.py` lists it: Population, drawn
@@ -1127,10 +1135,13 @@ export async function installArtifactFixture(
 					: []
 			});
 		}
-		// The profile's walking maps: every square has a walk.
+		// An access view, for Analysis and the profile's walking maps: each destination
+		// has healthcare's squares.
 		const access = new RegExp(`^/api/v1/projects/${FIXTURE_PROJECT_ID}/access/(\\w+)/view$`);
 		const destination = access.exec(path)?.[1];
-		if (destination)
+		if (destination) {
+			const byDistance = url.searchParams.get('statistic') === 'median_distance';
+			const breaks = url.searchParams.getAll('breaks').map(Number);
 			return json(route, {
 				key: destination,
 				destination,
@@ -1141,15 +1152,18 @@ export async function installArtifactFixture(
 					scoring: 'binary',
 					statistic: 'share_within'
 				},
-				exploratory: url.searchParams.get('statistic') === 'median_distance',
+				exploratory: byDistance,
 				horizon_m: 2000,
 				area_files: [],
 				groups: [],
-				raster_key: null,
+				raster_key: keyOf(HEALTHCARE.resultSetId),
 				distance_raster_key: WALK_KEY,
-				no_result_raster_key: null,
-				classes: null
+				no_result_raster_key: NO_RESULT_KEY,
+				classes: breaks.length
+					? classesOf((cell) => (byDistance ? cell.walk : cell.values[HEALTHCARE.slug]), breaks)
+					: null
 			} satisfies components['schemas']['AccessViewResponse']);
+		}
 		// The data credits the results map shows before the basemap's.
 		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/attribution`) {
 			return json(route, {
@@ -1175,7 +1189,13 @@ export async function installArtifactFixture(
 			const format = url.searchParams.get('format');
 			if (format === 'classes') {
 				const breaks = url.searchParams.getAll('breaks').map(Number);
-				return json(route, classesOf(resultSet, GRID_RESULT_SETS[resultSet], breaks));
+				const slug = GRID_RESULT_SETS[resultSet];
+				return json(route, {
+					result_set_id: resultSet,
+					indicator_slug: slug,
+					grain: 'grid_cell',
+					...classesOf((cell) => cell.values[slug], breaks)
+				});
 			}
 			if (format !== 'summary')
 				return json(route, { detail: 'The map reads summaries and class counts only' }, 422);
