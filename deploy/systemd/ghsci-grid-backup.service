@@ -6,9 +6,8 @@
 # grid layer, and no project asks for the run that writes them. So do the snapshots
 # people saved (city_snapshots/<project>/): nothing can make one again.
 #
-# A file never changes once written: only new ones are sent, and nothing in the
-# store is replaced or deleted. A file a project dropped is thus still there when
-# the database goes back to a moment that names it.
+# Immutable payloads are copied once. Only the latest inventory pointer changes.
+# PDFs are retained so recovery does not have to render them again.
 #
 # OFF until provisioned: rclone.conf is rendered by deploy/install-backups.sh.
 Description=GHSCI copy of the grid files to the off-host store (rclone)
@@ -28,7 +27,7 @@ LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
 # database backups.
 LoadCredential=ghsci-backup-grid-pass:/etc/credstore/ghsci-backup-grid-pass
 StateDirectory=ghsci-backup/grid
-ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/rclone copy --config=/etc/ghsci-backup/rclone.conf --ignore-existing --include=/*/grid/*.tif --include=/*/rasters/*.json --include=/*/rasters/*.scope.tif --include=/city_snapshots/*/[0-9a-f]*.json --include=/city_snapshots/*/sha256/[0-9a-f]* data: grid:
+ExecStart=/usr/bin/python3 /opt/ghsci/deploy/artifact_inventory.py publish
 ExecStartPost=/usr/bin/touch /var/lib/ghsci-backup/grid/copy.ok
 TimeoutStartSec=12h
 Nice=10

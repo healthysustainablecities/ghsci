@@ -8,7 +8,7 @@
 #     sudo /opt/ghsci/deploy/backup-run.sh pgbackrest --delta --type=name --target=ghsci-pre-<id> --target-action=promote restore
 #     sudo /opt/ghsci/deploy/backup-run.sh litestream restore -o <output> /mnt/work/ghsci/data/auth.sqlite
 #     sudo /opt/ghsci/deploy/backup-run.sh litestream snapshots /mnt/work/ghsci/data/auth.sqlite
-#     sudo /opt/ghsci/deploy/backup-run.sh rclone copy --ignore-existing grid: data:
+#     sudo /opt/ghsci/deploy/backup-run.sh rclone lsf grid:inventory/
 #
 # rclone gets --config, whose remotes are data: (the projects' files here) and
 # grid: (their copy in the store). pgBackRest gets --config and --stanza=ghsci; Litestream gets -config, and for

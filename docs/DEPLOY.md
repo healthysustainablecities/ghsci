@@ -886,14 +886,16 @@ recovered. What follows closes that against the pilot objectives in
 | Proof that WAL reaches the store | `pgbackrest check` (`ghsci-pg-archive-check.timer`) | every 15 minutes | — |
 | `auth.sqlite` and `global.sqlite` | Litestream v0.3.13 to the same store, age-encrypted (`ghsci-litestream.service`) | continuously, within 10 s | 14 days of snapshots and WAL |
 | The same two, on the box | `ghsci-auth-backup.timer`, unchanged | hourly | 14 generations |
-| The grid files, `artifacts/<project>/grid/`, the map's records and masks beside them in `rasters/`, and the snapshots people saved, `artifacts/city_snapshots/` | rclone to the same store, encrypted before they leave the box with a passphrase of their own (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
+| The grid files, `artifacts/<project>/grid/`, the map's records and masks beside them in `rasters/`, report PDFs in `reports/`, and the snapshots people saved, `artifacts/city_snapshots/` | rclone to the same store, encrypted before they leave the box with a passphrase of their own (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
 | Proof that a backup restores | `deploy/restore_drill.py` (`ghsci-restore-drill.timer`) | monthly, once a first drill has passed by hand | `/var/lib/ghsci-backup/drills/` |
 
 The values on the grid are in those files, and the database only names them, so a
 restored database needs both. The map draws them by its records and masks, which only a
 run writes, so they are copied too. A saved snapshot cannot be made again at all, and no
-database lists it. A file never changes once written, and the copy
-replaces and deletes nothing. A file a project dropped is therefore still there when
+database lists it. The copy leaves payloads in place. After copying, it publishes
+an encrypted `inventory/<unix-seconds>.json` and updates `inventory/latest.json`.
+The inventory lists retained files at the start of the copy, with SHA-256 for
+everything except grids. Run one successful copy before the first restore drill. A file a project dropped is therefore still there when
 the database goes back to a moment of the last 14 days. **Do not give `grid/` a
 lifecycle rule that expires objects by age**: it counts from the day a file was sent, so
 a file dropped yesterday could be gone today.
@@ -1058,7 +1060,7 @@ The drill **passes** only if every check in the evidence passes:
 | `archiver_healthy`, `rpo_within_objective` | archiving is not failing, so a crash loses at most `archive_timeout` (300 s) of writes: RPO ≤ 1 h |
 | `rto_within_objective` | from the start of the drill to a ready API in under 4 h, measured (`rto.seconds`, split into restore, replay and API) |
 | `api_ready`, `sample_query` | `/api/v1/ready` answered 200, and `/api/v1/projects` lists as many projects as SQL counts |
-| `grid_files_restored` | every grid file the restored database names came back from the store; a file made in the last hour may be missing, and a lost one is named |
+| `grid_files_restored` | the inventory is at most an hour old and its snapshots, raster metadata, masks and PDFs match their hashes. Database grids must exist unless proven newer than the recovery window |
 | `identity_restored`, `identity_off_host` | both identity databases came back from the off-host store and pass `integrity_check` |
 
 A failed drill names the step and keeps going to clean up. Its evidence is
@@ -1095,7 +1097,7 @@ sudo /opt/ghsci/deploy/backup-run.sh pgbackrest --delta \
     --type=name --target=ghsci-pre-<release-id> --target-action=promote restore
 sudo systemctl start postgresql@17-main
 sudo -u postgres psql -p 5433 -XAtc 'SELECT pg_is_in_recovery()'   # f once replay is done
-sudo /opt/ghsci/deploy/backup-run.sh rclone copy --ignore-existing grid: data:   # the grid files, below
+# Restore the matching artifact inventory below before switching releases.
 sudo GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 /opt/ghsci/deploy/switch.sh --rollback   # the release that wrote that state
 sudo systemctl enable --now ghsci-deploy.timer   # once main no longer carries the bad migration
 ```
@@ -1106,19 +1108,26 @@ volume, a new host): install Postgres 17 + PostGIS, pgBackRest, the credentials
 and `backup.env`, run `install-backups.sh` and then `backup-run.sh pgbackrest
 restore`. After that, follow the bootstrap above.
 
-**The grid files**, after any of these, before the API starts (`switch.sh --rollback`
-starts it). It brings back every file the disk no longer has, so also what the database
-at that moment names:
+**Project artifacts.** Keep the API and backup timer stopped until verification.
+Restore to an empty artifact directory. Preserve any previous directory separately.
+For a historical recovery, list `grid:inventory/` and replace `latest` with the Unix
+timestamp at or immediately before the PostgreSQL target. Never bulk-copy the archive.
+It retains deleted snapshots.
 
 ```bash
-sudo /opt/ghsci/deploy/backup-run.sh rclone copy --ignore-existing grid: data:
+set -eo pipefail
+backup=/opt/ghsci/deploy/backup-run.sh
+sudo "$backup" rclone cat grid:inventory/latest.json |
+  python3 /opt/ghsci/deploy/artifact_inventory.py list |
+  sudo "$backup" rclone copy --files-from=- grid: data:
 ```
 
-The next run of each project removes the files it does not name. A deleted project has
-no next run: remove its folder in `data/artifacts/` by hand when the database no longer
-lists it, and in `data/artifacts/city_snapshots/`. A snapshot its owner had deleted is
-back too, and can be deleted again. A grid file that is in neither place is made again by
-running the project; a saved snapshot is not.
+The artifact copy and PostgreSQL have separate recovery points. Check for grids
+named by the restored database since that inventory and fetch any missing ones
+by exact path. Check for deletions since the inventory before granting access.
+Verify a project, a population tile, a saved snapshot export and each published
+PDF from the isolated API. Regenerate missing reports before reopening service.
+If the inventory is absent or invalid, stop and inspect the dated inventories.
 
 **The identity databases**, from Litestream. Stop the API and Litestream, restore
 into the archive directory under a new stamp, and let `ghsci.auth.restore` do the

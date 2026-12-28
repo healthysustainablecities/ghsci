@@ -120,8 +120,30 @@ def test_a_report_is_rendered_from_the_published_results(
         workflow_client.get(f"/api/v1/projects/{pid}/reports/{other.id}").status_code
         == 404
     )
-    Path(unquote(urlparse(asset.storage_uri).path)).unlink()
+    pdf = Path(unquote(urlparse(asset.storage_uri).path))
+    for owner, expected in ((pid, 200), (uuid4(), 404)):
+        moved = tmp_path / "old" / str(owner) / "reports" / pdf.parent.name / pdf.name
+        relocated = project.file_asset.register_file_asset(
+            source_id=None,
+            ingestion_run_id=None,
+            zone="report",
+            storage_uri=moved.as_uri(),
+            format="pdf",
+        )
+        other = run.model_copy(
+            update={"id": str(uuid4()), "output_asset_id": str(relocated.id)}
+        )
+        project.report_run.record_run(other)
+        assert (
+            workflow_client.get(
+                f"/api/v1/projects/{pid}/reports/{other.id}"
+            ).status_code
+            == expected
+        )
+    pdf.unlink()
     assert workflow_client.get(item["download_url"]).status_code == 404
+    reports = workflow_client.get(f"/api/v1/projects/{pid}/workspace").json()["reports"]
+    assert reports["status"] == "absent" and not reports["items"]
 
 
 def test_a_project_without_reports_publishes_an_empty_phase(

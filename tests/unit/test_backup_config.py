@@ -143,24 +143,51 @@ def test_the_grid_files_are_copied_encrypted_from_the_data_folder() -> None:
     assert conf["grid"]["remote"] == "store:ghsci-backups/ghsci/grid"
 
 
-def test_the_grid_copy_takes_whole_layers_and_never_replaces_or_deletes() -> None:
-    command = re.search(r"^ExecStart=(.*)$", _unit("ghsci-grid-backup.service"), re.M)
-    assert command is not None
-    argv = command.group(1).split()
-    assert argv[:3] == [str(bc.WRAPPER), "/usr/bin/rclone", "copy"], "never sync"
-    assert f"--config={bc.RCLONE_CONF}" in argv and "--ignore-existing" in argv
-    # A layer being written is a hidden `.tmp` file beside the others. The map's
-    # records and masks go too: without them a restored map has no grid layer, and no
-    # project asks for the run that writes them. Its composites are the loaders'.
-    assert [a for a in argv if a.startswith("--include")] == [
-        "--include=/*/grid/*.tif",
-        "--include=/*/rasters/*.json",
-        "--include=/*/rasters/*.scope.tif",
-        "--include=/city_snapshots/*/[0-9a-f]*.json",
-        "--include=/city_snapshots/*/sha256/[0-9a-f]*",
-    ]
-    assert argv[-2:] == ["data:", "grid:"]
+def test_artifact_copy_publishes_inventory_last(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy import artifact_inventory as inventory
+
+    assert "/opt/ghsci/deploy/artifact_inventory.py" in _unit(
+        "ghsci-grid-backup.service"
+    )
     assert "OnCalendar=" in _unit("ghsci-grid-backup.timer")
+    digest = "a" * 64
+    paths = [
+        f"abc/grid/{digest}.tif",
+        f"abc/rasters/{digest}.json",
+        f"abc/rasters/{digest}.scope.tif",
+        "abc/reports/aaa/spatial.en.abc.pdf",
+    ]
+    for name in [*paths, "abc/grid/.tmp.tif", "city_snapshots/abc/sha256/" + digest]:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"data")
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], *, check: bool) -> None:
+        assert check
+        calls.append(argv)
+        if argv[1] == "copy":
+            assert "--ignore-existing" in argv and argv[-2:] == ["data:", "grid:"]
+            assert sorted(
+                Path(argv[3].split("=")[1]).read_text().splitlines()
+            ) == sorted(paths)
+        else:
+            assert argv[1] == "copyto"
+            assert sorted(inventory.read(Path(argv[-2]).read_text())) == sorted(paths)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    inventory.publish(tmp_path, ["rclone"])
+    assert len(calls) == 3 and calls[-1][-1] == "grid:inventory/latest.json"
+
+    def prune_during_copy(argv: list[str], *, check: bool) -> None:
+        assert argv[1] == "copy" and check
+        (tmp_path / paths[-1]).unlink()
+
+    monkeypatch.setattr(subprocess, "run", prune_during_copy)
+    with pytest.raises(FileNotFoundError, match="spatial.en.abc.pdf"):
+        inventory.publish(tmp_path, ["rclone"])
 
 
 # --- what is rendered ---------------------------------------------------------------

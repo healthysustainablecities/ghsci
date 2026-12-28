@@ -276,6 +276,7 @@ class FakeRunner(drill.Runner):
             "repository-info": (0, json.dumps(INFO)),
             "anchor": (0, "1A/2B3C4D5E|1800000000|300|42|f"),
             "promoted": (0, "f"),
+            "inventory": (0, json.dumps({"created": NOW, "files": {}})),
             "grid-digests": (0, f"{PROJECT}|{KEPT}\n{PROJECT}|{GONE}\n"),
             "verify-database": (0, "1A/2B3C4F00|1799999990|t|2|ghsci"),
         }
@@ -468,20 +469,23 @@ def test_a_grid_file_the_store_lost_fails_the_drill_by_name(host: Path) -> None:
 
 @pytest.mark.parametrize("damage", ["none", "manifest", "content", "missing"])
 def test_saved_snapshot_integrity(host: Path, damage: str) -> None:
-    """The database does not name them: the snapshots on this disk do."""
+    """Only the off-host inventory survives loss of the source disk."""
     folder = Path("city_snapshots", PROJECT)
     live = host / "data" / "artifacts" / folder
     live.mkdir(parents=True)
-    old, new = live / "aa11.json", live / "bb22.json"
+    old = live / "aa11.json"
     first, second = (hashlib.sha256(data).hexdigest() for data in (b"one", b"two"))
     old.write_text(json.dumps({"files": [{"sha256": first}, {"sha256": second}]}))
-    new.write_text(json.dumps({"files": [{"sha256": "d1"}]}))
-    os.utime(old, (NOW - 7200, NOW - 7200))
-    os.utime(new, (NOW - 600, NOW - 600))  # may not be copied yet
+    blobs = live / "sha256"
+    blobs.mkdir()
+    (blobs / first).write_bytes(b"one")
+    (blobs / second).write_bytes(b"two")
     runner = FakeRunner()
-
     runner.grid_files = [KEPT, GONE, "aa11", first, second]
     runner.contents = {old.name: old.read_bytes(), first: b"one", second: b"two"}
+    files = drill.inventory.inventory((host / "data/artifacts").resolve())
+    runner.outputs["inventory"] = (0, json.dumps({"created": NOW, "files": files}))
+    live.rename(live.with_name("gone"))
     if damage == "missing":
         runner.grid_files.remove(second)
     elif damage == "manifest":
@@ -507,10 +511,23 @@ def test_invalid_snapshot_digest_stops_before_copy(host: Path) -> None:
     folder.mkdir(parents=True)
     manifest = folder / "aa11.json"
     manifest.write_text(json.dumps({"files": [{"sha256": "../other"}]}))
-    os.utime(manifest, (NOW - 7200, NOW - 7200))
+    with pytest.raises(ValueError, match="invalid snapshot digest"):
+        drill.inventory.inventory((host / "data/artifacts").resolve())
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"created": NOW - 3601, "files": {}},
+        {"created": NOW, "files": {"../unsafe": KEPT}},
+        {"created": NOW, "files": {"city_snapshots/a/aa.json": "bad"}},
+    ],
+)
+def test_unusable_inventory_stops_restore(host: Path, record: dict[str, Any]) -> None:
     runner = FakeRunner()
+    runner.outputs["inventory"] = (0, json.dumps(record))
     evidence = _drill(host, runner)
-    assert "invalid snapshot digest" in evidence["error"]
+    assert evidence["status"] == "fail"
     assert all(call["name"] != "restore-grid" for call in runner.calls)
 
 
