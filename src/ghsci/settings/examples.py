@@ -95,8 +95,8 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
     - **OSM** = an automatically resolved Geofabrik PBF covering the complete
       acquisition extent. Its checksum and replication timestamp are retained
       in lineage; refreshing data intentionally advances the map snapshot, so
-      this example's figures move with the map and the description says so
-      (the pinned one is ``las_palmas_2025_reference_template``).
+      this example's figures move with the map (the pinned one is
+      ``las_palmas_2025_reference_template``).
     - **Street network** = the canonical PBF-to-OSMnx graph path.
     - **metric_crs = EPSG:5635** (the legacy analysis CRS) so the buffer
       matches the published geometry. A *new*
@@ -134,12 +134,7 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
     return ProjectConfig(
         name="Las Palmas de Gran Canaria",
         codename=codename,
-        description=(
-            "Example project — Las Palmas de Gran Canaria, Spain. Its street map is "
-            "the latest OpenStreetMap extract, fetched when its data are first "
-            "prepared, so its numbers move when the map is refreshed. For figures "
-            f"that are the same on every instance, use “{LAS_PALMAS_2025_NAME}”."
-        ),
+        description="Example project — Las Palmas de Gran Canaria, Spain.",
         target_year=2026,
         country=CountryReference(code="ES"),
         region=RegionFromFile(

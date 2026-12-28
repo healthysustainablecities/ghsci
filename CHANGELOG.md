@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The Las Palmas example's description is one short line. Where the built-in copy is installed (sign-in off), its prepared data are cleared once, so it needs one run after the update; projects made from the example keep their data and their description.
 - The **Data** page is one table: each source behind the results, what it is used for and its licence. A row opens to its citation, the credit line its licence asks for, the period it covers, its version and its files with their checksums; one button copies every citation. What is not known is left out, and the city boundary, not a dataset, is no longer listed. Results prepared before 22 December 2026 kept no record of their sources: the page asks for a new run.
 - **Data** shows in the top bar once a project has data. A project without any has no empty page.
 - The list of projects says "Results incomplete" where a run left something out, as the project's own page does, and counts it under "Needs attention". It used to say "Up to date".
