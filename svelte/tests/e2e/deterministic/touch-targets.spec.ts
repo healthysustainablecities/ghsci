@@ -112,3 +112,57 @@ test("the access map's switch and its legend's buttons are big enough to touch",
 		expect(reached.filter(({ width, height }) => width < 43.9 || height < 43.9)).toEqual([]);
 	}
 });
+
+test("the map's buttons stay reachable with the legend's classes open", async ({ page }) => {
+	// Searched past the last limit: the legend then has its longest notes.
+	await installArtifactFixture(page, {
+		...ARTIFACT_SCENARIOS.current,
+		walkingAccess: true,
+		searchLimit: 3000
+	});
+	for (const width of [375, 320]) {
+		await page.setViewportSize({ width, height: 667 });
+		await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
+		const legend = page.getByTestId('results-legend');
+		await expect(legend.getByText('Walking distance (km)', { exact: true })).toBeVisible();
+		await legend.getByRole('button', { name: 'Show classes' }).tap();
+		await expect(legend.getByRole('row')).toHaveCount(7);
+		await expect(legend.getByText(/the search limit/)).toBeVisible();
+		await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+
+		const buttons = page.locator('[aria-label="Map controls"] button');
+		await expect(buttons).toHaveCount(3);
+		const covered = await buttons.evaluateAll((all) =>
+			all.flatMap((one) => {
+				const { x, y, width, height } = one.getBoundingClientRect();
+				const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+				return one.contains(hit) ? [] : [one.getAttribute('aria-label')];
+			})
+		);
+		expect(covered, `at ${width} px`).toEqual([]);
+
+		// The layers open beside their button, whole.
+		await page.getByRole('button', { name: 'Input layers' }).tap();
+		const layers = page.locator('[data-slot="popover-content"]');
+		await expect(layers.getByRole('checkbox').first()).toBeInViewport({ ratio: 1 });
+		const { x, width: wide } = (await layers.boundingBox())!;
+		expect(x).toBeGreaterThanOrEqual(0);
+		expect(x + wide).toBeLessThanOrEqual(width);
+	}
+});
+
+test('the small chart of the walks leaves room above its tallest bar', async ({ page }) => {
+	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+	await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
+	const pill = page.locator('[data-slot="access-distance"]');
+	await expect(pill.locator('[data-bar]').first()).toBeAttached();
+	const { room, height } = await pill.evaluate((bar) => {
+		const { top, height } = bar.getBoundingClientRect();
+		const tops = [...bar.querySelectorAll('[data-bar]')].map(
+			(one) => one.getBoundingClientRect().top
+		);
+		return { room: Math.min(...tops) - top, height };
+	});
+	expect(height).toBe(40);
+	expect(room).toBeGreaterThanOrEqual(4);
+});

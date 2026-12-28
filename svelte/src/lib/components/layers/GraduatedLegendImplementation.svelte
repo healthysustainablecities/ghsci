@@ -170,7 +170,8 @@
 		</div>
 	</div>
 	<!-- Class colours, in order — identical to the map's `step` ramp. Faded while
-		 the layer is hidden, when they key nothing on screen. -->
+		 the layer is hidden, when they key nothing on screen. Outlined, as the palest
+		 class hardly shows on a light card. -->
 	<div class={['relative pt-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
 		{#if mark}
 			<span
@@ -179,7 +180,7 @@
 				data-testid="legend-benchmark"
 			></span>
 		{/if}
-		<div class="outline-input flex h-2.5 outline" data-testid="legend-bar">
+		<div class="outline-muted-foreground flex h-2.5 outline" data-testid="legend-bar">
 			<PaletteSwatches colors={scale.colors} layout="flex" />
 		</div>
 		<span class="bg-muted-foreground absolute top-0 left-0 h-4.5 w-px" data-legend-end></span>
@@ -240,7 +241,7 @@
 						<th scope="row" class="py-px text-left font-normal whitespace-nowrap">
 							<span class="flex items-center gap-1.5">
 								<span
-									class="border-border size-2.5 shrink-0 rounded-[2px] border"
+									class="border-muted-foreground size-2.5 shrink-0 rounded-[2px] border"
 									style:background-color={row.color}
 									aria-hidden="true"
 								></span>

@@ -59,6 +59,8 @@ export type ArtifactScenario = {
 	satellite?: boolean;
 	/** Healthcare is read by walking distance too. */
 	walkingAccess?: boolean;
+	/** How far each walk is searched, in metres; 2,000 by default. */
+	searchLimit?: number;
 	/** The workspace's rendered reports; none by default. */
 	reports?: { status: 'absent' | 'available' | 'updating' | 'stale' | 'failed'; items: unknown[] };
 	/** How the project card states the condition: the state block's title, or for
@@ -1153,7 +1155,7 @@ export async function installArtifactFixture(
 					statistic: 'share_within'
 				},
 				exploratory: byDistance,
-				horizon_m: 2000,
+				horizon_m: scenario.searchLimit ?? 2000,
 				area_files: [],
 				groups: [],
 				raster_key: keyOf(HEALTHCARE.resultSetId),

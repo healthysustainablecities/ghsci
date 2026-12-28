@@ -67,6 +67,38 @@ test('one joined bar with a line at each end, each limit under its joint', async
 	limits.slice(1).forEach((one, i) => expect(one.left).toBeGreaterThan(limits[i].right));
 });
 
+/** The contrast (WCAG) of a colour with the card it lies on. */
+function contrastWithCard(colour: string): number {
+	const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+	const luminance = (...layers: string[]) => {
+		for (const layer of layers) {
+			context.fillStyle = layer;
+			context.fillRect(0, 0, 1, 1);
+		}
+		const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((channel) => {
+			const c = channel / 255;
+			return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+		});
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	};
+	const card = getComputedStyle(document.documentElement).getPropertyValue('--card');
+	// Drawn over the card: a token can be see-through.
+	const [low, high] = [luminance(card), luminance(card, colour)].sort((a, b) => a - b);
+	return (high + 0.05) / (low + 0.05);
+}
+
+test.each(['light', 'dark'])('the outlines of the colours show on a %s card', async (theme) => {
+	document.documentElement.classList.toggle('dark', theme === 'dark');
+	onTestFinished(() => document.documentElement.classList.remove('dark'));
+	const screen = await open('Walking distance (km)');
+	const bar = screen.container.querySelector('[data-testid="legend-bar"]')!;
+	expect(contrastWithCard(getComputedStyle(bar).outlineColor)).toBeGreaterThanOrEqual(3);
+	const swatches = [...screen.container.querySelectorAll('tbody span[style]')];
+	expect(swatches).toHaveLength(6);
+	for (const one of swatches)
+		expect(contrastWithCard(getComputedStyle(one).borderTopColor)).toBeGreaterThanOrEqual(3);
+});
+
 async function touchScreen() {
 	await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 	onTestFinished(async () => {

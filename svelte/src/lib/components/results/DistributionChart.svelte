@@ -4,9 +4,9 @@
 	// the bars, the target and how a value reads.
 	//
 	// `small` is a picture with a name, its first and last limits beneath, so the
-	// bars have a scale. `full` adds the axis, a line that reads the
-	// bar pointed at (else the target), and the same figures as a table for a
-	// screen reader.
+	// bars have a scale, and room above them: it fills the bar it stands in.
+	// `full` adds the axis, a line that reads the bar pointed at (else the target),
+	// and the same figures as a table for a screen reader.
 	import type { DistributionBar } from '#lib/choropleth/index.js';
 	import { shareText } from '#lib/components/layers/shareText.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -69,7 +69,7 @@
 		role={size === 'small' ? 'img' : undefined}
 		aria-label={size === 'small' ? label : undefined}
 		aria-hidden={size === 'full' || undefined}
-		class={size === 'small' ? 'h-6 w-full' : 'border-border h-28 w-full border-b'}
+		class={size === 'small' ? 'mt-1 h-5 w-full' : 'border-border h-28 w-full border-b'}
 	>
 		{#each bars as bar, index (index)}
 			{@const height = (bar.share / tallest) * HEIGHT}

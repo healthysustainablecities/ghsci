@@ -6,7 +6,7 @@
 	import type * as GeoJSON from 'geojson';
 	import type { Snippet } from 'svelte';
 	import { BackgroundLayer } from 'svelte-maplibre-gl';
-	import { SvelteMap } from 'svelte/reactivity';
+	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 	import StagedMap from '#lib/components/map/StagedMap.svelte';
 	import type { MapBbox } from '#lib/components/map/mapCamera.js';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
@@ -17,7 +17,7 @@
 	import type { AreaFrame } from '#lib/components/analysis/areaModel.js';
 	import AreaChoroplethLayer, { AREA_FILL } from './AreaChoroplethLayer.svelte';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
-	import { formatHeadline } from '#lib/utils.js';
+	import { formatHeadline, WIDE_SCREEN } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import MapHover from '#lib/components/map/MapHover.svelte';
 	import ValueRasterLayer from '#lib/components/map/ValueRasterLayer.svelte';
@@ -179,6 +179,8 @@
 	// under it, and one with no value lets them answer.
 	let readPoints = $state.raw<[number, number][]>([]);
 	const rasterHover = new SvelteMap<string, HoverLayer>();
+	// On a phone the legend, once open, reaches up the left side to the middle of the map.
+	const wide = new MediaQuery(WIDE_SCREEN, true);
 	const hoverLayers = $derived.by(() => {
 		const entries: [string, HoverLayer][] = [];
 		if (areas && !areas.summary.file_overlaps) {
@@ -227,6 +229,7 @@
 	showFitControl
 	showStyleControl
 	showNavigationControl
+	controlsSide={wide.current ? 'left' : 'right'}
 	{controls}
 >
 	<!-- Where a raster input goes in the draw order. A layer switched on later is

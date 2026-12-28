@@ -452,7 +452,8 @@
 				side="right"
 				align="center"
 				sideOffset={8}
-				class="flex max-h-[70vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col p-3"
+				collisionPadding={8}
+				class="flex max-h-[70vh] w-80 max-w-(--bits-popover-content-available-width) flex-col p-3"
 			>
 				<DeferredComponent
 					load={() => import('#lib/components/layers/GroupedLayers.svelte')}
