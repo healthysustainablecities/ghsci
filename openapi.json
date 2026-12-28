@@ -6536,7 +6536,7 @@
           "access"
         ],
         "summary": "Get Access View",
-        "description": "The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or\nper custom area of one file, under the threshold, scoring and statistic asked\nfor: the share of people within reach, or the population-weighted median\nwalking distance. A parameter left out is the published method's, read from the\npublished result sets. ``exploratory`` is false only for the published view,\nwhose figures are the stored ones.\n\n- 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.\n- 404 ``not_found`` for an unknown project, destination or area file.\n- 409 ``precondition_failed`` before the analysis has published ``key``'s access,\n  or when the published snapshot holds no per-point distances.\n- 422 for a threshold that is not a multiple of 50 m, or beyond the search\n  horizon (named in the detail).",
+        "description": "The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or\nper custom area of one file, under the threshold, scoring and statistic asked\nfor: the share of people within reach, or the population-weighted median\nwalking distance. A parameter left out is the published method's, read from the\npublished result sets. ``exploratory`` is false only for the published view,\nwhose figures are the stored ones.\n\n- 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.\n- 404 ``not_found`` for an unknown project, destination or area file.\n- 409 ``precondition_failed`` before the analysis has published ``key``'s access,\n  or when the published snapshot holds no per-point distances.\n- 422 for a threshold that is not a multiple of 50 m, or beyond the search\n  horizon (named in the detail); for ``breaks`` that are not finite, strictly\n  increasing and few, or given with an area file.",
         "operationId": "get_access_view",
         "security": [
           {
@@ -6652,6 +6652,27 @@
               ],
               "title": "Statistic"
             }
+          },
+          {
+            "name": "breaks",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Count the view's squares and their residents in the classes these limits divide them into (repeat the parameter, low to high). ``unit=region`` only.",
+              "title": "Breaks"
+            },
+            "description": "Count the view's squares and their residents in the classes these limits divide them into (repeat the parameter, low to high). ``unit=region`` only."
           },
           {
             "name": "lang",
@@ -9301,6 +9322,47 @@
         "title": "AccessView",
         "description": "One reading of the walking distance: threshold, scoring and statistic."
       },
+      "AccessViewClasses": {
+        "properties": {
+          "breaks": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Breaks"
+          },
+          "cells": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Cells"
+          },
+          "population": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Population"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "breaks",
+          "cells",
+          "population"
+        ],
+        "title": "AccessViewClasses",
+        "description": "The squares and residents in each class of the view's map, for its legend."
+      },
       "AccessViewGroup": {
         "properties": {
           "feature_id": {
@@ -9415,6 +9477,16 @@
               }
             ],
             "title": "No Result Raster Key"
+          },
+          "classes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessViewClasses"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -9431,7 +9503,8 @@
           "groups",
           "raster_key",
           "distance_raster_key",
-          "no_result_raster_key"
+          "no_result_raster_key",
+          "classes"
         ],
         "title": "AccessViewResponse"
       },

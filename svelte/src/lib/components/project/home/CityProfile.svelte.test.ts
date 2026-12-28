@@ -128,6 +128,9 @@ test('dots draw the shares, and give way to the walks from an address', async ()
 		'Public transport stop Your walk 2 min 77%',
 		'Large public open space Your walk > 2 km 42%'
 	]);
+	// The search's own limit, to the metre, as the map's legend writes it.
+	await screen.rerender({ walks: FOUND.rows.map((row) => ({ ...row, horizon_m: 1234 })) });
+	expect(rows()[2]).toContain('> 1.234 km');
 	// Another topic's figures are no walks: they keep their dots.
 	await screen.getByRole('button', { name: 'Walkability' }).click();
 	expect(document.querySelectorAll('.dots')).toHaveLength(1);

@@ -2357,7 +2357,8 @@ export interface paths {
          *     - 409 ``precondition_failed`` before the analysis has published ``key``'s access,
          *       or when the published snapshot holds no per-point distances.
          *     - 422 for a threshold that is not a multiple of 50 m, or beyond the search
-         *       horizon (named in the detail).
+         *       horizon (named in the detail); for ``breaks`` that are not finite, strictly
+         *       increasing and few, or given with an area file.
          */
         get: operations["get_access_view"];
         put?: never;
@@ -3110,6 +3111,18 @@ export interface components {
              */
             statistic: "share_within" | "median_distance";
         };
+        /**
+         * AccessViewClasses
+         * @description The squares and residents in each class of the view's map, for its legend.
+         */
+        AccessViewClasses: {
+            /** Breaks */
+            breaks: number[];
+            /** Cells */
+            cells: number[];
+            /** Population */
+            population: number[] | null;
+        };
         /** AccessViewGroup */
         AccessViewGroup: {
             /**
@@ -3147,6 +3160,7 @@ export interface components {
             distance_raster_key: string | null;
             /** No Result Raster Key */
             no_result_raster_key: string | null;
+            classes: components["schemas"]["AccessViewClasses"] | null;
         };
         /**
          * AccountDeleteBody
@@ -10540,6 +10554,8 @@ export interface operations {
                 scoring?: ("binary" | "soft_threshold") | null;
                 slope?: number | null;
                 statistic?: ("share_within" | "median_distance") | null;
+                /** @description Count the view's squares and their residents in the classes these limits divide them into (repeat the parameter, low to high). ``unit=region`` only. */
+                breaks?: number[] | null;
                 /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
                 lang?: string | null;
             };

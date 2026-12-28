@@ -10,6 +10,7 @@
 	import StagedMap from '#lib/components/map/StagedMap.svelte';
 	import type { MapBbox } from '#lib/components/map/mapCamera.js';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
+	import { mapRasters } from '#lib/choropleth/index.js';
 	import { hoverValue } from '#lib/components/layers/paint.js';
 	import { manifestHoverLayers, resolveLayerStyle } from '#lib/components/layers/layerCatalog.js';
 	import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
@@ -129,15 +130,32 @@
 	// its colour control).
 	const grainStyle = $derived(resolveLayerStyle(grain, undefined, prefsStore.prefs));
 
-	// By URL: a staged raster that is committed is the same layer, shown.
-	const rasters = $derived(
-		[frame, staged].flatMap((each) => (each?.rasterUrl ? [{ ...each, url: each.rasterUrl }] : []))
-	);
+	const rastersOf = (of: PaintFrame | null) =>
+		of
+			? mapRasters(of.rasterUrl, of.noneUrl, of.scale).map((raster) => ({
+					...raster,
+					transparentBelow: of.transparentBelow,
+					tooltip: cardOf(
+						// A square without a result holds a mark: it is past every result.
+						of.format && raster.slot === 'no-result' ? () => of.format!(Infinity) : of.format
+					)
+				}))
+			: [];
+	const shownRasters = $derived(rastersOf(frame));
+	const nextRasters = $derived(rastersOf(staged));
+	// By URL: a staged raster that is committed is the same layer, shown. The shown ones
+	// keep their cards while others are staged.
+	const rasters = $derived([
+		...shownRasters.map((raster) => ({ ...raster, shown: true })),
+		...nextRasters
+			.filter(({ url }) => !shownRasters.some((one) => one.url === url))
+			.map((raster) => ({ ...raster, shown: false }))
+	]);
 
 	// The hovered cell's card: the raster reports a painted cell's value as `v`. The
 	// unit is read with the title, not in `format`: a pinned card keeps its descriptor
 	// while the next metric's raster comes.
-	const tooltipDescriptor = $derived.by<TooltipDescriptor>(() => {
+	function cardOf(reading?: (value: number) => string): TooltipDescriptor {
 		const unit = metricUnit;
 		return {
 			title: metricLabel,
@@ -146,13 +164,14 @@
 					key: ATTR,
 					label: m.map_tooltip_value(),
 					format: (value) => {
+						if (reading) return reading(Number(value));
 						const formatted = formatHeadline(Number(value), unit);
 						return unit ? `${formatted} ${unit}` : formatted;
 					}
 				}
 			]
 		};
-	});
+	}
 
 	// The map's hover set: the areas, the rasters (the result surface and any
 	// raster input, which register themselves here while they show), then the
@@ -164,6 +183,7 @@
 		const entries: [string, HoverLayer][] = [];
 		if (areas && !areas.summary.file_overlaps) {
 			const { slug, label, unitLabel } = areas.measure;
+			const { format } = areas;
 			entries.unshift([
 				AREA_FILL,
 				{
@@ -173,7 +193,9 @@
 							{
 								key: ATTR,
 								label,
-								format: (value) => `${formatHeadline(Number(value), unitLabel)} ${unitLabel}`
+								format: (value) =>
+									format?.(Number(value)) ??
+									`${formatHeadline(Number(value), unitLabel)} ${unitLabel}`
 							},
 							{
 								key: 'area_population',
@@ -205,6 +227,7 @@
 	showFitControl
 	showStyleControl
 	showNavigationControl
+	controlsSide="right"
 	{controls}
 >
 	<!-- Where a raster input goes in the draw order. A layer switched on later is
@@ -227,22 +250,21 @@
 	{/if}
 	<BackgroundLayer id={RESULT_SURFACE} layout={{ visibility: 'none' }} />
 
-	<!-- The committed raster, and the staged one at opacity 0, which makes MapLibre
+	<!-- The committed rasters, and the staged ones at opacity 0, which makes MapLibre
 		 load its tiles. Kept mounted while hidden, so showing it again reuses them. -->
 	{#each rasters as raster (raster.url)}
-		{@const shown = raster.url === frame?.rasterUrl}
 		<ValueRasterLayer
 			url={raster.url}
 			scale={raster.scale}
 			transparentBelow={raster.transparentBelow}
-			opacity={shown ? grainStyle.opacity * layerOpacity : 0}
-			hoverSlot="result"
+			opacity={raster.shown ? grainStyle.opacity * layerOpacity : 0}
+			hoverSlot={raster.slot}
 			beforeId={RESULT_SURFACE}
 			{visible}
-			tooltip={tooltipDescriptor}
-			hover={shown ? rasterHover : undefined}
-			onReady={shown ? undefined : onTilesReady}
-			readPoints={shown ? undefined : readPoints}
+			tooltip={raster.tooltip}
+			hover={raster.shown ? rasterHover : undefined}
+			onReady={raster.shown ? undefined : onTilesReady}
+			readPoints={raster.shown ? undefined : readPoints}
 		/>
 	{/each}
 

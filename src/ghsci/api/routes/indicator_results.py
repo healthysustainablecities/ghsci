@@ -24,19 +24,24 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
 from starlette.background import BackgroundTask
 from starlette.responses import FileResponse
 
 from ghsci.api.attribution import credit_links, published_credits
+from ghsci.api.class_counts import (
+    cell_class_counts,
+    checked_breaks,
+    reporting_scope,
+    unprocessable,
+)
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.downloads import file_response, geojson_file
 from ghsci.api.etag import NOT_MODIFIED, PRIVATE_REVALIDATE, etagged_json
-from ghsci.api.layers_service import choropleth_values
 from ghsci.api.maintenance_service import clear_indicator_results
-from ghsci.api.map_generation import published_snapshot, resolve_current_map_generation
+from ghsci.api.map_generation import published_snapshot
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.pagination import (
     InvalidCursorError,
@@ -53,12 +58,9 @@ from ghsci.api.project_db import (
 from ghsci.distributions import class_totals, painted, percentile_sample
 from ghsci.indicators.methodology import recorded_methodology
 from ghsci.settings.project_config import ProjectConfig
-from ghsci.spatial.layer_registry import LAYER_REGISTRY
-from ghsci.spatial.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.grid_layers import result_set_values
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
-from ghsci.storage.interfaces.backend import ProjectBackend
 
 router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 
@@ -68,9 +70,6 @@ router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 #: the drawing feed's feature cap rather than the record lists' 200: a result
 #: set that fitted the unpaged answer this route gave before still arrives whole.
 MAX_VALUES_PAGE = 50_000
-
-_MAX_BREAKS = 24
-"""The most a distribution chart asks for; a legend has at most nine classes."""
 
 
 def _reject_compute_intermediate(rs: Any) -> None:
@@ -127,58 +126,6 @@ async def delete_indicator_results(project_id: UUID, request: Request) -> None:
     await get_db_gate(request).run(_delete, label="indicator-results:delete")
 
 
-def _reporting_scope_memoized(
-    request: Request,
-    project_id: UUID,
-    project_backend: ProjectBackend,
-    grain: str,
-) -> set[FeatureId] | None:
-    """``reporting_scope_feature_ids``, memoized per built map generation.
-
-    The scope is a pure function of (project, grain, published features) and does
-    NOT depend on the indicator — yet it was recomputed on every read, once per
-    metric the user clicks, under the global DuckDB lock.
-
-    Two layers fix that, and both are needed. The scope read itself is now a
-    single id-only, type-filtered closure query (see
-    ``reporting_scope_feature_ids``); before that it materialized every feature
-    of the grain plus a row per closure node, which at eight concurrent readers
-    (``db_max_concurrent_execution``) meant gigabytes of churn and turned a
-    seven-second read into a multi-minute one. Memoizing on top keeps even that
-    cheap read off the repeat path.
-
-    Note the cache is populated AFTER the computation, so concurrent cold
-    readers all miss and all compute. That stampede is tolerable only because
-    the computation is now small; if this read ever grows again, it needs a
-    lock, not just a cache.
-
-    Keyed by the map generation: exactly the identity that changes when published
-    features change, and already what keys the tile cache. One entry per
-    (project, grain), so a new generation replaces its predecessor instead of
-    accumulating — the cache is bounded by the project count, not by uptime.
-
-    Nothing is memoized before a first build (``generation is None``): with no
-    published generation there is no identity to invalidate against, and features
-    may still be arriving.
-    """
-    generation = resolve_current_map_generation(
-        get_control_plane(request), ProjectId(project_id)
-    )
-    if generation is None:
-        return reporting_scope_feature_ids(project_backend, grain)
-
-    cache: dict[tuple[str, str], tuple[str, set[FeatureId] | None]] = (
-        request.app.state.reporting_scope_cache
-    )
-    key = (str(project_id), grain)
-    cached = cache.get(key)
-    if cached is not None and cached[0] == generation.version:
-        return cached[1]
-    scope = reporting_scope_feature_ids(project_backend, grain)
-    cache[key] = (generation.version, scope)
-    return scope
-
-
 def _in_scope(
     values: dict[FeatureId, float | None], scope: set[FeatureId] | None
 ) -> dict[FeatureId, float | None]:
@@ -186,13 +133,6 @@ def _in_scope(
     if scope is None:
         return values
     return {fid: value for fid, value in values.items() if fid in scope}
-
-
-def _unprocessable(detail: str) -> HTTPException:
-    """The 422 for a query this result set cannot answer as asked."""
-    return HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail
-    )
 
 
 class IndicatorValuesResponse(BaseModel):
@@ -241,18 +181,6 @@ class IndicatorValueClassesResponse(BaseModel):
     population: list[float] | None
     """``population_total`` summed over each class's features; ``None`` when the
     grain has no population."""
-
-
-def _checked_breaks(breaks: list[float]) -> list[float]:
-    """The breaks of one classification, or 422: finite, strictly increasing and
-    few. Anything else divides no map into classes."""
-    if len(breaks) > _MAX_BREAKS:
-        raise _unprocessable(f"at most {_MAX_BREAKS} breaks")
-    if not all(math.isfinite(b) for b in breaks) or any(
-        later <= earlier for earlier, later in zip(breaks, breaks[1:], strict=False)
-    ):
-        raise _unprocessable("breaks must be finite and strictly increasing")
-    return breaks
 
 
 @router.get(
@@ -310,18 +238,18 @@ async def get_indicator_result_values(
     which have one bounded answer each.
     """
     if fmt != "json" and ("limit" in request.query_params or page_token is not None):
-        raise _unprocessable("limit and page_token are supported only for format=json")
+        raise unprocessable("limit and page_token are supported only for format=json")
     after = _values_cursor(page_token) if page_token is not None else None
 
     if minimum is not None and fmt == "json":
-        raise _unprocessable(
+        raise unprocessable(
             "minimum is supported only for format=summary and format=classes"
         )
     if minimum is not None and not math.isfinite(minimum):
-        raise _unprocessable("minimum must be finite")
+        raise unprocessable("minimum must be finite")
     if breaks is not None and fmt != "classes":
-        raise _unprocessable("breaks is supported only for format=classes")
-    cuts = _checked_breaks(breaks or [])
+        raise unprocessable("breaks is supported only for format=classes")
+    cuts = checked_breaks(breaks or [])
 
     def _read() -> (
         IndicatorValuesResponse
@@ -337,27 +265,22 @@ async def get_indicator_result_values(
         grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
 
         if fmt != "json":
-            reporting_scope = _reporting_scope_memoized(
-                request, project_id, project_backend, grain
-            )
+            scope = reporting_scope(request, project_id, project_backend, grain)
             floor = None if minimum is None else painted(minimum)
             shown = {
                 fid: float(value)
-                for fid, value in _in_scope(values, reporting_scope).items()
+                for fid, value in _in_scope(values, scope).items()
                 if value is not None
                 and math.isfinite(value)
                 and (floor is None or painted(value) >= floor)
             }
             if fmt == "classes":
-                # The people a class's share is of: each cell's whole population, as
-                # the Population map shows it, not the region-overlap weight a city
-                # figure uses. Only the grid has people.
-                people = (
-                    choropleth_values(project_backend, LAYER_REGISTRY["population"])
+                # Only the grid has people.
+                cells, population = (
+                    cell_class_counts(project_backend, shown, cuts)
                     if grain == "grid_cell"
-                    else None
+                    else class_totals(shown, cuts)
                 )
-                cells, population = class_totals(shown, cuts, people or None)
                 return IndicatorValueClassesResponse(
                     result_set_id=result_set_id,
                     indicator_slug=rs.indicator_slug,
@@ -372,8 +295,8 @@ async def get_indicator_result_values(
                 indicator_slug=rs.indicator_slug,
                 grain=grain,
                 count=(
-                    len(reporting_scope)
-                    if reporting_scope is not None
+                    len(scope)
+                    if scope is not None
                     else len(
                         project_backend.feature.list_current_feature_ids(
                             feature_type_slug=grain
@@ -388,7 +311,7 @@ async def get_indicator_result_values(
 
         values = _in_scope(
             values,
-            _reporting_scope_memoized(request, project_id, project_backend, grain),
+            reporting_scope(request, project_id, project_backend, grain),
         )
         by_id = itemgetter(0)
         ordered = sorted(((str(fid), v) for fid, v in values.items()), key=by_id)
@@ -481,7 +404,7 @@ async def export_indicator_result(
         grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
         values = _in_scope(
             values,
-            _reporting_scope_memoized(request, project_id, project_backend, grain),
+            reporting_scope(request, project_id, project_backend, grain),
         )
         values_by_str = {str(fid): v for fid, v in values.items()}
         stem = f"{rs.indicator_slug}_{result_set_id}"

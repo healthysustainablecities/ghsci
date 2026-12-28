@@ -258,6 +258,12 @@ def _view_path(artifact_root: Path, digest: str) -> Path:
     return rasters_dir(artifact_root) / "views" / f"{digest}.tif"
 
 
+def past_search(distance_m: float | None, horizon_m: float) -> bool:
+    """Whether a square's median walk is past the search: ``None``, or a little beyond
+    ``horizon_m``, which caps the network leg alone in one methodology."""
+    return distance_m is None or distance_m > horizon_m
+
+
 def view_raster_key(
     project_backend: ProjectBackend,
     artifact_root: Path,
@@ -277,13 +283,16 @@ def view_raster_key(
     grid, scope, rule and people), whose value is the distances it reads and, for the
     share, the view (with each source's own stored scoring for the ``published`` one).
     The newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no grid, or no population to
-    weight by. ``raster``: the median-distance (metres, a plain mean block rule) or
-    no-result (``1.0``) squares instead of the share; ``None`` when there are none."""
+    weight by. ``raster``: instead of the share, by a plain mean block rule, the median
+    walk over all the street points of a square, one that reaches nothing the farthest:
+    ``distance`` in metres, or ``no_result``, ``1.0`` where it is ``past_search``;
+    ``None`` when there are no such squares."""
     from ghsci.indicators.access_views import (
         _published,
         _source_keys,
         distance_set_ids,
         scored_key,
+        search_horizon,
         square_values,
     )
     from ghsci.indicators.builtins.destinations import grid_access_slug, score_slug
@@ -307,7 +316,7 @@ def view_raster_key(
         )
         scoring = [_published(sets, slug).parameters_json for slug in scored]
     values_digest = tagged_digest(
-        "access_view_raster" if raster is None else f"access_{raster}_raster",
+        "access_view_raster" if raster is None else f"access_median_{raster}_raster",
         distance_set_ids(project_backend, key, network_mode=network_mode),
         key,
         # The distances alone make the other two, whatever the view.
@@ -333,15 +342,21 @@ def view_raster_key(
     values = square_values(
         project_backend,
         key,
-        view,
+        view.model_copy(update={"statistic": "median_distance"}) if raster else view,
         network_mode=network_mode,
         per_point=per_point,
         published=published,
         input_cache=input_cache,
-        raster=raster,
     )
-    if raster and not values:  # nothing to draw: the tile routes would 404 it
-        return None
+    if raster:
+        horizon = search_horizon(project_backend, key, network_mode=network_mode)
+        values = {
+            square: 1.0 if raster == "no_result" else median
+            for square, median in values.items()
+            if past_search(median, horizon) == (raster == "no_result")
+        }
+        if not values:  # nothing to draw: the tile routes would 404 it
+            return None
     path.parent.mkdir(parents=True, exist_ok=True)
     project_backend.grid_layers.write_file(
         path,
@@ -667,6 +682,7 @@ __all__ = [
     "composite_sources",
     "current_raster_keys",
     "grid_raster_keys",
+    "past_search",
     "prune_grid_layers",
     "prune_rasters",
     "publish_rasters",

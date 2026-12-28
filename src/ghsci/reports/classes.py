@@ -16,9 +16,8 @@ from collections.abc import Sequence
 import numpy as np
 
 from ghsci import colours
+from ghsci.colours import CLASSES
 from ghsci.distributions import painted, percentile_sample
-
-CLASSES = 5
 
 
 def quantile_breaks(values: Sequence[float], classes: int = CLASSES) -> list[float]:
@@ -58,13 +57,13 @@ def class_of(value: float, breaks: Sequence[float]) -> int:
 
 
 def class_colours(scale: str, count: int) -> list[str]:
-    """The colours of ``count`` classes, at most five, lowest first: picked from the
-    scale's five, both ends kept."""
-    five = colours.sample(scale, CLASSES)
+    """The colours of ``count`` classes, at most ``colours.CLASSES``, lowest first:
+    picked from that many along the scale, both ends kept."""
+    shades = colours.sample(scale, CLASSES)
     if count <= 1:
-        return [five[-1]]
+        return [shades[-1]]
     last = CLASSES - 1
-    return [five[math.floor(i / (count - 1) * last + 0.5)] for i in range(count)]
+    return [shades[math.floor(i / (count - 1) * last + 0.5)] for i in range(count)]
 
 
 def position(value: float, breaks: Sequence[float], low: float, high: float) -> float:
@@ -103,7 +102,6 @@ def _dedupe(raw: Sequence[float], low: float, high: float) -> list[float]:
 
 
 __all__ = [
-    "CLASSES",
     "cell_breaks",
     "class_colours",
     "class_of",

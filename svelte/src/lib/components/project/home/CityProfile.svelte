@@ -5,13 +5,14 @@
 	import { ArrowRight, Map as MapIcon } from '@lucide/svelte';
 	import type { AddressLookupResponse } from '#lib/api/addressLookup.js';
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
+	import { exactDistance } from '#lib/choropleth/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 	import type { Snippet } from 'svelte';
 	import CityReportMenu from './CityReportMenu.svelte';
-	import { distance, minutes } from './profile.js';
+	import { minutes } from './profile.js';
 	import type { Measure, TopicView } from './topics.js';
 
 	let {
@@ -77,7 +78,7 @@
 		const row = walks.find(({ key }) => key === source.access);
 		if (!row) return null;
 		return row.distance_m == null
-			? m.address_beyond({ distance: distance(row.horizon_m) })
+			? m.address_beyond({ distance: exactDistance(row.horizon_m) })
 			: minutes(row.distance_m);
 	}
 	const walked = $derived(rows.some((row) => walkOf(row) !== null));

@@ -1,101 +1,105 @@
 <script lang="ts">
-	// A graduated colour legend driven by an EXPLICIT scale + label, so any caller
-	// (today the Analysis page's results map) renders the same classes.
-	// It renders the SAME `ChoroplethScale` the map paints, so the legend always
-	// matches the drawn colours.
+	// The legend of a map in colour classes: a short title with the unit, one bar of the
+	// classes' colours with its limits under it, and on demand the table of the classes.
+	// It renders the SAME `ChoroplethScale` the map paints, so it always matches the
+	// drawn colours.
 	//
-	// The legend is a table, so a screen reader reads it as one: a row per class,
-	// low to high, with its range, its cells and its share of the people. The
-	// counts come from the server for exactly these breaks (`format=classes`);
-	// until they do, the ranges stand alone. Its rows would cover a phone's map, so
-	// there they start folded into the colour strip; folded, the table is still
-	// there for a screen reader.
+	// The classes are a table, so a screen reader reads them as one, open or closed: a
+	// row per class, low to high, with its range and its shares of the squares and of
+	// the residents. The counts come from the server for exactly these breaks; until
+	// they do, the ranges stand alone.
 	//
 	// It is also where the painted layer is explained and switched off, as in Felt
 	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
 	// hides the surface while the legend stays, so it can be shown again.
-	import { Blend, ChevronDown, ChevronUp, Eye, EyeOff } from '@lucide/svelte';
+	import { Blend, Eye, EyeOff, List } from '@lucide/svelte';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import { conditionDotClass } from '#lib/components/ui/status-pill/index.js';
 	import {
 		legendClasses,
+		legendLimits,
 		type ChoroplethScale,
-		type ClassTally,
-		type LegendClass
+		type ClassTally
 	} from '#lib/choropleth/index.js';
 	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { compact, formatHeadline, WIDE_SCREEN } from '#lib/utils.js';
+	import { compact, formatHeadline } from '#lib/utils.js';
 	import { benchmarkMark } from './benchmark.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 	import { shareText } from './shareText.js';
 
 	let {
 		scale,
+		title,
+		fullName,
+		format = formatHeadline,
+		formatUnit = format,
+		formatBar = format,
+		notes = [],
 		classes = null,
 		counting = false,
-		label = '',
 		about = null,
 		visible = true,
 		onToggleVisible,
 		countLabel = null,
 		reference = null,
 		benchmark = null,
-		shareBar = false,
 		opacity = null,
 		onOpacity,
-		stale = false,
-		collapsed = false
+		stale = false
 	}: {
+		scale: ChoroplethScale;
+		/** Short, with the unit. */
+		title: string;
+		/** What the title leaves out; shown with the classes. */
+		fullName: string;
+		/** A limit. */
+		format?: (value: number) => string;
+		/** A limit with its unit, where a class is named: "0–0.25 km". */
+		formatUnit?: (value: number) => string;
+		/** A limit under the bar, where a long number has no room. */
+		formatBar?: (value: number) => string;
+		/** What the colours leave unsaid; shown with the classes. */
+		notes?: string[];
+		/** Each class's cells and people; null until counted, or if they cannot be. */
+		classes?: ClassTally | null;
+		/** The counts are on their way: the table is busy until they land. */
+		counting?: boolean;
+		/** What the layer measures, its unit and grain, and how it was formed. */
+		about?: { summary: string; detail?: string; basis?: string } | null;
+		visible?: boolean;
+		onToggleVisible?: () => void;
+		/** What is counted instead of map squares; it is then counted, not shared out. */
+		countLabel?: string | null;
+		/** A figure to read the classes against, such as the whole city's. */
+		reference?: string | null;
+		/** A value the squares are read against, marked on the bar and named under it. */
+		benchmark?: number | null;
 		/** The surface's opacity, 0–1; the slider shows when this and `onOpacity` are given. */
 		opacity?: number | null;
 		onOpacity?: (value: number) => void;
 		/** The painted values predate a settings change. */
 		stale?: boolean;
-		/** Start folded to the colour strip, whatever the width. */
-		collapsed?: boolean;
-		scale: ChoroplethScale;
-		/** Each class's cells and people; null until counted, or if they cannot be. */
-		classes?: ClassTally | null;
-		/** The counts are on their way: the table is busy until they land. */
-		counting?: boolean;
-		label?: string;
-		/** What the layer measures, its unit and grain, and how it was formed. */
-		about?: { summary: string; detail: string; basis: string } | null;
-		visible?: boolean;
-		onToggleVisible?: () => void;
-		/** What the count column counts; map squares unless said. */
-		countLabel?: string | null;
-		/** A figure to read the classes against, such as the whole city's. */
-		reference?: string | null;
-		/** A value the squares are read against, marked on the folded strip and named
-		 *  under the classes. */
-		benchmark?: number | null;
-		/** A share of 0–100 %: the title and the colour bar, without the class table. */
-		shareBar?: boolean;
 	} = $props();
 
 	const rows = $derived(legendClasses(scale, classes));
+	/** A column without figures, or any on their way, is left out. */
+	const counted = $derived(counting || rows.some((row) => row.cells !== null));
+	const shared = $derived(counting || rows.some((row) => row.share !== null));
+	const limits = $derived(legendLimits(scale, formatBar));
 	const mark = $derived(benchmark === null ? null : benchmarkMark(benchmark, scale));
-	const openText = ({ open, low, high }: LegendClass) =>
-		open === 'below'
-			? m.distribution_under({ value: formatHeadline(high) })
-			: m.distribution_from({ value: formatHeadline(low) });
-	/** An end of the folded strip. */
-	const endText = (row: LegendClass) =>
-		row.open ? openText(row) : compact(row === rows[0] ? row.low : row.high);
-	// Tailwind's `sm`, the width the analysis page stops being a phone at.
-	// svelte-ignore state_referenced_locally
-	let expanded = $state(!collapsed && window.matchMedia(`(${WIDE_SCREEN})`).matches);
+	const along = (at: number) => `${(at / rows.length) * 100}%`;
+	let expanded = $state(false);
 
 	const iconButton =
-		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2';
+		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2 pointer-coarse:size-11';
 </script>
 
 <div class="space-y-1">
-	<div class="flex items-start gap-0.5">
-		<div class="min-w-0 flex-1 pt-0.5 text-xs font-medium break-words">
+	<!-- On a touch screen the buttons take a line of their own where the title needs the room. -->
+	<div class="flex items-start gap-0.5 pointer-coarse:flex-wrap pointer-coarse:items-center">
+		<div class="min-w-0 flex-1 basis-30 pt-0.5 text-xs font-medium break-words">
 			{#if stale}
 				<span
 					class="mr-1 inline-block size-1.5 rounded-full align-middle {conditionDotClass(
@@ -104,146 +108,180 @@
 					role="img"
 					aria-label={m.indicator_mark_stale()}
 				></span>
-			{/if}{label}
+			{/if}{title}
 		</div>
-		{#if about}
-			<IndicatorAbout {label} {about} notes={stale ? [m.legend_stale_note()] : []} />
-		{/if}
-		{#if onToggleVisible}
-			<button
-				type="button"
-				aria-pressed={!visible}
-				aria-label={visible ? m.legend_hide() : m.legend_show()}
-				title={visible ? m.legend_hide() : m.legend_show()}
-				data-testid="indicator-visibility"
-				onclick={onToggleVisible}
-				class={iconButton}
-			>
-				{#if visible}<Eye class="size-3.5" />{:else}<EyeOff class="size-3.5" />{/if}
-			</button>
-		{/if}
-		{#if opacity !== null && onOpacity}
-			<Popover.Root>
-				<Popover.Trigger
+		<div class="ml-auto flex shrink-0 gap-0.5">
+			{#if about}
+				<IndicatorAbout
+					label={fullName}
+					{about}
+					notes={stale ? [m.legend_stale_note()] : []}
+					class="pointer-coarse:size-11"
+				/>
+			{/if}
+			{#if onToggleVisible}
+				<button
+					type="button"
+					aria-pressed={!visible}
+					aria-label={visible ? m.legend_hide() : m.legend_show()}
+					title={visible ? m.legend_hide() : m.legend_show()}
+					data-testid="indicator-visibility"
+					onclick={onToggleVisible}
 					class={iconButton}
-					aria-label={m.legend_opacity()}
-					title={m.legend_opacity()}
 				>
-					<Blend class="size-3.5" />
-				</Popover.Trigger>
-				<Popover.Content side="top" align="end" class="w-56 p-3">
-					<div class="mb-2 flex items-center text-xs font-medium">
-						{m.legend_opacity()}
-						<span class="text-muted-foreground ml-auto tabular-nums">
-							{Math.round(opacity * 100)}%
-						</span>
-					</div>
-					<Slider
-						value={Math.round(opacity * 100)}
-						min={10}
-						onValueChange={(v) => onOpacity(v / 100)}
-						ariaLabel={m.legend_opacity()}
-					/>
-				</Popover.Content>
-			</Popover.Root>
-		{/if}
-		{#if !shareBar}
+					{#if visible}<Eye class="size-3.5" />{:else}<EyeOff class="size-3.5" />{/if}
+				</button>
+			{/if}
+			{#if opacity !== null && onOpacity}
+				<Popover.Root>
+					<Popover.Trigger
+						class={iconButton}
+						aria-label={m.legend_opacity()}
+						title={m.legend_opacity()}
+					>
+						<Blend class="size-3.5" />
+					</Popover.Trigger>
+					<Popover.Content side="top" align="end" class="w-56 p-3">
+						<div class="mb-2 flex items-center text-xs font-medium">
+							{m.legend_opacity()}
+							<span class="text-muted-foreground ml-auto tabular-nums">
+								{Math.round(opacity * 100)}%
+							</span>
+						</div>
+						<Slider
+							value={Math.round(opacity * 100)}
+							min={10}
+							onValueChange={(v) => onOpacity(v / 100)}
+							ariaLabel={m.legend_opacity()}
+						/>
+					</Popover.Content>
+				</Popover.Root>
+			{/if}
 			<button
 				type="button"
 				aria-expanded={expanded}
 				aria-label={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
 				title={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
 				onclick={() => (expanded = !expanded)}
-				class={iconButton}
+				class={[iconButton, expanded && 'bg-accent text-accent-foreground']}
 			>
-				{#if expanded}<ChevronDown class="size-3.5" />{:else}<ChevronUp class="size-3.5" />{/if}
+				<List class="size-3.5" />
 			</button>
-		{/if}
+		</div>
 	</div>
 	<!-- Class colours, in order — identical to the map's `step` ramp. Faded while
-		 the layer is hidden, when they key nothing on screen. -->
-	{#if shareBar}
-		<div class={['space-y-1 transition-opacity', !visible && 'opacity-40']}>
-			<div class="flex h-2 overflow-hidden rounded-sm border" aria-hidden="true">
-				<PaletteSwatches colors={scale.colors} layout="flex" />
-			</div>
-			<div class="text-muted-foreground flex justify-between text-2xs tabular-nums">
-				<span>0 %</span>
-				<span>100 %</span>
-			</div>
+		 the layer is hidden, when they key nothing on screen. Outlined, as the palest
+		 class hardly shows on a light card. -->
+	<div class={['relative pt-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
+		{#if mark}
+			<span
+				class="border-t-foreground absolute -top-0.5 size-0 -translate-x-1/2 border-4 border-b-0 border-transparent"
+				style:left={along(mark.at)}
+				data-testid="legend-benchmark"
+			></span>
+		{/if}
+		<div class="outline-muted-foreground flex h-2.5 outline" data-testid="legend-bar">
+			<PaletteSwatches colors={scale.colors} layout="flex" />
 		</div>
-	{:else if !expanded}
-		<div class={['space-y-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
-			{#if mark}
-				<span
-					class="border-t-foreground mb-0 block size-0 -translate-x-1/2 border-4 border-b-0 border-transparent"
-					style:margin-left="{(mark.at / rows.length) * 100}%"
-					data-testid="legend-benchmark"
-				></span>
+		<span class="bg-muted-foreground absolute top-0 left-0 h-4.5 w-px" data-legend-end></span>
+		<span class="bg-muted-foreground absolute top-0 right-0 h-4.5 w-px" data-legend-end></span>
+		<div class="text-muted-foreground relative h-5 text-2xs tabular-nums">
+			{#if !scale.whole}
+				{#each scale.breaks as _, index (index)}
+					<span
+						class="bg-muted-foreground absolute top-0 h-1 w-px -translate-x-1/2"
+						style:left={along(index + 1)}
+					></span>
+				{/each}
 			{/if}
-			<div class="flex h-2 overflow-hidden rounded-sm border">
-				<PaletteSwatches colors={scale.colors} layout="flex" />
-			</div>
-			<div
-				class="text-muted-foreground flex justify-between text-2xs tabular-nums"
-				data-testid="legend-ends"
-			>
-				<span>{endText(rows[0])}</span>
-				<span>{endText(rows[rows.length - 1])}</span>
-			</div>
+			{#each limits as { at, text } (at)}
+				<span
+					class={[
+						'absolute top-1 whitespace-nowrap',
+						at === rows.length ? '-translate-x-full' : at > 0 && '-translate-x-1/2'
+					]}
+					style:left={along(at)}
+					data-legend-limit
+				>
+					{text}
+				</span>
+			{/each}
 		</div>
+	</div>
+	{#if expanded && !title.startsWith(fullName)}
+		<p class="text-muted-foreground text-2xs">{fullName}</p>
 	{/if}
-	{#if !shareBar}
-		<!-- Hidden by its wrapper: a table takes no height under its rows', so `sr-only` on it
-			 left it hanging below the map, and the page scrolled by as much. -->
-		<div class={[!expanded && 'sr-only']}>
-			<table
-				class={['w-full text-2xs tabular-nums transition-opacity', !visible && 'opacity-40']}
-				aria-label={m.legend_table_label({ label })}
-				aria-busy={counting}
-			>
-				<thead class="text-muted-foreground text-2xs">
-					<tr>
-						<th scope="col" class="pb-0.5 text-left font-medium">{m.legend_column_value()}</th>
+	<!-- Hidden by its wrapper: a table takes no height under its rows', so `sr-only` on it
+		 left it hanging below the map, and the page scrolled by as much. -->
+	<div class={[!expanded && 'sr-only']}>
+		<table
+			class={['w-full text-2xs tabular-nums transition-opacity', !visible && 'opacity-40']}
+			aria-label={m.legend_table_label({ label: fullName })}
+			aria-busy={counting}
+		>
+			<thead class="text-muted-foreground text-2xs">
+				<tr>
+					<th scope="col" class="pb-0.5 text-left font-medium">{m.legend_column_value()}</th>
+					{#if counted}
 						<th scope="col" class="pb-0.5 text-right font-medium">
 							{countLabel ?? m.legend_column_cells()}
 						</th>
+					{/if}
+					{#if shared}
 						<th scope="col" class="pb-0.5 pl-2 text-right font-medium">
 							{m.legend_column_people()}
 						</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each rows as row, index (index)}
-						{@const low = formatHeadline(row.low)}
-						{@const high = formatHeadline(row.high)}
-						<tr>
-							<th scope="row" class="py-px text-left font-normal">
-								<span class="flex items-center gap-1.5">
-									<span
-										class="border-border size-2.5 shrink-0 rounded-[2px] border"
-										style:background-color={row.color}
-										aria-hidden="true"
-									></span>
-									{#if row.open}
-										{openText(row)}
-									{:else if low === high}
-										{low}
-									{:else}
-										<span aria-hidden="true">{low}–{high}</span>
-										<span class="sr-only">{m.legend_range({ low, high })}</span>
-									{/if}
-								</span>
-							</th>
+					{/if}
+				</tr>
+			</thead>
+			<tbody>
+				{#each rows as row, index (index)}
+					{@const high = formatUnit(row.high)}
+					<tr>
+						<th scope="row" class="py-px text-left font-normal whitespace-nowrap">
+							<span class="flex items-center gap-1.5">
+								<span
+									class="border-muted-foreground size-2.5 shrink-0 rounded-[2px] border"
+									style:background-color={row.color}
+									aria-hidden="true"
+								></span>
+								{#if row.open === 'below'}
+									<span aria-hidden="true">&lt;{high}</span>
+									<span class="sr-only">{m.distribution_under({ value: high })}</span>
+								{:else if row.open}
+									{@const value = formatUnit(row.low)}
+									<span aria-hidden="true">&gt;{value}</span>
+									<span class="sr-only">{m.distribution_from({ value })}</span>
+								{:else if formatUnit(row.low) === high}
+									{high}
+								{:else}
+									{@const low = format(row.low)}
+									<span aria-hidden="true">{low}–{high}</span>
+									<span class="sr-only">{m.legend_range({ low, high })}</span>
+								{/if}
+							</span>
+						</th>
+						{#if counted}
 							<td class="py-px text-right">
-								{row.cells !== null ? compact(row.cells) : ''}
+								{#if !countLabel}
+									{shareText(row.squares)}
+								{:else if row.cells !== null}
+									{compact(row.cells)}
+								{/if}
 							</td>
+						{/if}
+						{#if shared}
 							<td class="py-px pl-2 text-right">{shareText(row.share)}</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
+						{/if}
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
+	{#if expanded}
+		{#each notes as note (note)}
+			<p class="text-muted-foreground text-2xs">{note}</p>
+		{/each}
 	{/if}
 	{#if mark}
 		<p class="text-muted-foreground text-2xs tabular-nums">{mark.label}</p>

@@ -84,22 +84,30 @@ test('the keyboard reads a cell and the legend classes', async ({ page }) => {
 	const legend = page.getByTestId('results-legend');
 	await expect(legend).toBeVisible();
 
-	// The legend is a table of its classes: each range, its cells and its share of
-	// the people, counted from the whole result set. The fixture's percentiles run
+	// Its button opens a table of the classes: each range, its share of the squares and
+	// of the residents, counted from the whole result set. The fixture's percentiles run
 	// 0 to 100, so five quantile classes break at every 20; its 63 cells with a
 	// value run from 0 to 100, with more people in each the later it is.
+	const show = legend.getByRole('button', { name: 'Show classes' });
+	await expect(show).toHaveAttribute('aria-expanded', 'false');
+	await tabTo(page, show);
+	await page.keyboard.press('Enter');
+	await expect(legend.getByRole('button', { name: 'Hide classes' })).toHaveAttribute(
+		'aria-expanded',
+		'true'
+	);
 	const classes = legend.getByRole('table', { name: 'Access to fresh food by class' });
 	await expect(classes.getByRole('row')).toHaveCount(6);
 	for (const row of [
-		'0 to 20 12 7%',
-		'20 to 40 12 13%',
-		'40 to 60 13 20%',
-		'60 to 80 13 27%',
-		'80 to 100 13 33%'
+		'0 to 20 19% 7%',
+		'20 to 40 19% 13%',
+		'40 to 60 21% 20%',
+		'60 to 80 21% 27%',
+		'80 to 100 21% 33%'
 	]) {
 		await expect(classes.getByRole('row', { name: row, exact: true })).toBeVisible();
 	}
-	await expect(classes.getByRole('columnheader')).toHaveText(['Value', 'Cells', 'People']);
+	await expect(classes.getByRole('columnheader')).toHaveText(['Value', 'Squares', 'Residents']);
 	// It sits on an opaque fill, so its text contrast does not depend on the map.
 	for (const text of [
 		classes.getByRole('columnheader').first(),
@@ -158,8 +166,9 @@ test('the legend keeps its contrast in the dark theme', async ({ page }) => {
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	await expect(page.locator('html')).toHaveClass(/\bdark\b/);
 	const legend = page.getByTestId('results-legend');
+	await legend.getByRole('button', { name: 'Show classes' }).click();
 	const classes = legend.getByRole('table', { name: 'Access to fresh food by class' });
-	await expect(classes.getByRole('row', { name: '0 to 20 12 7%', exact: true })).toBeVisible();
+	await expect(classes.getByRole('row', { name: '0 to 20 19% 7%', exact: true })).toBeVisible();
 	for (const text of [
 		classes.getByRole('columnheader').first(),
 		classes.getByRole('cell').first()

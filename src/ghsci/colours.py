@@ -1,7 +1,8 @@
 """The map colours, shared by the web app and the PDF report (ADR 0031).
 
-``colours.json`` holds every colour scale and says which topic, metric and layer of
-data uses which. The web build inlines the same file (``svelte/src/lib/colours``).
+``colours.json`` holds every colour scale, says which topic, metric and layer of data
+uses which, and into how many classes a map is divided. The web build inlines the
+same file (``svelte/src/lib/colours``).
 
 Not imported by ``ghsci.indicators`` or ``ghsci.spatial``: their code identifies
 stored results, and a shade must never make a city recompute.
@@ -25,6 +26,11 @@ def _file() -> dict[str, Any]:
 
 #: The study area's outline and fill.
 STUDY_AREA: str = _file()["study_area"]
+
+#: The classes of a map of shares, or of one classed by the city's own values.
+#: After changing it, bump ``version`` in ``report_settings_identity``
+#: (``reports/build.py``), or existing PDFs still count as current.
+CLASSES: int = _file()["classes"]
 
 
 def sample(scale: str, n: int) -> list[str]:
@@ -60,4 +66,10 @@ def scale_of_layer(layer_id: str) -> str:
     return scale
 
 
-__all__ = ["STUDY_AREA", "sample", "scale_of_layer", "scale_of_metric"]
+__all__ = [
+    "CLASSES",
+    "STUDY_AREA",
+    "sample",
+    "scale_of_layer",
+    "scale_of_metric",
+]

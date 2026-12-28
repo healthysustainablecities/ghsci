@@ -7,7 +7,7 @@
 	import { untrack } from 'svelte';
 	import { CircleLayer, GeoJSONSource, LineLayer } from 'svelte-maplibre-gl';
 	import { SvelteSet } from 'svelte/reactivity';
-	import type { ChoroplethScale } from '#lib/choropleth/index.js';
+	import { mapRasters } from '#lib/choropleth/index.js';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
 	import { fitMapToBbox } from '#lib/components/map/mapCamera.js';
 	import StagedMap from '#lib/components/map/StagedMap.svelte';
@@ -68,13 +68,6 @@
 	});
 	const outline = $derived(collection(region));
 	const bounds = $derived(featureCollectionBounds(outline));
-	// Fixed breaks, so the extent rules nothing.
-	const scaleOf = (breaks: number[], colors: string[]): ChoroplethScale => ({
-		breaks,
-		colors,
-		min: breaks[0] ?? 0,
-		max: breaks.at(-1) ?? 0
-	});
 
 	// --- the rasters: the next frame loads unseen, and takes over at once ---------------
 	const urlsOf = (of: MapFrame | null) =>
@@ -105,10 +98,10 @@
 	const layers = $derived(
 		[shown, waiting || same(frame, shown) ? null : frame].flatMap((of) =>
 			of
-				? [
-						{ url: of.none, slot: 'no-result', scale: scaleOf([], [of.beyond]) },
-						{ url: of.value, slot: 'value', scale: scaleOf(of.breaks, of.ramp) }
-					].flatMap(({ url, ...layer }) => (url ? [{ ...layer, url, visible: of === shown }] : []))
+				? mapRasters(of.value, of.none, of.scale).map((raster) => ({
+						...raster,
+						visible: of === shown
+					}))
 				: []
 		)
 	);

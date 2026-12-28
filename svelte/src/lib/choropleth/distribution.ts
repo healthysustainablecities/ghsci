@@ -6,7 +6,7 @@
 import type { ClassTally } from './legend';
 import type { ChoroplethScale } from './scale';
 
-/** Limits asked of the server at most, one fewer than it accepts (`_MAX_BREAKS`). */
+/** Limits asked of the server at most, one fewer than it accepts (`MAX_BREAKS`). */
 const MAX_LIMITS = 23;
 
 export interface DistributionBar {

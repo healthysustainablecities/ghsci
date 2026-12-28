@@ -8,21 +8,22 @@
 // or an extent is never offered: on polygons of unequal size it paints their size. And
 // the classes are pinned, whatever the reader's map preference: quantiles over eight
 // areas would colour by rank, spreading 71.0 to 71.7 across the whole ramp. Percentages keep the city map's 0-100 ruler; the rest are
-// five equal bands between the lowest area and the highest.
+// equal bands between the lowest area and the highest.
 import { bisectRight } from 'd3-array';
 import type { AreaSummary } from '#lib/api/areaSummary.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
 import {
-	choroplethScale,
+	classedScale,
 	fixedScaleFor,
 	type ChoroplethScale,
 	type Classification,
 	type ClassTally
 } from '#lib/choropleth/index.js';
+import { CLASSES } from '#lib/colours/index.js';
 import { csvCell } from '#lib/components/compare/compare.js';
 
 const POPULATION = 'area_population';
-const EQUAL_BANDS: Classification = { method: 'equal', classes: 5 };
+const EQUAL_BANDS: Classification = { method: 'equal', classes: CLASSES };
 
 export type AreaMeasure = {
 	slug: string;
@@ -50,6 +51,8 @@ export type AreaFrame = {
 	summary: AreaSummary;
 	measure: AreaMeasure;
 	scale: ChoroplethScale;
+	/** How a value reads, unit included; by default in the measure's unit. */
+	format?: (value: number) => string;
 };
 
 const figure = (properties: Record<string, unknown>, slug: string): number | null => {
@@ -90,19 +93,29 @@ export function areaMeasures(
 }
 
 /** One row per area: by `slug` highest first, areas without a value last. Without a
- *  measure, the file's order. */
-export function areaRows(summary: AreaSummary | undefined, slug: string | null): AreaRow[] {
-	const rows = (summary?.features ?? []).map((feature) => {
+ *  measure, the file's order. With `horizon` the values are walks searched that far,
+ *  one past it being any longer number: nearest first. */
+export function areaRows(
+	summary: AreaSummary | undefined,
+	slug: string | null,
+	horizon: number | null = null
+): AreaRow[] {
+	const read = (feature: AreaSummary['features'][number]) =>
+		slug ? figure(feature.properties as Record<string, unknown>, slug) : null;
+	const features = [...(summary?.features ?? [])];
+	const order = horizon === null ? -1 : 1;
+	const rank = (feature: (typeof features)[number]) => read(feature) ?? order * Infinity;
+	if (slug) features.sort((a, b) => order * (rank(a) - rank(b)));
+	return features.map((feature) => {
 		const properties = feature.properties as Record<string, unknown>;
 		return {
 			id: String(feature.id),
 			name: String(properties.name ?? ''),
-			value: slug ? figure(properties, slug) : null,
+			value: read(feature),
 			people: figure(properties, POPULATION),
 			analysedShare: figure(properties, 'analysed_share') ?? 1
 		};
 	});
-	return slug ? rows.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity)) : rows;
 }
 
 /** The classes of a measure over the areas; `ramp` of `classes` colours, `range` the
@@ -113,17 +126,12 @@ export function areaScale(
 	ramp: (classes: number) => readonly string[],
 	range: readonly [number, number] | null = null
 ): ChoroplethScale {
-	const fixed = fixedScaleFor(unit, range);
-	const classification = fixed?.classification ?? EQUAL_BANDS;
 	const values = rows.flatMap((row) => (row.value === null ? [] : [row.value]));
-	return {
-		...choroplethScale(values, classification, ramp(classification.classes), fixed?.domain),
-		...fixed?.ends
-	};
+	return classedScale(values, fixedScaleFor(unit, range), ramp, { fallback: EQUAL_BANDS });
 }
 
 /** The areas and people in each class. The map's `step`: a value at a break is in
- *  the class above it. */
+ *  the class above it, and a walk past the search in the last. */
 export function areaTally(rows: readonly AreaRow[], scale: ChoroplethScale): ClassTally {
 	const cells = scale.colors.map(() => 0);
 	const population = scale.colors.map(() => 0);

@@ -2,20 +2,20 @@ import { flushSync } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { RASTER_WAIT_MS, rasterReady } from './rasterReady.svelte.js';
 
-let url = $state<string | null>(null);
+let urls = $state.raw<string[]>([]);
 let raster: ReturnType<typeof rasterReady>;
 let stop: () => void;
-const show = (next: string | null) => {
-	url = next;
+const show = (...next: string[]) => {
+	urls = next;
 	flushSync();
 	return raster.ready;
 };
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	url = null;
+	urls = [];
 	stop = $effect.root(() => {
-		raster = rasterReady(() => url);
+		raster = rasterReady(() => urls);
 	});
 	flushSync();
 });
@@ -32,6 +32,16 @@ test('ready once its tiles are in, not another raster’s', () => {
 	expect(show('a')).toBe(false);
 	raster.tilesReady('b');
 	expect(raster.ready).toBe(false);
+	raster.tilesReady('a');
+	expect(raster.ready).toBe(true);
+});
+
+test('two rasters are ready when both are in', () => {
+	expect(show('a', 'b')).toBe(false);
+	raster.tilesReady('b');
+	expect(raster.ready).toBe(false);
+	// The same two, asked about again: what is in stays in.
+	expect(show('a', 'b')).toBe(false);
 	raster.tilesReady('a');
 	expect(raster.ready).toBe(true);
 });
@@ -59,7 +69,7 @@ test('tiles wait for the other parts of the frame only up to the existing deadli
 	let complete = false;
 	const dispose = $effect.root(() => {
 		raster = rasterReady(
-			() => url,
+			() => urls,
 			() => complete
 		);
 	});

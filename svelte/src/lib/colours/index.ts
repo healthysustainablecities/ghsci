@@ -1,6 +1,7 @@
-// The map colours, shared with the PDF report: `src/ghsci/colours.json` says which
-// scale a topic, metric or layer of data is drawn on, and this module reads it as
-// `ghsci.colours` does. Colour says what is measured, and darker means more.
+// The map colours and classes, shared with the PDF report: `src/ghsci/colours.json`
+// says which scale a topic, metric or layer of data is drawn on, and in how many
+// classes, and this module reads it as `ghsci.colours` does. Colour says
+// what is measured, and darker means more.
 
 export type ScaleName = 'access' | 'amount' | 'vegetation' | 'heat' | 'midpoint';
 
@@ -9,6 +10,14 @@ export const SCALES = Object.keys(__COLOURS__.scales) as ScaleName[];
 
 /** The study area's outline and fill. */
 export const STUDY_AREA = __COLOURS__.study_area;
+
+/** The classes of a map of shares, or of one classed by the city's own values. */
+export const CLASSES = __COLOURS__.classes;
+
+/** Where the classes of a walking distance meet, in metres. */
+export const WALKING_LIMITS_M: readonly number[] = __COLOURS__.walking_distance_km.map((km) =>
+	Math.round(km * 1000)
+);
 
 /** `n` colours evenly along a scale, lowest first; one is its highest. */
 export function scaleColours(name: ScaleName, n: number, reversed = false): string[] {

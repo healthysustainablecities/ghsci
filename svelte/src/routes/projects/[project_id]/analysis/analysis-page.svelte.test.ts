@@ -49,7 +49,7 @@ vi.mock('#lib/components/results/ResultsMap.svelte', async () => ({
 
 import Harness from './AnalysisPageTestHarness.svelte';
 import { scaleColours } from '#lib/colours/index.js';
-import { setUrl } from '../pageMock.svelte';
+import { setShallowUrl, setUrl } from '../pageMock.svelte';
 import { createAppQueryClient } from '#lib/api/queryClient.js';
 import { ApiProblemError } from '#lib/api/submit.js';
 import { currentRun } from '#lib/workflow/currentRun.svelte.js';
@@ -124,6 +124,13 @@ const gridGeojson = {
 
 type ListItem = Record<string, unknown>;
 
+type AccessQuery = {
+	threshold_m?: number;
+	unit?: string;
+	statistic?: string;
+	breaks?: number[];
+};
+
 function wireGet(
 	m: Manifest,
 	opts: {
@@ -183,7 +190,7 @@ function wireGet(
 		/** GET /workflow-runs/{id} by id; else the `workflow`. */
 		runDetails?: Record<string, Record<string, unknown>>;
 		/** GET /access/{key}/view, from its query. */
-		accessView?: (query: { threshold_m?: number; unit?: string }) => Record<string, unknown>;
+		accessView?: (query: AccessQuery, key: string) => Record<string, unknown>;
 	} = {}
 ) {
 	const resultsStatus = opts.resultsStatus ?? 'current';
@@ -395,7 +402,7 @@ function wireGet(
 			}
 			if (path.endsWith('/access/{key}/view') && opts.accessView) {
 				return Promise.resolve({
-					data: opts.accessView(init?.params?.query ?? {}),
+					data: opts.accessView(init?.params?.query ?? {}, init?.params?.path?.key ?? ''),
 					response: { status: 200 },
 					error: undefined
 				});
@@ -502,6 +509,7 @@ beforeEach(() => {
 	});
 	goto.mockReset();
 	replaceState.mockReset();
+	replaceState.mockImplementation(setShallowUrl);
 	// No intent by default — every test that wants one opts in.
 	setUrl('/projects/p1/analysis');
 	currentRun.panelOpen = false;
@@ -2760,19 +2768,25 @@ test('a never-run project previews the catalog, greyed, and offers no downloads'
 // with the threshold asked for (the published 500 m without one), so the figures
 // say which distance they were read at.
 // `generation`: which run published them; a later one has other ids and figures.
-function wireAccess(scoring = 'binary', generation = 1) {
+// A cafe, and walkability, which has no distance, beside it.
+function wireAccess(
+	scoring = 'binary',
+	generation = 1,
+	walks: { distance?: false; none?: true } = {}
+) {
 	const grid = 'pct_access_500m_bar_score';
 	const areaSlug = 'area_pop_pct_access_500m_bar_score';
-	const accessView = (query: { threshold_m?: number; unit?: string }) => {
+	const accessView = (query: AccessQuery, key: string) => {
+		const walk = query.statistic === 'median_distance';
 		const threshold = query.threshold_m ?? 500;
 		const unit = query.unit ?? 'region';
 		return {
-			key: 'bar',
-			destination: 'bar',
-			destination_indefinite: 'a bar',
+			key,
+			destination: key,
+			destination_indefinite: `a ${key}`,
 			unit,
 			published: { threshold_m: 500, scoring, statistic: 'share_within' },
-			exploratory: threshold !== 500,
+			exploratory: walk || threshold !== 500,
 			horizon_m: 2000,
 			area_files: [{ source_id: 'f1', name: 'areas.gpkg' }],
 			groups:
@@ -2782,7 +2796,20 @@ function wireAccess(scoring = 'binary', generation = 1) {
 							{ feature_id: 'a', name: 'North', value: (threshold / 20) * generation },
 							{ feature_id: 'b', name: 'South', value: 1 }
 						],
-			raster_key: unit === 'region' && threshold !== 1500 ? `view-${threshold}` : null
+			raster_key: unit === 'region' && threshold !== 1500 ? `view-${threshold}` : null,
+			distance_raster_key: unit === 'region' && walks.distance !== false ? `${key}-walk` : null,
+			no_result_raster_key: unit === 'region' && walks.none ? `${key}-none` : null,
+			classes: query.breaks
+				? {
+						breaks: query.breaks,
+						// Within a distance, the shares say which: 25 % and 75 % for 500 m, 40 % and
+						// 60 % for 800 m.
+						cells: walk
+							? [...query.breaks, 0].map(() => 1)
+							: [threshold, 2000 - threshold, 0, 0, 0],
+						population: [...query.breaks, 0].map(() => 10)
+					}
+				: null
 		};
 	};
 	const area = (id: string, name: string) => ({
@@ -2798,10 +2825,21 @@ function wireAccess(scoring = 'binary', generation = 1) {
 				slug: grid,
 				name: 'Bar access',
 				category: 'access',
-				unit: '%',
+				unit: 'percent_0_100',
 				access_key: 'bar',
 				result_set_id: `rs-grid-${generation}`
 			},
+			{
+				...densityItem,
+				slug: 'pct_access_500m_cafe_score',
+				name: 'Cafe access',
+				category: 'access',
+				unit: 'percent_0_100',
+				access_key: 'cafe',
+				result_set_id: 'rs-cafe'
+			},
+			{ ...spreadItem, slug: 'walkability', name: 'Walkability', result_set_id: 'rs-walk' },
+			cityMean,
 			{
 				...densityItem,
 				slug: areaSlug,
@@ -2828,9 +2866,22 @@ function wireAccess(scoring = 'binary', generation = 1) {
 						basis_note: ''
 					}
 				]
-			}
+			},
+			...[
+				{ key: 'cafe', label: 'Access to a cafe', slug: 'pct_access_500m_cafe_score' },
+				{ key: 'walkability', label: 'Walkability', slug: 'walkability' }
+			].map(({ key, label, slug }) => ({
+				key,
+				label,
+				summary: '',
+				unit_label: '',
+				topic: 'access',
+				topic_label: 'Access to destinations',
+				grains: [{ grain: 'grid_cell', slug, label: 'Map grid', unit_label: '', basis_note: '' }]
+			}))
 		],
 		values: { c0: 10, c1: 20 },
+		cityFigures: [{ slug: 'pop_nh_pop_density', value: 2345 }],
 		accessView,
 		areaSummary: {
 			type: 'FeatureCollection',
@@ -2843,7 +2894,7 @@ function wireAccess(scoring = 'binary', generation = 1) {
 				{
 					slug: areaSlug,
 					name: 'Bar access per area',
-					unit: '%',
+					unit: 'percent_0_100',
 					copy_slug: grid,
 					region_slug: null
 				}
@@ -2877,17 +2928,58 @@ test('paints the square map from the view raster_key at the chosen threshold', a
 	await expect.element(screen.getByRole('slider')).not.toBeInTheDocument();
 });
 
-test('legend reads "People within 800 m of a bar" with a 0–100 % bar and nothing else', async () => {
+/** The legend's shares per class, as written: its squares, then its residents. */
+const WITHIN_500 = ['25% 20%', '75% 20%', '0% 20%', '0% 20%', '0% 20%'];
+const sharesIn = (screen: Awaited<ReturnType<typeof render>>) =>
+	[...screen.getByTestId('results-legend').element().querySelectorAll('tbody tr')].map((row) =>
+		[...row.querySelectorAll('td')].map((cell) => cell.textContent.trim()).join(' ')
+	);
+
+test('the legend within a distance: its title, its limits, and what a square’s value is', async () => {
 	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
 	const legend = screen.getByTestId('results-legend');
 
-	await expect.element(legend.getByText('People within 800 m of a bar')).toBeVisible();
-	await expect.element(legend.getByText('0 %', { exact: true })).toBeVisible();
-	await expect.element(legend.getByText('100 %', { exact: true })).toBeVisible();
-	expect(legend.getByRole('table').query()).toBeNull();
-	expect(legend.getByRole('button', { name: /classes/i }).query()).toBeNull();
+	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
+	await expect.element(legend.getByText('Residents within 800 m (%)')).toBeVisible();
+	await legend.getByRole('button', { name: 'Show classes' }).click();
+	await expect.element(legend.getByText('Residents within 800 m of a bar')).toBeVisible();
+	await expect.element(legend.getByText('20–40%')).toBeVisible();
+	await expect
+		.element(legend.getByText('Uncoloured squares have no street points to measure from.'))
+		.toBeVisible();
+	await legend.getByRole('button', { name: 'About Residents within 800 m of a bar' }).click();
+	await expect
+		.element(screen.getByText(/^A square's value is the share of its street points within 800 m/))
+		.toBeVisible();
+});
+
+test('under gradual scoring the legend keeps the indicator’s own name and information', async () => {
+	wireAccess('soft_threshold');
+	const screen = await render(Harness, { client: new QueryClient() });
+	// The access answer is in: the control stands on it.
+	await expect.element(screen.getByRole('slider')).toBeInTheDocument();
+	const legend = screen.getByTestId('results-legend');
+	await expect.element(legend.getByText('Access to a bar')).toBeVisible();
+	expect(legend.getByText(/Residents within/).query()).toBeNull();
+	await legend.getByRole('button', { name: 'About Access to a bar' }).click();
+	await expect.element(screen.getByText('A bar within a 500 m walk.')).toBeVisible();
+	await expect.element(screen.getByText(/Average access score of the street points/)).toBeVisible();
+});
+
+test('under gradual scoring the areas’ legend keeps the indicator’s own name', async () => {
+	wireAccess('soft_threshold');
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('combobox').selectOptions('Access to a bar');
+	// The areas' own figures at 500 m are in, not the stored 7.
+	const north = screen.getByRole('row', { name: /North/ });
+	await expect.element(north.getByRole('cell', { name: '25', exact: true })).toBeVisible();
+	const legend = screen.getByTestId('areas-legend');
+	await expect.element(legend.getByText('Access to a bar')).toBeVisible();
+	expect(legend.getByText(/Residents within/).query()).toBeNull();
 });
 
 test('area files follow the threshold', async () => {
@@ -2958,7 +3050,7 @@ test('a view without a raster paints nothing, not the published squares, and say
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
 	const legend = screen.getByTestId('results-legend');
-	await expect.element(legend.getByText('People within 1,500 m of a bar')).toBeVisible();
+	await expect.element(legend.getByText('Residents within 1,500 m (%)')).toBeVisible();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	await expect.element(screen.getByTestId('map-blocked')).toBeVisible();
 	// Below the threshold control, not under it.
@@ -2971,6 +3063,546 @@ test('under soft scoring the readout explains nothing, as a plain figure', async
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('50.0 %', { exact: true })).toBeVisible();
 	expect(screen.getByRole('button', { name: '50.0 %' }).query()).toBeNull();
+});
+
+// --- access read as a walking distance ----------------------------------------
+type Screen = Awaited<ReturnType<typeof render>>;
+const WALK = '/api/v1/projects/p1/rasters/bar-walk.json';
+const choice = (screen: Screen, name: string) => screen.getByRole('radio', { name, exact: true });
+/** The query of the address last written. */
+const written = () =>
+	Object.fromEntries((replaceState.mock.lastCall?.[0] as URL | undefined)?.searchParams ?? []);
+async function paintsWalk(screen: Screen) {
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-staged-url', WALK);
+	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
+	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+}
+
+test('choosing Distance paints the walking distance, and the address says so', async () => {
+	setUrl('/projects/p1/analysis?metric=sp_access_bar_score');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
+	expect(replaceState).not.toHaveBeenCalled();
+
+	await choice(screen, 'Distance').click();
+	expect(written()).toEqual({ metric: 'sp_access_bar_score', view: 'distance' });
+	await paintsWalk(screen);
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-colors', scaleColours('access', 6, true).join());
+	await expect
+		.element(screen.getByRole('button', { name: 'Residents', exact: true }))
+		.toBeVisible();
+	expect(screen.getByRole('slider').query()).toBeNull();
+	// Its classes, counted: two bars of 125 m up to 250 m.
+	const legend = screen.getByTestId('results-legend');
+	await expect
+		.element(legend.getByRole('row').nth(1).getByRole('cell').first())
+		.toHaveTextContent('12%');
+
+	await choice(screen, 'Within').click();
+	expect(written()).toEqual({ metric: 'sp_access_bar_score' });
+	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '500');
+});
+
+test('?view=distance opens on the walking distance', async () => {
+	setUrl('/projects/p1/analysis?view=distance');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(choice(screen, 'Distance')).toBeChecked();
+	// Nothing was on the map to keep: it is painted at once.
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', WALK);
+});
+
+test('Distance stays from one access indicator to the next, and the address follows', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await choice(screen, 'Distance').click();
+	// No metric was in the address: the one on screen is written with the view.
+	expect(written()).toEqual({ metric: 'sp_access_bar_score', view: 'distance' });
+
+	await screen.getByRole('option', { name: 'Cafe' }).click();
+	expect(written()).toEqual({ metric: 'cafe', view: 'distance' });
+	await expect.element(choice(screen, 'Distance')).toBeChecked();
+	await expect
+		.poll(viewCalls)
+		.toContainEqual(expect.objectContaining({ statistic: 'median_distance' }));
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-staged-url', '/api/v1/projects/p1/rasters/cafe-walk.json');
+});
+
+/** The walking distances are not answered until `release`, or are refused as `refusal`. */
+function holdWalks(refusal?: { code: string; status: number }) {
+	const answers = get.getMockImplementation()!;
+	const waiting: (() => void)[] = [];
+	get.mockImplementation((path: string, init?: { params?: { query?: AccessQuery } }) => {
+		if (!init?.params?.query?.statistic) return answers(path, init);
+		if (refusal)
+			return Promise.resolve({
+				data: undefined,
+				error: { code: refusal.code },
+				response: { status: refusal.status }
+			});
+		return new Promise((resolve) => waiting.push(() => resolve(answers(path, init))));
+	});
+	return {
+		asked: () => waiting.length,
+		release: () => waiting.splice(0).forEach((answer) => answer())
+	};
+}
+const mapUrl = (screen: Screen) =>
+	screen.getByTestId('results-map').element().getAttribute('data-raster-url');
+const PUBLISHED = '/r/pct_access_500m_bar_score/rs-grid-1.json';
+/** Every raster address the map is given from here on. */
+function watchMap(screen: Screen) {
+	const map = screen.getByTestId('results-map').element();
+	const seen = [map.getAttribute('data-raster-url')];
+	const observer = new MutationObserver(() => seen.push(map.getAttribute('data-raster-url')));
+	observer.observe(map, { attributeFilter: ['data-raster-url'] });
+	onTestFinished(() => observer.disconnect());
+	return seen;
+}
+
+test('opened on Distance, the map waits for it and never shows the squares within 500 m', async () => {
+	setUrl('/projects/p1/analysis?view=distance');
+	wireAccess();
+	const walks = holdWalks();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	const seen = watchMap(screen);
+	await expect.poll(walks.asked).toBe(1);
+	await expect.element(map).toHaveAttribute('data-waiting', 'Loading Access to a bar…');
+	expect(screen.getByTestId('results-legend').query()).toBeNull();
+	expect(screen.getByTestId('map-blocked').query()).toBeNull();
+	// The way back to Within is there meanwhile.
+	await expect.element(choice(screen, 'Distance')).toBeChecked();
+
+	walks.release();
+	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+	await expect.element(map).toHaveAttribute('data-waiting', '');
+	expect(seen).toEqual(['', WALK]);
+});
+
+test.each([
+	['cannot be read', { code: 'boom', status: 400 }, true],
+	['is held by a run', { code: 'pipeline_running', status: 409 }, false]
+])('opened on Distance, a distance that %s gives the published map', async (_, refusal, said) => {
+	setUrl('/projects/p1/analysis?view=distance');
+	wireAccess();
+	holdWalks(refusal);
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-raster-url', PUBLISHED);
+	await expect.element(map).toHaveAttribute('data-waiting', '');
+	// It says what it is.
+	await expect
+		.element(screen.getByTestId('results-legend').getByText('Residents within 500 m (%)'))
+		.toBeVisible();
+	expect(screen.getByTestId('access-failed').query() !== null).toBe(said);
+});
+
+test('another indicator under Distance: the last walk stays whole until the next one is in', async () => {
+	setUrl('/projects/p1/analysis?view=distance');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+	await expect.element(screen.getByRole('img', { name: 'Walk to the nearest bar' })).toBeVisible();
+	const seen = watchMap(screen);
+	const walks = holdWalks();
+
+	await screen.getByRole('option', { name: 'Cafe' }).click();
+	const next = screen.getByRole('button', { name: 'staged tiles loaded' });
+	// The walk is asked for at once: the published squares are not loaded for it.
+	await expect.poll(walks.asked).toBe(1);
+	expect(map.element().getAttribute('data-staged-url')).toBe('');
+	const stays = async () => {
+		expect(mapUrl(screen)).toBe(WALK);
+		await expect.element(map).toHaveAttribute('data-metric-label', 'Access to a bar');
+		await expect.element(map).toHaveAttribute('data-waiting', 'Loading Access to a cafe…');
+		await expect
+			.element(screen.getByRole('img', { name: 'Walk to the nearest bar' }))
+			.toBeVisible();
+	};
+	await stays();
+	walks.release();
+	const cafe = '/api/v1/projects/p1/rasters/cafe-walk.json';
+	await expect.element(map).toHaveAttribute('data-staged-url', cafe);
+	await stays();
+
+	await next.click();
+	await expect.element(map).toHaveAttribute('data-raster-url', cafe);
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Access to a cafe');
+	await expect.element(map).toHaveAttribute('data-waiting', '');
+	await expect.element(screen.getByRole('img', { name: 'Walk to the nearest cafe' })).toBeVisible();
+	expect(seen).toEqual([WALK, cafe]);
+});
+
+test('another indicator whose distance will not come: the last walk stays until the published tiles are in', async () => {
+	setUrl('/projects/p1/analysis?view=distance');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+	const seen = watchMap(screen);
+	holdWalks({ code: 'precondition_failed', status: 409 });
+	const cafe = painted('pct_access_500m_cafe_score');
+	const next = screen.getByRole('button', { name: 'staged tiles loaded' });
+	await screen.getByRole('option', { name: 'Cafe' }).click();
+	await expect.element(map).toHaveAttribute('data-staged-url', cafe);
+	expect(mapUrl(screen)).toBe(WALK);
+	await next.click();
+	await expect.element(map).toHaveAttribute('data-raster-url', cafe);
+
+	// Back and again: that there is none is known from the first.
+	await screen.getByRole('option', { name: 'Bar' }).click();
+	await expect.element(map).toHaveAttribute('data-staged-url', WALK);
+	await next.click();
+	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+	await screen.getByRole('option', { name: 'Cafe' }).click();
+	await expect.element(map).toHaveAttribute('data-staged-url', cafe);
+	expect(mapUrl(screen)).toBe(WALK);
+	await next.click();
+	await expect.element(map).toHaveAttribute('data-raster-url', cafe);
+	expect(seen).toEqual([WALK, cafe, WALK, cafe]);
+});
+
+test('from the areas to the squares under Distance, the ones within 500 m are not shown', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-raster-url', PUBLISHED);
+	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('combobox').selectOptions('Access to a bar');
+	await expect.element(map).toHaveAttribute('data-visible', 'false');
+	// Chosen over the areas: the squares' own distance has not been read.
+	await choice(screen, 'Distance').click();
+	await expect
+		.element(screen.getByTestId('areas-legend').getByText('Walking distance (km)'))
+		.toBeVisible();
+	// It counts areas, and says nothing of squares.
+	const areasLegend = screen.getByTestId('areas-legend');
+	await areasLegend.getByRole('button', { name: 'Show classes' }).click();
+	await expect.element(areasLegend.getByRole('columnheader', { name: 'Areas' })).toBeVisible();
+	expect(areasLegend.getByText(/squares/i).query()).toBeNull();
+	const walks = holdWalks();
+	const shown: (string | null)[] = [];
+	const observer = new MutationObserver(() => {
+		const { visible, rasterUrl } = (map.element() as HTMLElement).dataset;
+		if (visible === 'true') shown.push(rasterUrl!);
+	});
+	observer.observe(map.element(), { attributes: true });
+	onTestFinished(() => observer.disconnect());
+	await screen.getByRole('combobox').selectOptions('');
+	await expect.element(map).toHaveAttribute('data-visible', 'true');
+	await expect.poll(walks.asked).toBe(1);
+	walks.release();
+	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+	// It was watched: the squares did come back, as the walk only.
+	expect(shown).toContain(WALK);
+	expect(shown).not.toContain(PUBLISHED);
+});
+
+test('from an indicator without a distance, its chart stays until the walk is in', async () => {
+	withPeople();
+	setUrl('/projects/p1/analysis?metric=walkability&view=distance');
+	wireAccess();
+	const walks = holdWalks();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.poll(distribution).not.toBeNull();
+	await screen.getByRole('option', { name: 'Bar' }).click();
+	await expect.poll(walks.asked).toBe(1);
+	// The two bars have the same place.
+	expect(distribution()).not.toBeNull();
+	expect(screen.getByRole('radio').query()).toBeNull();
+	expect(mapUrl(screen)).toBe('/r/walkability/rs-walk.json');
+
+	walks.release();
+	await paintsWalk(screen);
+	expect(distribution()).toBeNull();
+	await expect.element(choice(screen, 'Distance')).toBeChecked();
+});
+
+test('colours, title, shares and chart change together, once both rasters are in', async () => {
+	wireAccess('binary', 1, { none: true });
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	const legend = screen.getByTestId('results-legend');
+	const within = scaleColours('access', 5).join();
+	const old = async () => {
+		await expect.element(legend.getByText('Residents within 500 m (%)')).toBeVisible();
+		expect(map.element().getAttribute('data-colors')).toBe(within);
+		expect(map.element().getAttribute('data-none-url')).toBe('');
+		await expect.poll(() => sharesIn(screen)).toEqual(WITHIN_500);
+		expect(screen.getByRole('button', { name: 'Residents', exact: true }).query()).toBeNull();
+	};
+	await old();
+	await choice(screen, 'Distance').click();
+	await expect.element(choice(screen, 'Distance')).toBeChecked();
+	const none = '/api/v1/projects/p1/rasters/bar-none.json';
+	await expect.element(map).toHaveAttribute('data-staged-none-url', none);
+	await old();
+	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
+	await tick();
+	await old();
+
+	await screen.getByRole('button', { name: 'staged no-result squares loaded' }).click();
+	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
+	expect(map.element().getAttribute('data-none-url')).toBe(none);
+	expect(map.element().getAttribute('data-colors')).toBe(scaleColours('access', 6, true).join());
+	await expect.element(legend.getByText('Walking distance (km)')).toBeVisible();
+	// 125 m bars, added up to its classes.
+	expect(sharesIn(screen)).toEqual([
+		'12% 12%',
+		'12% 12%',
+		'24% 24%',
+		'24% 24%',
+		'24% 24%',
+		'6% 6%'
+	]);
+	await expect
+		.element(screen.getByRole('button', { name: 'Residents', exact: true }))
+		.toBeVisible();
+});
+
+test('where no street point reached one, the squares without a result are the map', async () => {
+	wireAccess('binary', 1, { distance: false, none: true });
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-raster-url', PUBLISHED);
+	await choice(screen, 'Distance').click();
+	const none = '/api/v1/projects/p1/rasters/bar-none.json';
+	await expect.element(map).toHaveAttribute('data-staged-none-url', none);
+	// Their tiles are waited for too.
+	expect(mapUrl(screen)).toBe(PUBLISHED);
+	await screen.getByRole('button', { name: 'staged no-result squares loaded' }).click();
+	await expect.element(map).toHaveAttribute('data-none-url', none);
+	expect(mapUrl(screen)).toBe('');
+	expect(screen.getByTestId('map-blocked').query()).toBeNull();
+	expect(screen.getByTestId('map-failed').query()).toBeNull();
+});
+
+/** The TileJSON of the rasters whose address holds `part` is gone, until `back`. */
+function pruned(part: string) {
+	let gone = true;
+	apiFetch.mockImplementation((url: string) =>
+		Promise.resolve(
+			gone && url.includes(part) ? new Response('', { status: 404 }) : Response.json({ tiles: [] })
+		)
+	);
+	return { back: () => (gone = false) };
+}
+const isWithin = async (screen: Screen) => {
+	await expect
+		.element(screen.getByTestId('results-legend').getByText('Residents within 500 m (%)'))
+		.toBeVisible();
+	expect(mapUrl(screen)).toBe(PUBLISHED);
+	expect(screen.getByTestId('map-failed').query()).toBeNull();
+};
+
+test('a walk whose raster is gone never takes the map; after the run it does', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: createAppQueryClient() });
+	await isWithin(screen);
+	const seen = watchMap(screen);
+	const raster = pruned('bar-walk');
+	const answers = get.getMockImplementation()!;
+	let running = false;
+	let refused = 0;
+	get.mockImplementation((path: string, init?: { params?: { query?: AccessQuery } }) => {
+		if (!init?.params?.query?.statistic) return answers(path, init);
+		if (running) {
+			refused += 1;
+			return Promise.resolve({
+				data: undefined,
+				error: { code: 'pipeline_running' },
+				response: { status: 409 }
+			});
+		}
+		// It answers once, before the run takes the project.
+		running = true;
+		return answers(path, init);
+	});
+	await choice(screen, 'Distance').click();
+	await expect.poll(() => refused).toBeGreaterThan(0);
+	await isWithin(screen);
+	expect(screen.getByTestId('access-failed').query()).toBeNull();
+	await expect.element(choice(screen, 'Distance')).toBeChecked();
+
+	raster.back();
+	get.mockImplementation(answers);
+	await expect
+		.poll(() => screen.getByTestId('results-map').element().getAttribute('data-staged-url'), {
+			timeout: 8000
+		})
+		.toBe(WALK);
+	await paintsWalk(screen);
+	expect(seen).toEqual([PUBLISHED, WALK]);
+});
+
+test('a walk whose raster is gone for good leaves the map, and says so', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: createAppQueryClient() });
+	await isWithin(screen);
+	const seen = watchMap(screen);
+	pruned('bar-walk');
+	await choice(screen, 'Distance').click();
+	await expect.element(screen.getByTestId('access-failed')).toBeVisible();
+	await isWithin(screen);
+	expect(seen).toEqual([PUBLISHED]);
+	// The view was read again for it, once.
+	expect(viewCalls().filter((query) => query?.statistic)).toHaveLength(2);
+});
+
+test.each(['walk', 'none'])(
+	'opened on Distance, with its %s raster gone, the published map comes',
+	async (part) => {
+		setUrl('/projects/p1/analysis?view=distance');
+		wireAccess('binary', 1, { none: true });
+		pruned(`bar-${part}`);
+		const screen = await render(Harness, { client: createAppQueryClient() });
+		await expect.element(screen.getByTestId('access-failed')).toBeVisible();
+		await isWithin(screen);
+	}
+);
+
+test('a distance whose raster is gone goes back to the one on the map', async () => {
+	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
+	wireAccess();
+	pruned('view-800');
+	const screen = await render(Harness, { client: createAppQueryClient() });
+	await expect.element(screen.getByTestId('access-failed')).toBeVisible();
+	await isWithin(screen);
+	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '500');
+});
+
+test('the published raster of an access metric that cannot be read says so', async () => {
+	wireAccess();
+	pruned('rs-grid');
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const screen = await render(Harness, { client });
+	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
+	await expect.element(screen.getByTestId('map-failed')).toBeVisible();
+});
+
+test('back to the indicator still on the map, there is nothing to wait for', async () => {
+	setUrl('/projects/p1/analysis?metric=walkability&view=distance');
+	wireAccess();
+	const walks = holdWalks();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-raster-url', '/r/walkability/rs-walk.json');
+	await screen.getByRole('option', { name: 'Bar' }).click();
+	await expect.poll(walks.asked).toBe(1);
+	await expect.element(map).toHaveAttribute('data-waiting', 'Loading Access to a bar…');
+
+	await screen.getByRole('option', { name: 'Walkability' }).click();
+	// Well under the time a raster is given.
+	await expect.poll(() => map.element().getAttribute('data-waiting'), { timeout: 1000 }).toBe('');
+	expect(mapUrl(screen)).toBe('/r/walkability/rs-walk.json');
+});
+
+test('the shares follow the slider with the map, not before it', async () => {
+	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+	await expect.poll(() => sharesIn(screen)).toEqual(WITHIN_500);
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-staged-url', '/api/v1/projects/p1/rasters/view-800.json');
+	expect(sharesIn(screen)).toEqual(WITHIN_500);
+	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
+	await expect.poll(() => sharesIn(screen)[0]).toBe('40% 20%');
+});
+
+test('picking an indicator within a distance leaves the address alone', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
+	await screen.getByRole('option', { name: 'Cafe' }).click();
+	expect(replaceState).not.toHaveBeenCalled();
+});
+
+test('Back opens the map the address names, not the one it was first opened on', async () => {
+	// The router gives the entry's first address as `page.url`.
+	setUrl('/projects/p1/analysis?layer=population');
+	setShallowUrl('/projects/p1/analysis?metric=cafe&view=distance');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(choice(screen, 'Distance')).toBeChecked();
+	await expect.poll(() => mapped(screen.getByRole('option', { name: 'Cafe' }))).toBe(true);
+	// The layer the address no longer names does not hide it.
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'true');
+	// A later link is another address.
+	setUrl('/projects/p1/analysis?metric=sp_access_bar_score');
+	await expect.poll(() => mapped(screen.getByRole('option', { name: 'Bar' }))).toBe(true);
+});
+
+test('an address that names an indicator names the one picked, back on Within too', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await choice(screen, 'Distance').click();
+	await choice(screen, 'Within').click();
+	expect(written()).toEqual({ metric: 'sp_access_bar_score' });
+	await screen.getByRole('option', { name: 'Cafe' }).click();
+	expect(written()).toEqual({ metric: 'cafe' });
+});
+
+test('?view=distance on an indicator without a distance shows it as ever', async () => {
+	withPeople();
+	setUrl('/projects/p1/analysis?metric=walkability&view=distance');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.poll(distribution).not.toBeNull();
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-raster-url', '/r/walkability/rs-walk.json');
+	expect(screen.getByRole('radio').query()).toBeNull();
+	expect(viewCalls()).toEqual([]);
+});
+
+test('while a run holds the project, Distance keeps the present map and then answers', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: createAppQueryClient() });
+	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
+	const answers = get.getMockImplementation()!;
+	holdWalks({ code: 'pipeline_running', status: 409 });
+	await choice(screen, 'Distance').click();
+	await expect
+		.poll(viewCalls)
+		.toContainEqual(expect.objectContaining({ statistic: 'median_distance' }));
+	const map = screen.getByTestId('results-map');
+	await expect.element(choice(screen, 'Distance')).toBeChecked();
+	expect(screen.getByTestId('access-failed').query()).toBeNull();
+	expect(map.element().getAttribute('data-staged-url')).toBe('');
+	await expect
+		.element(map)
+		.toHaveAttribute('data-raster-url', '/r/pct_access_500m_bar_score/rs-grid-1.json');
+
+	get.mockImplementation(answers);
+	await expect
+		.poll(() => map.element().getAttribute('data-staged-url'), { timeout: 5000 })
+		.toBe(WALK);
+});
+
+test('the areas take the walking distance, and a picked measure is in the address', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await choice(screen, 'Distance').click();
+	await screen.getByRole('option', { name: 'Walkability' }).click();
+	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('combobox').selectOptions('Access to a bar');
+	expect(written()).toEqual({ metric: 'sp_access_bar_score', view: 'distance' });
+	await expect.poll(viewCalls).toContainEqual({ statistic: 'median_distance', unit: 'area:f1' });
+	await expect
+		.element(screen.getByRole('columnheader', { name: 'Walking distance', exact: true }))
+		.toBeVisible();
+	await expect
+		.element(screen.getByRole('row', { name: /North/ }).getByRole('cell').first())
+		.toHaveTextContent('25 m');
 });
 
 // --- the distribution of residents over the painted metric --------------------

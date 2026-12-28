@@ -19,10 +19,11 @@ import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 import numpy as np
+import pyarrow.parquet as pq
 import pytest
 import rasterio
 from fastapi.testclient import TestClient
@@ -165,6 +166,40 @@ def _ok(city: City, key: str, **params: Any) -> dict[str, Any]:
     assert response.status_code == 200, response.text
     body: dict[str, Any] = response.json()
     return body
+
+
+def _classes(city: City, key: str, breaks: list[float]) -> dict[str, Any]:
+    """The classes of the stored squares' share (``format=classes``)."""
+    result_set = city.current[grid_access_slug(key)]
+    response = city.client.get(
+        f"/api/v1/projects/{city.project_id}/indicator-results/{result_set.id}/values",
+        params={"format": "classes", "breaks": breaks},
+    )
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def _medians(city: City, key: str) -> dict[Any, float | None]:
+    return square_values(
+        city.project,
+        key,
+        _share(500).model_copy(update={"statistic": "median_distance"}),
+        network_mode=city.network_mode,
+        per_point=city.per_point,
+    )
+
+
+def _no_result_squares(city: City, key: str) -> int:
+    """The squares whose median walk is ``None`` or past the search."""
+    horizon = _ok(city, key)["horizon_m"]
+    return sum(m is None or m > horizon for m in _medians(city, key).values())
+
+
+def _squares_with_a_point(city: City, key: str) -> int:
+    """The squares with a street point that the methodology analyses, whether the
+    point reaches ``key`` or not: those the map draws."""
+    return len(_medians(city, key))
 
 
 def _figures(body: dict[str, Any]) -> dict[str, float | None]:
@@ -397,6 +432,18 @@ def _view_key(city: City, threshold_m: int) -> str:
     )
 
 
+def _drawn(city: City, path: Path) -> dict[Any, float]:
+    """The squares the raster at ``path`` has a value for."""
+    with rasterio.open(path) as src:
+        value = src.read(1)
+    index = city.project.grid_layers._need_index()
+    return {
+        fid: float(v)
+        for fid, v in zip(index.ids, value[index.rows, index.cols], strict=True)
+        if not np.isnan(v)
+    }
+
+
 def _views(city: City) -> list[Path]:
     return list((city.root / "rasters" / "views").glob("*.tif"))
 
@@ -417,14 +464,7 @@ def test_view_raster_matches_cell_values(city: City) -> None:
     assert _ok(city, "convenience", unit=f"area:{city.file_id}")["raster_key"] is None
     files = rasters.raster_files(city.root, body["raster_key"])
     assert files is not None and files.rule == "weighted"
-    with rasterio.open(files.value) as src:
-        value = src.read(1)
-    index = city.project.grid_layers._need_index()
-    drawn = {
-        fid: float(v)
-        for fid, v in zip(index.ids, value[index.rows, index.cols], strict=True)
-        if not np.isnan(v)
-    }
+    drawn = _drawn(city, files.value)
     expected = square_values(
         city.project,
         "convenience",
@@ -650,30 +690,11 @@ def test_distance_and_no_result_rasters_do_not_follow_the_threshold(
     assert near[2] != far[2]
 
 
-def test_no_result_raster_marks_only_squares_whose_points_all_lack_a_distance() -> None:
-    from ghsci.indicators.access_views import PointCells, raster_cell_values
-
-    nan = float("nan")
-    cells = ["A", "B", "C", "D"]  # C holds no sample point
-    covering = np.array([0, 0, 1, 1, -1, 3, 3, 3, 3])
-    distances = [
-        np.array([nan, nan, nan, 300.0, 50.0, 90.0, nan, nan, 10.0]),
-        np.array([nan, nan, nan, nan, nan, nan, nan, 40.0, 20.0]),
-    ]
-    point_cells = PointCells(cells=cells, covering=covering)  # type: ignore[arg-type]
-    assert raster_cell_values("no_result", distances, point_cells) == {"A": 1.0}
-    assert raster_cell_values("distance", distances, point_cells) == {
-        "B": 300.0,
-        "D": 40.0,
-    }
-
-
 def test_a_square_with_no_distance_is_drawn_only_in_the_no_result_raster(
     city: City, tmp_path: Path
 ) -> None:
     import pyarrow as pa
     import pyarrow.compute as pc
-    import pyarrow.parquet as pq
 
     # The published per-point file, with every distance of one square left out.
     table = pq.read_table(city.per_point)
@@ -702,21 +723,149 @@ def test_a_square_with_no_distance_is_drawn_only_in_the_no_result_raster(
     assert response.status_code == 200, response.text
     files = rasters.raster_files(city.root, key)
     assert files is not None and files.rule == "mean"
-    with rasterio.open(files.value) as src:
-        value = src.read(1)
-    index = city.project.grid_layers._need_index()
-    drawn = {
-        fid: float(v)
-        for fid, v in zip(index.ids, value[index.rows, index.cols], strict=True)
-        if not np.isnan(v)
-    }
+    drawn = _drawn(city, files.value)
     [square] = drawn
     assert drawn[square] == 1.0 and str(square) == target
-    distances = square_values(
+    medians = square_values(
         city.project,
         "convenience",
-        view,
-        raster="distance",
+        view.model_copy(update={"statistic": "median_distance"}),
         **kwargs,
     )
-    assert square not in distances and distances
+    assert [fid for fid, m in medians.items() if m is None] == [square]
+
+
+def test_the_two_rasters_draw_the_median_of_all_points(city: City) -> None:
+    """A street point that reaches nothing counts as the farthest: a square with too
+    many of them is past the search, though some of its points reach a bar."""
+    kwargs: dict[str, Any] = {
+        "network_mode": city.network_mode,
+        "per_point": city.per_point,
+    }
+
+    def drawn(raster: Literal["distance", "no_result"]) -> dict[Any, float]:
+        key = rasters.view_raster_key(
+            city.project, city.root, SHORT, _share(500), raster=raster, **kwargs
+        )
+        assert key is not None, f"no {raster} raster: the city has no such square"
+        return _drawn(city, rasters._view_path(city.root, key.removeprefix("view-")))
+
+    distance, no_result = drawn("distance"), drawn("no_result")
+    medians = _medians(city, SHORT)
+    within = {fid: m for fid, m in medians.items() if m is not None and m <= 600}
+    assert distance and distance == pytest.approx(within, abs=1e-3)
+    assert no_result == dict.fromkeys(medians.keys() - within.keys(), 1.0)
+
+    points = pq.read_table(
+        city.per_point, columns=["grid_id", distance_slug(SHORT)]
+    ).to_pylist()
+    reached = {p["grid_id"] for p in points if p[distance_slug(SHORT)] is not None}
+    assert reached & {str(fid) for fid in no_result}
+
+
+# --- The squares and residents in each class of the map. ---
+
+
+def test_the_view_counts_its_squares_at_the_limits_asked(city: City) -> None:
+    breaks: list[float] = [20, 40, 60, 80]
+    view = _ok(city, SHORT, breaks=breaks)["classes"]
+    stored = _classes(city, SHORT, breaks)
+    assert view["breaks"] == breaks
+    assert view["cells"] == stored["cells"]
+    # Sums of the same fractions in another order.
+    assert view["population"] == pytest.approx(stored["population"])
+    assert sum(view["population"]) > 0
+
+
+def test_squares_that_reach_nothing_are_in_the_last_class(city: City) -> None:
+    near = _ok(city, SHORT, statistic="median_distance", breaks=[500, 1000])["classes"]
+    assert near["breaks"] == [500, 1000]
+    assert near["cells"][-1] >= _no_result_squares(city, SHORT) > 0
+    assert sum(near["cells"]) == _squares_with_a_point(city, SHORT)
+
+
+def test_the_residents_of_a_class_are_those_of_its_squares(city: City) -> None:
+    """The last class also holds the residents of the squares past the search."""
+    horizon = _ok(city, SHORT)["horizon_m"]
+    medians = _medians(city, SHORT)
+    people = city.project.grid_layers.values("population_total")
+    last = {fid for fid, m in medians.items() if m is None or m >= 500}
+    past = {fid for fid in last if (m := medians[fid]) is None or m > horizon}
+    counts = _ok(city, SHORT, statistic="median_distance", breaks=[250, 500])["classes"]
+    assert sum(counts["population"]) == pytest.approx(sum(people[f] for f in medians))
+    assert counts["population"][-1] == pytest.approx(sum(people[f] for f in last))
+    # Both parts of the last class have residents, so neither can go missing unseen.
+    assert 0 < sum(people[f] for f in past) < counts["population"][-1]
+
+
+def test_a_square_without_a_share_is_in_no_class(
+    city: City, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    breaks: list[float] = [20, 40, 60, 80]
+    before = _ok(city, SHORT, breaks=breaks)["classes"]
+    shares = square_values(
+        city.project,
+        SHORT,
+        _share(500),
+        network_mode=city.network_mode,
+        per_point=city.per_point,
+    )
+    # One of the first class, so that it cannot pass for one of the last.
+    blank = next(fid for fid, share in shares.items() if share == 0)
+    monkeypatch.setattr(
+        access_route,
+        "square_values",
+        lambda *args, **kwargs: square_values(*args, **kwargs) | {blank: None},
+    )
+    after = _ok(city, SHORT, breaks=breaks)["classes"]
+    assert after["cells"] == [before["cells"][0] - 1, *before["cells"][1:]]
+    people = city.project.grid_layers.values("population_total")[blank]
+    assert after["population"] == pytest.approx(
+        [before["population"][0] - people, *before["population"][1:]]
+    )
+
+
+def test_the_squares_counted_are_the_squares_coloured(city: City) -> None:
+    """Those of the distance raster and of the no-result one together."""
+    body = _ok(city, SHORT, statistic="median_distance", breaks=[250, 500])
+    drawn: list[set[Any]] = []
+    for raster in ("distance", "no_result"):
+        name = f"{raster}_raster_key"
+        assert body[name] is not None, (
+            f"no {raster} raster: the city has no such square"
+        )
+        files = rasters.raster_files(city.root, body[name])
+        assert files is not None, name
+        # A tile colours a value inside the reporting scope only.
+        assert files.scope is not None
+        scope = _drawn(city, files.scope)
+        drawn.append({f for f in _drawn(city, files.value) if scope[f] == 1})
+    distance, no_result = drawn
+    assert distance and no_result and not distance & no_result
+    assert sum(body["classes"]["cells"]) == len(distance) + len(no_result)
+
+
+def test_only_squares_in_the_reporting_scope_count(
+    city: City, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    squares = list(_medians(city, SHORT))
+    half = set(squares[: len(squares) // 2])
+
+    monkeypatch.setattr(access_route, "reporting_scope", lambda *_: half)
+    body = _ok(city, SHORT, statistic="median_distance", breaks=[500])
+    assert sum(body["classes"]["cells"]) == len(half) < len(squares)
+
+
+def test_no_limits_no_counts(city: City) -> None:
+    assert _ok(city, SHORT)["classes"] is None
+
+
+@pytest.mark.parametrize("breaks", [[2, 1], [1, 1], list(range(25))])
+def test_bad_limits_are_422(city: City, breaks: list[float]) -> None:
+    assert _get(city, SHORT, breaks=breaks).status_code == 422
+
+
+def test_limits_are_of_the_whole_city_only(city: City) -> None:
+    """An area view has no squares of its own."""
+    response = _get(city, SHORT, unit=f"area:{city.file_id}", breaks=[50])
+    assert response.status_code == 422

@@ -26,34 +26,35 @@ import type { Component } from 'svelte';
 import type { CityFigure } from '#lib/api/citySummary.js';
 import { windowDays, type TimeWindow } from '#lib/api/gtfs.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
-import { choroplethScale, DEFAULT_CLASSIFICATION } from '#lib/choropleth/index.js';
-import { scaleColours, type ScaleName } from '#lib/colours/index.js';
-import { benchmarkMark } from '#lib/components/layers/benchmark.js';
+import {
+	classedScale,
+	exactDistance,
+	fixedScaleFor,
+	percentText,
+	type ChoroplethScale
+} from '#lib/choropleth/index.js';
+import { rangeOfMetric, scaleColours, type ScaleName } from '#lib/colours/index.js';
 import * as m from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { formatNumber } from '#lib/utils.js';
-import { distance, share, visibleFigures } from './profile.js';
-import type { MapFrame } from './profileMap.js';
+import { share, visibleFigures } from './profile.js';
 
 export type MeasureMap = {
 	/** Where its raster comes from: a destination's access view, a grid result, or an
 	 *  input layer of the map. */
 	source: { access: string } | { grid: string } | { layer: string };
 	title: string;
-	/** Class breaks in the raster's unit; null: the city's own fifths, which are the
-	 *  classes Analysis and the PDF report give the same values. */
-	breaks: number[] | null;
+	/** The classes its unit has in every city. Without them a walk has its own
+	 *  (`walkingScale`), and any other map the city's own quantiles; Analysis and the PDF
+	 *  report class the same values the same way. */
+	fixed?: ReturnType<typeof fixedScaleFor>;
 	scale: ScaleName;
-	/** A low value is the scale's dark end: near is better served. */
-	reversed?: boolean;
 	/** The value the legend marks as the benchmark. */
 	benchmark?: number;
-	/** The classes' names, where they are not their breaks. */
-	bands?: string[];
-	/** A break as the legend writes it. */
-	format?: (value: number) => string;
-	/** The decimals its breaks are written with, at least. */
+	/** A limit with its unit, where the legend names a class. */
+	formatUnit?: (value: number) => string;
+	/** The decimals its limits are written with, at least. */
 	digits?: number;
 	/** Drawn from the streets' sample points: a square without one has no colour. */
 	streets?: boolean;
@@ -99,7 +100,7 @@ type Row = {
 	score?: (walk: Walk) => boolean;
 	statement: (input: TopicInput, walk: Walk) => string;
 	note?: (input: TopicInput) => string;
-	map: (walk: Walk, input: TopicInput) => MeasureMap;
+	map: (input: TopicInput) => MeasureMap;
 };
 
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
@@ -130,36 +131,27 @@ function walkTo(
 		score: (walk) => !!walk?.gradual,
 		statement: (_, walk) => {
 			const within = new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(
-				distancesOf(walk).map(distance)
+				distancesOf(walk).map(exactDistance)
 			);
 			const words = { place: place(), distance: within };
 			return walk?.gradual ? m.measure_walk_gradual(words) : m.measure_walk_statement(words);
 		},
-		map: (walk) => {
-			// The first class ends where the share's walk does. A square shows the median
-			// walk of its street points, so the two do not count the same.
-			const near = Math.min(...distancesOf(walk));
-			return {
-				source: { access: key },
-				title: m.measure_walk_map({ place: place() }),
-				breaks: [near, 2 * near, 3 * near],
-				scale: 'access',
-				reversed: true,
-				format: distance,
-				streets: true
-			};
-		}
+		map: () => ({
+			source: { access: key },
+			title: m.access_legend_distance(),
+			scale: 'access',
+			streets: true
+		})
 	};
 }
 
 const gridMap = (
 	grid: string,
 	title: () => string,
-	breaks: number[] | null,
 	scale: ScaleName,
 	more: (input: TopicInput) => Partial<MeasureMap> = () => ({})
 ): Row['map'] => {
-	return (_, input) => ({ source: { grid }, title: title(), breaks, scale, ...more(input) });
+	return (input) => ({ source: { grid }, title: title(), scale, ...more(input) });
 };
 
 const TOPICS: readonly { id: string; title: () => string; icon: Component; rows: Row[] }[] = [
@@ -232,12 +224,8 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 							? m.measure_density_statement()
 							: m.measure_density_benchmark(),
 				note: (input) => (publishedThreshold(input, 'population') ? m.measure_density_note() : ''),
-				map: gridMap(
-					'local_nh_population_density',
-					m.measure_density_map,
-					null,
-					'amount',
-					(input) => benchmarkOf(input, 'population')
+				map: gridMap('local_nh_population_density', m.measure_density_map, 'amount', (input) =>
+					benchmarkOf(input, 'population')
 				)
 			},
 			{
@@ -253,7 +241,6 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				map: gridMap(
 					'local_nh_intersection_density',
 					m.measure_intersections_map,
-					null,
 					'amount',
 					(input) => benchmarkOf(input, 'intersection')
 				)
@@ -278,12 +265,10 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				name: m.measure_vegetation,
 				text: share,
 				statement: () => m.measure_vegetation_statement(),
-				map: gridMap(
-					'grid_green_cover_pct',
-					m.measure_vegetation_map,
-					[20, 40, 60, 80],
-					'vegetation'
-				)
+				map: gridMap('grid_green_cover_pct', m.measure_vegetation_map, 'vegetation', () => ({
+					fixed: fixedScaleFor('percent'),
+					formatUnit: percentText
+				}))
 			},
 			{
 				slug: TEMPERATURE,
@@ -303,7 +288,6 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				map: () => ({
 					source: { layer: 'heat_lst' },
 					title: m.measure_temperature_map(),
-					breaks: null,
 					scale: 'heat',
 					digits: 1
 				})
@@ -314,13 +298,9 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				name: m.measure_heat,
 				statement: () => m.measure_heat_statement(),
 				note: m.measure_heat_note,
-				map: gridMap(
-					'urban_heat_guhvi_class',
-					m.measure_heat_map,
-					[1.5, 2.5, 3.5, 4.5],
-					'heat',
-					() => ({ bands: ['1', '2', '3', '4', '5'] })
-				)
+				map: gridMap('urban_heat_guhvi_class', m.measure_heat_map, 'heat', () => ({
+					fixed: fixedScaleFor(null, rangeOfMetric('urban_heat_guhvi_class'))
+				}))
 			}
 		]
 	}
@@ -360,7 +340,7 @@ export function topicViews(input: TopicInput): TopicView[] {
 					residents: row.text || row.score?.(walk) ? null : value,
 					statement: row.statement(input, walk),
 					note: row.note?.(input) ?? '',
-					map: row.map(walk, input)
+					map: row.map(input)
 				}
 			];
 		});
@@ -368,52 +348,16 @@ export function topicViews(input: TopicInput): TopicView[] {
 	});
 }
 
-type Classes = Pick<MapFrame, 'breaks' | 'ramp' | 'beyond' | 'bands' | 'mark'>;
-
-/** The classes of `map` over a raster whose sorted sample of values is `sample`: null
- *  while a map classed by its own values waits for them. None starts past `horizon`,
- *  where the search for a walk ended. */
-export function classesOf(
-	map: MeasureMap,
-	sample: number[] | undefined,
-	horizon: number | null = null
-): Classes | null {
-	if (!map.breaks) return sample?.length ? ownClasses(map, sample) : null;
-	const breaks = map.breaks.filter((at, index) => index === 0 || horizon === null || at < horizon);
-	// From the map's own count of classes, so that one keeps its colour when the search ended
-	// before the farthest. A walk past the search is a class too: the last.
-	const classes = map.breaks.length + ('access' in map.source ? 2 : 1);
-	const colours = scaleColours(map.scale, classes, map.reversed);
-	return {
-		breaks,
-		ramp: colours.slice(0, breaks.length + 1),
-		beyond: colours[classes - 1],
-		bands: map.bands ?? bandsOf(breaks, map.format ?? formatNumber),
-		mark: null
-	};
+/** The classes of `map`: null while one classed by its own values waits for their sorted
+ *  `sample`. A walk's come with its raster (`MapRaster.own`). */
+export function scaleFor(map: MeasureMap, sample: number[] | undefined): ChoroplethScale | null {
+	if (!map.fixed && !sample?.length) return null;
+	return classedScale(sample ?? [], map.fixed, (classes) => scaleColours(map.scale, classes));
 }
 
-const bandsOf = (breaks: number[], format: (value: number) => string): string[] => [
-	...breaks.map((at) => `<${format(at)}`),
-	`≥${format(breaks[breaks.length - 1])}`
-];
-
-function ownClasses(map: MeasureMap, sample: number[]): Classes {
-	const { classes } = DEFAULT_CLASSIFICATION;
-	const { breaks, colors, min, max } = choroplethScale(
-		sample,
-		DEFAULT_CLASSIFICATION,
-		scaleColours(map.scale, classes, map.reversed)
-	);
-	const format = distinctly(breaks, map.digits);
-	return {
-		breaks,
-		ramp: colors,
-		beyond: colors[colors.length - 1],
-		bands: breaks.length ? bandsOf(breaks, format) : [format(min)],
-		mark: map.benchmark === undefined ? null : benchmarkMark(map.benchmark, { breaks, min, max })
-	};
-}
+/** How the legend's table writes a limit of the `scale` of `map`: in full. */
+export const formatOf = (map: MeasureMap, scale: ChoroplethScale) =>
+	distinctly(scale.breaks, map.digits);
 
 /** A writer of `values` with as few decimals, from `digits` up, as tell them apart. */
 function distinctly(values: number[], digits = 0): (value: number) => string {

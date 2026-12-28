@@ -58,16 +58,6 @@ export const minutes = (metres: number): string =>
 			metres < METRES_PER_MINUTE ? '<1' : formatNumber(Math.round(metres / METRES_PER_MINUTE))
 	});
 
-/** A distance as a reader says it: 500 m, 1.5 km. */
-export const distance = (metres: number): string =>
-	metres < 1000
-		? formatNumber(metres, { style: 'unit', unit: 'meter' })
-		: formatNumber(metres / 1000, {
-				style: 'unit',
-				unit: 'kilometer',
-				maximumFractionDigits: 2
-			});
-
 /** The map's neutral ink per theme: MapLibre cannot read the app's tokens. The
  *  pin's halo keeps it apart from every class. */
 export const MAP_INK = {

@@ -100,8 +100,21 @@ export const queryKeys = {
 		key: string,
 		version: string,
 		areas: boolean,
-		threshold: number | null
-	) => ['access-view', projectId, key, version, 'answer', areas, threshold] as const,
+		mode: string,
+		threshold: number | null,
+		breaks: readonly number[]
+	) =>
+		[
+			'access-view',
+			projectId,
+			key,
+			version,
+			'answer',
+			areas,
+			mode,
+			threshold,
+			[...breaks]
+		] as const,
 	cityCompare: (projectIds: readonly string[]) => ['city-compare', ...projectIds] as const,
 	areaSummary: (projectId: string, version: string) =>
 		['area-summary', projectId, version] as const,

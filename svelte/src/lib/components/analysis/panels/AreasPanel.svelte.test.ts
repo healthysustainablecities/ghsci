@@ -27,6 +27,7 @@ function areas(overrides: Partial<AreasController>): AreasController {
 		measures: [measure],
 		measure: null,
 		rows: [row('North', null)],
+		horizon: null,
 		overlap: false,
 		addUp: { shortfall: null, areas: 1200, city: 1200 },
 		select: () => {},
@@ -65,6 +66,36 @@ test('with a measure the list reads against the whole city and says what lies ou
 	await expect.element(screen.getByTestId('areas-city').getByText('69.5')).toBeVisible();
 	await expect.element(screen.getByText('74.4')).toBeVisible();
 	await expect.element(screen.getByText('20% inside the study region')).toBeVisible();
+});
+
+test('by walking distance each area reads its walk, and the city none', async () => {
+	const screen = await render(AreasPanel, {
+		areas: areas({
+			measure: { ...measure, cityValue: null },
+			horizon: 2000,
+			rows: [row('Centre', 350), row('Hills', 1449), row('Coast', 2001), row('Port', null)]
+		})
+	});
+
+	await expect
+		.element(screen.getByRole('columnheader', { name: 'Walking distance', exact: true }))
+		.toBeVisible();
+	const read = (name: string) => screen.getByRole('row', { name: new RegExp(name) });
+	await expect.element(read('Centre').getByRole('cell').first()).toHaveTextContent('350 m');
+	await expect.element(read('Hills').getByRole('cell').first()).toHaveTextContent('1.4 km');
+	await expect.element(read('Coast').getByRole('cell').first()).toHaveTextContent('More than 2 km');
+	await expect.element(read('Port').getByRole('cell').first()).toHaveTextContent('—');
+	expect(screen.getByText(/whole city/i).query()).toBeNull();
+});
+
+test.each([
+	[700, 'More than 700 m'],
+	[1250, 'More than 1.25 km']
+])('a search of %i m is named as it is, not rounded', async (horizon, text) => {
+	const screen = await render(AreasPanel, {
+		areas: areas({ measure, horizon, rows: [row('Coast', horizon + 1)] })
+	});
+	await expect.element(screen.getByRole('cell', { name: text, exact: true })).toBeVisible();
 });
 
 test('overlapping areas say why the map shows outlines', async () => {

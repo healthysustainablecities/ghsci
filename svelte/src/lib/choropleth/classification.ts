@@ -5,6 +5,7 @@
 // MapLibre paint expressions live in `components/layers/paint.ts`. Methods sit in a
 // small registry so adding/removing one is local.
 import { bisectRight, quantileSorted } from 'd3-array';
+import { CLASSES } from '#lib/colours/index.js';
 
 /** Classification scheme. `quantile` = equal-count bins (a floor holding a bin's
  *  share or more is a bin of its own); `equal` = equal-width
@@ -17,9 +18,12 @@ export interface Classification {
 }
 
 /** The classes of every value map whose unit does not set its own (`fixedScaleFor`),
- *  on every page and in the report (ADR 0032). Five quantile classes: more, and
- *  neighbours on the shared colour scales get hard to tell apart. */
-export const DEFAULT_CLASSIFICATION: Classification = { method: 'quantile', classes: 5 };
+ *  on every page and in the report (ADR 0032). Above five, neighbours on the shared
+ *  colour scales get hard to tell apart. */
+export const DEFAULT_CLASSIFICATION: Classification = {
+	method: 'quantile',
+	classes: CLASSES
+};
 
 /** `min`/`max` are the EXTENT the breaks span — the data's own extent normally, or a
  *  caller-supplied fixed domain (see `classify`'s `domain`). Rank-based methods

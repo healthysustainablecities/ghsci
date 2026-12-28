@@ -1,10 +1,11 @@
 import { expect, test } from 'vitest';
 import type { CityFigure } from '#lib/api/citySummary.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
+import { legendClasses } from '#lib/choropleth/index.js';
 import { scaleColours, scaleOfLayer, scaleOfMetric } from '#lib/colours/index.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
-import { classesOf, definitions, heatPeriod, topicViews } from './topics.js';
+import { definitions, formatOf, heatPeriod, scaleFor, topicViews } from './topics.js';
 
 const walkSlug = (key: string) => `pop_pct_access_500m_${key}_score`;
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
@@ -75,11 +76,10 @@ test('four topics and their measures, in the page’s order', () => {
 	]);
 });
 
-test('every map has a colour and a name per class', () => {
+test('every map has a colour per class', () => {
 	for (const { map } of views().flatMap(({ measures }) => measures)) {
-		const { breaks, ramp, bands } = classesOf(map!, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])!;
-		expect(ramp).toHaveLength(breaks.length + 1);
-		expect(bands).toHaveLength(ramp.length);
+		const { breaks, colors } = scaleFor(map!, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])!;
+		expect(colors).toHaveLength(breaks.length + 1);
 	}
 });
 
@@ -90,22 +90,20 @@ test('a walk: the share, the distance and the place, and its map', () => {
 	expect(one.statement).toBe('of residents live within a 500 m walk of a food market');
 	expect(one.map).toMatchObject({
 		source: { access: 'fresh_food_market' },
-		title: 'Walk to a food market',
-		breaks: [500, 1000, 1500]
+		title: 'Walking distance (km)'
 	});
-	expect(classesOf(one.map!, undefined)!.bands).toEqual(['<500 m', '<1 km', '<1.5 km', '≥1.5 km']);
+});
+
+test('every walk waits for the classes that come with its raster', () => {
+	for (const slug of [...ROWS.access, ...ROWS.eating, LARGE_GREEN]) {
+		const { map } = measure(slug, figure(slug, 60, { distances_m: [500], gradual: false }));
+		expect(scaleFor(map!, undefined)).toBeNull();
+	}
 });
 
 test('a walk scored with other distances, or gradually, says so', () => {
 	const two = measure(FOOD, figure(FOOD, 60, { distances_m: [800, 400], gradual: false }));
 	expect(two.statement).toBe('of residents live within a 800 m or 400 m walk of a food market');
-	expect(two.map!.breaks).toEqual([400, 800, 1200]);
-	// No class starts past the end of the search.
-	const far = measure(FOOD, figure(FOOD, 60, { distances_m: [1000], gradual: false })).map!;
-	expect(classesOf(far, undefined, 2000)).toMatchObject({
-		breaks: [1000],
-		bands: ['<1 km', '≥1 km']
-	});
 	const gradual = measure(FOOD, figure(FOOD, 60, { distances_m: [500], gradual: true }));
 	expect(gradual.statement).toMatch(/average gradual score/);
 	// Not so many residents of a hundred: no dots.
@@ -120,25 +118,25 @@ test('a share next to none or all is not rounded to it', () => {
 test('vegetation and temperature are not shares of residents', () => {
 	for (const slug of [COVER, SURFACE]) expect(measure(slug).residents).toBeNull();
 	expect(measure(SURFACE).text).toBe('31.4 °C');
-	expect(measure(SURFACE).map).toMatchObject({ source: { layer: 'heat_lst' }, breaks: null });
+	expect(measure(SURFACE).map).toMatchObject({ source: { layer: 'heat_lst' } });
 	expect(measure(HEAT).residents).toBe(31.4);
 });
 
 test('temperature is classed by the city’s own fifths, once its values are known', () => {
 	const map = measure(SURFACE).map!;
-	expect(classesOf(map, undefined)).toBeNull();
-	expect(classesOf(map, [30, 32, 34, 36, 38, 40])!.breaks).toEqual([32, 34, 36, 38]);
+	expect(scaleFor(map, undefined)).toBeNull();
+	const scale = scaleFor(map, [30, 32, 34, 36, 38, 40])!;
+	expect(scale).toMatchObject({ breaks: [32, 34, 36, 38], min: 30, max: 40 });
+	expect(formatOf(map, scale)(32)).toBe('32.0');
 	// Equal fifths are one class, not several of no width, and no class is empty.
 	// Nor is the noise of one value stored in 32 bits.
 	for (const flatSample of [Array(5).fill(30), [30.447429656982422, 30.44742774963379]]) {
-		const flat = classesOf(map, flatSample)!;
+		const flat = scaleFor(map, flatSample)!;
 		expect(flat.breaks).toEqual([]);
-		expect(flat.ramp).toHaveLength(1);
-		expect(flat.bands).toHaveLength(1);
-		expect(flat.bands[0]).toMatch(/^30/);
+		expect(flat.colors).toHaveLength(1);
+		expect(formatOf(map, flat)(flat.min)).toMatch(/^30/);
 	}
-	expect(classesOf(map, [30, 30, 30, 30, 38])!.breaks).toEqual([38]);
-	expect(classesOf(map, [30, 32, 34, 36, 38, 40])!.bands[0]).toBe('<32.0');
+	expect(scaleFor(map, [30, 30, 30, 30, 38])!.breaks).toEqual([38]);
 });
 
 test('shown but not computed: a row that says so, without a map', () => {
@@ -279,46 +277,42 @@ test('a map is on the scale of what it measures, as on Analysis and in the repor
 	expect(scaleOf(SURFACE)).toBe(scaleOfLayer('heat_lst'));
 });
 
-test('the nearest squares are the darkest and those past the search the palest, wherever it ended', () => {
-	const map = measure(FOOD).map!;
-	const [near, next, , , far] = scaleColours('access', 5, true);
-	const { ramp, beyond } = classesOf(map, undefined)!;
-	expect([...ramp, beyond]).toEqual(scaleColours('access', 5, true));
-	expect(classesOf(map, undefined, 700)).toMatchObject({ ramp: [near, next], beyond: far });
-});
-
 test('density and intersections are classed by the city’s own fifths', () => {
 	for (const slug of [DENSITY, CONNECTIVITY]) {
 		const map = measure(slug).map!;
-		expect(classesOf(map, undefined)).toBeNull();
-		const { breaks, ramp, bands } = classesOf(map, [0, 2000, 4000, 6000, 8000, 10_000])!;
-		expect(breaks).toEqual([2000, 4000, 6000, 8000]);
-		expect(ramp).toEqual(scaleColours('amount', 5));
-		expect(bands).toEqual(['<2,000', '<4,000', '<6,000', '<8,000', '≥8,000']);
+		expect(scaleFor(map, undefined)).toBeNull();
+		const scale = scaleFor(map, [0, 2000, 4000, 6000, 8000, 10_000])!;
+		expect(scale.breaks).toEqual([2000, 4000, 6000, 8000]);
+		expect(scale.colors).toEqual(scaleColours('amount', 5));
+		expect(scale.breaks.map(formatOf(map, scale))).toEqual(['2,000', '4,000', '6,000', '8,000']);
 	}
 	// A break is written with the decimals that tell it from the next.
-	const close = classesOf(measure(DENSITY).map!, [1, 1.1, 1.2, 1.3, 1.4, 1.5])!;
-	expect(close.bands[0]).toBe('<1.1');
+	const map = measure(DENSITY).map!;
+	const close = scaleFor(map, [1, 1.1, 1.2, 1.3, 1.4, 1.5])!;
+	expect(formatOf(map, close)(close.breaks[0])).toBe('1.1');
 });
 
-test('the legend marks the benchmark, unless the project set its own', () => {
-	const markOf = (slug: string, over: Over = {}, sample = [0, 2000, 4000, 6000, 8000, 10_000]) =>
-		classesOf(measure(slug, over).map!, sample)!.mark;
-	// As far into its class as it is between the class's values.
-	expect(markOf(DENSITY)).toEqual({ at: 2.85, label: 'Benchmark 5,700' });
-	expect(markOf(CONNECTIVITY)).toEqual({ at: 0.05, label: 'Benchmark 100' });
-	expect(markOf(CONNECTIVITY, {}, [150, 160, 170, 180, 190, 200])).toEqual({
-		at: 0,
-		label: 'Benchmark 100: every square reaches it'
-	});
-	expect(markOf(DENSITY, {}, [0, 10, 20, 30, 40, 50])).toEqual({
-		at: 5,
-		label: 'Benchmark 5,700: no square reaches it'
-	});
-	expect(markOf(COVER)).toBeNull();
-	expect(markOf(DENSITY, { outdated: true })).toBeNull();
+test('vegetation is classed in fifths of the whole, heat vulnerability by its classes 1 to 5', () => {
+	const cover = scaleFor(measure(COVER).map!, undefined)!;
+	expect(cover).toMatchObject({ breaks: [20, 40, 60, 80], min: 0, max: 100 });
+	expect(cover.colors).toEqual(scaleColours('vegetation', 5));
+	const map = measure(HEAT).map!;
+	const heat = scaleFor(map, undefined)!;
+	expect(heat.breaks).toEqual([1.5, 2.5, 3.5, 4.5]);
+	expect(heat.colors).toEqual(scaleColours('heat', 5));
+	expect(
+		legendClasses(heat, null).map(({ low, high }) => [low, high].map(formatOf(map, heat)))
+	).toEqual(['1', '2', '3', '4', '5'].map((value) => [value, value]));
+});
+
+test('the legend is given the benchmark, unless the project set its own', () => {
+	const benchmarkOf = (slug: string, over: Over = {}) => measure(slug, over).map!.benchmark;
+	expect(benchmarkOf(DENSITY)).toBe(5700);
+	expect(benchmarkOf(CONNECTIVITY)).toBe(100);
+	expect(benchmarkOf(COVER)).toBeUndefined();
+	expect(benchmarkOf(DENSITY, { outdated: true })).toBeUndefined();
 	const overrides = { local_nh_population_density_meets_threshold: { threshold: 4000 } };
 	const own = { config: { indicators: { overrides } } as never };
-	expect(markOf(DENSITY, own)).toBeNull();
-	expect(markOf(CONNECTIVITY, own)).not.toBeNull();
+	expect(benchmarkOf(DENSITY, own)).toBeUndefined();
+	expect(benchmarkOf(CONNECTIVITY, own)).toBe(100);
 });

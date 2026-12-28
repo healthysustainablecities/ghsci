@@ -2,7 +2,9 @@ import { QueryClient } from '@tanstack/svelte-query';
 import { flushSync } from 'svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import type { AccessView } from '#lib/api/access.js';
+import type { AccessMode, AccessView } from '#lib/api/access.js';
+import { createAppQueryClient } from '#lib/api/queryClient.js';
+import { PERCENT_BREAKS, walkingBars, walkingScale } from '#lib/choropleth/index.js';
 
 const { get, apiFetch } = vi.hoisted(() => ({ get: vi.fn(), apiFetch: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get }, apiFetch }));
@@ -10,7 +12,7 @@ vi.mock('#lib/api/client.js', () => ({ api: { GET: get }, apiFetch }));
 import InClient from '#lib/test/InClient.svelte';
 import { createAccessController, type AccessController } from './accessController.svelte.js';
 
-type Query = { threshold_m?: number; unit?: string };
+type Query = { threshold_m?: number; unit?: string; statistic?: string; breaks?: number[] };
 type Asked = { path: { project_id: string; key: string }; query: Query };
 
 const view = (key: string, threshold: number, unit = 'region', published = 500): AccessView => ({
@@ -28,7 +30,18 @@ const view = (key: string, threshold: number, unit = 'region', published = 500):
 	groups: [{ feature_id: unit, name: null, value: threshold / 100 }],
 	raster_key: unit === 'region' ? `${key}-${threshold}` : null,
 	distance_raster_key: null,
-	no_result_raster_key: null
+	no_result_raster_key: null,
+	classes: null
+});
+/** The same read as a walking distance: its two rasters, and one square per bar. */
+const walk = (key: string, breaks: number[] | undefined, unit = 'region', horizon = 2000) => ({
+	...view(key, 500, unit),
+	exploratory: true,
+	horizon_m: horizon,
+	groups: [{ feature_id: unit, name: null, value: 350 }],
+	distance_raster_key: unit === 'region' ? `${key}-walk` : null,
+	no_result_raster_key: unit === 'region' ? `${key}-none` : null,
+	classes: breaks ? { breaks, cells: [...breaks, 0].map(() => 1), population: null } : null
 });
 const ok = (data: unknown) => ({ data, error: undefined, response: { status: 200 } });
 const refused = (code: string, status = 409) => ({
@@ -38,13 +51,29 @@ const refused = (code: string, status = 409) => ({
 });
 /** Answers at once with the view of the asked threshold (the published one without). */
 const answers = (_path: string, { params }: { params: Asked }) =>
-	Promise.resolve(ok(view(params.path.key, params.query.threshold_m ?? 500, params.query.unit)));
+	Promise.resolve(
+		ok(
+			params.query.statistic
+				? walk(params.path.key, params.query.breaks, params.query.unit)
+				: {
+						...view(params.path.key, params.query.threshold_m ?? 500, params.query.unit),
+						classes: params.query.breaks
+							? {
+									breaks: params.query.breaks,
+									cells: [params.query.threshold_m ?? 500, 0, 0, 0, 0],
+									population: null
+								}
+							: null
+					}
+		)
+	);
 
 const input = $state({
 	projectId: 'p1',
 	key: 'bar' as string | null,
 	version: 'v1' as string | null,
-	areas: false
+	areas: false,
+	mode: 'within' as AccessMode
 });
 /** A controller in a page of its own, as after a reload. */
 async function open(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
@@ -59,10 +88,11 @@ const change = (next: Partial<typeof input>) => {
 };
 const shown = (store: AccessController) => store.answer?.view.raster_key;
 const reads = () => get.mock.calls.length;
+const queries = () => get.mock.calls.map((call) => (call[1] as { params: Asked }).params.query);
 
 beforeEach(() => {
 	localStorage.clear();
-	change({ projectId: 'p1', key: 'bar', version: 'v1', areas: false });
+	change({ projectId: 'p1', key: 'bar', version: 'v1', areas: false, mode: 'within' });
 	get.mockReset();
 	get.mockImplementation(answers);
 	apiFetch.mockReset();
@@ -74,14 +104,22 @@ test('starts at the published distance and remembers the chosen one per project'
 	await vi.waitFor(() => expect(first.store.value).toBe(500));
 	// One read, and one set of tiles: the published raster is this view's.
 	expect(reads()).toBe(1);
-	expect(first.store.rasterUrl).toBeUndefined();
-	expect(first.store.legendTitle).toMatch(/500 m of a bar/);
+	expect(first.store.paint).toBeNull();
+	expect(first.store.legend).toMatchObject({
+		title: 'Residents within 500 m (%)',
+		fullName: 'Residents within 500 m of a bar',
+		about: {
+			summary:
+				"A square's value is the share of its street points within 500 m of a bar. It is not a count of residents."
+		},
+		notes: ['Uncoloured squares have no street points to measure from.']
+	});
 	first.store.set(800);
 	await vi.waitFor(() => expect(first.store.current?.threshold).toBe(800));
-	expect(first.store.rasterUrl).toBe('/api/v1/projects/p1/rasters/bar-800.json');
+	expect(first.store.paint?.rasterUrl).toBe('/api/v1/projects/p1/rasters/bar-800.json');
 	first.store.set(500);
 	await vi.waitFor(() => expect(first.store.current?.threshold).toBe(500));
-	expect(first.store.rasterUrl).toBeUndefined();
+	expect(first.store.paint).toBeNull();
 	first.store.set(800);
 	await first.unmount();
 
@@ -195,7 +233,7 @@ test('a distance a run holds back is waited for', async () => {
 	expect(store.current).toBeNull();
 	// The last answer stays on the map meanwhile, not the published one.
 	expect(shown(store)).toBe('bar-700');
-	expect(store.rasterUrl).toMatch(/bar-700/);
+	expect(store.paint?.rasterUrl).toMatch(/bar-700/);
 });
 
 test('a failed first read is failed, with no answer; results without the view are not', async () => {
@@ -235,7 +273,7 @@ test('another destination never shows the last one’s answer', async () => {
 	await vi.waitFor(() => expect(store.answer?.view.key).toBe('cafe'));
 	expect(store.value).toBe(500);
 	change({ key: null });
-	expect([store.value, store.answer, store.rasterUrl]).toEqual([null, null, undefined]);
+	expect([store.value, store.answer, store.paint]).toEqual([null, null, null]);
 });
 
 test('reads every area file at the same distance, and leaves the squares alone', async () => {
@@ -248,7 +286,7 @@ test('reads every area file at the same distance, and leaves the squares alone',
 		['area:f1', 8],
 		['area:f2', 8]
 	]);
-	expect(store.rasterUrl).toBeUndefined();
+	expect(store.paint).toBeNull();
 });
 
 test('a raster the server pruned is written again by reading its view, once', async () => {
@@ -256,10 +294,184 @@ test('a raster the server pruned is written again by reading its view, once', as
 	const { store } = await open();
 	await vi.waitFor(() => expect(store.value).toBe(500));
 	store.set(800);
-	// The published view, the one at 800 m, and that one again.
-	await vi.waitFor(() => expect(reads()).toBe(3));
+	const at800 = () => queries().filter((query) => query.threshold_m === 800).length;
+	// The view at 800 m, and that one again.
+	await vi.waitFor(() => expect(at800()).toBe(2));
 	await vi.waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+	// Gone again: the control goes back to the distance that can be drawn.
+	await vi.waitFor(() => expect(store.failed).toBe(true));
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(500));
+	expect([store.value, store.paint]).toEqual([500, null]);
 	await new Promise((resolve) => setTimeout(resolve, 50));
-	expect(reads()).toBe(3);
+	expect(at800()).toBe(2);
 	expect(apiFetch).toHaveBeenCalledTimes(2);
+});
+
+test('the walking distance is read at the limits of its chart, and painted from both rasters', async () => {
+	change({ mode: 'distance' });
+	const { store } = await open();
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
+	// The published view first: it says how far the search went.
+	expect(queries()).toEqual([
+		{ breaks: [...PERCENT_BREAKS] },
+		{ statistic: 'median_distance', breaks: walkingBars(2000) }
+	]);
+	expect(store.paint).toMatchObject({
+		rasterUrl: '/api/v1/projects/p1/rasters/bar-walk.json',
+		noneUrl: '/api/v1/projects/p1/rasters/bar-none.json',
+		scale: walkingScale(2000)
+	});
+	expect([350, Infinity].map(store.paint!.format!)).toEqual(['350 m', 'More than 2 km']);
+	expect(store.answer?.view.classes?.breaks).toEqual(walkingBars(2000));
+	expect(store.legend).toMatchObject({
+		title: 'Walking distance (km)',
+		fullName: 'Walk to the nearest bar',
+		about: {
+			summary:
+				"The middle walking distance of the square's street points. A point that reaches nothing within 2 km counts as the farthest."
+		},
+		notes: ['Uncoloured squares have no street points to measure from.']
+	});
+});
+
+test('a short search is counted and coloured no further than it went', async () => {
+	get.mockImplementation((_path: string, { params }: { params: Asked }) =>
+		Promise.resolve(ok(walk('bar', params.query.breaks, 'region', 1000)))
+	);
+	change({ mode: 'distance' });
+	const { store } = await open();
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
+	expect(queries()[1].breaks).toEqual(walkingBars(1000));
+	expect(store.paint?.scale).toEqual(walkingScale(1000));
+	expect(store.legend?.notes).toHaveLength(1);
+});
+
+test.each([
+	[700, '>0.5 km includes squares farther than 700 m, the search limit.'],
+	[3000, '>2 km includes squares farther than 3 km, the search limit.']
+])(
+	'a search of %i m, past the last limit, says what the last class holds',
+	async (search, note) => {
+		get.mockImplementation((_path: string, { params }: { params: Asked }) =>
+			Promise.resolve(ok(walk('bar', params.query.breaks, 'region', search)))
+		);
+		change({ mode: 'distance' });
+		const { store } = await open();
+		await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
+		expect(store.legend?.notes?.[1]).toBe(note);
+	}
+);
+
+test('the shares are counted at the percentages, whatever the slider holds', async () => {
+	const { store } = await open();
+	await vi.waitFor(() => expect(store.answer?.view.classes?.cells[0]).toBe(500));
+	store.set(800);
+	await vi.waitFor(() => expect(store.answer?.view.classes?.cells[0]).toBe(800));
+	expect(store.answer?.view.classes?.breaks).toEqual([...PERCENT_BREAKS]);
+	expect(store.paint?.scale.breaks).toEqual([...PERCENT_BREAKS]);
+	expect(store.answer?.mode).toBe('within');
+});
+
+test('going back from the walking distance restores the distance held before', async () => {
+	const { store } = await open();
+	await vi.waitFor(() => expect(store.current).not.toBeNull());
+	store.set(800);
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(800));
+	change({ mode: 'distance' });
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
+	expect(store.value).toBe(800);
+	change({ mode: 'within' });
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(800));
+	expect([store.answer?.mode, store.current?.mode, shown(store)]).toEqual([
+		'within',
+		'within',
+		'bar-800'
+	]);
+});
+
+test('a walking distance a run holds back keeps the last answer until the run lets go', async () => {
+	const { store } = await open(createAppQueryClient());
+	await vi.waitFor(() => expect(store.current).not.toBeNull());
+	store.set(800);
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(800));
+	get.mockResolvedValue(refused('pipeline_running'));
+	const before = reads();
+	change({ mode: 'distance' });
+	await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	expect([store.answer?.mode, shown(store), store.failed]).toEqual(['within', 'bar-800', false]);
+	expect(store.paint?.rasterUrl).toMatch(/bar-800/);
+	expect(store.current).toBeNull();
+	get.mockImplementation(answers);
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'), { timeout: 5000 });
+});
+
+test('a walking distance that cannot be read is failed, and leaves the slider alone', async () => {
+	const { store } = await open();
+	await vi.waitFor(() => expect(store.current).not.toBeNull());
+	store.set(800);
+	await vi.waitFor(() => expect(store.current?.threshold).toBe(800));
+	get.mockRejectedValue(new Error('down'));
+	change({ mode: 'distance' });
+	await vi.waitFor(() => expect(store.failed).toBe(true));
+	expect([store.answer?.mode, store.value]).toEqual(['within', 800]);
+	change({ mode: 'within' });
+	expect([store.failed, store.current?.threshold]).toEqual([false, 800]);
+});
+
+test('the areas are asked for the walking distance without limits to count at', async () => {
+	change({ areas: true, mode: 'distance' });
+	const { store } = await open();
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
+	const ofAreas = queries().filter((query) => query.unit);
+	expect(ofAreas).toContainEqual({ statistic: 'median_distance', unit: 'area:f1' });
+	expect(ofAreas.filter((query) => query.breaks)).toEqual([]);
+	expect(store.answer?.areaGroups?.map((group) => group.value)).toEqual([350, 350]);
+	expect(store.paint).toBeNull();
+});
+
+test('a pruned raster of the squares past the search is written again too', async () => {
+	apiFetch.mockImplementation((url: string) =>
+		Promise.resolve(
+			url.includes('none') ? new Response('', { status: 404 }) : Response.json({ tiles: [] })
+		)
+	);
+	change({ mode: 'distance' });
+	const { store } = await open();
+	await vi.waitFor(() => expect(store.answer?.mode).toBe('distance'));
+	await vi.waitFor(() => expect(reads()).toBe(3));
+	expect(queries()[2]).toEqual(queries()[1]);
+});
+
+test('a view is on its way until it answers, fails, is held by a run, or does not exist', async () => {
+	const late: ((answer: unknown) => void)[] = [];
+	const wait = () => new Promise((resolve) => late.push(resolve));
+	get.mockImplementation(wait);
+	change({ mode: 'distance' });
+	const { store } = await open();
+	expect(store.reading).toBe(true);
+	// The published view first, then the distance.
+	await vi.waitFor(() => expect(late).toHaveLength(1));
+	late[0](ok(view('bar', 500)));
+	await vi.waitFor(() => expect(late).toHaveLength(2));
+	expect([store.answer?.mode, store.reading]).toEqual(['within', true]);
+	late[1](ok(walk('bar', walkingBars(2000))));
+	await vi.waitFor(() => expect(store.reading).toBe(false));
+	expect(store.answer?.mode).toBe('distance');
+
+	for (const [key, refusal] of [
+		['cafe', refused('boom', 400)],
+		['shop', refused('pipeline_running')],
+		['park', refused('precondition_failed')]
+	] as const) {
+		get.mockImplementation((path: string, init: { params: Asked }) =>
+			init.params.query.statistic ? Promise.resolve(refusal) : answers(path, init)
+		);
+		change({ key });
+		expect(store.reading).toBe(true);
+		await vi.waitFor(() => expect(store.reading).toBe(false));
+		expect(store.answer?.mode).toBe('within');
+	}
+	change({ key: null });
+	expect(store.reading).toBe(false);
 });

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -12,6 +14,7 @@ import ghsci.indicators.builtins  # noqa: F401 - registers the published metrics
 from ghsci import colours
 from ghsci.indicators._metric_labels import Topic
 from ghsci.indicators.metrics import published_metrics
+from ghsci.reports import classes
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
 
 pytestmark = pytest.mark.unit
@@ -72,3 +75,69 @@ def test_the_study_area_is_the_layer_s_colour() -> None:
 def test_the_file_ships_with_the_package() -> None:
     project = tomllib.loads((_ROOT / "pyproject.toml").read_text())
     assert "colours.json" in project["tool"]["setuptools"]["package-data"]["ghsci"]
+
+
+def test_the_number_of_classes_is_the_file_s() -> None:
+    assert colours.CLASSES == _FILE["classes"]
+    n = _FILE["classes"]
+    assert classes.equal_breaks((0, 100)) == pytest.approx(
+        [100 * k / n for k in range(1, n)]
+    )
+
+
+_ANOTHER_COUNT = """
+import re
+import sys
+import shapely
+from ghsci import colours
+
+count = int(sys.argv[1])
+colours.CLASSES = count  # before the report reads it, as from the file
+from ghsci.reports import figures
+
+def drawn(name, values, by_areas=False):
+    cells = [(shapely.box(i, 0, i + 1, 1), v) for i, v in enumerate(values)]
+    report = figures.report_map(name, cells, None, by_areas=by_areas)
+    kind = figures.map_kind(name, by_areas)
+    bands = list(figures.colour_bar(kind, report).bands)
+    assert set(bands) == set(re.findall('fill="(#[0-9a-f]{6})"', report.svg)), name
+    return report, bands
+
+for name, by_areas, scale in [
+    ("public_transport", False, "access"),
+    ("green_cover", False, "vegetation"),
+    ("heat_vulnerability", True, "heat"),
+    ("population_density", False, "amount"),
+    ("population_density", True, "amount"),
+]:
+    report, bands = drawn(name, range(0, 101, 2), by_areas)
+    assert len(report.breaks) == count - 1, name
+    assert bands == colours.sample(scale, count), name
+
+# Too few values for every class: the web picks from the ramp of all of them. 101 squares
+# are their own percentiles, so no limit falls between two values.
+squares, picked = {
+    4: ([0] * 41 + [1] * 30 + [2] * 30, [0, 2, 3]),
+    7: ([0] * 41 + [1] * 15 + [2] * 30 + [3] * 15, [0, 2, 4, 6]),
+}[count]
+report, bands = drawn("population_density", squares)
+assert report.breaks == tuple(range(1, len(picked)))
+assert bands == [colours.sample("amount", count)[at] for at in picked], "collapsed"
+
+report, bands = drawn("heat_vulnerability", [1, 2, 3, 4, 5])
+assert report.breaks == (1.5, 2.5, 3.5, 4.5)
+assert bands == colours.sample("heat", 5), "heat by grid"
+"""
+
+
+@pytest.mark.parametrize("count", [4, 7])
+def test_the_report_follows_the_number_of_classes(count: int) -> None:
+    """In the web's colours. All but heat vulnerability by grid, a class for each value
+    from 1 to 5. In a program of its own: the report's maps are set when it is
+    imported."""
+    done = subprocess.run(  # noqa: S603 - fixed program
+        [sys.executable, "-c", _ANOTHER_COUNT, str(count)],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr

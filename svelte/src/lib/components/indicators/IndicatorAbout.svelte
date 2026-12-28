@@ -13,7 +13,7 @@
 		class: className = ''
 	}: {
 		label: string;
-		about: { summary: string; detail: string; basis: string };
+		about: { summary: string; detail?: string; basis?: string };
 		/** Extra lines under the definition, e.g. that the values are out of date. */
 		notes?: string[];
 		/** Placement only, e.g. inline at the end of a name that wraps. */
@@ -36,7 +36,9 @@
 	<Popover.Content side="top" align="start" sideOffset={6} class="w-72 space-y-1.5 p-3">
 		<p class="text-sm font-medium">{label}</p>
 		<p class="text-muted-foreground text-xs">{about.summary}</p>
-		<p class="text-muted-foreground text-2xs">{about.detail}</p>
+		{#if about.detail}
+			<p class="text-muted-foreground text-2xs">{about.detail}</p>
+		{/if}
 		{#if about.basis}
 			<p class="text-muted-foreground text-2xs">{about.basis}</p>
 		{/if}

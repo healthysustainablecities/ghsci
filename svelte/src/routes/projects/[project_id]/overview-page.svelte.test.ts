@@ -32,6 +32,7 @@ const workspaceOf = (resultSet: string | null, rasters: Record<string, string> =
 	map_indicators: {
 		items: Object.entries(resultSet ? rasters : {}).map(([slug, raster_url]) => ({
 			slug,
+			result_set_id: `${slug}-${resultSet}`,
 			raster_url
 		}))
 	},
@@ -343,7 +344,14 @@ function wirePublished(overall: string, options: Published = {}) {
 				: ok({
 						distance_raster_key: view.distance,
 						no_result_raster_key: view.none,
-						horizon_m: 2000
+						destination: 'public transport stop',
+						horizon_m: 1000,
+						// Counted at every limit, and past the search in the last class.
+						classes: {
+							breaks: [250, 500, 1000, 1500, 2000],
+							cells: [5, 4, 3, 0, 0, 2],
+							population: [50, 40, 30, 0, 0, 20]
+						}
 					});
 		return answer(path);
 	});
@@ -388,10 +396,15 @@ function watchText() {
 }
 
 /** The access views asked for, each once. */
-const viewKeys = () =>
+const views = () =>
 	get.mock.calls
 		.filter(([path]) => String(path).endsWith('/access/{key}/view'))
-		.map((call) => call[1].params.path.key);
+		.map((call) => call[1].params);
+const viewKeys = () => views().map(({ path }) => path.key);
+const viewQueries = () => views().map(({ query }) => query);
+/** What the map's legend counts from. */
+const counted = () =>
+	JSON.parse(document.querySelector('[data-testid="profile-map"]')!.getAttribute('data-counted')!);
 
 const asked = (suffix: string) =>
 	get.mock.calls.filter((call) => String(call[0]).endsWith(suffix)).length;
@@ -417,7 +430,7 @@ test('results up to date: the city profile over its one map', async () => {
 	await expect
 		.element(map)
 		.toHaveAttribute('data-no-result-raster', '/api/v1/projects/p1/rasters/none.json');
-	await expect.element(map).toHaveAttribute('data-title', 'Walk to a public transport stop');
+	await expect.element(map).toHaveAttribute('data-title', 'Walking distance (km)');
 	// The area the results were computed over, not its buffer or the draft's.
 	await expect.element(map).toHaveAttribute('data-region', JSON.stringify(square(7)));
 	await expect.element(map).toHaveAttribute('data-credits', String(CREDITS.length));
@@ -429,7 +442,16 @@ test('results up to date: the city profile over its one map', async () => {
 	// The profile replaced the city summary and the project card.
 	expect(screen.getByText('City summary').query()).toBeNull();
 	expect(screen.getByRole('link', { name: 'Edit region' }).query()).toBeNull();
+	// Counted in the one request, and added up to the classes a 1 km search leaves.
 	expect(viewKeys()).toEqual(['pt_any']);
+	expect(viewQueries()).toEqual([
+		{ statistic: 'median_distance', breaks: [250, 500, 1000, 1500, 2000] }
+	]);
+	expect(counted()).toMatchObject({
+		legend: 'Walk to the nearest public transport stop',
+		tally: { breaks: [250, 500, 1000], cells: [5, 4, 3, 2], population: [50, 40, 30, 20] },
+		resultSetId: null
+	});
 });
 
 test('an address looked up puts its walks beside the figures and its pin on the map, until it is cleared', async () => {
@@ -871,13 +893,20 @@ test('each measure chosen draws its own raster, on the one map', async () => {
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 	const map = screen.getByTestId('profile-map');
-	await expect.element(map).toHaveAttribute('data-title', 'Walk to a public transport stop');
+	await expect.element(map).toHaveAttribute('data-title', 'Walking distance (km)');
 	const element = map.element();
 
 	await screen.getByRole('button', { name: 'Walkability' }).click();
 	await expect.poll(mapSources).toEqual(['/density-rs-1.json']);
+	expect(counted()).toEqual({
+		legend: null,
+		tally: null,
+		resultSetId: 'local_nh_population_density-rs-1'
+	});
 	await screen.getByRole('button', { name: 'Green and heat' }).click();
 	await expect.poll(mapSources).toEqual(['/lst.json']);
+	// An input layer has no counts to ask for.
+	expect(counted()).toEqual({ legend: null, tally: null, resultSetId: null });
 	expect(map.element()).toBe(element);
 	expect(document.querySelectorAll('h1')).toHaveLength(1);
 	expectOneWayForward();
@@ -889,6 +918,13 @@ test('the notes: how it is measured, the run and the credits', async () => {
 	await screen.getByRole('button', { name: 'About these figures' }).click();
 	const notes = screen.getByRole('dialog', { name: 'About these figures' });
 	await expect.element(notes.getByText(/Density: 5,700\+/)).toBeVisible();
+	await expect
+		.element(
+			notes.getByText(
+				"Walking maps show the middle walking distance of each square's street points; a point that reaches nothing counts as the farthest. Uncoloured squares have no street points to measure from."
+			)
+		)
+		.toBeVisible();
 	await expect
 		.element(
 			notes.getByText(

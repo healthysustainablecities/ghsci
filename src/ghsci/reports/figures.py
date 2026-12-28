@@ -361,14 +361,15 @@ _TICK_TEXT = 12.24  # the box of a 12 pt tick label (measured, P7)
 _NORTH_SIZE = 14.0
 
 
-_FIFTHS = (20.0, 40.0, 60.0, 80.0)
+_PERCENT = tuple(classes.equal_breaks((0, 100)))
 
 
 @dataclass(frozen=True)
 class MapKind:
     """How one map is drawn: laid out as legacy does, in the web maps' colours and
     classes. With neither ``breaks`` nor ``value_range`` it is classed by its own
-    values: grid cells in fifths, areas in five equal bands."""
+    values: grid cells in classes of as many cells each, areas in equal
+    bands."""
 
     scale: str
     """Its colours, the scale of ``ghsci.colours`` its measure has on every page."""
@@ -392,7 +393,7 @@ class MapKind:
         return (0.3 if self.threshold else 0.1) * 72
 
 
-_ACCESS = MapKind("access", _FIFTHS, percent=True)
+_ACCESS = MapKind("access", _PERCENT, percent=True)
 
 #: ``compile_spatial_map_info`` (``_utils.py`` :802-861) and ``indicators.yml``
 #: :171-208 for which maps there are. Walkability is clipped to -6..6 with seven ticks
@@ -409,7 +410,7 @@ MAP_KINDS: dict[str, MapKind] = {
     "intersection_density": MapKind("amount", threshold=True),
     # Legacy's map of annual mean NDVI at 50 m (``ee_overall_greenery_map``, :1352), as
     # the share of each cell that is green.
-    "green_cover": MapKind("vegetation", _FIFTHS, percent=True),
+    "green_cover": MapKind("vegetation", _PERCENT, percent=True),
     # Legacy leaves the cells of no access undrawn (:1510); here they are the lowest
     # class, as on the web maps.
     "green_space_access": _ACCESS,
@@ -423,7 +424,7 @@ MAP_KINDS: dict[str, MapKind] = {
 #: An area map that is not its grid map's kind. By area, heat vulnerability is the
 #: share of residents in the most vulnerable class, not five classes.
 AREA_MAP_KINDS: dict[str, MapKind] = {
-    "heat_vulnerability": MapKind("heat", _FIFTHS, percent=True, captioned=True),
+    "heat_vulnerability": MapKind("heat", _PERCENT, percent=True, captioned=True),
 }
 
 
@@ -448,6 +449,8 @@ def palette(kind: MapKind, breaks: Sequence[float] | None) -> list[str]:
     """The colours of a map's scale, lowest first."""
     if breaks is None:
         return colours.sample(kind.scale, _SHADES)
+    if kind.breaks is not None:
+        return colours.sample(kind.scale, len(breaks) + 1)
     return classes.class_colours(kind.scale, len(breaks) + 1)
 
 

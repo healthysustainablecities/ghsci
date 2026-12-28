@@ -1,34 +1,36 @@
 /** How long a new raster is waited for: the last one stays on the map until then. */
 export const RASTER_WAIT_MS = 2_500;
 
-/** Whether the raster at `url` (its TileJSON) can take the map: its tiles are in, or it
- *  has had its time, so a switch never paints a blank map nor waits for ever. With no
- *  address there is nothing to wait for. Call during component init. */
+/** Whether the rasters at `urls` (their TileJSON) can take the map: the tiles of all are
+ *  in, or they have had their time, so a switch never paints a blank map nor waits for
+ *  ever. With no address there is nothing to wait for. Call during component init. */
 export function rasterReady(
-	url: () => string | null,
+	urls: () => readonly string[],
 	complete: () => boolean = () => true
 ): {
 	readonly ready: boolean;
-	/** The map has the tiles of `url`. */
+	/** The map has the tiles of `url`, one of `urls`. */
 	tilesReady(url: string): void;
 } {
-	let loaded = $state<string | null>(null);
+	// One text, so that the same addresses given again are no change.
+	const awaited = $derived(urls().join(' '));
+	let loaded = $state.raw<readonly string[]>([]);
 	let expired = $state<string | null>(null);
 	$effect(() => {
 		expired = null;
-		const awaited = url();
-		loaded = null;
+		loaded = [];
 		if (!awaited) return;
-		const timer = setTimeout(() => (expired = awaited), RASTER_WAIT_MS);
+		const late = awaited;
+		const timer = setTimeout(() => (expired = late), RASTER_WAIT_MS);
 		return () => clearTimeout(timer);
 	});
 	return {
 		get ready() {
-			const awaited = url();
-			return awaited === null || expired === awaited || (awaited === loaded && complete());
+			if (!awaited || expired === awaited) return true;
+			return urls().every((url) => loaded.includes(url)) && complete();
 		},
 		tilesReady(address) {
-			if (address === url()) loaded = address;
+			if (urls().includes(address)) loaded = [...loaded, address];
 		}
 	};
 }
