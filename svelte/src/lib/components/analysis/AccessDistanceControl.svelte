@@ -20,6 +20,7 @@
 		distributionBars,
 		walkingBars,
 		walkingScale,
+		type ClassTally,
 		type DistributionBar
 	} from '#lib/choropleth/index.js';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
@@ -35,15 +36,20 @@
 		onMode,
 		value,
 		view,
+		tally,
 		class: className
 	}: {
 		access: AccessController;
 		/** The view chosen, which the answer may still lag. */
 		mode: AccessMode;
 		onMode: (mode: AccessMode) => void;
-		/** The distance the control holds. */
-		value: number;
+		/** The distance the control holds; null until it is known. */
+		value: number | null;
+		/** What the figures are of: within a distance the latest answer's, by distance
+		 *  that of the map on screen. */
 		view: AccessAnswer['view'];
+		/** The residents per bar of the walking map on screen; null while it is another. */
+		tally: ClassTally | null;
 		class?: string;
 	} = $props();
 
@@ -59,8 +65,8 @@
 	const title = $derived(msg.access_chart_title({ destination: view.destination }));
 	/** Undefined while it is read, null when there are no residents to count. */
 	const bars = $derived(
-		access.mode === 'distance' && access.tally
-			? distributionBars(walkingBars(view.horizon_m), access.tally, walkingScale(view.horizon_m))
+		tally
+			? distributionBars(walkingBars(view.horizon_m), tally, walkingScale(view.horizon_m))
 			: undefined
 	);
 
@@ -124,7 +130,7 @@
 	{/if}
 {/snippet}
 
-{#if mode === 'within'}
+{#if mode === 'within' && value !== null}
 	<MapRangeControl
 		lead={views}
 		{value}

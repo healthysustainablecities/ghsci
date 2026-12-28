@@ -4,6 +4,7 @@
 // view's and carries what it was read at, so an old share is never shown for a new distance.
 import { accessAnswerQuery, type AccessAnswer, type AccessMode } from '#lib/api/access.js';
 import { lastFailure } from '#lib/api/lastFailure.svelte.js';
+import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
 import { useRasterTileJson } from '#lib/api/layers.js';
 import { isHeldByRun } from '#lib/api/queryClient.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
@@ -11,6 +12,7 @@ import {
 	PERCENT_BREAKS,
 	walkingBars,
 	walkingScale,
+	walkReading,
 	type ChoroplethScale,
 	type ClassTally
 } from '#lib/choropleth/index.js';
@@ -40,6 +42,9 @@ export interface AccessController {
 	readonly mode: AccessMode;
 	/** `answer` when it is the one asked for, else null (still reading). */
 	readonly current: AccessAnswer | null;
+	/** The view asked for is on its way, with nothing yet to say that it will not come:
+	 *  no failure, and no run holding the project. */
+	readonly reading: boolean;
 	/** The last read failed; `value` went back to the answered distance, if it was of one. */
 	readonly failed: boolean;
 	set(metres: number): void;
@@ -48,10 +53,9 @@ export interface AccessController {
 	/** The answer's squares and residents: per class within a distance, per bar of the
 	 *  chart (`walkingBars`) by distance. */
 	readonly tally: ClassTally | null;
-	/** The answer's squares: the TileJSON of their raster, and of the one of those whose
-	 *  walk is past the search, each null when there is none. Null while the published
-	 *  raster stands. */
-	readonly paint: { url: string | null; none: string | null; scale: ChoroplethScale } | null;
+	/** The answer's squares; those whose walk is past the search are the ones without a
+	 *  result. Null while the published raster stands. */
+	readonly paint: PaintFrame | null;
 }
 
 /** `key`: the destination of the access metric on the map, or null. `version`: the
@@ -148,7 +152,19 @@ export function createAccessController(
 			(!limits && publishedFailure.current !== null && !isHeldByRun(publishedFailure.current))
 	);
 
-	const paint = $derived.by(() => {
+	const reading = $derived.by(() => {
+		// All of them first: a query tells only of the fields that were read.
+		const answers = [publishedQuery.data, query.data];
+		const refusals = [publishedFailure.current, failure.current];
+		return (
+			!!scope &&
+			!current &&
+			answers.every((answer) => answer !== null) &&
+			refusals.every((refusal) => refusal === null)
+		);
+	});
+
+	const paint = $derived.by<PaintFrame | null>(() => {
 		const { projectId, areas } = input();
 		// At the published distance the view's squares are the published ones.
 		if (!answer || areas || !answer.view.exploratory) return null;
@@ -157,15 +173,17 @@ export function createAccessController(
 			key ? `/api/v1/projects/${projectId}/rasters/${key}.json` : null;
 		return answer.mode === 'distance'
 			? {
-					url: url(distance_raster_key),
-					none: url(no_result_raster_key),
-					scale: walkingScale(horizon_m)
+					rasterUrl: url(distance_raster_key),
+					noneUrl: url(no_result_raster_key),
+					scale: walkingScale(horizon_m),
+					transparentBelow: null,
+					format: walkReading(horizon_m)
 				}
-			: { url: url(raster_key), none: null, scale: SHARE_SCALE };
+			: { rasterUrl: url(raster_key), scale: SHARE_SCALE, transparentBelow: null };
 	});
 	// The server prunes old view rasters: one gone is written again by reading its view
 	// again, once per address.
-	const rasters = [() => paint?.url ?? null, () => paint?.none ?? null].map((url) => ({
+	const rasters = [() => paint?.rasterUrl ?? null, () => paint?.noneUrl ?? null].map((url) => ({
 		url,
 		tileJson: useRasterTileJson(url)
 	}));
@@ -195,6 +213,9 @@ export function createAccessController(
 		},
 		get current() {
 			return current;
+		},
+		get reading() {
+			return reading;
 		},
 		get failed() {
 			return failed;

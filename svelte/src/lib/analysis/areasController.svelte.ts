@@ -19,7 +19,7 @@ import {
 	type AreaMeasure,
 	type AreaRow
 } from '#lib/components/analysis/areaModel.js';
-import { walkingScale } from '#lib/choropleth/index.js';
+import { walkingScale, walkReading } from '#lib/choropleth/index.js';
 import { rangeOfMetric, scaleColours, scaleOfMetric } from '#lib/colours/index.js';
 import * as msg from '#lib/paraglide/messages.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
@@ -139,7 +139,8 @@ export function createAreasController(
 	const rows = $derived(areaRows(summary, measure?.slug ?? null, horizon));
 	const frame = $derived.by<AreaFrame | null>(() => {
 		if (!summary || !measure) return null;
-		if (horizon !== null) return { summary, measure, scale: walkingScale(horizon) };
+		if (horizon !== null)
+			return { summary, measure, scale: walkingScale(horizon), format: walkReading(horizon) };
 		const { key, topic, unit } = measure;
 		const ramp = (classes: number) => scaleColours(scaleOfMetric(key, topic), classes);
 		return { summary, measure, scale: areaScale(rows, unit, ramp, rangeOfMetric(key)) };

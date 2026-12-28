@@ -108,7 +108,7 @@ test('starts at the published distance and remembers the chosen one per project'
 	expect(first.store.legendTitle).toMatch(/500 m of a bar/);
 	first.store.set(800);
 	await vi.waitFor(() => expect(first.store.current?.threshold).toBe(800));
-	expect(first.store.paint?.url).toBe('/api/v1/projects/p1/rasters/bar-800.json');
+	expect(first.store.paint?.rasterUrl).toBe('/api/v1/projects/p1/rasters/bar-800.json');
 	first.store.set(500);
 	await vi.waitFor(() => expect(first.store.current?.threshold).toBe(500));
 	expect(first.store.paint).toBeNull();
@@ -225,7 +225,7 @@ test('a distance a run holds back is waited for', async () => {
 	expect(store.current).toBeNull();
 	// The last answer stays on the map meanwhile, not the published one.
 	expect(shown(store)).toBe('bar-700');
-	expect(store.paint?.url).toMatch(/bar-700/);
+	expect(store.paint?.rasterUrl).toMatch(/bar-700/);
 });
 
 test('a failed first read is failed, with no answer; results without the view are not', async () => {
@@ -303,11 +303,12 @@ test('the walking distance is read at the limits of its chart, and painted from 
 		{ breaks: [...PERCENT_BREAKS] },
 		{ statistic: 'median_distance', breaks: walkingBars(2000) }
 	]);
-	expect(store.paint).toEqual({
-		url: '/api/v1/projects/p1/rasters/bar-walk.json',
-		none: '/api/v1/projects/p1/rasters/bar-none.json',
+	expect(store.paint).toMatchObject({
+		rasterUrl: '/api/v1/projects/p1/rasters/bar-walk.json',
+		noneUrl: '/api/v1/projects/p1/rasters/bar-none.json',
 		scale: walkingScale(2000)
 	});
+	expect([350, Infinity].map(store.paint!.format!)).toEqual(['350 m', 'More than 2 km']);
 	expect(store.tally?.breaks).toEqual(walkingBars(2000));
 	expect(store.legendTitle).not.toMatch(/500 m/);
 });
@@ -357,7 +358,7 @@ test('a walking distance a run holds back keeps the last answer until the run le
 	await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
 	await new Promise((resolve) => setTimeout(resolve, 10));
 	expect([store.mode, shown(store), store.failed]).toEqual(['within', 'bar-800', false]);
-	expect(store.paint?.url).toMatch(/bar-800/);
+	expect(store.paint?.rasterUrl).toMatch(/bar-800/);
 	expect(store.current).toBeNull();
 	get.mockImplementation(answers);
 	await vi.waitFor(() => expect(store.mode).toBe('distance'), { timeout: 5000 });
@@ -398,4 +399,37 @@ test('a pruned raster of the squares past the search is written again too', asyn
 	await vi.waitFor(() => expect(store.mode).toBe('distance'));
 	await vi.waitFor(() => expect(reads()).toBe(3));
 	expect(queries()[2]).toEqual(queries()[1]);
+});
+
+test('a view is on its way until it answers, fails, is held by a run, or does not exist', async () => {
+	const late: ((answer: unknown) => void)[] = [];
+	const wait = () => new Promise((resolve) => late.push(resolve));
+	get.mockImplementation(wait);
+	change({ mode: 'distance' });
+	const { store } = await open();
+	expect(store.reading).toBe(true);
+	// The published view first, then the distance.
+	await vi.waitFor(() => expect(late).toHaveLength(1));
+	late[0](ok(view('bar', 500)));
+	await vi.waitFor(() => expect(late).toHaveLength(2));
+	expect([store.mode, store.reading]).toEqual(['within', true]);
+	late[1](ok(walk('bar', walkingBars(2000))));
+	await vi.waitFor(() => expect(store.reading).toBe(false));
+	expect(store.mode).toBe('distance');
+
+	for (const [key, refusal] of [
+		['cafe', refused('boom', 400)],
+		['shop', refused('pipeline_running')],
+		['park', refused('precondition_failed')]
+	] as const) {
+		get.mockImplementation((path: string, init: { params: Asked }) =>
+			init.params.query.statistic ? Promise.resolve(refusal) : answers(path, init)
+		);
+		change({ key });
+		expect(store.reading).toBe(true);
+		await vi.waitFor(() => expect(store.reading).toBe(false));
+		expect(store.mode).toBe('within');
+	}
+	change({ key: null });
+	expect(store.reading).toBe(false);
 });

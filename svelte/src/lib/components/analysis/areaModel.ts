@@ -53,6 +53,8 @@ export type AreaFrame = {
 	summary: AreaSummary;
 	measure: AreaMeasure;
 	scale: ChoroplethScale;
+	/** How a value reads, unit included; by default in the measure's unit. */
+	format?: (value: number) => string;
 };
 
 const figure = (properties: Record<string, unknown>, slug: string): number | null => {

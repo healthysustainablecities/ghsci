@@ -2,6 +2,7 @@
 // its small chart is counted in, and how the bars add up to the classes. Metres in,
 // kilometres only where a limit is written.
 import { scaleColours, WALKING_LIMITS_M } from '#lib/colours/index.js';
+import { access_more_than } from '#lib/paraglide/messages.js';
 import { formatNumber } from '#lib/utils.js';
 import type { ClassTally } from './legend';
 import type { ChoroplethScale } from './scale';
@@ -67,3 +68,10 @@ export const walkingText = (metres: number): string => distanceText(metres, 1);
 
 /** A distance someone set, such as how far a walk is searched, to the metre: 700 m, 1.25 km. */
 export const exactDistance = (metres: number): string => distanceText(metres, 3);
+
+/** How a walk searched up to `horizon` reads; a longer one was not found, only not
+ *  within it: "More than 2 km". */
+export const walkReading =
+	(horizon: number) =>
+	(metres: number): string =>
+		metres > horizon ? access_more_than({ distance: exactDistance(horizon) }) : walkingText(metres);

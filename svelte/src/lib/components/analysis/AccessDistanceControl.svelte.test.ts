@@ -15,30 +15,30 @@ const view = (horizon_m = 2000) =>
 		published: { threshold_m: 500, scoring: 'binary', statistic: 'share_within' },
 		groups: [{ feature_id: 'r', name: null, value: 80.5 }]
 	}) as unknown as AccessView;
-/** A tenth of the residents in the first bar, the rest in the last. */
 function answered(mode: AccessMode, horizon = 2000): AccessController {
-	const breaks = walkingBars(horizon);
 	return {
 		mode,
 		failed: false,
 		current: { mode, threshold: 500, view: view(horizon), areaGroups: null },
-		tally:
-			mode === 'distance'
-				? {
-						breaks,
-						cells: [...breaks, 0].map(() => 1),
-						population: [10, ...breaks.slice(1).map(() => 0), 90]
-					}
-				: null,
 		set: vi.fn()
 	} as unknown as AccessController;
 }
+/** A tenth of the residents in the first bar, the rest in the last. */
+const tally = (horizon = 2000) => {
+	const breaks = walkingBars(horizon);
+	return {
+		breaks,
+		cells: [...breaks, 0].map(() => 1),
+		population: [10, ...breaks.slice(1).map(() => 0), 90]
+	};
+};
 const props = (mode: AccessMode, horizon = 2000) => ({
 	access: answered(mode, horizon),
 	mode,
 	onMode: vi.fn(),
 	value: 500,
-	view: view(horizon)
+	view: view(horizon),
+	tally: mode === 'distance' ? tally(horizon) : null
 });
 const bars = () => [...document.querySelectorAll('[role="img"] [data-bar]')];
 
@@ -88,7 +88,11 @@ test('a short search has no bar past it', async () => {
 
 test('until the walking distance answers, Distance is chosen and nothing is claimed', async () => {
 	const access = answered('within');
-	const screen = await render(AccessDistanceControl, { ...props('distance'), access });
+	const screen = await render(AccessDistanceControl, {
+		...props('distance'),
+		access,
+		tally: null
+	});
 	await expect.element(screen.getByRole('radio', { name: 'Distance' })).toBeChecked();
 	expect(screen.getByText('80.5 %').query()).toBeNull();
 	expect(screen.getByRole('button', { name: 'Residents' }).query()).toBeNull();
@@ -103,7 +107,11 @@ test('the arrow keys change the view and keep the focus on the choice', async ()
 	const given = props('within');
 	const screen = await render(AccessDistanceControl, given);
 	given.onMode.mockImplementation((mode: AccessMode) =>
-		screen.rerender({ mode, access: answered(mode) })
+		screen.rerender({
+			mode,
+			access: answered(mode),
+			tally: mode === 'distance' ? tally() : null
+		})
 	);
 	(screen.getByRole('radio', { name: 'Within' }).element() as HTMLElement).focus();
 	await userEvent.keyboard('{ArrowRight}');

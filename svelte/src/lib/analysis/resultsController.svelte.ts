@@ -47,9 +47,13 @@ export type PaintFrame = {
 	/** The raster's TileJSON; null until its file is written (then the map says
 	 *  the result is not on the map yet). */
 	rasterUrl: string | null;
+	/** The TileJSON of the squares without a result, painted in the last colour. */
+	noneUrl?: string | null;
 	scale: ChoroplethScale;
 	/** Floor below which a cell counts as empty, in the metric's units. */
 	transparentBelow: number | null;
+	/** How a value reads, unit included; by default in the metric's unit. */
+	format?: (value: number) => string;
 };
 
 interface AnalysisResultsController {
@@ -264,7 +268,7 @@ export function createAnalysisResultsController(
 		() => stagedFrame?.transparentBelow ?? null
 	);
 	const staged = rasterReady(
-		() => stagedUrl,
+		() => (stagedUrl ? [stagedUrl] : []),
 		() =>
 			!pending ||
 			(legend.data?.resultSetId === pending.summary.resultSetId &&

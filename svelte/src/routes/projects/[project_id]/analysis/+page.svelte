@@ -13,7 +13,11 @@
 	import { page } from '$app/state';
 	import { ChevronDown, Clock, Layers, TriangleAlert } from '@lucide/svelte';
 	import { MediaQuery, SvelteURL } from 'svelte/reactivity';
-	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
+	import {
+		createAnalysisResultsController,
+		type PaintFrame,
+		type ResultFrame
+	} from '#lib/analysis/resultsController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
 	// The side panel's views and the layer list load after the map: they carry the
 	// search list, the style controls and the download list, none of which the
@@ -40,13 +44,13 @@
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
-	import type { AccessMode } from '#lib/api/access.js';
-	import { foldClasses } from '#lib/choropleth/index.js';
+	import type { AccessMode, AccessView } from '#lib/api/access.js';
+	import { foldClasses, type ClassTally } from '#lib/choropleth/index.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import { areaTally } from '#lib/components/analysis/areaModel.js';
 	import { nextShown } from '#lib/components/layers/surfaces.js';
-	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
+	import { upcomingTopics, type PickableMetric } from '#lib/components/analysis/indicatorModel.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { WIDE_SCREEN } from '#lib/utils.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
@@ -115,13 +119,6 @@
 	// control over the boundary — on by default (seeded above), and off means off.
 	// The map's stand-in boundary is for a project that has no entry to toggle yet.
 
-	// Short render aliases only. Selection, loading, atomic frame transitions and
-	// classification are owned by the result controller above.
-	const frame = $derived(results.frame);
-	const scale = $derived(results.scale);
-	const switching = $derived(results.switching);
-	const paintedLabel = $derived(results.paintedLabel);
-	const paintedUnit = $derived(results.paintedUnit);
 	// What the indicator panel previews while a run computes: the catalog's
 	// metrics whose grains are among this run's scheduled indicator steps. With
 	// nothing published and no run computing (never run, setup incomplete) it
@@ -157,9 +154,9 @@
 		}
 	);
 	const areaFrame = $derived(areas.frame);
-	/** The result on the map: the areas' or the grid's. An access one is read at the
-	 *  distance the control holds. */
-	const shownItem = $derived(areas.published ?? results.frame?.item ?? null);
+	/** The result to show: the areas' or the grid's. An access one is read as the reader
+	 *  has chosen, and the squares wait for that (`picture`). */
+	const readItem = $derived(areas.published ?? results.frame?.item ?? null);
 	// Read once. It stays from one access metric to the next, and says nothing of a metric
 	// without a distance.
 	let accessMode = $state<AccessMode>(
@@ -178,52 +175,102 @@
 	}
 	const access = createAccessController(() => ({
 		projectId: projectId(),
-		key: shownItem?.access_key ?? null,
-		version: shownItem?.result_set_id ?? null,
+		key: readItem?.access_key ?? null,
+		version: readItem?.result_set_id ?? null,
 		areas: areas.published !== null,
 		mode: accessMode
 	}));
-	/** The access control is on the map: an access metric is painted. */
-	const showAccessControl = $derived(
-		access.answer !== null &&
-			access.value !== null &&
-			(!!areaFrame || (!!frame && !areas.published && results.indicatorVisible))
+	// --- the squares on screen ------------------------------------------------------
+	/** All the page says of the squares on the map. It is held whole: colours, title,
+	 *  shares and chart change together, once the next tiles are in. */
+	type Picture = {
+		projectId: string;
+		frame: ResultFrame;
+		metric: PickableMetric | null;
+		paint: PaintFrame;
+		/** The legend's title. */
+		title: string;
+		/** The squares and residents per class of `paint`; null while unknown. */
+		classes: ClassTally | null;
+		counting: boolean;
+		/** The access answer it is drawn from, for an access metric. */
+		access: { mode: AccessMode; view: AccessView; tally: ClassTally | null } | null;
+	};
+	const answered = $derived(
+		access.answer && { mode: access.mode, view: access.answer.view, tally: access.tally }
 	);
-	// The squares of the reader's view. The next raster loads unseen and shows, with its
-	// own colours, once its tiles are in.
-	const publishedUrl = $derived(results.paintFrame?.rasterUrl ?? null);
-	const wantedUrl = $derived(access.paint ? access.paint.url : publishedUrl);
-	let held = $state.raw<{ over: string | null; paint: typeof access.paint } | null>(null);
-	const shown = $derived(held?.over === publishedUrl ? held.paint : null);
-	const shownUrl = $derived(shown ? shown.url : publishedUrl);
-	const nextUrl = $derived(wantedUrl === shownUrl ? null : wantedUrl);
-	const next = rasterReady(() => nextUrl);
-	$effect(() => {
-		if (next.ready) held = { over: publishedUrl, paint: access.paint };
+	/** The squares of the reader's choice; null while the walking distance is on its way,
+	 *  since the published ones would say something else. */
+	const wanted = $derived.by<Picture | null>(() => {
+		const { frame, paintFrame, paintedMetric, paintedLabel, classes, classesPending } = results;
+		const { paint, legendTitle, reading } = access;
+		if (!frame || !paintFrame) return null;
+		const of = areas.published ? null : answered;
+		if (!areas.published && accessMode === 'distance' && reading) return null;
+		const painted = (of && paint) || paintFrame;
+		return {
+			projectId: projectId(),
+			frame,
+			metric: paintedMetric,
+			paint: painted,
+			title: (of && legendTitle) || paintedLabel,
+			classes: of ? of.tally && foldClasses(of.tally, painted.scale.breaks) : classes,
+			counting: !of && classesPending,
+			access: of
+		};
 	});
-	const paintFrame = $derived(
-		results.paintFrame && shown
-			? { ...results.paintFrame, rasterUrl: shown.url, scale: shown.scale }
-			: results.paintFrame
-	);
+	let held = $state.raw<Picture | null>(null);
+	const picture = $derived(results.frame && held?.projectId === projectId() ? held : wanted);
+	const urlsOf = (paint: PaintFrame | undefined) =>
+		[paint?.rasterUrl, paint?.noneUrl].filter((url) => url != null);
+	const nextUrls = $derived.by(() => {
+		const shown = urlsOf(picture?.paint);
+		return urlsOf(wanted?.paint).filter((url) => !shown.includes(url));
+	});
+	const next = rasterReady(() => nextUrls);
+	let committed: ResultFrame | null = null; // not reactive: read only by the effect below
+	$effect(() => {
+		const { frame, paintFrame, stagedFrame } = results;
+		const ready = next.ready;
+		// A new frame came with its tiles in: the controller has waited for them.
+		const arrived = frame !== committed && wanted?.paint === paintFrame;
+		committed = frame;
+		// Nothing is held under the areas: the squares are off the map.
+		if (!frame || areas.published) held = null;
+		else if (wanted && (arrived || (ready && !(nextUrls.length && stagedFrame)))) held = wanted;
+	});
 	const stagedFrame = $derived(
-		results.stagedFrame ??
-			(results.paintFrame && nextUrl
-				? {
-						...results.paintFrame,
-						rasterUrl: nextUrl,
-						scale: access.paint?.scale ?? results.paintFrame.scale
-					}
-				: null)
+		results.stagedFrame ?? (nextUrls.length ? (wanted?.paint ?? null) : null)
 	);
 	const tilesReady = (url: string) => {
 		next.tilesReady(url);
 		results.tilesReady(url);
 	};
+	/** Another metric than the one on screen is on its way. */
+	const switching = $derived(
+		results.switching || (!!results.frame && picture?.frame.item.slug !== results.frame.item.slug)
+	);
+	const paintedLabel = $derived(picture?.metric?.label ?? picture?.frame.item.name ?? '');
+	const paintedUnit = $derived(picture?.metric?.paint.unitLabel ?? '');
+	/** What the access control speaks of: the map's answer, or the latest while the map has
+	 *  nothing yet. */
+	const controlled = $derived.by(() => {
+		if (areas.published) return areaFrame ? answered : null;
+		if (!results.frame || !results.indicatorVisible) return null;
+		return picture ? picture.access : answered;
+	});
+	/** The access control is on the map: an access metric is painted. */
+	const showAccessControl = $derived(
+		!!controlled && (accessMode === 'distance' || (!!access.answer && access.value !== null))
+	);
 	/** Nothing will paint for the chosen metric: its distribution, or the raster the map
 	 *  is given, could not be read. */
-	const paintedTileJson = useRasterTileJson(() => paintFrame?.rasterUrl ?? null);
-	const mapFailed = $derived(results.failed || paintedTileJson.failed);
+	const paintedTileJson = useRasterTileJson(() => picture?.paint.rasterUrl ?? null);
+	const paintedNoneTileJson = useRasterTileJson(() => picture?.paint.noneUrl ?? null);
+	const mapFailed = $derived.by(() => {
+		const rasters = [paintedTileJson.failed, paintedNoneTileJson.failed];
+		return results.failed || rasters.includes(true);
+	});
 
 	// What the panels receive. GETTERS, not a snapshot: each access re-reads its
 	// source, so panels stay reactive without this file duplicating their state.
@@ -265,7 +312,7 @@
 			return layerState.layers;
 		},
 		get resultAbove() {
-			return !!areaFrame || (!!frame && results.indicatorVisible);
+			return !!areaFrame || (!!picture && results.indicatorVisible);
 		},
 		get reports() {
 			const reports = projectWorkspace.data?.reports;
@@ -319,8 +366,11 @@
 	/** The painted metric's distribution is on the map, where the access control
 	 *  goes: the server gives an access metric none, so they never meet. */
 	const distribution = $derived(
-		frame?.item.distribution && !areas.published && !selectedFailed && results.indicatorVisible
-			? frame
+		picture?.frame.item.distribution &&
+			!areas.published &&
+			!selectedFailed &&
+			results.indicatorVisible
+			? picture.frame
 			: null
 	);
 </script>
@@ -444,7 +494,7 @@
 			<svelte:boundary onerror={(e) => console.error('results map failed to render', e)}>
 				<ResultsMap
 					projectId={projectStore.id}
-					frame={paintFrame}
+					frame={picture?.paint ?? null}
 					staged={stagedFrame}
 					onTilesReady={tilesReady}
 					grain="grid_cell"
@@ -469,7 +519,8 @@
 			</svelte:boundary>
 
 			<!-- How an access metric is read, while one is painted. -->
-			{#if showAccessControl && access.answer && access.value !== null}
+			{#if showAccessControl && controlled}
+				{@const walk = controlled.mode === 'distance' ? controlled.tally : null}
 				<AccessDistanceControl
 					{access}
 					mode={accessMode}
@@ -478,7 +529,8 @@
 						writeView();
 					}}
 					value={access.value}
-					view={access.answer.view}
+					view={(accessMode === 'within' && access.answer?.view) || controlled.view}
+					tally={walk}
 					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
 				/>
 			{/if}
@@ -491,7 +543,7 @@
 						projectId: projectStore.id,
 						item: distribution.item,
 						summary: distribution.summary,
-						scale,
+						scale: picture?.paint.scale ?? results.scale,
 						label: paintedLabel,
 						unit: paintedUnit,
 						city: distribution.city,
@@ -520,7 +572,7 @@
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
 					 its raster file is not written. Gone as soon as the file is. There is
 					 nothing to do but wait. -->
-				{#if paintFrame && !paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
+				{#if picture && !urlsOf(picture.paint).length && !areaFrame && results.indicatorVisible && !switching}
 					<p
 						role="status"
 						data-testid="map-blocked"
@@ -596,9 +648,8 @@
 						</button>
 					</span>
 				</div>
-			{:else if frame}
-				{@const painted = results.paintedMetric}
-				{@const byDistance = access.mode === 'distance'}
+			{:else if picture}
+				{@const { frame, metric: painted, paint } = picture}
 				<!-- Opaque, so its small text keeps its contrast over any map (WCAG 1.4.3). -->
 				<div
 					data-testid="results-legend"
@@ -608,13 +659,11 @@
 					]}
 				>
 					<GraduatedLegend
-						scale={paintFrame?.scale ?? scale}
-						classes={byDistance
-							? access.tally && foldClasses(access.tally, paintFrame?.scale.breaks ?? [])
-							: results.classes}
-						counting={!byDistance && results.classesPending}
-						label={(!areas.published && access.legendTitle) || paintedLabel}
-						shareBar={!!frame.item.access_key && !byDistance}
+						scale={paint.scale}
+						classes={picture.classes}
+						counting={picture.counting}
+						label={picture.title}
+						shareBar={!!frame.item.access_key && picture.access?.mode !== 'distance'}
 						benchmark={frame.item.distribution?.target?.value ?? null}
 						about={painted && !frame.item.access_key
 							? {

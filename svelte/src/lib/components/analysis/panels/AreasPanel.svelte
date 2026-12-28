@@ -9,7 +9,7 @@
 	import type { AreasController } from '#lib/analysis/areasController.svelte.js';
 	import type { AreaSummary } from '#lib/api/areaSummary.js';
 	import type { AreaRow } from '#lib/components/analysis/areaModel.js';
-	import { exactDistance, walkingText } from '#lib/choropleth/index.js';
+	import { walkReading } from '#lib/choropleth/index.js';
 	import { formatHeadline, formatNumber } from '#lib/utils.js';
 	import * as msg from '#lib/paraglide/messages.js';
 
@@ -25,9 +25,7 @@
 		value === null ? '—' : formatHeadline(value, measure?.unitLabel);
 	const reading = ({ value, beyond }: AreaRow) => {
 		if (areas.horizon === null || (value === null && !beyond)) return figure(value);
-		return value === null
-			? msg.access_more_than({ distance: exactDistance(areas.horizon) })
-			: walkingText(value);
+		return walkReading(areas.horizon)(value ?? Infinity);
 	};
 	const people = (value: number | null) => (value === null ? '—' : formatHeadline(value, 'people'));
 	// The areas' residents against the city's, said as the report says it.

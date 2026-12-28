@@ -175,6 +175,7 @@ test('by walking distance the areas read nearest first, those past the search la
 		cells: [0, 1, 0, 0, 0, 1],
 		population: [0, 10, 0, 0, 0, 10]
 	});
+	expect([350, 2001].map(frame.format!)).toEqual(['350 m', 'More than 2 km']);
 	expect(areas.csv()).toBe(published);
 
 	// Nobody lives in North: no figure, and no class.
@@ -188,6 +189,7 @@ test('by walking distance the areas read nearest first, those past the search la
 	// A measure without a walk keeps its own figures and classes.
 	areas.select(WALKABILITY);
 	expect(areas.horizon).toBeNull();
+	expect(areas.frame?.format).toBeUndefined();
 	expect(values(areas)).toEqual({ North: 0.5, South: 0.5 });
 });
 

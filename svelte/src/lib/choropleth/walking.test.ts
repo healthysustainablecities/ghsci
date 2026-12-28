@@ -7,7 +7,8 @@ import {
 	kilometres,
 	walkingBars,
 	walkingScale,
-	walkingText
+	walkingText,
+	walkReading
 } from './walking';
 
 test('the limits stop at the search distance and the last class is open', () => {
@@ -53,4 +54,14 @@ test('distances are written in kilometres on the scale and as a reader says them
 	expect([250, 1500, 2000].map(kilometres)).toEqual(['0.25', '1.5', '2']);
 	expect([350, 347.6, 999.7, 1449].map(walkingText)).toEqual(['350 m', '348 m', '1 km', '1.4 km']);
 	expect([700, 1250, 2000].map(exactDistance)).toEqual(['700 m', '1.25 km', '2 km']);
+});
+
+test('a walk past the search reads as more than it', () => {
+	const read = walkReading(1250);
+	expect([350, 1249, 1251, Infinity].map(read)).toEqual([
+		'350 m',
+		'1.2 km',
+		'More than 1.25 km',
+		'More than 1.25 km'
+	]);
 });
