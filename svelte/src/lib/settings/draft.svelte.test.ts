@@ -34,17 +34,15 @@ test('a choice offers what the server takes, and nothing else', () => {
 	}
 });
 
-test.each(['legacy_grid', 'canonical'] as const)(
-	'a new project on %s has nothing changed',
-	(grid) => {
-		expect(changed(draft(grid))).toEqual([]);
-	}
-);
+test('a new project has nothing changed, and a worldwide grid is one change', () => {
+	expect(changed(draft())).toEqual([]);
+	expect(changed(draft('canonical'))).toEqual(['grid']);
+});
 
 test('what the grid decides is changed only against that grid', () => {
 	const config = draft('canonical');
 	config.sample_points!.clip_to_grid_cells = true;
-	expect(changed(config)).toEqual(['points-outside-grid']);
+	expect(changed(config)).toEqual(['grid', 'points-outside-grid']);
 	resetValue('points-outside-grid', config, schema);
 	expect(config.sample_points!.clip_to_grid_cells).toBe(false);
 });

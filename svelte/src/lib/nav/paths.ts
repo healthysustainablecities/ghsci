@@ -1,3 +1,4 @@
+import type { PageSlug } from '#lib/settings/registry.js';
 // The single place the project-scoped URL shape is encoded.
 //
 // The project id is part of the address, so a deep link and every browser tab name
@@ -25,14 +26,7 @@ export function projectRouteOf(pathname: string): { projectId: string; section: 
 	return { projectId: parts[2], section: parts.slice(3).filter(Boolean).join('/') };
 }
 
-/** The route for a settings section within a project. */
-export function settingsHref(projectId: string, slug: string): string {
-	return projectPath(projectId, `settings/${slug}`);
-}
-
-/** A settings section path RELATIVE to the project root. Used by pure modules
- *  (e.g. readiness guidance) that must not depend on which project is open; the
- *  consumer prefixes with `projectPath`. */
-export function relativeSettingsPath(slug: string): string {
-	return `settings/${slug}`;
+/** One of a project's Settings pages. */
+export function settingsHref(projectId: string, page: PageSlug): string {
+	return projectPath(projectId, `settings/${page}`);
 }

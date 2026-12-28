@@ -41,9 +41,8 @@ export const percentText = (value: number): string =>
 const FIXED_SCALES: Record<string, FixedScale> = {
 	percent: { domain: [0, 100], classification: SHARES },
 	percent_0_100: { domain: [0, 100], classification: SHARES },
-	// Per-cell access scores (binary 0/100 or the soft-threshold sigmoid) share
-	// the percent ruler deliberately: same domain, same classes, so maps stay
-	// comparable across projects and scoring modes.
+	// Per-cell access scores (0 or 100) share the percent ruler deliberately: same
+	// domain, same classes, so maps stay comparable across projects.
 	score_0_100: { domain: [0, 100], classification: SHARES },
 	// The vegetation index of a satellite layer. Its breaks fall on 0.2, the line the
 	// app itself draws for "green", and bare ground or water below 0 joins the lowest

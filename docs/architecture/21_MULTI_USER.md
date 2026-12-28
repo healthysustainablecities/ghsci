@@ -914,7 +914,7 @@ Recorded in `docs/adr/0005-single-worker-api-retained.md`.
 | `lib/stores/project.svelte.ts:113-136` | **remove the constructor's `void this.hydrate()`** — an unauthenticated GET fired at module-import time, before any session can exist. Move to `resumeIfAuthenticated()` called by the root layout after the session resolves. |
 | `lib/stores/project.svelte.ts:149-156` | `close()` delegates to `resetAllClientState()` |
 | `lib/components/nav/AppTopBar.svelte:131-162` | account menu in the existing dropdown |
-| `routes/projects/[project_id]/settings/maintenance/+page.svelte` | admin-gate the system actions |
+| `routes/projects/[project_id]/settings/reset/+page.svelte` | admin-gate the system actions |
 | `vitest-setup-client.ts` | its comment documenting the import-time `hydrate()` goes stale |
 | `svelte/tests/e2e/fixtures.ts:17,25` | calls the API with bare `fetch`, no credentials — starts 401ing at phase 2, not phase 3 |
 

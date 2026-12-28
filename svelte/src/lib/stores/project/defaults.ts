@@ -3,7 +3,6 @@
 
 import * as m from '#lib/paraglide/messages.js';
 import { OSM_METADATA } from './types';
-import { populationIsUpload } from './population';
 import type {
 	AggregationCfg,
 	ProjectCreateInput,
@@ -16,7 +15,7 @@ import type {
  *  timers by exactly this window, not a hardcoded copy that silently drifts. */
 export const SAVE_DEBOUNCE_MS = 1000;
 
-/** The canonical grid (Settings › Aggregation › Custom): the backend's default
+/** The canonical, worldwide grid: the backend's default
  *  analysis grid (ProjectConfig.aggregation; ADR 0021). */
 export const canonicalGrid = (): AggregationCfg => ({ method: 'canonical' });
 
@@ -214,35 +213,4 @@ export function defaultProjectDraft(): ProjectDraftConfig {
 		street_network: defaultStreetNetwork(),
 		...defaultAccessPipeline()
 	};
-}
-
-/** Every analysis option back to its default, on every settings page, on the grid a new
- *  project starts on (`NEW_PROJECT_GRID`). What describes the study stays: name,
- *  description, year, country, study area (its buffer goes back to the default),
- *  map projection, data sources and destination files. A project whose population
- *  raster is an upload keeps its grid and method too, with that grid's filters: the
- *  canonical grid only accepts GHS-POP-like rasters, so an upload could fail on the
- *  next run. */
-export function restoreDefaultSettings(cfg: ProjectDraftConfig): void {
-	const fresh = defaultProjectDraft();
-	cfg.street_network = fresh.street_network;
-	cfg.sample_points = fresh.sample_points;
-	if (populationIsUpload(cfg.sources.population))
-		applyGridFilters(cfg, (cfg.aggregation ?? canonicalGrid()).method ?? 'canonical');
-	else applyGrid(cfg, NEW_PROJECT_GRID);
-	cfg.indicators = fresh.indicators;
-	// Defaults that live in the backend: an absent key is the default.
-	delete cfg.region.buffer_m;
-	delete cfg.population;
-	delete cfg.open_space;
-	delete cfg.green_space;
-	delete cfg.urban_heat;
-	delete cfg.access_scores;
-	// The timetables stay; their days and hours go back to picked and the method's.
-	for (const feed of cfg.sources.gtfs ?? []) {
-		delete feed.params.time_window;
-		delete feed.params.representative_date;
-		delete feed.params.date_range;
-		delete feed.params.service_days;
-	}
 }

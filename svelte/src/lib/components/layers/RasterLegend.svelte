@@ -4,15 +4,14 @@
 	// (`RasterInputLayer` shares the fetch, so this costs none).
 	import { legendClasses } from '#lib/choropleth/index.js';
 	import { useRasterTileJson, type LayerManifestEntry } from '#lib/api/layers.js';
-	import { projectStore } from '#lib/stores/project.svelte.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { legendFormatter, rasterLayerPaint } from './layerCatalog';
+	import { legendFormatter, rasterScale } from './layerCatalog';
 
 	let { layer, url, label }: { layer: LayerManifestEntry; url: string; label: string } = $props();
 
 	const tileJson = useRasterTileJson(() => url);
 	const scale = $derived(
-		tileJson.data && rasterLayerPaint(layer, tileJson.data.percentiles, projectStore.config).scale
+		tileJson.data && rasterScale(layer.id, layer.value_unit, tileJson.data.percentiles)
 	);
 	const rows = $derived(scale ? legendClasses(scale, null) : []);
 	const text = $derived(

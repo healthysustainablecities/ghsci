@@ -160,7 +160,7 @@ class RegionSummary(BaseModel):
     only one geometry and cannot say which it is (see ``current_region_response``)."""
     utm_crs: str | None = None
     """The region's UTM zone (``EPSG:326##`` north, ``327##`` south), picked from its
-    centroid: the projection an empty ``metric_crs`` uses, and the one the Region page
+    centroid: the projection an empty ``metric_crs`` uses, and the one the Study area page
     suggests. A configured projection that cannot measure the region true to scale is
     refused at run time with the same suggestion."""
     provenance: dict[str, Any]

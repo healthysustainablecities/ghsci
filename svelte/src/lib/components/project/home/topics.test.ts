@@ -84,7 +84,7 @@ test('every map has a colour per class', () => {
 });
 
 test('a walk: the share, the distance and the place, and its map', () => {
-	const one = measure(FOOD, figure(FOOD, 56.35, { distances_m: [500], gradual: false }));
+	const one = measure(FOOD, figure(FOOD, 56.35, { distances_m: [500] }));
 	expect(one.text).toBe('56%');
 	expect(one.residents).toBe(56.35);
 	expect(one.statement).toBe('of residents live within a 500 m walk of a food market');
@@ -96,18 +96,14 @@ test('a walk: the share, the distance and the place, and its map', () => {
 
 test('every walk waits for the classes that come with its raster', () => {
 	for (const slug of [...ROWS.access, ...ROWS.eating, LARGE_GREEN]) {
-		const { map } = measure(slug, figure(slug, 60, { distances_m: [500], gradual: false }));
+		const { map } = measure(slug, figure(slug, 60, { distances_m: [500] }));
 		expect(scaleFor(map!, undefined)).toBeNull();
 	}
 });
 
-test('a walk scored with other distances, or gradually, says so', () => {
-	const two = measure(FOOD, figure(FOOD, 60, { distances_m: [800, 400], gradual: false }));
+test('a walk scored with other distances says so', () => {
+	const two = measure(FOOD, figure(FOOD, 60, { distances_m: [800, 400] }));
 	expect(two.statement).toBe('of residents live within a 800 m or 400 m walk of a food market');
-	const gradual = measure(FOOD, figure(FOOD, 60, { distances_m: [500], gradual: true }));
-	expect(gradual.statement).toMatch(/average gradual score/);
-	// Not so many residents of a hundred: no dots.
-	expect(gradual.residents).toBeNull();
 });
 
 test('a share next to none or all is not rounded to it', () => {

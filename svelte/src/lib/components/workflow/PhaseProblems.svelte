@@ -16,7 +16,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
-	import { settingsHref } from '#lib/nav/paths.js';
+	import { settingLink } from '#lib/settings/registry.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import type { ProjectRun } from '#lib/workflow/projectRun.svelte.js';
@@ -101,7 +101,7 @@
 			<Button
 				size="sm"
 				variant="outline"
-				href={settingsHref(run.projectId, shown.settings?.section ?? 'general')}
+				href={settingLink(run.projectId, shown.settings?.id ?? 'name')}
 				onclick={currentRun.leave}
 			>
 				{shown.settings?.label ?? m.problem_edit_config()}

@@ -96,8 +96,6 @@ type Row = {
 	name: () => string;
 	/** The figure is not a share of residents: how it is written. */
 	text?: (value: number) => string;
-	/** The figure is a gradual score, not a share. */
-	score?: (walk: Walk) => boolean;
 	statement: (input: TopicInput, walk: Walk) => string;
 	note?: (input: TopicInput) => string;
 	map: (input: TopicInput) => MeasureMap;
@@ -128,13 +126,12 @@ function walkTo(
 		icon,
 		name,
 		note,
-		score: (walk) => !!walk?.gradual,
 		statement: (_, walk) => {
 			const within = new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(
 				distancesOf(walk).map(exactDistance)
 			);
 			const words = { place: place(), distance: within };
-			return walk?.gradual ? m.measure_walk_gradual(words) : m.measure_walk_statement(words);
+			return m.measure_walk_statement(words);
 		},
 		map: () => ({
 			source: { access: key },
@@ -337,7 +334,7 @@ export function topicViews(input: TopicInput): TopicView[] {
 				{
 					...known,
 					text: (row.text ?? share)(value),
-					residents: row.text || row.score?.(walk) ? null : value,
+					residents: row.text ? null : value,
 					statement: row.statement(input, walk),
 					note: row.note?.(input) ?? '',
 					map: row.map(input)

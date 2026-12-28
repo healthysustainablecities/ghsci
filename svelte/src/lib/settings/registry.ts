@@ -1,4 +1,6 @@
+import { settingsHref } from '#lib/nav/paths.js';
 import * as m from '#lib/paraglide/messages.js';
+import { DAY_KEYS, type GtfsSource } from '#lib/stores/project/types.js';
 
 // Every setting once: where it is in the project file, what it is called, on which page
 // it stands and what changes it. The pages, their "more options" and the settings only
@@ -6,15 +8,30 @@ import * as m from '#lib/paraglide/messages.js';
 
 /** The pages, in the order of the list. */
 export const PAGES = {
-	pipeline: m.settings_page_pipeline
+	project: m.settings_page_project,
+	'study-area': m.settings_page_study_area,
+	'data-sources': m.settings_page_data_sources,
+	pipeline: m.settings_page_pipeline,
+	indicators: m.settings_page_indicators,
+	report: m.settings_page_report,
+	reset: m.settings_page_reset
 } satisfies Record<string, () => string>;
 export type PageSlug = keyof typeof PAGES;
 
 export type Control =
 	/** Its limits, and whether it can be empty, are the served schema's. */
 	| { kind: 'number'; unit?: () => string; empty?: () => string }
+	/** `check` says why a text cannot be used, or null. */
+	| {
+			kind: 'text';
+			rows?: number;
+			empty?: () => string;
+			check?: (text: string) => string | null;
+	  }
 	| { kind: 'switch' }
 	| { kind: 'choice'; options: readonly { value: string; label: () => string }[] }
+	/** Several controls under one name, which its page draws. */
+	| { kind: 'group' }
 	/** No control: only the project file sets it, and its page says so once it does. */
 	| { kind: 'file' };
 
@@ -27,8 +44,10 @@ export type Setting = {
 	/** The results that stop being comparable away from the default. */
 	affects?: () => string;
 	control: Control;
+	/** What the study is about, not how it is measured: no default, so nothing to reset. */
+	given?: true;
 	/** For a control simpler than what is stored. */
-	stored?: { read: (stored: unknown) => unknown; write: (shown: unknown) => unknown };
+	stored?: { read: (stored: unknown) => unknown; write?: (shown: unknown) => unknown };
 };
 
 type StoredThreshold = { enabled?: boolean; value?: number | null } | null | undefined;
@@ -58,7 +77,99 @@ const inFile = (page: PageSlug, path: string, label: () => string): Setting => (
 	control: { kind: 'file' }
 });
 
+/** The days and hours of the timetables, of all that is stored of them. */
+const daysAndHours: Setting['stored'] = {
+	read: (stored) =>
+		((stored ?? []) as GtfsSource[]).map(({ params }) =>
+			Object.fromEntries(DAY_KEYS.map((key) => [key, params[key]]))
+		)
+};
+
+const given = (
+	page: PageSlug,
+	path: string,
+	label: () => string,
+	control: Control,
+	hint?: () => string
+): Setting => ({ page, path, label, control, hint, given: true });
+
+const named = (typed: string): string | null => (typed.trim() ? null : m.setting_name_missing());
+
+/** `32632` or `epsg:32632` as `EPSG:32632`; null for anything else. */
+const crsCode = (typed: string): string | null =>
+	/^(?:EPSG:)?(\d{4,6})$/i.exec(typed.trim())?.[1].replace(/^/, 'EPSG:') ?? null;
+const projected = (typed: string): string | null =>
+	!typed.trim() || crsCode(typed) ? null : m.region_projection_invalid();
+
+const group: Control = { kind: 'group' };
+const text = (options: Partial<Extract<Control, { kind: 'text' }>> = {}): Control => ({
+	kind: 'text',
+	...options
+});
+
 export const SETTINGS = {
+	name: given('project', 'name', m.setting_name, text({ check: named }), m.setting_name_hint),
+	description: given('project', 'description', m.setting_description, text({ rows: 3 })),
+	country: given('project', 'country', m.setting_country, group, m.setting_country_hint),
+	'target-year': given(
+		'project',
+		'target_year',
+		m.setting_target_year,
+		{ kind: 'number' },
+		m.setting_target_year_hint
+	),
+	boundary: given('study-area', 'region', m.setting_boundary, group),
+	buffer: {
+		page: 'study-area',
+		path: 'region.buffer_m',
+		label: m.setting_buffer,
+		hint: m.setting_buffer_hint,
+		control: { kind: 'number', unit: m.setting_unit_m }
+	},
+	'results-by': given('study-area', 'custom_areas.report_by_areas', m.setting_results_by, group),
+	'own-areas': given('study-area', 'custom_areas', m.setting_own_areas, group),
+	grid: {
+		page: 'study-area',
+		path: 'aggregation',
+		label: m.setting_grid,
+		hint: m.setting_grid_hint,
+		affects: m.settings_results_all,
+		control: group
+	},
+	projection: {
+		...given(
+			'study-area',
+			'metric_crs',
+			m.setting_projection,
+			text({ empty: m.setting_automatic, check: projected })
+		),
+		stored: {
+			read: (stored) => (stored as { id: string } | null | undefined)?.id ?? '',
+			write: (shown) => (shown ? { id: crsCode(shown as string) } : null)
+		}
+	},
+	'file-projection': inFile('study-area', 'default_source_crs', m.setting_file_projection),
+	population: given('data-sources', 'sources.population', m.setting_population, group),
+	streets: given('data-sources', 'sources.osm', m.setting_osm, group, m.setting_osm_hint),
+	'streets-site': inFile(
+		'data-sources',
+		'sources.osm.params.osm_extract_source',
+		m.setting_osm_site
+	),
+	timetables: given(
+		'data-sources',
+		'sources.gtfs',
+		m.setting_timetables,
+		group,
+		m.setting_timetables_hint
+	),
+	'timetable-days': {
+		page: 'data-sources',
+		path: 'sources.gtfs',
+		label: m.gtfs_day_and_hours,
+		control: group,
+		stored: daysAndHours
+	},
 	'min-open-space': {
 		page: 'pipeline',
 		path: 'open_space.threshold',
@@ -170,7 +281,83 @@ export const SETTINGS = {
 		m.setting_points_people
 	),
 	'indicator-parameters': inFile('pipeline', 'indicators.overrides', m.setting_overrides),
-	'destination-files': inFile('pipeline', 'poi', m.setting_destinations)
+	'destination-files': inFile('pipeline', 'poi', m.setting_destinations),
+	shown: {
+		page: 'indicators',
+		path: 'indicators.display',
+		label: m.setting_shown,
+		hint: m.indicators_shown_hint,
+		control: group
+	},
+	'report-made': {
+		page: 'report',
+		path: 'reporting.templates',
+		label: m.setting_report_made,
+		control: { kind: 'switch' },
+		stored: {
+			read: (stored) => ((stored ?? ['spatial']) as string[]).includes('spatial'),
+			write: (shown) => (shown ? ['spatial'] : [])
+		}
+	},
+	'report-languages': given(
+		'report',
+		'reporting.languages',
+		m.setting_report_languages,
+		group,
+		m.setting_report_languages_hint
+	),
+	'report-text': given(
+		'report',
+		'reporting.languages',
+		m.report_settings_text,
+		group,
+		m.report_settings_text_hint
+	),
+	'report-authors': {
+		...given(
+			'report',
+			'documentation.authors',
+			m.report_settings_authors,
+			text({ rows: 3 }),
+			m.report_settings_authors_hint
+		),
+		stored: {
+			read: (stored) => ((stored ?? []) as string[]).join('\n'),
+			write: (shown) =>
+				(shown as string)
+					.split('\n')
+					.map((line) => line.trim())
+					.filter(Boolean)
+		}
+	},
+	'report-doi': given(
+		'report',
+		'reporting.doi',
+		m.report_settings_doi,
+		text(),
+		m.report_settings_doi_hint
+	),
+	'report-final': given(
+		'report',
+		'reporting.publication_ready',
+		m.setting_report_final,
+		{ kind: 'switch' },
+		m.setting_report_final_hint
+	),
+	'report-photos': given(
+		'report',
+		'reporting',
+		m.report_settings_photos,
+		group,
+		m.report_settings_photos_hint
+	),
+	'report-boundaries': given(
+		'report',
+		'reporting.boundary_layers',
+		m.setting_report_boundaries,
+		group,
+		m.setting_report_boundaries_hint
+	)
 } satisfies Record<string, Setting>;
 
 export type SettingId = keyof typeof SETTINGS;
@@ -178,3 +365,25 @@ export type SettingId = keyof typeof SETTINGS;
 export const settingOf = (id: SettingId): Setting => SETTINGS[id];
 
 export const settingIds = Object.keys(SETTINGS) as SettingId[];
+
+/** The setting a place in the project file belongs to: `/open_space/threshold/value`, or
+ *  the same with dots. */
+export function settingForPath(path: string): SettingId | null {
+	const asked = path.replace(/^\//, '').replaceAll('/', '.');
+	const alias = asked === 'methodology' ? 'aggregation' : asked === 'codename' ? 'name' : asked;
+	const holding = settingIds.filter((id) =>
+		[alias, `${alias}.`].some(
+			(it) => it === SETTINGS[id].path || it.startsWith(`${SETTINGS[id].path}.`)
+		)
+	);
+	const deepest = Math.max(...holding.map((id) => SETTINGS[id].path.length));
+	return (
+		holding.find((id) => SETTINGS[id].path.length === deepest) ??
+		settingIds.find((id) => SETTINGS[id].path.startsWith(`${alias}.`)) ??
+		null
+	);
+}
+
+/** Its row on its page. */
+export const settingLink = (projectId: string, id: SettingId): string =>
+	`${settingsHref(projectId, SETTINGS[id].page)}#${id}`;

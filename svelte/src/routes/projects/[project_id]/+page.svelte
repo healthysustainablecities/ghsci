@@ -31,11 +31,11 @@
 	import { definitions, topicViews, type TopicInput } from '#lib/components/project/home/topics.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
-	import { projectPath, settingsHref } from '#lib/nav/paths.js';
 	import { projectSectionHref } from '#lib/nav/sections.js';
-	import { ONBOARDING_STEPS, stepDone, stepHref } from '#lib/onboarding/manifest.js';
+	import { ONBOARDING_STEPS } from '#lib/onboarding/manifest.js';
 	import { regionKindLabel, regionPreviewable } from '#lib/region/previewable.js';
-	import { getProjectReadiness } from '#lib/settings/readiness.js';
+	import { needs } from '#lib/settings/readiness.js';
+	import { settingLink } from '#lib/settings/registry.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import { missingResults } from '#lib/workflow/runStatus.js';
@@ -135,7 +135,7 @@
 
 	/** What the last run could not make, though it finished: no other word on the page
 	 *  would say that a chapter is absent for that reason. */
-	const missing = $derived.by(() => {
+	const leftOut = $derived.by(() => {
 		if (running || analysis?.overall_status === 'failed') return null;
 		const found = missingResults(currentRun.current?.phases ?? []);
 		if (!found?.count) return null;
@@ -176,9 +176,7 @@
 	// What the project card states about the city itself.
 	const facts = $derived(cityFacts(catalog.data?.items ?? [], citySummary.data?.figures ?? []));
 
-	const readiness = $derived(getProjectReadiness(cfg));
-	// `firstMissingHref` is RELATIVE to the project by contract (readiness.ts).
-	const continueHref = $derived(projectPath(projectStore.id, readiness.firstMissingHref));
+	const missing = $derived(needs(cfg));
 	const analysisHref = $derived(projectSectionHref(projectStore.id, 'analysis'));
 	// The two branches whose CTA is a genuine run verb carry the command with them.
 	const runHref = $derived(`${analysisHref}?autorun=1`);
@@ -257,7 +255,7 @@
 	// run leaves the earlier ones in place. An unfinished configuration needs the project
 	// card, and a project with no results yet never gets an empty profile.
 	const profiled = $derived(
-		readiness.complete &&
+		!missing.length &&
 			!!analysis &&
 			hasResults &&
 			(running || ['current', 'stale', 'failed'].includes(analysis.overall_status))
@@ -274,7 +272,7 @@
 	const showProfile = $derived(profiled && (hasProfile || profilePending));
 	/** The city's profile or the project card: neither, until it is known which. */
 	const undecided = $derived(
-		readiness.complete && analysisState.isPending && !analysisFailure.current
+		!missing.length && analysisState.isPending && !analysisFailure.current
 	);
 	// The area the results were computed over. The settings' own can have changed
 	// since, which is one way results go out of date; it stands in when the published
@@ -387,16 +385,18 @@
 
 	// --- setup steps (branch a) ----------------------------------------------
 
+	const setup = $derived(
+		ONBOARDING_STEPS.map(({ id, covers, label, desc }) => ({
+			id,
+			label: label(),
+			desc: desc(),
+			href: settingLink(projectStore.id, id),
+			done: !covers.some((setting) => missing.includes(setting))
+		}))
+	);
 	const setupSteps = $derived.by<SetupStep[]>(() => {
-		const nextId = ONBOARDING_STEPS.find((step) => !stepDone(readiness, step.id))?.id;
-		return ONBOARDING_STEPS.map((step) => ({
-			id: step.id,
-			label: step.label(),
-			desc: step.desc(),
-			href: projectPath(projectStore.id, stepHref(readiness, step.id)),
-			done: stepDone(readiness, step.id),
-			next: step.id === nextId
-		}));
+		const next = setup.findIndex(({ done }) => !done);
+		return setup.map((step, index) => ({ ...step, next: index === next }));
 	});
 
 	// --- what the project holds -------------------------------------------------
@@ -438,17 +438,17 @@
 	}
 
 	const overview = $derived.by<OverviewState>(() => {
-		if (!readiness.complete) {
+		if (missing.length) {
 			return {
 				action: {
 					label: hasRegion ? m.overview_continue_setup() : m.overview_define_region(),
-					href: hasRegion ? continueHref : settingsHref(projectStore.id, 'region')
+					href: settingLink(projectStore.id, hasRegion ? missing[0] : 'boundary')
 				},
 				title: m.overview_setup_title(),
 				detail: m.overview_setup_detail(),
 				note: m.overview_setup_count({
-					done: readiness.completedRequiredCount,
-					total: readiness.requiredCount
+					done: setup.filter(({ done }) => done).length,
+					total: setup.length
 				}),
 				steps: setupSteps
 			};
@@ -543,7 +543,7 @@
 {:else if showProfile}
 	<div class="flex h-full flex-col">
 		<!-- One line over the map, whatever there is to say. -->
-		{#if bannered || missing}
+		{#if bannered || leftOut}
 			<div class="flex items-center gap-x-3 border-b px-4 py-2 text-sm lg:px-6">
 				{#if bannered}
 					<section data-testid="project-state" class="min-w-0 max-md:flex-1">
@@ -566,7 +566,7 @@
 				{:else}
 					<TriangleAlert class="text-attention-foreground size-4 shrink-0" aria-hidden="true" />
 					<p>
-						{missing}
+						{leftOut}
 						<button
 							type="button"
 							class="touch-area underline underline-offset-2"
@@ -644,7 +644,7 @@
 			{meta}
 			description={cfg.description ?? ''}
 			action={overview.action}
-			editHref={settingsHref(projectStore.id, 'region')}
+			editHref={settingLink(projectStore.id, 'boundary')}
 			{facts}
 			links={overview.links}
 			children={overview.links ? undefined : stateBlock}

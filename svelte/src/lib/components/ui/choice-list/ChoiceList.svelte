@@ -6,7 +6,7 @@
 		label: string;
 		badge?: string;
 		badgeVariant?: BadgeVariant;
-		description: string;
+		description?: string;
 	};
 </script>
 
@@ -50,7 +50,7 @@
 				<button
 					{...props}
 					aria-labelledby="{uid}-{choice.value}-name"
-					aria-describedby="{uid}-{choice.value}-desc"
+					aria-describedby={choice.description ? `${uid}-${choice.value}-desc` : undefined}
 					class={cn(
 						'focus-visible:ring-ring flex w-full items-start gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-hidden',
 						checked ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
@@ -74,9 +74,11 @@
 								<Badge variant={choice.badgeVariant ?? 'outline'}>{choice.badge}</Badge>
 							{/if}
 						</span>
-						<span id="{uid}-{choice.value}-desc" class="text-muted-foreground block text-sm">
-							{choice.description}
-						</span>
+						{#if choice.description}
+							<span id="{uid}-{choice.value}-desc" class="text-muted-foreground block text-sm">
+								{choice.description}
+							</span>
+						{/if}
 					</span>
 				</button>
 			{/snippet}

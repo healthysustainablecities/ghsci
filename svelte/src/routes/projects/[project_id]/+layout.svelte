@@ -176,7 +176,7 @@
 		<div class="flex flex-wrap justify-center gap-4">
 			{#if unsaved}
 				<a
-					href={settingsHref(projectStore.id, 'general')}
+					href={settingsHref(projectStore.id, 'project')}
 					class="text-foreground text-xs font-medium underline"
 				>
 					{m.project_unsaved_back()}
@@ -205,8 +205,8 @@
 {:else if opening || projectStore.resuming || projectStore.id !== routeProjectId}
 	<LoadingState message={m.project_opening()} />
 {:else}
-	<!-- Remount on a switch: page state seeded once at init (Settings → Config's
-		 editor, Settings → Region's committed region) would otherwise keep showing
+	<!-- Remount on a switch: page state seeded once at init (the project
+		 file's editor, the study area's search) would otherwise keep showing
 		 the previous project — SvelteKit reuses components across param-only
 		 navigations. -->
 	{#key routeProjectId}

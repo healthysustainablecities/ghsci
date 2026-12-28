@@ -569,7 +569,7 @@ _WORLD_LON_SPAN_DEG = 180.0
 class MetricCrsError(ValueError):
     """A configured metric CRS that cannot measure the region in true metres.
 
-    ``error_code`` is the subtype the run-failure screen routes to Settings › Region ›
+    ``error_code`` is the subtype the run-failure screen routes to Settings › Study area ›
     Map projection on; ``suggested_crs`` is the region's UTM zone, which the message
     offers instead and which an empty ``metric_crs`` picks."""
 

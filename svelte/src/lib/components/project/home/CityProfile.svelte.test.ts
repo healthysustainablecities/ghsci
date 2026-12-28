@@ -199,15 +199,10 @@ test('minutes are metres at 80 m a minute, rounded', () => {
 	expect([38, 79, 80, 889].map(minutes)).toEqual(['<1 min', '<1 min', '1 min', '11 min']);
 });
 
-test('a hidden metric leaves the figures but not the facts; an off one leaves both', () => {
+test('a hidden metric leaves the figures but not the facts', () => {
 	const shown = visibleFigures(
-		[
-			metric(STOP, 'hidden'),
-			metric(DENSITY, 'off'),
-			metric('region_population', 'hidden'),
-			metric('region_area_sqkm', 'off')
-		],
+		[metric(STOP, 'hidden'), metric(DENSITY, 'hidden'), metric('region_population', 'hidden')],
 		FIGURES
 	).map((figure) => figure.slug);
-	expect(shown).toEqual(['region_population', FOOD, PARK]);
+	expect(shown).toEqual(['region_population', 'region_area_sqkm', FOOD, PARK]);
 });

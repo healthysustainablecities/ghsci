@@ -39,8 +39,6 @@ function metric(partial: Partial<ProjectMetric> & { key: string }): ProjectMetri
 		grains: [],
 		display: 'shown',
 		default_display: 'shown',
-		needed_by: [],
-		off_reason: [],
 		...partial
 	} as ProjectMetric;
 }
@@ -98,13 +96,10 @@ describe('buildPickableMetrics', () => {
 		expect(built).toEqual([]);
 	});
 
-	it('keeps a hidden metric (downloads read it) and drops an off one', () => {
+	it('keeps a hidden metric: downloads read it', () => {
 		const built = buildPickableMetrics(
-			[
-				metric({ key: 'kept', display: 'hidden', grains: [gridGrain('k')] }),
-				metric({ key: 'gone', display: 'off', grains: [gridGrain('g')] })
-			],
-			[item({ slug: 'k' }), item({ slug: 'g' })]
+			[metric({ key: 'kept', display: 'hidden', grains: [gridGrain('k')] })],
+			[item({ slug: 'k' })]
 		);
 		expect(built.map((m) => [m.key, m.display])).toEqual([['kept', 'hidden']]);
 	});

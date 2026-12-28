@@ -31,12 +31,9 @@ test('the card states the city itself, in a fixed order, skipping what it lacks'
 	]);
 });
 
-test('the card keeps a hidden fact, not one that is off', () => {
-	const facts = (display: ProjectMetric['display']) =>
-		cityFacts(
-			CATALOG.map((m) => (m.key === 'region_population' ? { ...m, display } : m)),
-			FIGURES
-		).map((fact) => fact.key);
-	expect(facts('hidden')).toContain('region_population');
-	expect(facts('off')).not.toContain('region_population');
+test('the card keeps a hidden fact', () => {
+	const catalog = CATALOG.map((m) =>
+		m.key === 'region_population' ? { ...m, display: 'hidden' as const } : m
+	);
+	expect(cityFacts(catalog, FIGURES).map((fact) => fact.key)).toContain('region_population');
 });

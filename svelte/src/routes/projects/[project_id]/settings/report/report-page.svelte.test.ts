@@ -3,13 +3,18 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 
 // Upload profiles (so the dropzones configure themselves) and the upload itself.
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const { get, upload } = vi.hoisted(() => ({ get: vi.fn(), upload: vi.fn() }));
+vi.mock('#lib/api/uploads.js', async (original) => ({
+	...(await original<Record<string, unknown>>()),
+	uploadFile: upload
+}));
 vi.mock('#lib/api/client.js', () => ({
-	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
+	api: { GET: get, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
 const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), dismiss: vi.fn() } }));
 vi.mock('svelte-sonner', () => ({ toast }));
 
+import schema from '../../../../../../../tests/fixtures/project_config_schema_baseline.json';
 import Harness from '#lib/test/EditorQueryHarness.svelte';
 import ReportSettingsPage from './+page.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
@@ -18,7 +23,7 @@ import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 beforeEach(() => {
 	localStorage.clear();
 	get.mockReset();
-	post.mockReset();
+	upload.mockReset();
 	get.mockImplementation((path: string) =>
 		Promise.resolve({
 			data: path.endsWith('/uploads/profiles')
@@ -26,13 +31,16 @@ beforeEach(() => {
 						report_image: { accept: '.jpg,.jpeg,.png', max_size_bytes: 20_000_000 },
 						region_boundary: { accept: '.geojson,.gpkg', max_size_bytes: 200_000_000 }
 					}
-				: undefined,
+				: path.endsWith('/config/schema')
+					? schema
+					: undefined,
 			error: undefined
 		})
 	);
-	post.mockResolvedValue({
-		data: { path: '/uploads/u1/cover.jpg', filename: 'cover.jpg', size_bytes: 4 },
-		error: undefined
+	upload.mockResolvedValue({
+		path: '/uploads/u1/cover.jpg',
+		filename: 'cover.jpg',
+		size_bytes: 4
 	});
 	projectStore.id = 'p-test';
 	projectStore.config = { ...defaultProjectDraft(), name: 'Turin', country: { code: 'IT' } };
@@ -46,7 +54,9 @@ const reporting = () => projectStore.config.reporting;
 test('a visit writes nothing: no report settings means the defaults', async () => {
 	const screen = await mount();
 
-	await expect.element(screen.getByRole('switch')).toBeChecked();
+	await expect
+		.element(screen.getByRole('switch', { name: 'Create after each update' }))
+		.toBeChecked();
 	// English, the default, cannot be the last language turned off
 	await expect.element(screen.getByRole('checkbox', { name: 'English' })).toBeChecked();
 	await expect.element(screen.getByRole('checkbox', { name: 'English' })).toBeDisabled();
@@ -72,7 +82,7 @@ test("each language has the city's own text, and an empty box falls back", async
 
 test('turning the report off renders none and locks the rest', async () => {
 	const screen = await mount();
-	await screen.getByRole('switch').click();
+	await screen.getByRole('switch', { name: 'Create after each update' }).click();
 
 	expect(reporting()!.templates).toEqual([]);
 	await expect.element(screen.getByLabelText('DOI')).toBeDisabled();
@@ -80,7 +90,7 @@ test('turning the report off renders none and locks the rest', async () => {
 
 test('publication: ready to publish, the DOI and one author per line', async () => {
 	const screen = await mount();
-	await screen.getByRole('checkbox', { name: 'Ready to publish' }).click();
+	await screen.getByRole('switch', { name: 'Final version' }).click();
 	await screen.getByLabelText('DOI').fill('https://doi.org/10.1000/xyz');
 	await screen.getByLabelText('Authors').fill('Jane Doe\n\n  John Roe ');
 
@@ -91,7 +101,9 @@ test('publication: ready to publish, the DOI and one author per line', async () 
 
 test('a photograph is uploaded, described, and removed', async () => {
 	const screen = await mount();
-	await expect.element(screen.getByLabelText('Credit').first()).toBeDisabled();
+	// What is said about a photograph comes with it.
+	await expect.element(screen.getByText('Cover photograph')).toBeVisible();
+	expect(screen.getByLabelText('Credit').query()).toBeNull();
 
 	const input = document.querySelectorAll('input[type="file"]')[0] as HTMLInputElement;
 	const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'cover.jpg', {
@@ -101,23 +113,24 @@ test('a photograph is uploaded, described, and removed', async () => {
 	input.dispatchEvent(new Event('change', { bubbles: true }));
 
 	await expect.poll(() => reporting()?.cover_image?.path).toBe('/uploads/u1/cover.jpg');
-	expect(post).toHaveBeenCalledWith(
-		'/api/v1/uploads',
-		expect.objectContaining({ params: { query: { kind: 'report_image' } } })
-	);
-	await screen.getByLabelText('Description').first().fill('A tram on the seafront');
-	await screen.getByLabelText('Credit').first().fill('Jane Doe, 2025');
+	expect(upload.mock.lastCall![1]).toBe('report_image');
+	await screen.getByLabelText('Description').fill('A tram on the seafront');
+	await screen.getByLabelText('Credit').fill('Jane Doe, 2025');
 	expect(reporting()!.cover_image).toEqual({
 		path: '/uploads/u1/cover.jpg',
+		original_filename: 'cover.jpg',
+		size_bytes: 4,
 		credit: 'Jane Doe, 2025',
 		description: 'A tram on the seafront'
 	});
 
-	await screen.getByRole('button', { name: 'Remove photograph' }).click();
+	await screen.getByRole('button', { name: 'Remove' }).click();
 	expect(reporting()!.cover_image).toBeNull();
 	undo();
 	expect(reporting()!.cover_image).toEqual({
 		path: '/uploads/u1/cover.jpg',
+		original_filename: 'cover.jpg',
+		size_bytes: 4,
 		credit: 'Jane Doe, 2025',
 		description: 'A tram on the seafront'
 	});
@@ -125,9 +138,10 @@ test('a photograph is uploaded, described, and removed', async () => {
 });
 
 test('a boundary layer gets a legend name from its file until one is written', async () => {
-	post.mockResolvedValue({
-		data: { path: '/uploads/u1/municipios.gpkg', filename: 'municipios.gpkg', size_bytes: 4 },
-		error: undefined
+	upload.mockResolvedValue({
+		path: '/uploads/u1/municipios.gpkg',
+		filename: 'municipios.gpkg',
+		size_bytes: 4
 	});
 	const screen = await mount();
 	// the administrative layer's dropzone follows the two photographs'
@@ -140,13 +154,13 @@ test('a boundary layer gets a legend name from its file until one is written', a
 		.poll(() => reporting()?.boundary_layers?.administrative)
 		.toEqual({
 			path: '/uploads/u1/municipios.gpkg',
-			source: 'municipios',
-			citation: '',
-			where: null
+			original_filename: 'municipios.gpkg',
+			size_bytes: 4,
+			source: 'municipios'
 		});
 	await screen.getByLabelText('Name in the map legend').fill('IGN (2019)');
 	expect(reporting()!.boundary_layers!.administrative!.source).toBe('IGN (2019)');
-	await screen.getByRole('button', { name: 'Remove layer' }).click();
+	await screen.getByRole('button', { name: 'Remove' }).click();
 	expect(reporting()!.boundary_layers).toEqual({});
 	undo();
 	expect(reporting()!.boundary_layers!.administrative!.source).toBe('IGN (2019)');

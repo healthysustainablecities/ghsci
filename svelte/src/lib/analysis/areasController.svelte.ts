@@ -83,13 +83,9 @@ export function createAreasController(
 		savedDisplay: savedDisplay(projectStore.lastSavedJson),
 		enabled: version !== null
 	}));
-	// The areas keep a hidden metric (their own surface), not an off one.
+	// The areas keep a hidden metric: they are a surface of their own.
 	const measures = $derived(
-		areaMeasures(
-			summaryQuery.data,
-			(catalog.data?.items ?? []).filter((metric) => metric.display !== 'off'),
-			citySummary.data?.figures ?? []
-		)
+		areaMeasures(summaryQuery.data, catalog.data?.items ?? [], citySummary.data?.figures ?? [])
 	);
 	let slug = $state<string | null>(null);
 

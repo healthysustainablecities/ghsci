@@ -116,11 +116,11 @@ beforeEach(() => {
 });
 
 test('project settings links to the settings workspace and highlights every settings route', async () => {
-	pageState.url.pathname = '/projects/p1/settings/network';
+	pageState.url.pathname = '/projects/p1/settings/pipeline';
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect
 		.element(screen.getByTestId('utility-actions').getByRole('link', { name: 'Settings' }))
-		.toHaveAttribute('href', '/projects/p1/settings/general');
+		.toHaveAttribute('href', '/projects/p1/settings/project');
 	await expect
 		.element(screen.getByRole('link', { name: 'Settings' }))
 		.toHaveAttribute('aria-current', 'page');
@@ -137,7 +137,7 @@ test('marks the global preferences destination current on every Preferences page
 test('the project’s pages are always in the bar, and the current one is marked', async () => {
 	for (const [width, path, current] of [
 		[1280, '/projects/p1', 'Overview'],
-		[1280, '/projects/p1/settings/network', null],
+		[1280, '/projects/p1/settings/pipeline', null],
 		[390, '/projects/p1/data', 'Data']
 	] as const) {
 		await page.viewport(width, 844);
@@ -202,11 +202,11 @@ test('the project switcher opens and lists the other projects', async () => {
 });
 
 test('switching project navigates to the same section under the new project', async () => {
-	pageState.url.pathname = '/projects/p1/settings/network';
+	pageState.url.pathname = '/projects/p1/settings/pipeline';
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /switch project/i }).click();
 	await screen.getByRole('menuitem', { name: /beta city/i }).click();
-	expect(goto).toHaveBeenCalledWith('/projects/p2/settings/network');
+	expect(goto).toHaveBeenCalledWith('/projects/p2/settings/pipeline');
 	// The address IS the switch. Opening the project here instead raced the project
 	// layout's URL→store effect, which saw the address still naming the old project
 	// and re-opened it — the switch silently undid itself.
@@ -279,7 +279,7 @@ test('on Data a running workflow shows the chip with its headline and Cancel', a
 
 test('on Settings with no run the chip shows the rest state', async () => {
 	await page.viewport(1280, 800);
-	pageState.url.pathname = '/projects/p1/settings/general';
+	pageState.url.pathname = '/projects/p1/settings/project';
 	analysisResponse = STALE_ANALYSIS;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(chip(screen)).toMatchTextContent(/Needs an update/);

@@ -1,16 +1,18 @@
+import { QueryClient } from '@tanstack/svelte-query';
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 
-const { goto, pageState } = vi.hoisted(() => ({
+const { goto, guard, address } = vi.hoisted(() => ({
 	goto: vi.fn(),
-	pageState: { url: { pathname: '/projects/p1/settings/region' } }
+	guard: { ask: null as ((navigation: unknown) => void) | null },
+	address: { url: new URL('http://localhost/projects/p1/settings/study-area') }
 }));
-vi.mock('$app/navigation', () => ({ goto }));
-vi.mock('$app/state', () => ({ page: pageState }));
-// Assigning to `projectStore.config` below arms the debounced autosave, and an
-// unmocked PUT reaches the real API, 401s, and the client's global handler sends
-// the whole test iframe to /login mid-run. Whether that lands before the suite
-// finishes is a race this file used to win by a hair.
+vi.mock('$app/navigation', () => ({
+	goto,
+	beforeNavigate: (ask: (navigation: unknown) => void) => (guard.ask = ask)
+}));
+vi.mock('$app/state', () => ({ page: address }));
+// The draft written below is saved a second later: never to the real API.
 vi.mock('#lib/api/client.js', () => ({
 	api: {
 		PUT: vi.fn().mockResolvedValue({ error: undefined }),
@@ -19,134 +21,95 @@ vi.mock('#lib/api/client.js', () => ({
 	}
 }));
 
-import SettingsLayoutHarness from './SettingsLayoutTestHarness.svelte';
+import { problems } from '#lib/settings/draft.svelte.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
+import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
+import Stub from '#lib/test/MapPreviewStub.svelte';
+import { currentRun } from '#lib/workflow/currentRun.svelte.js';
+import Harness from './SettingsPageTestHarness.svelte';
+
+const open = () => render(Harness, { page: Stub, client: new QueryClient() });
+const REGION = {
+	kind: 'place' as const,
+	query: 'Turin, Italy',
+	country_code: 'IT',
+	osm_type: 'relation' as const,
+	osm_id: 44880
+};
 
 beforeEach(() => {
 	goto.mockReset();
-	pageState.url.pathname = '/projects/p1/settings/region';
+	problems.clear();
+	currentRun.current = null;
 	projectStore.id = 'p1';
 	projectStore.config = {
-		...projectStore.config,
-		name: 'Turin Mobility',
-		codename: 'it_turin_mobility_2026_prj',
-		target_year: 2026,
+		...defaultProjectDraft(),
+		name: 'Turin',
 		country: { code: 'IT' },
-		region: { kind: 'place', country_code: 'IT' },
-		sources: {
-			...projectStore.config.sources,
-			population: {
-				loader: 'raster_grid_loader',
-				preset: 'ghsl_ghs_pop_r2023a',
-				params: { fetch: { provider: 'ghsl' } }
-			},
-			osm: {
-				loader: 'osm_loader',
-				preset: null,
-				params: { osm_extract_source: 'Geofabrik' },
-				metadata: {
-					title: 'OpenStreetMap',
-					attribution: 'OpenStreetMap contributors',
-					license: 'ODbL',
-					citations: ['OpenStreetMap']
-				}
-			}
-		}
+		region: { kind: 'place' }
 	};
 });
 
-test('settings layout marks missing sections in nav and shows guidance above active content', async () => {
-	const screen = await render(SettingsLayoutHarness);
-	// The meter names what it counts. "3/4" sat above a list of twelve entries
-	// with nothing saying which four were being counted.
-	await expect.element(screen.getByText('3 of 4 required')).toBeInTheDocument();
-	// And "Settings" is not printed a third time: the breadcrumb says it, and the
-	// rail is a `nav` already labelled "Settings sections".
-	expect(screen.getByRole('heading', { name: 'Settings' }).query()).toBeNull();
-	await expect
-		.element(screen.getByRole('link', { name: /region, required/i }))
-		.toHaveAttribute('href', '/projects/p1/settings/region');
-	await expect.element(screen.getByText('Study area required')).toBeInTheDocument();
-	await expect
-		.element(screen.getByText('Define the study area before building the map.'))
-		.toBeInTheDocument();
-
-	// A word, not `*`, which means "required field" in every form convention. Read
-	// from the DOM: the badge is aria-hidden on purpose (the link's name already
-	// carries the status), so a locator cannot see it.
-	const rail = document.querySelector('nav[aria-label="Settings sections"]') as HTMLElement;
-	expect(rail.textContent).toContain('Required');
-	expect(rail.textContent).not.toContain('*');
+test('seven pages, and the one with something to give says so', async () => {
+	const screen = await open();
+	const links = screen.getByRole('navigation', { name: 'Settings sections' }).getByRole('link');
+	expect(links.elements().map((link) => link.getAttribute('href')?.split('/').pop())).toEqual([
+		'project',
+		'study-area',
+		'data-sources',
+		'pipeline',
+		'indicators',
+		'report',
+		'reset'
+	]);
+	await expect.element(screen.getByRole('link', { name: 'Study area, Required' })).toBeVisible();
+	await expect.element(screen.getByRole('link', { name: 'Project', exact: true })).toBeVisible();
 });
 
-test('an unset optional section says so, instead of looking finished', async () => {
-	// It used to render EXACTLY like a completed one: `guidanceFor` returned an
-	// empty marker for `complete` AND `optional`, so "not set, and that is fine"
-	// and "done" were the same pixels. That makes the rail unreadable as a status
-	// list — silence has to mean one thing.
-	const screen = await render(SettingsLayoutHarness);
-
+test('the bottom line leads to what is needed, then says how the results stand', async () => {
+	const act = vi.fn();
+	currentRun.current = {
+		status: {
+			headline: 'Results need an update',
+			ask: { kind: 'update', label: 'Update results' }
+		},
+		act
+	} as never;
+	const screen = await open();
 	await expect
-		.element(screen.getByRole('link', { name: /public transport, optional/i }))
-		.toBeInTheDocument();
-	// And a section that IS complete stays silent.
-	await expect.element(screen.getByRole('link', { name: /^population$/i })).toBeInTheDocument();
+		.element(screen.getByRole('link', { name: 'Boundary is needed' }))
+		.toHaveAttribute('href', '/projects/p1/settings/study-area#boundary');
+	expect(screen.getByRole('button', { name: 'Update results' }).query()).toBeNull();
+
+	projectStore.config.region = REGION;
+	await expect.element(screen.getByText('Results need an update')).toBeVisible();
+	await screen.getByRole('button', { name: 'Update results' }).click();
+	expect(act).toHaveBeenCalledWith('update');
 });
 
-test('settings layout hides markers and guidance when required setup is complete', async () => {
-	projectStore.config.region = {
-		kind: 'place',
-		query: 'Turin, Italy',
-		country_code: 'IT',
-		osm_type: 'relation',
-		osm_id: 44880
-	};
-	const screen = await render(SettingsLayoutHarness);
-	// The meter stands down when there is nothing left to complete. The pinned bar
-	// already says "Setup complete"; a full green bar beside it is a third telling
-	// and a permanent congratulation.
-	await expect.element(screen.getByText(/of 4 required/)).not.toBeInTheDocument();
-	await expect.element(screen.getByText(/setup complete/i)).toBeInTheDocument();
-	await expect.element(screen.getByText('Study area required')).not.toBeInTheDocument();
+test('a value that was not saved comes first, and is asked about before it is lost', async () => {
+	problems.set('sample-spacing', 'Enter a number above 0.');
+	const screen = await open();
 	await expect
-		.element(screen.getByRole('link', { name: /region, required/i }))
-		.not.toBeInTheDocument();
-	// "Go to Analysis", not "Run analysis": this link only opens the page, and a
-	// link that reads like a command must start the job.
-	await expect
-		.element(screen.getByRole('link', { name: /go to analysis/i }))
-		.toHaveAttribute('href', '/projects/p1/analysis');
-});
+		.element(screen.getByRole('link', { name: 'Sample point spacing is not saved' }))
+		.toHaveAttribute('href', '/projects/p1/settings/pipeline#sample-spacing');
 
-// The footer is the shell's way OUT. Settings used to have none: ten sections, an
-// autosave pill and no link back to the project or on to the analysis, so the only
-// exit was the brand wordmark — which points at `/` and reaches the Overview only
-// through the resume pointer.
+	const cancel = vi.fn();
+	const to = new URL('http://localhost/projects/p1/analysis');
+	const leave = () => guard.ask!({ from: { url: address.url }, to: { url: to }, cancel });
+	leave();
+	expect(cancel).toHaveBeenCalledOnce();
+	const dialog = screen.getByRole('alertdialog');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	expect(problems.size).toBe(1);
+	expect(goto).not.toHaveBeenCalled();
 
-test('the footer points at the next required section, never at the page it is on', async () => {
-	pageState.url.pathname = '/projects/p1/settings/population';
-	const screen = await render(SettingsLayoutHarness);
-	await expect
-		.element(screen.getByRole('link', { name: /project overview/i }))
-		.toHaveAttribute('href', '/projects/p1');
-	await expect
-		.element(screen.getByTestId('settings-next-action'))
-		.toHaveAttribute('href', '/projects/p1/settings/region');
-	await expect.element(screen.getByText(/next: region/i)).toBeInTheDocument();
-});
-
-test('when the only gap IS this page, the footer says so instead of linking to itself', async () => {
-	// Region is the single missing section and the address is Region. A forward
-	// link here would point at the page the user is already standing on.
-	const screen = await render(SettingsLayoutHarness);
-	await expect
-		.element(screen.getByText('Finish this section to complete setup.'))
-		.toBeInTheDocument();
-	expect(screen.getByTestId('settings-next-action').query()).toBeNull();
-});
-
-test('no project open → no footer', async () => {
-	projectStore.id = '';
-	const screen = await render(SettingsLayoutHarness);
-	expect(screen.getByTestId('settings-next-step').query()).toBeNull();
+	leave();
+	await dialog.getByRole('button', { name: 'Leave' }).click();
+	expect(goto).toHaveBeenCalledWith(to);
+	expect(problems.size).toBe(0);
+	// Nothing left to lose: the next one goes through.
+	cancel.mockClear();
+	leave();
+	expect(cancel).not.toHaveBeenCalled();
 });

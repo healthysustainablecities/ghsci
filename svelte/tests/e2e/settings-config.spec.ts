@@ -6,10 +6,10 @@ import { collectConsoleErrors } from './fixtures';
 // browser for as long as it has existed — ajv compiled the schema with `new Function`,
 // `script-src 'self'` blocked it, the throw unwound the effect flush that would have
 // mounted CodeMirror, and the unit tests stayed green throughout.
-test.describe('Settings → Config', () => {
+test.describe('The project file', () => {
 	test('mounts the YAML editor under the real CSP', async ({ page, project }) => {
 		const errors = collectConsoleErrors(page); // before goto — the throw is on first load
-		await page.goto(`/projects/${project.id}/settings/config`);
+		await page.goto(`/projects/${project.id}/settings/project/file`);
 
 		// The editor itself, not its shell: the heading and buttons rendered fine
 		// throughout the bug, which is what made it look like a data problem.
@@ -25,7 +25,7 @@ test.describe('Settings → Config', () => {
 		page,
 		project
 	}) => {
-		await page.goto(`/projects/${project.id}/settings/config`);
+		await page.goto(`/projects/${project.id}/settings/project/file`);
 		const editor = page.locator('.cm-content');
 		await expect(editor).toBeVisible();
 

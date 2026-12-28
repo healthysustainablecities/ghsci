@@ -376,8 +376,6 @@ function wireGet(
 				const items = families.map((family) => ({
 					display: opts.hidden?.includes(family.key) ? 'hidden' : 'shown',
 					default_display: 'shown',
-					needed_by: [],
-					off_reason: [],
 					...family
 				}));
 				return Promise.resolve({ data: { items }, error: undefined });
@@ -657,7 +655,7 @@ test('incomplete setup → the chip blocks the run and links to the missing sect
 	await expect.element(topChip(screen).getByText('Setup incomplete')).toBeInTheDocument();
 	await expect
 		.element(topChip(screen).getByRole('link', { name: 'Finish setup' }))
-		.toHaveAttribute('href', '/projects/p1/settings/region');
+		.toHaveAttribute('href', '/projects/p1/settings/study-area#boundary');
 	expect(screen.getByRole('button', { name: /run analysis/i }).query()).toBeNull();
 	// The chip says it once: no banner on the page.
 	expect(pageArea(screen).getByText('Setup incomplete').query()).toBeNull();
@@ -2774,11 +2772,7 @@ test('a never-run project previews the catalog, greyed, and offers no downloads'
 // say which distance they were read at.
 // `generation`: which run published them; a later one has other ids and figures.
 // A cafe, and walkability, which has no distance, beside it.
-function wireAccess(
-	scoring = 'binary',
-	generation = 1,
-	walks: { distance?: false; none?: true } = {}
-) {
+function wireAccess(generation = 1, walks: { distance?: false; none?: true } = {}) {
 	const grid = 'pct_access_500m_bar_score';
 	const areaSlug = 'area_pop_pct_access_500m_bar_score';
 	const accessView = (query: AccessQuery, key: string) => {
@@ -2790,7 +2784,7 @@ function wireAccess(
 			destination: key,
 			destination_indefinite: `a ${key}`,
 			unit,
-			published: { threshold_m: 500, scoring, statistic: 'share_within' },
+			published: { threshold_m: 500, statistic: 'share_within' },
 			exploratory: walk || threshold !== 500,
 			horizon_m: 2000,
 			area_files: [{ source_id: 'f1', name: 'areas.gpkg' }],
@@ -2960,33 +2954,6 @@ test('the legend within a distance: its title, its limits, and what a square’s
 		.toBeVisible();
 });
 
-test('under gradual scoring the legend keeps the indicator’s own name and information', async () => {
-	wireAccess('soft_threshold');
-	const screen = await render(Harness, { client: new QueryClient() });
-	// The access answer is in: the control stands on it.
-	await expect.element(screen.getByRole('slider')).toBeInTheDocument();
-	const legend = screen.getByTestId('results-legend');
-	await expect.element(legend.getByText('Access to a bar')).toBeVisible();
-	expect(legend.getByText(/Residents within/).query()).toBeNull();
-	await legend.getByRole('button', { name: 'About Access to a bar' }).click();
-	await expect.element(screen.getByText('A bar within a 500 m walk.')).toBeVisible();
-	await expect.element(screen.getByText(/Average access score of the street points/)).toBeVisible();
-});
-
-test('under gradual scoring the areas’ legend keeps the indicator’s own name', async () => {
-	wireAccess('soft_threshold');
-	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
-	await screen.getByRole('button', { name: 'Custom areas' }).click();
-	await screen.getByRole('combobox').selectOptions('Access to a bar');
-	// The areas' own figures at 500 m are in, not the stored 7.
-	const north = screen.getByRole('row', { name: /North/ });
-	await expect.element(north.getByRole('cell', { name: '25', exact: true })).toBeVisible();
-	const legend = screen.getByTestId('areas-legend');
-	await expect.element(legend.getByText('Access to a bar')).toBeVisible();
-	expect(legend.getByText(/Residents within/).query()).toBeNull();
-});
-
 test('area files follow the threshold', async () => {
 	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
 	wireAccess();
@@ -3013,7 +2980,7 @@ test('areas coloured by an access metric take the new run’s values', async () 
 	const north = screen.getByRole('row', { name: /North/ });
 	await expect.element(north.getByRole('cell', { name: '40', exact: true })).toBeVisible();
 
-	wireAccess('binary', 2);
+	wireAccess(2);
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
 
 	await expect.element(north.getByRole('cell', { name: '80', exact: true })).toBeVisible();
@@ -3060,14 +3027,6 @@ test('a view without a raster paints nothing, not the published squares, and say
 	await expect.element(screen.getByTestId('map-blocked')).toBeVisible();
 	// Below the threshold control, not under it.
 	expect(screen.getByTestId('map-blocked').element().parentElement!.className).toContain('top-16');
-});
-
-test('under soft scoring the readout explains nothing, as a plain figure', async () => {
-	// "% of residents within X" holds only for binary scoring.
-	wireAccess('soft');
-	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('50.0%', { exact: true })).toBeVisible();
-	expect(screen.getByRole('button', { name: '50.0%' }).query()).toBeNull();
 });
 
 // --- access read as a walking distance ----------------------------------------
@@ -3331,7 +3290,7 @@ test('from an indicator without a distance, its chart stays until the walk is in
 });
 
 test('colours, title, shares and chart change together, once both rasters are in', async () => {
-	wireAccess('binary', 1, { none: true });
+	wireAccess(1, { none: true });
 	const screen = await render(Harness, { client: new QueryClient() });
 	const map = screen.getByTestId('results-map');
 	const legend = screen.getByTestId('results-legend');
@@ -3373,7 +3332,7 @@ test('colours, title, shares and chart change together, once both rasters are in
 });
 
 test('where no street point reached one, the squares without a result are the map', async () => {
-	wireAccess('binary', 1, { distance: false, none: true });
+	wireAccess(1, { distance: false, none: true });
 	const screen = await render(Harness, { client: new QueryClient() });
 	const map = screen.getByTestId('results-map');
 	await expect.element(map).toHaveAttribute('data-raster-url', PUBLISHED);
@@ -3465,7 +3424,7 @@ test.each(['walk', 'none'])(
 	'opened on Distance, with its %s raster gone, the published map comes',
 	async (part) => {
 		setUrl('/projects/p1/analysis?view=distance');
-		wireAccess('binary', 1, { none: true });
+		wireAccess(1, { none: true });
 		pruned(`bar-${part}`);
 		const screen = await render(Harness, { client: createAppQueryClient() });
 		await expect.element(screen.getByTestId('access-failed')).toBeVisible();

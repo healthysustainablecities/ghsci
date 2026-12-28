@@ -80,11 +80,9 @@ const JOURNEYS: { path: string; ready: (page: Page) => Promise<unknown> }[] = [
 		ready: (page) => expect(page.getByRole('complementary', { name: 'Indicators' })).toBeVisible()
 	},
 	{
-		// schema-driven form widgets: the threshold toggle is the signal the schema
-		// has actually loaded (an empty `[data-slot="skeleton"]` count is ALSO true
-		// before it mounts).
-		path: `/projects/${FIXTURE_PROJECT_ID}/settings/open-space`,
-		ready: (page) => expect(page.getByText('Minimum public area')).toBeVisible()
+		// A setting is drawn once the schema has loaded.
+		path: `/projects/${FIXTURE_PROJECT_ID}/settings/pipeline`,
+		ready: (page) => expect(page.getByLabel('Minimum open space size')).toBeVisible()
 	}
 ];
 

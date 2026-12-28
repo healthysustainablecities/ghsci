@@ -151,7 +151,7 @@
 						onSelect={async () => {
 							const { id } = projectStore;
 							// Not saved: the settings say why, and what can be done.
-							await goto((await projectStore.leave()) ? '/' : settingsHref(id, 'general'));
+							await goto((await projectStore.leave()) ? '/' : settingsHref(id, 'project'));
 						}}
 						class="text-muted-foreground"
 					>

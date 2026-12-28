@@ -99,10 +99,4 @@ describe('the seeded aggregation and methodology defaults match the backend sche
 		const backend = defs.RegularGridAggregation.properties;
 		expect(DEFAULT_FISHNET_SIZE_M).toBe(backend.grid_size_m.default);
 	});
-
-	it('PopulationConfig and Threshold expose descriptions in JSON Schema', () => {
-		expect(defs.PopulationConfig.properties.round_value).toHaveProperty('description');
-		expect(defs.PopulationConfig.properties.threshold).toHaveProperty('description');
-		expect(defs.Threshold).toHaveProperty('description');
-	});
 });

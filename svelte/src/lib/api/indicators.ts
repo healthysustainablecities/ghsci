@@ -11,7 +11,7 @@ type IndicatorList = components['schemas']['IndicatorListResponse'];
 
 /** The project's indicator catalog joined with computed status — the single
  *  authoritative "which indicators are computed" read-model, shared by the
- *  project Overview, Settings › Indicators and Settings › Maintenance (same query
+ *  project Overview, and Settings › Reset and delete (same query
  *  key → one cache entry).
  *
  *  `staleTime: Infinity` so a fetch while a run holds the DB (computed reads

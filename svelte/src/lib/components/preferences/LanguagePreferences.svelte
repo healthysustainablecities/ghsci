@@ -4,7 +4,7 @@
 	// to the account when signed in and on this device always, then the page
 	// reloads into it (`#lib/i18n/locale.ts`).
 	import { catalogLanguagesQuery } from '#lib/api/queries.js';
-	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import SectionPage from '#lib/components/settings/SectionPage.svelte';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { browserLanguage, chooseLanguage, storedChoice } from '#lib/i18n/locale.js';
@@ -54,7 +54,8 @@
 	}
 </script>
 
-<ConfigSection
+<SectionPage
+	wide
 	title={m.language_title()}
 	description={authStore.user ? m.language_saved_account() : m.language_saved_browser()}
 >
@@ -82,4 +83,4 @@
 			{/if}
 		</div>
 	</PreferenceSection>
-</ConfigSection>
+</SectionPage>

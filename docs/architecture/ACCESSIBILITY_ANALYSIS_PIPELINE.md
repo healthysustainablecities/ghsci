@@ -236,9 +236,9 @@ raster. Drafts saved before a default changed keep what they always ran on:
 the fishnet (storage migration `global/0002`, Postgres `0017`), and the
 canonical grid with `legacy_v0` (`global/0003`, Postgres `0018`), and legacy
 GHSCI's grid with `legacy_v4_16` (`global/0004`, Postgres `0025`). Settings ›
-Aggregation offers two choices, **Standard** (`legacy_grid`, where new
-projects start) and **Custom** (`canonical`, with its cell size); the fishnet and raster pixels are shown
-only to a project that already uses them.
+Study area offers one list of cell sizes: the standard grid (`legacy_grid`, where
+new projects start) and the worldwide grids (`canonical`); the fishnet and raster
+pixels are shown only to a project that already uses them.
 
 `street_network.profile` selects the routable mode. `sample_points` configures
 only the specialised pedestrian/walkability support; it has no effect on the

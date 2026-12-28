@@ -112,7 +112,7 @@ def _reject_compute_intermediate(rs: Any) -> None:
 async def delete_indicator_results(project_id: UUID, request: Request) -> None:
     """Delete ALL computed indicator results for one project, keeping its
     ingested features/observations and config. Lets you recompute indicators
-    without a full re-ingest (Settings → Maintenance).
+    without a full re-ingest (Settings › Reset and delete).
 
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
     is running. No-op (still ``204``) when the project has no results."""

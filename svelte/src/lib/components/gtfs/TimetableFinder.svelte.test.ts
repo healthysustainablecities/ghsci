@@ -13,7 +13,7 @@ vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
 }));
 
 import Harness from '#lib/test/EditorQueryHarness.svelte';
-import TimetablesEditor from './TimetablesEditor.svelte';
+import TimetableSettings from './TimetableSettings.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
 
 beforeEach(() => {
@@ -32,7 +32,7 @@ const asked = () => get.mock.calls.filter(([path]) => path.endsWith('/gtfs/candi
 
 test('the list is asked for once the draft holding the study area is saved', async () => {
 	projectStore.syncStatus = 'saving';
-	await render(Harness, { editor: TimetablesEditor, client: new QueryClient() });
+	await render(Harness, { editor: TimetableSettings, client: new QueryClient() });
 	await new Promise((r) => setTimeout(r, 300));
 	expect(asked()).toBe(0);
 

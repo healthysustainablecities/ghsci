@@ -2,15 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { MapPrefs } from './paint';
 import {
 	formatRasterValue,
-	rasterLayerPaint,
 	rasterScale,
 	rasterTooltip,
 	CATALOG_BY_ID,
 	LAYER_CATALOG,
-	displayedValues,
 	manifestHoverLayers,
 	paintLayerIds,
-	resolveDisplayCutoff,
 	resolveLayerStyle,
 	sourceZoomRange,
 	tileSourceUrls,
@@ -21,16 +18,8 @@ import { fmt, tooltipRows, tooltipTitle } from '#lib/components/map/tooltip.js';
 import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
 import { scaleColours, STUDY_AREA } from '#lib/colours/index.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
-import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
-import type { ThresholdCfg } from '#lib/stores/project/types.js';
 
 const prefs = (layers: MapPrefs['layers'] = {}): MapPrefs => ({ layers });
-
-/** A full valid draft config with an optional population threshold set. */
-const cfg = (threshold?: ThresholdCfg) => ({
-	...defaultProjectDraft(),
-	population: threshold ? { threshold } : undefined
-});
 
 /** Minimal manifest entry for tooltipFor tests (only id + choropleth_attribute
  *  matter). Classification is client-side now, so the entry just flags the attribute. */
@@ -107,18 +96,6 @@ describe('LAYER_CATALOG', () => {
 		// Neighbouring classes stay apart above 1,000: no "10.5k" for both.
 		expect(level(10512, 'people per km²')).toBe('10,512');
 		expect(level(10548, 'people per km²')).toBe('10,548');
-	});
-
-	it("paints Population's raster above its threshold, classed on what shows", () => {
-		const grid = manifestLayer('population', 'population_total');
-		const shown = rasterLayerPaint(grid, [0, 0, 5, 10, 20], cfg());
-		expect(shown.transparentBelow).toBe(0);
-		const floored = rasterLayerPaint(grid, [0, 0, 5, 10, 20], cfg({ enabled: true, value: 6 }));
-		expect(floored.transparentBelow).toBe(6);
-		expect(floored.scale?.min).toBe(10);
-		// A composite has no cutoff.
-		const ndvi = { ...manifestLayer('ndvi_year'), value_unit: 'ndvi' as const };
-		expect(rasterLayerPaint(ndvi, [0.1, 0.5], cfg()).transparentBelow).toBeNull();
 	});
 
 	it("cards a raster's value under its name, in its unit", () => {
@@ -251,44 +228,6 @@ describe('paintLayerIds', () => {
 	});
 });
 
-describe('resolveDisplayCutoff (per-layer policy → cutoff)', () => {
-	const grid = manifestLayer('population', 'population_total');
-
-	it('population default includes empty (0) cells', () => {
-		expect(resolveDisplayCutoff(grid, cfg())).toEqual({ min: 0 });
-	});
-
-	it('an enabled threshold > 0 becomes the floor', () => {
-		const c = cfg({ enabled: true, value: 50 } as ThresholdCfg);
-		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 50 });
-	});
-
-	it('a threshold of 0 keeps empty cells visible', () => {
-		const c = cfg({ enabled: true, value: 0 } as ThresholdCfg);
-		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 0 });
-	});
-
-	it('a choropleth attribute with no registered policy → null (unfiltered)', () => {
-		expect(
-			resolveDisplayCutoff(manifestLayer('population', 'some_other_metric'), cfg())
-		).toBeNull();
-	});
-
-	it('a non-choropleth layer → null', () => {
-		expect(resolveDisplayCutoff(manifestLayer('region'), cfg())).toBeNull();
-	});
-});
-
-describe('displayedValues (generic filter stage — layer/config-blind)', () => {
-	it('null cutoff passes every value through (unregistered layers unchanged)', () => {
-		expect(displayedValues([0, 1, 2, 3], null)).toEqual([0, 1, 2, 3]);
-	});
-
-	it('a cutoff keeps the floor and drops below it', () => {
-		expect(displayedValues([10, 50, 120], { min: 50 })).toEqual([50, 120]);
-	});
-});
-
 describe('sourceZoomRange', () => {
 	const tiled = (maxzoom: number | null): LayerManifestEntry => ({
 		...manifestLayer('network'),
@@ -407,7 +346,7 @@ describe("map cards in the reader's language", () => {
 describe('float noise in a raster scale', () => {
 	it('paints one class that reaches both ends of the noise', () => {
 		const grid = { ...manifestLayer('heat_vulnerable_pct', 'popv_pct'), unit_label: '% of people' };
-		const { scale } = rasterLayerPaint(grid, [30.44742774963379, 30.447429656982422], cfg());
+		const scale = rasterScale(grid.id, grid.value_unit, [30.44742774963379, 30.447429656982422]);
 		expect(scale?.colors).toHaveLength(1);
 		expect(scale?.breaks).toEqual([]);
 		// Every pixel is painted: the codes of values a hair either side of the noise,

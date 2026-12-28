@@ -10,7 +10,7 @@
 	import type { components } from '#lib/api/schema.js';
 	import RecentMfaDialog from '#lib/components/admin/RecentMfaDialog.svelte';
 	import UserDeletionProgress from '#lib/components/admin/UserDeletionProgress.svelte';
-	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import SectionPage from '#lib/components/settings/SectionPage.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { around } from '#lib/i18n/around.js';
@@ -78,7 +78,7 @@
 	<RecentMfaDialog />
 {/if}
 
-<ConfigSection title={m.preferences_account()} description={m.account_preferences_description()}>
+<SectionPage wide title={m.preferences_account()} description={m.account_preferences_description()}>
 	{#if deletion}
 		<PreferenceSection>
 			<InlineMessage
@@ -128,7 +128,7 @@
 			 and this answers someone who typed its address. -->
 		<InlineMessage variant="info" title={m.account_none()} />
 	{/if}
-</ConfigSection>
+</SectionPage>
 
 {#if preview && authStore.user}
 	<DeleteAccountDialog

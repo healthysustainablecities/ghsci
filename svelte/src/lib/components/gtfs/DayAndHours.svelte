@@ -3,12 +3,10 @@
 	// picked on the server from the timetables themselves (a full weekday week
 	// they all run, near legacy's late-spring window) and the hours are the
 	// methodology's; both can be set here instead.
-	import { Card } from '#lib/components/ui/card/index.js';
 	import { ChoiceList } from '#lib/components/ui/choice-list/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { DatePicker } from '#lib/components/ui/date-picker/index.js';
-	import { FieldError } from '#lib/components/ui/field-error/index.js';
-	import { Label } from '#lib/components/ui/label/index.js';
+	import { Field } from '#lib/components/ui/field/index.js';
 	import {
 		formatPicked,
 		sameDays,
@@ -126,9 +124,7 @@
 	}
 </script>
 
-<Card aria-labelledby="gtfs-when" class="space-y-5">
-	<h2 id="gtfs-when" class="text-base font-semibold">{m.gtfs_day_and_hours()}</h2>
-
+<div class="space-y-5">
 	{#if feeds.length === 0}
 		<dl class="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
 			<dt class="text-muted-foreground">{m.gtfs_days_label()}</dt>
@@ -185,22 +181,22 @@
 				<ChoiceList
 					value={kind}
 					onValueChange={(v) => (kind = v)}
-					labelledby="gtfs-when"
+					labelledby="timetable-days-label"
 					choices={[
 						{ value: 'week', label: m.gtfs_choice_week(), description: m.gtfs_choice_week_hint() },
 						{ value: 'day', label: m.gtfs_choice_day(), description: m.gtfs_choice_day_hint() }
 					]}
 				/>
-				<div class="space-y-1.5">
-					<Label for="gtfs-day">{kind === 'week' ? m.gtfs_week_of() : m.gtfs_day()}</Label>
-					<DatePicker id="gtfs-day" bind:value={picked} aria-invalid={!!offDay} />
-					<FieldError
-						message={offDay &&
-							m.gtfs_day_not_measured({
-								day: formatPicked({ representative_date: offDay }, analysed)
-							})}
-					/>
-				</div>
+				<Field
+					id="gtfs-day"
+					label={kind === 'week' ? m.gtfs_week_of() : m.gtfs_day()}
+					error={offDay &&
+						m.gtfs_day_not_measured({
+							day: formatPicked({ representative_date: offDay }, analysed)
+						})}
+				>
+					{#snippet children(field)}<DatePicker {...field} bind:value={picked} />{/snippet}
+				</Field>
 				<Button size="sm" disabled={!picked || !!offDay} onclick={applyDays}>
 					{m.gtfs_use_these_days()}
 				</Button>
@@ -215,4 +211,4 @@
 			/>
 		</div>
 	{/if}
-</Card>
+</div>

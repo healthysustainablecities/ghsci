@@ -51,7 +51,7 @@ vi.mock('$app/state', async () => ({
 }));
 vi.mock('#lib/api/client.js', () => ({ api }));
 vi.mock('#lib/settings/readiness.js', () => ({
-	getProjectReadiness: () => ({ complete: true, missingRequired: [] })
+	needs: () => []
 }));
 vi.mock('svelte-sonner', () => ({ toast }));
 

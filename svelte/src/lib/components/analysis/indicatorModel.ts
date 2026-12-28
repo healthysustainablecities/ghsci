@@ -45,8 +45,6 @@ export function buildPickableMetrics(
 
 	const pickable: PickableMetric[] = [];
 	for (const metric of metrics) {
-		// Off: not computed, so a result still stored is stale and never offered.
-		if (metric.display === 'off') continue;
 		const grain = metric.grains.find((g) => g.grain === 'grid_cell');
 		const item = grain && bySlug.get(grain.slug);
 		if (!grain || item?.value_type !== 'numeric') continue;

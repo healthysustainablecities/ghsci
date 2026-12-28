@@ -5,6 +5,9 @@
 	// of a byte-identical copy per editor. Not a route (no `+` prefix).
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
 	import type { Component } from 'svelte';
+	import schema from '../../../../tests/fixtures/project_config_schema_baseline.json';
+	import { setSettingsSchema } from '#lib/settings/context.js';
+	import type { JsonSchema } from '#lib/settings/schema.js';
 
 	// `props` forwards to the editor under test — an editor that takes callbacks
 	// (rather than only reading the store) cannot be exercised without them.
@@ -13,6 +16,8 @@
 		editor: Editor,
 		props = {}
 	}: { client: QueryClient; editor: Component; props?: Record<string, unknown> } = $props();
+	// What a Settings page gives its settings.
+	setSettingsSchema(() => schema as JsonSchema);
 </script>
 
 <QueryClientProvider {client}>

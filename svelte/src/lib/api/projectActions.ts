@@ -8,7 +8,7 @@ import { projectStore } from '#lib/stores/project.svelte.js';
 /**
  * Delete a user project and all GHSCI-owned resources, then reconcile client state:
  * close it if active and invalidate the project / layer / indicator caches. Shared by
- * the project selector and Settings → Maintenance so both behave identically.
+ * the project selector and Settings › Reset and delete so both behave identically.
  * Throws on failure.
  *
  * The server answers 202, and the project is already gone from every list: the stage

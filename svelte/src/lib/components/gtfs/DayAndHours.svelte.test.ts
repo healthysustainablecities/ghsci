@@ -15,7 +15,7 @@ vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
 }));
 
 import Harness from '#lib/test/EditorQueryHarness.svelte';
-import TimetablesEditor from './TimetablesEditor.svelte';
+import TimetableSettings from './TimetableSettings.svelte';
 import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 
 const gtfs = () => projectStore.config.sources.gtfs ?? [];
@@ -64,7 +64,7 @@ function timetable(params: Partial<GtfsSource['params']> = {}): GtfsSource {
 }
 
 async function mount() {
-	return await render(Harness, { editor: TimetablesEditor, client: new QueryClient() });
+	return await render(Harness, { editor: TimetableSettings, client: new QueryClient() });
 }
 
 test('a band time that cannot be read is said and not saved', async () => {

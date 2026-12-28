@@ -5,8 +5,8 @@ import { emptyBelowFor, fixedScaleFor, isCount } from './fixedScales';
 const RAMP = ['#000', '#222', '#444', '#666', '#888', '#aaa', '#fff'];
 
 /** Turin's `pct_access_500m_pt_osm_any_score` at grid-cell grain, post
- *  complete-AOI-grid: 21,998 cells, every cell scored, strictly binary under
- *  the default scoring — 15,300 at exactly 100 and 6,698 at exactly 0 (the
+ *  complete-AOI-grid: 21,998 cells, every cell scored, strictly binary:
+ *  15,300 at exactly 100 and 6,698 at exactly 0 (the
  *  explicit zeroes include unreachable and beyond-threshold cells). This is
  *  the distribution that painted the whole city one colour under quantile-7,
  *  and that crowds one class under the fixed ruler. */

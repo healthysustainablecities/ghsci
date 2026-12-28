@@ -6,7 +6,7 @@ const projectSections = [
 	{ id: 'overview', label: m.topbar_overview, path: '' },
 	{ id: 'analysis', label: m.topbar_analysis, path: 'analysis' },
 	{ id: 'data', label: m.topbar_data, path: 'data' },
-	{ id: 'settings', label: m.topbar_settings, path: 'settings/general' }
+	{ id: 'settings', label: m.topbar_settings, path: 'settings/project' }
 ] as const;
 
 type ProjectSectionId = (typeof projectSections)[number]['id'];

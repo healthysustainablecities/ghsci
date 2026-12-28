@@ -20,7 +20,7 @@ const view = (key: string, threshold: number, unit = 'region', published = 500):
 	destination: key,
 	destination_indefinite: `a ${key}`,
 	unit,
-	published: { threshold_m: published, scoring: 'binary', statistic: 'share_within' },
+	published: { threshold_m: published, statistic: 'share_within' },
 	exploratory: threshold !== published,
 	horizon_m: 2000,
 	area_files: [

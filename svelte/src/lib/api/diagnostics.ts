@@ -6,6 +6,7 @@ import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
+import type { SettingId } from '#lib/settings/registry.js';
 import * as m from '#lib/paraglide/messages.js';
 import { loaderStepName } from '#lib/workflow/vocabulary.js';
 
@@ -41,29 +42,29 @@ export type FailurePresentation = {
 	message: string;
 	action: FailureAction;
 	showRetry: boolean;
-	/** The settings section that fixes it; unset is General's "Edit configuration". */
-	settings?: { section: string; label: string };
+	/** The setting that fixes it; unset is the Project page's "Edit configuration". */
+	settings?: { id: SettingId; label: string };
 };
 
-/** A refusal the user fixes in one settings section. */
+/** A refusal the user fixes in one setting. */
 type SettingsFailure = {
 	title: () => string;
 	message: () => string;
-	section: string;
+	setting: SettingId;
 	label: () => string;
 };
 
 const OSM_EXTRACT: SettingsFailure = {
 	title: m.run_failure_osm_title,
 	message: m.run_failure_osm_message,
-	section: 'osm',
+	setting: 'streets',
 	label: m.run_failure_edit_osm
 };
 
 const NO_STREETS: SettingsFailure = {
 	title: m.run_failure_streets_title,
 	message: m.run_failure_streets_message,
-	section: 'region',
+	setting: 'boundary',
 	label: m.run_failure_edit_region
 };
 
@@ -73,13 +74,13 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 	metric_crs_invalid: {
 		title: m.run_failure_projection_title,
 		message: m.run_failure_projection_message,
-		section: 'region',
+		setting: 'projection',
 		label: m.run_failure_edit_projection
 	},
 	region_source_invalid: {
 		title: m.run_failure_region_title,
 		message: m.run_failure_region_message,
-		section: 'region',
+		setting: 'boundary',
 		label: m.run_failure_edit_region
 	},
 	osm_network_filter_empty: NO_STREETS,
@@ -87,7 +88,7 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 	population_source_invalid: {
 		title: m.run_failure_population_title,
 		message: m.run_failure_population_message,
-		section: 'population',
+		setting: 'population',
 		label: m.run_failure_edit_population
 	},
 	osm_source_invalid: OSM_EXTRACT,
@@ -99,62 +100,56 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 	custom_areas_source_invalid: {
 		title: m.run_failure_custom_areas_title,
 		message: m.run_failure_custom_areas_message,
-		section: 'aggregation',
+		setting: 'own-areas',
 		label: m.run_failure_edit_custom_areas
 	},
 	directed_network_profile: {
 		title: m.run_failure_network_title,
 		message: m.run_failure_network_message,
-		section: 'network',
+		setting: 'travel-mode',
 		label: m.run_failure_edit_network
 	},
 	gtfs_source_invalid: {
 		title: m.run_failure_gtfs_title,
 		message: m.run_failure_gtfs_message,
-		section: 'gtfs',
+		setting: 'timetables',
 		label: m.run_failure_edit_gtfs
 	},
 	gtfs_feed_unreadable: {
 		title: m.run_failure_timetable_title,
 		message: m.run_failure_timetable_message,
-		section: 'gtfs',
+		setting: 'timetables',
 		label: m.run_failure_edit_gtfs
 	},
 	gtfs_no_stops_in_area: {
 		title: m.run_failure_no_stops_title,
 		message: m.run_failure_no_stops_message,
-		section: 'gtfs',
+		setting: 'timetables',
 		label: m.run_failure_edit_gtfs
 	},
 	gtfs_service_day_invalid: {
 		title: m.run_failure_service_day_title,
 		message: m.run_failure_service_day_message,
-		section: 'gtfs',
+		setting: 'timetable-days',
 		label: m.run_failure_edit_gtfs
 	},
 	no_schedulable_indicators: {
 		title: m.run_failure_no_indicators_title,
 		message: m.run_failure_no_indicators_message,
-		section: 'indicators',
-		label: m.run_failure_edit_indicators
+		setting: 'population',
+		label: m.run_failure_edit_sources
 	},
 	indicator_settings_invalid: {
 		title: m.run_failure_indicators_title,
 		message: m.run_failure_indicators_message,
-		section: 'indicators',
+		setting: 'indicator-parameters',
 		label: m.run_failure_edit_indicators
 	},
 	project_identity_changed: {
 		title: m.run_failure_identity_title,
 		message: m.run_failure_identity_message,
-		section: 'general',
+		setting: 'name',
 		label: m.run_failure_edit_identity
-	},
-	custom_data_unsupported: {
-		title: m.run_failure_custom_data_title,
-		message: m.run_failure_custom_data_message,
-		section: 'config',
-		label: m.problem_edit_config
 	}
 };
 
@@ -237,7 +232,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			message: fix.message(),
 			action: 'settings',
 			showRetry: false,
-			settings: { section: fix.section, label: fix.label() }
+			settings: { id: fix.setting, label: fix.label() }
 		};
 	}
 

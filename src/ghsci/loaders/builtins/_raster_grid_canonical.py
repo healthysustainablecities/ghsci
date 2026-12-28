@@ -99,13 +99,13 @@ that would cost measurable time."""
 _ALLOCATION_ALGORITHM_VERSION = "canonical-count-v1"
 
 
-# The canonical lattice (the Aggregation settings page's "Custom" grid) accepts the
+# The canonical lattice (a "worldwide grid" of the Study area page) accepts the
 # certified dataset's own CRS and resolution (an upload must be GHS-POP R2023A on the
-# lattice); any other count raster goes on the page's "Standard" grid (`legacy_grid`).
+# lattice); any other count raster goes on its "standard grid" (`legacy_grid`).
 _NOT_THIS_RASTER = (
     "Use a raster in that CRS and resolution (like GHS-POP: 100 m cells in World "
-    "Mollweide), as the Custom grid (aggregation method 'canonical') "
-    "needs. Or choose a grid that accepts any population count raster: the Standard "
+    "Mollweide), as a worldwide grid (aggregation method 'canonical') "
+    "needs. Or choose a grid that accepts any population count raster: the standard "
     "grid ('legacy_grid'), or, under the GHSCI method, the regular grid "
     "('metric_regular', shown in Settings as \"Earlier custom grid\" to a project "
     "that already uses it)."

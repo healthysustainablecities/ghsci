@@ -20,8 +20,8 @@ const step: FailedStep = {
 	from_run_root: false
 };
 
-test('custom areas that cannot be read send the user to the aggregation page', () => {
-	expect(failurePresentation(step).settings?.section).toBe('aggregation');
+test('custom areas that cannot be read send the user to their setting', () => {
+	expect(failurePresentation(step).settings?.id).toBe('own-areas');
 });
 
 test('a source the project was prepared from that is gone asks for a source update check', () => {

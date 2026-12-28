@@ -14,7 +14,7 @@ import { API, apiAvailable, apiFetch, test, expect, suppressOnboarding } from '.
 const created: string[] = [];
 
 /** A new project with no study area yet: the New project dialog's "draw or upload
- *  a boundary instead" path. It lands on Region settings, the step the user just
+ *  a boundary instead" path. It lands on the Study area page, the step the user just
  *  chose and the one the project cannot run without (the settings shell has a way
  *  back and a way on, which the second test holds). Returns the project's id. */
 async function createWithoutBoundary(
@@ -29,7 +29,7 @@ async function createWithoutBoundary(
 	await page.getByPlaceholder('Search country or code...').fill('IT');
 	await page.getByRole('option', { name: /italy/i }).first().click();
 	await dialog.getByRole('button', { name: 'Create and draw the boundary' }).click();
-	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}\/settings\/region$/);
+	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}\/settings\/study-area$/);
 	const id = page.url().split('/')[4];
 	created.push(id);
 	return id;
@@ -56,7 +56,7 @@ test.describe('Creating a project', () => {
 		await page.goto(`/projects/${id}`);
 
 		// A project without a boundary is 3/4: the form supplies name/country/year and
-		// the draft defaults supply both sources, so Region is the single gap — and the page
+		// the draft defaults supply both sources, so the boundary is the single gap — and the page
 		// says exactly that, rather than leaving the user to infer it from a sidebar.
 		await expect(page.getByText(/3 of 4 required sections complete/i)).toBeVisible();
 		await expect(page.locator('[data-role="next-action"]')).toHaveText(/define the study area/i);
@@ -72,15 +72,15 @@ test.describe('Creating a project', () => {
 		// this project is setup-incomplete, so the CTA is "Define the study area" and
 		// points at Settings. Only the run branches carry `?autorun=1`.
 		await page.locator('[data-role="next-action"]').click();
-		await expect(page).toHaveURL(new RegExp(`/projects/${id}/settings/region$`));
+		await expect(page).toHaveURL(new RegExp(`/projects/${id}/settings/study-area#boundary$`));
 
-		// The exit that did not exist. Region is the only gap AND the current page, so
+		// The exit that did not exist. The boundary is the only gap AND the current page, so
 		// there is nowhere forward to point yet — saying so beats a link to here.
 		await expect(page.getByRole('link', { name: /project overview/i })).toHaveAttribute(
 			'href',
 			`/projects/${id}`
 		);
-		await expect(page.getByText('Finish this section to complete setup.')).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Boundary is needed' })).toBeVisible();
 	});
 
 	test('an unconfigured project cannot start a run, and the block says why', async ({ page }) => {
@@ -96,7 +96,7 @@ test.describe('Creating a project', () => {
 		await expect(page.getByText('Setup incomplete')).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Finish setup' })).toHaveAttribute(
 			'href',
-			`/projects/${id}/settings/region`
+			`/projects/${id}/settings/study-area#boundary`
 		);
 		await expect(page.getByRole('button', { name: /run analysis/i })).toHaveCount(0);
 	});

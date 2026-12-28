@@ -104,11 +104,11 @@ test('a second click on the way wins', async ({ page }) => {
 	await page.getByRole('button', { name: 'Switch project' }).click();
 	await page.getByRole('menuitem', { name: 'Other Town' }).click();
 	await page.locator('header a[href*="/settings/"]').click();
-	await expect(page).toHaveURL(`${OVERVIEW}/settings/general`);
-	await expect(page.getByRole('heading', { level: 1, name: 'General' })).toBeVisible();
+	await expect(page).toHaveURL(`${OVERVIEW}/settings/project`);
+	await expect(page.getByRole('heading', { level: 1, name: 'Project' })).toBeVisible();
 	release();
 	await page.waitForTimeout(2500); // Past the longest a page waits.
-	await expect(page.getByRole('heading', { level: 1, name: 'General' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Project' })).toBeVisible();
 	await expect(
 		page.getByRole('button', { name: 'Deterministic City. Switch project' })
 	).toBeVisible();
@@ -140,7 +140,7 @@ test('settings changed just before a switch are saved to their own project', asy
 		saved.push({ id, name: request.postDataJSON().name });
 		await route.fulfill({ json: request.postDataJSON() });
 	});
-	await page.goto(`${OVERVIEW}/settings/config`);
+	await page.goto(`${OVERVIEW}/settings/project/file`);
 	await expect(page.getByRole('textbox', { name: /yaml/i })).toBeVisible();
 	await page.getByRole('button', { name: 'Switch project' }).click();
 	await page.locator('input[type="file"]').setInputFiles({
@@ -149,7 +149,7 @@ test('settings changed just before a switch are saved to their own project', asy
 		buffer: Buffer.from('name: Renamed\ncodename: deterministic-city\n')
 	});
 	await page.getByRole('menuitem', { name: 'Other Town' }).click();
-	await expect(page).toHaveURL(`/projects/${OTHER}/settings/config`);
+	await expect(page).toHaveURL(`/projects/${OTHER}/settings/project/file`);
 	await page.waitForTimeout(1500); // Past the autosave's delay.
 	expect(saved).toContainEqual({ id: FIXTURE_PROJECT_ID, name: 'Renamed' });
 	expect(saved).not.toContainEqual({ id: OTHER, name: 'Renamed' });

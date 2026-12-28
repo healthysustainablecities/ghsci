@@ -13,6 +13,7 @@
 		error,
 		inline,
 		group,
+		needed = false,
 		changedFrom = null,
 		affects,
 		onreset,
@@ -24,7 +25,9 @@
 		error?: string | null;
 		inline?: boolean;
 		group?: boolean;
-		/** The default in words, of a setting that is not at it. */
+		/** No run can start without it. */
+		needed?: boolean;
+		/** The default in words, of a setting that is not at it; '' where words do not help. */
 		changedFrom?: string | null;
 		affects?: string;
 		onreset?: () => void;
@@ -32,12 +35,15 @@
 	} = $props();
 </script>
 
-<Field {id} {label} {hint} {error} {inline} {group} {children}>
+<Field {id} {label} {hint} {error} {inline} {group} class="scroll-mt-20" {children}>
 	{#snippet notes()}
+		{#if needed && !error}
+			<p class="text-attention-foreground text-xs font-medium">{m.setting_needed()}</p>
+		{/if}
 		{#if changedFrom !== null}
 			<div class="text-muted-foreground text-xs">
 				<p class="flex flex-wrap items-center gap-x-2">
-					{m.setting_default({ value: changedFrom })}
+					{#if changedFrom}{m.setting_default({ value: changedFrom })}{/if}
 					<Button
 						variant="link"
 						size="xs"

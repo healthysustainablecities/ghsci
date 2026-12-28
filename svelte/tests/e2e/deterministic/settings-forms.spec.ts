@@ -6,65 +6,66 @@ import {
 } from './artifact-fixtures';
 import { expect, expectNoViolations, test } from './fixtures';
 
-// The Settings pages drawn from the configuration schema (ConfigForm): every edit
-// reaches the draft, the second one too, which a form handing SJSF a fresh copy
-// of the section on each read lost.
-async function sentDrafts(page: Page, section: string): Promise<() => unknown> {
+// The settings the registry draws by name: each shows the served default, and every edit
+// reaches the draft.
+test.beforeEach(async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/pipeline`);
+});
+
+/** The last value saved for a section of the project file. */
+function saved(page: Page, section: string): () => unknown {
 	const sent: Array<Record<string, unknown>> = [];
 	page.on('request', (request) => {
 		if (request.method() === 'PUT' && request.url().endsWith('/draft'))
 			sent.push(request.postDataJSON());
 	});
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/${section.replace('_', '-')}`);
 	return () => sent.at(-1)?.[section];
 }
 
-test('urban heat shows its defaults and an edit reaches the draft', async ({ page }) => {
-	const last = await sentDrafts(page, 'urban_heat');
-	// what the draft leaves to the backend shows the backend's default
-	await expect(page.getByRole('combobox', { name: 'Method' })).toContainText(
-		'Legacy method on Earth Engine'
-	);
-	await expect(page.getByLabel('Season year')).toHaveValue('');
-	// every project measures it: no switch, and with no other field to fold the
-	// rest behind, no Advanced settings either
-	await expect(page.getByRole('checkbox', { name: 'Measure urban heat' })).toHaveCount(0);
-	await expect(page.getByText('Advanced settings')).toHaveCount(0);
-	await expectNoViolations(page, 'urban heat');
+test('green space shows its defaults, and an edit is saved and can be reset', async ({ page }) => {
+	const last = saved(page, 'green_space');
+	const greenness = page.getByLabel('Greenness threshold (NDVI)');
+	await expect(greenness).toHaveValue('0.2');
+	await expect(page.getByLabel('Image year')).toHaveValue('');
+	await page
+		.getByRole('region', { name: 'Green space' })
+		.getByRole('button', { name: 'More options' })
+		.click();
+	await expect(page.getByLabel('Maximum cloud cover')).toHaveValue('90');
+	await expectNoViolations(page, 'green space, more options open');
 
-	await page.getByRole('combobox', { name: 'Method' }).click();
-	await page.getByRole('option', { name: 'Legacy method on open data' }).click();
+	await greenness.fill('0.25');
+	await expect.poll(last).toMatchObject({ ndvi_threshold: 0.25 });
+	await expect(page.getByText('Default: 0.2')).toBeVisible();
+	await expectNoViolations(page, 'a changed setting');
+	await page.getByRole('button', { name: 'Reset Greenness threshold (NDVI)' }).click();
+	await expect(greenness).toHaveValue('0.2');
+	await expect.poll(last).not.toMatchObject({ ndvi_threshold: 0.25 });
+});
+
+test('the images of urban heat are chosen from a list', async ({ page }) => {
+	const last = saved(page, 'urban_heat');
+	const images = page
+		.getByRole('region', { name: 'Urban heat' })
+		.getByRole('combobox', { name: 'Satellite images' });
+	await expect(images).toHaveValue('legacy_ee');
+	await images.selectOption({ label: 'Open data, without Google' });
 	await expect.poll(last).toMatchObject({ method: 'legacy_open' });
 });
 
-test('green space shows its defaults and every edit reaches the draft', async ({ page }) => {
-	const last = await sentDrafts(page, 'green_space');
-	await page.getByText('Advanced settings').click();
-	// what the draft leaves to the backend shows the backend's default
-	await expect(page.getByLabel('Greenness threshold')).toHaveValue('0.2');
-	await expect(page.getByLabel('Maximum cloud cover')).toHaveValue('90');
-	await expect(page.getByLabel('Imagery year')).toHaveValue('');
-	await expect(page.getByRole('combobox', { name: 'Method' })).toContainText(
-		'Legacy (Earth Engine)'
-	);
-	await expectNoViolations(page, 'green space, advanced settings open');
-
-	await page.getByLabel('Greenness threshold').fill('0.25');
-	await expect.poll(last).toEqual({
-		ndvi_threshold: 0.25,
-		max_scene_cloud_pct: 90
-	});
-	await page.getByRole('combobox', { name: 'Method' }).click();
-	await page.getByRole('option', { name: 'Open data (no Google)' }).click();
-	await expect.poll(last).toMatchObject({ method: 'reviewed' });
-});
-
-test('the open-space threshold reaches the draft, and its value is labelled', async ({ page }) => {
-	const last = await sentDrafts(page, 'open_space');
-	await page.getByRole('switch', { name: 'Minimum public area' }).click();
-	const value = page.getByRole('spinbutton', { name: 'Minimum public area' });
-	await value.fill('2.5');
-	await expect.poll(last).toEqual({ threshold: { enabled: true, value: 2.5, on_missing: 'keep' } });
-	await expectNoViolations(page, 'open space, threshold on');
+test('the smallest open space is one number, and one that cannot be used is not saved', async ({
+	page
+}) => {
+	const last = saved(page, 'open_space');
+	const smallest = page.getByLabel('Minimum open space size');
+	await smallest.fill('2.5');
+	const threshold = { enabled: true, value: 2.5, on_missing: 'keep' };
+	await expect.poll(last).toMatchObject({ threshold });
+	await smallest.fill('-1');
+	await expect(
+		page.getByRole('status').getByRole('link', { name: 'Minimum open space size is not saved' })
+	).toBeVisible();
+	await expectNoViolations(page, 'a value that cannot be used');
+	expect(last()).toMatchObject({ threshold });
 });

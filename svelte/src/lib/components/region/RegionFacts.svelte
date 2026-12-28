@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Disclosure } from '#lib/components/ui/disclosure/index.js';
 	import { formatNumber } from '#lib/utils.js';
 	import { regionKindLabel } from '#lib/region/previewable.js';
@@ -14,21 +13,7 @@
 		provenance?: Record<string, unknown>;
 	};
 
-	let {
-		summary,
-		gridWarning = null,
-		gridCheckFailed = false,
-		aggregationHref
-	}: {
-		summary: RegionSummaryLike;
-		/** The ceiling message from the region×grain estimate, when there is one. */
-		gridWarning?: string | null;
-		/** The estimate never answered. Distinct from `gridWarning == null`, which
-		 *  means it answered and the pairing is fine — silence in the failure case
-		 *  would read as an all-clear for a region the run may well refuse. */
-		gridCheckFailed?: boolean;
-		aggregationHref: string;
-	} = $props();
+	let { summary }: { summary: RegionSummaryLike } = $props();
 
 	// `area_sqkm` is whatever the map has to frame — the buffered acquisition
 	// footprint when a buffer is set, which for Las Palmas is 156 km² against a
@@ -72,27 +57,6 @@
 			</div>
 		{/if}
 	</div>
-
-	{#if gridWarning}
-		<!-- The NUMBER lives on Aggregation, which owns the grain and already renders
-			 it; repeating it here would be a second copy to keep in step. This says
-			 the current pairing breaks the ceiling, and where to change it. -->
-		<InlineMessage
-			variant="warning"
-			title={m.region_grid_warning_title()}
-			description={gridWarning}
-			actionHref={aggregationHref}
-			actionLabel={m.region_grid_warning_action()}
-		/>
-	{:else if gridCheckFailed}
-		<InlineMessage
-			variant="info"
-			title={m.region_grid_check_failed_title()}
-			description={m.region_grid_check_failed_desc()}
-			actionHref={aggregationHref}
-			actionLabel={m.region_grid_warning_action()}
-		/>
-	{/if}
 
 	<Disclosure title={m.region_facts_details()}>
 		<dl class="grid grid-cols-2 gap-x-4 gap-y-2 pt-2 text-sm">

@@ -146,7 +146,7 @@
 		format={(v) => (roomy.current ? `${metres(v)} · ${minutes(v)} min` : metres(v))}
 		readout={share === undefined ? null : share === null ? '—' : headlinePercent(share)}
 		widestReadout={headlinePercent(100)}
-		explanation={share == null || view.published.scoring !== 'binary'
+		explanation={share == null
 			? null
 			: msg.access_threshold_explanation({
 					share: `<b>${headlinePercent(share)}</b>`,

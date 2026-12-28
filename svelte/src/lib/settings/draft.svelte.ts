@@ -1,8 +1,15 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
-import { canonicalGrid, gridFilters } from '#lib/stores/project/defaults.js';
+import {
+	applyGrid,
+	canonicalGrid,
+	gridFilters,
+	NEW_PROJECT_GRID
+} from '#lib/stores/project/defaults.js';
+import { populationIsUpload } from '#lib/stores/project/population.js';
+import { DAY_KEYS, type AggregationCfg } from '#lib/stores/project/types.js';
 import { defaultAt, type JsonSchema } from './schema.js';
-import { settingOf, type SettingId } from './registry.js';
+import { settingIds, settingOf, type SettingId } from './registry.js';
 
 // A setting's value in the draft, by its place in the registry.
 
@@ -28,9 +35,17 @@ function store(config: ProjectDraftConfig, path: string, value: unknown): void {
 }
 
 /** What a setting is when nobody chose: the project's grid decides which points are left
- *  out, the server's model everything else. */
+ *  out, a population file which grid it stays on, the server's model everything else. */
 function storedDefault(path: string, config: ProjectDraftConfig, schema: JsonSchema): unknown {
 	const grid = config.aggregation?.method ?? canonicalGrid().method!;
+	if (path === 'aggregation')
+		return populationIsUpload(config.sources.population)
+			? (config.aggregation ?? canonicalGrid())
+			: { method: NEW_PROJECT_GRID };
+	// No timetable says its own.
+	if (path === 'sources.gtfs') return undefined;
+	// The model does not list a source's own parameters.
+	if (path === 'sources.osm.params.osm_extract_source') return 'Geofabrik';
 	const byGrid: Node = Object.fromEntries(
 		Object.entries(gridFilters(grid)).map(([key, value]) => [`sample_points.${key}`, value])
 	);
@@ -66,18 +81,35 @@ function same(a: unknown, b: unknown): boolean {
 	);
 }
 
+/** Away from its default, which what the study is about does not have. */
 export const isChanged = (id: SettingId, config: ProjectDraftConfig, schema: JsonSchema): boolean =>
-	!same(valueOf(id, config, schema), defaultOf(id, config, schema));
+	!settingOf(id).given && !same(valueOf(id, config, schema), defaultOf(id, config, schema));
 
 export function setValue(id: SettingId, config: ProjectDraftConfig, value: unknown): void {
 	const { path, stored: as } = settingOf(id);
-	store(config, path, as ? as.write(value) : value);
+	store(config, path, as?.write ? as.write(value) : value);
 }
 
 export function resetValue(id: SettingId, config: ProjectDraftConfig, schema: JsonSchema): void {
 	const { path } = settingOf(id);
-	store(config, path, storedDefault(path, config, schema));
 	problems.delete(id);
+	const back = storedDefault(path, config, schema);
+	if (path === 'aggregation') applyGrid(config, (back as AggregationCfg).method!);
+	else if (path === 'sources.gtfs')
+		for (const { params } of config.sources.gtfs ?? [])
+			for (const key of DAY_KEYS) delete params[key];
+	else store(config, path, back);
+}
+
+/** Every setting that is not at its default. */
+export const changedSettings = (config: ProjectDraftConfig, schema: JsonSchema): SettingId[] =>
+	settingIds.filter((id) => isChanged(id, config, schema));
+
+/** Everything that has a default back to it. The grid first: others follow from it. */
+export function restoreDefaults(config: ProjectDraftConfig, schema: JsonSchema): void {
+	if (isChanged('grid', config, schema)) resetValue('grid', config, schema);
+	for (const id of changedSettings(config, schema)) resetValue(id, config, schema);
+	problems.clear();
 }
 
 /** Why what is typed in a setting was not saved. */

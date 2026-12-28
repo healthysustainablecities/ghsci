@@ -183,7 +183,7 @@
 		{#if !fetched}
 			<p class="text-muted-foreground text-sm">
 				{feed.params.source_path
-					? m.gtfs_uploaded({ name: feed.metadata.short_name ?? name })
+					? m.gtfs_uploaded({ name: feed.original_filename ?? name })
 					: m.gtfs_from_transitland()}
 			</p>
 		{:else if gone}

@@ -12,7 +12,7 @@ const view = (horizon_m = 2000) =>
 	({
 		destination: 'bar',
 		horizon_m,
-		published: { threshold_m: 500, scoring: 'binary', statistic: 'share_within' },
+		published: { threshold_m: 500, statistic: 'share_within' },
 		groups: [{ feature_id: 'r', name: null, value: 80.5 }]
 	}) as unknown as AccessView;
 function answered(mode: AccessMode, horizon = 2000): AccessController {

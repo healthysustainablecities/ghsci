@@ -10,9 +10,10 @@ function follow(schema: JsonSchema, node: JsonSchema | undefined): JsonSchema {
 	return { ...follow(schema, defs[ref.split('/').pop()!]), ...own };
 }
 
-/** What can be there beside nothing, for a value that can be left out. */
+/** What can be there beside nothing, for a value that can be left out; the first of
+ *  several forms, which share what the pages ask of them. */
 function filled(schema: JsonSchema, node: JsonSchema): JsonSchema {
-	const options = node.anyOf as JsonSchema[] | undefined;
+	const options = (node.anyOf ?? node.oneOf) as JsonSchema[] | undefined;
 	const option = options?.find(({ type }) => type !== 'null');
 	return option ? { ...follow(schema, option), ...node } : node;
 }

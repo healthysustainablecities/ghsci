@@ -206,8 +206,8 @@ class ProjectConfig(BaseModel):
     grid-grain result reports on (choropleth cells, the ``grid_cell`` grain of
     the indicator pyramid). A project-level choice independent of any data
     source; population and every other gridded source are allocated onto it.
-    Defaults to the canonical 100 m grid (``canonical``, Settings › Aggregation
-    › Custom; ADR 0021). Legacy GHSCI's 100 m population grid (``legacy_grid``,
+    Defaults to the canonical 100 m grid (``canonical``, a worldwide
+    grid of Settings › Study area; ADR 0021). Legacy GHSCI's 100 m population grid (``legacy_grid``,
     Standard) reproduces legacy's population figures. Threaded to
     ``RasterGridLoader`` by the same typed channel as ``sample_points`` /
     ``open_space``. See ``ghsci.settings.aggregation``."""

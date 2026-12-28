@@ -98,7 +98,7 @@
 		if (res.ok) {
 			await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 			await goto(
-				drawBoundary ? settingsHref(projectStore.id, 'region') : projectPath(projectStore.id)
+				drawBoundary ? settingsHref(projectStore.id, 'study-area') : projectPath(projectStore.id)
 			);
 		} else selectorError = res.message;
 	}

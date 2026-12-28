@@ -13,10 +13,10 @@
 	import type * as GeoJSON from 'geojson';
 	import { debounced } from '#lib/async/debounced.svelte.js';
 	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
-	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
+	import { FileField, type UploadedFile } from '#lib/components/ui/file-dropzone/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Card } from '#lib/components/ui/card/index.js';
-	import { FieldError } from '#lib/components/ui/field-error/index.js';
+	import { Field } from '#lib/components/ui/field/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { SearchField } from '#lib/components/ui/search-field/index.js';
@@ -30,7 +30,7 @@
 	import { problemOf } from '#lib/api/submit.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { sameNetworks, type Candidate } from '#lib/api/gtfs.js';
-	import { settingsHref } from '#lib/nav/paths.js';
+	import { settingLink } from '#lib/settings/registry.js';
 	import { regionPreviewable } from '#lib/region/previewable.js';
 	import TimetableRow from './TimetableRow.svelte';
 	import * as m from '#lib/paraglide/messages.js';
@@ -48,7 +48,7 @@
 		/** Feed ids already in the project. */
 		added: ReadonlySet<string>;
 		onadd: (candidate: Candidate) => void;
-		onuploaded: (file: { path: string; filename: string }) => void;
+		onuploaded: (file: UploadedFile) => void;
 		/** A pasted link to a GTFS zip: added as a timetable and checked like one;
 		 * `false` when it is not a link that can be used. */
 		onlink: (url: string) => boolean;
@@ -221,7 +221,7 @@
 		<InlineMessage
 			variant="info"
 			title={m.gtfs_no_study_area()}
-			actionHref={settingsHref(projectId, 'region')}
+			actionHref={settingLink(projectId, 'boundary')}
 			actionLabel={m.gtfs_set_region()}
 		/>
 	{:else if list.isError}
@@ -317,7 +317,7 @@
 			</div>
 			<div class="flex flex-wrap gap-3">
 				<form
-					class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5"
+					class="min-w-0 flex-[1_1_16rem]"
 					onsubmit={(event) => {
 						event.preventDefault();
 						const pasted = link.trim();
@@ -326,30 +326,34 @@
 						if (!linkProblem) link = '';
 					}}
 				>
-					<label for="gtfs-link" class="text-muted-foreground text-xs">{m.gtfs_link_label()}</label>
-					<div class="flex gap-2">
-						<Input
-							id="gtfs-link"
-							type="url"
-							inputmode="url"
-							placeholder={m.gtfs_link_placeholder()}
-							aria-invalid={linkProblem ? true : undefined}
-							aria-describedby={linkProblem ? 'gtfs-link-refused' : undefined}
-							bind:value={link}
-							oninput={() => (linkProblem = null)}
-						/>
-						<Button type="submit" size="sm" disabled={!link.trim()}>{m.gtfs_link_check()}</Button>
-					</div>
-					<FieldError
-						id="gtfs-link-refused"
-						message={linkProblem &&
+					<Field
+						id="gtfs-link"
+						label={m.gtfs_link_label()}
+						error={linkProblem &&
 							(linkProblem === 'key' ? m.gtfs_link_key_unkept() : m.gtfs_link_refused())}
-					/>
+					>
+						{#snippet children(field)}
+							<div class="flex gap-2">
+								<Input
+									{...field}
+									type="url"
+									inputmode="url"
+									placeholder={m.gtfs_link_placeholder()}
+									bind:value={link}
+									oninput={() => (linkProblem = null)}
+								/>
+								<Button type="submit" size="sm" disabled={!link.trim()}>
+									{m.gtfs_link_check()}
+								</Button>
+							</div>
+						{/snippet}
+					</Field>
 				</form>
-				<div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5">
-					<span class="text-muted-foreground text-xs">{m.gtfs_or_file()}</span>
-					<FileUploadField kind="gtfs_zip" {onuploaded} />
-				</div>
+				<Field id="gtfs-file" label={m.gtfs_or_file()} class="min-w-0 flex-[1_1_16rem]">
+					{#snippet children(field)}
+						<FileField {...field} kind="gtfs_zip" stored={null} onfile={onuploaded} />
+					{/snippet}
+				</Field>
 			</div>
 		</section>
 	{/if}

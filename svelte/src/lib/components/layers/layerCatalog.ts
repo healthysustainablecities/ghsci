@@ -20,17 +20,10 @@ import type {
 	ResolvedLayerStyle
 } from './paint';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
-import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { fmt, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
 import * as m from '#lib/paraglide/messages.js';
 import { formatHeadline, formatNumber } from '#lib/utils.js';
 import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
-
-/** The resolved display cutoff for a choropleth layer: show cells whose value is
- *  `>= min`, as a value raster leaves the codes below it transparent. Produced by
- *  `resolveDisplayCutoff`, and used by `rasterLayerPaint` for both the classes
- *  (`displayedValues`) and the floor left transparent, so the two cannot drift. */
-type DisplayCutoff = { min: number };
 
 interface LayerCatalogEntry {
 	/** The manifest entry's `id`. */
@@ -279,21 +272,6 @@ export function rasterScale(
 	);
 }
 
-/** What a raster layer paints: the scale of its TileJSON's `percentiles` once its
- *  display cutoff is applied (filter first, then classify, as every choropleth
- *  does), and that cutoff as the floor left transparent (Population's threshold). */
-export function rasterLayerPaint(
-	layer: LayerManifestEntry,
-	percentiles: number[],
-	config: ProjectDraftConfig
-): { scale: ChoroplethScale | null; transparentBelow: number | null } {
-	const cutoff = resolveDisplayCutoff(layer, config);
-	return {
-		scale: rasterScale(layer.id, layer.value_unit, displayedValues(percentiles, cutoff)),
-		transparentBelow: cutoff?.min ?? null
-	};
-}
-
 /** A raster layer's hover card: its name, and the value under the pointer (`v`) beside
  *  what it is counted in. A temperature carries its unit already. */
 export function rasterTooltip(layer: LayerManifestEntry): TooltipDescriptor {
@@ -372,34 +350,6 @@ export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, theme: Pa
 			...(layer.categories?.length ? { 'circle-color': poiColorExpression(layer.categories) } : {})
 		}
 	};
-}
-
-/** By attribute, the display cutoff the live project config asks for (null: show
- *  everything). A layer to filter is one entry here. */
-const CHOROPLETH_DISPLAY_FILTERS: Record<
-	string,
-	(config: ProjectDraftConfig) => DisplayCutoff | null
-> = {
-	population_total: (config) => {
-		// Keep empty (0) cells visible by default so the population raster presents a
-		// continuous grid. An explicit positive threshold remains an inclusive floor.
-		const t = config.population?.threshold;
-		return { min: t?.enabled && t.value != null && t.value > 0 ? t.value : 0 };
-	}
-};
-
-/** A layer's cutoff; null, so unfiltered, without an entry above. */
-export function resolveDisplayCutoff(
-	layer: LayerManifestEntry,
-	config: ProjectDraftConfig
-): DisplayCutoff | null {
-	return CHOROPLETH_DISPLAY_FILTERS[layer.choropleth_attribute ?? '']?.(config) ?? null;
-}
-
-/** The values a choropleth ACTUALLY shows, which are the ones to classify, so hidden
- *  cells never skew the breaks. */
-export function displayedValues(values: number[], cutoff: DisplayCutoff | null): number[] {
-	return cutoff ? values.filter((v) => v >= cutoff.min) : values;
 }
 
 /** The tile-URL template(s) for a tiled layer — ONE list, never a `url` + `tiles` pair.

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 const { goto, pageState, toast } = vi.hoisted(() => ({
 	goto: vi.fn(),
-	pageState: { url: { pathname: '/projects/p1/settings/general' } },
+	pageState: { url: { pathname: '/projects/p1/settings/project' } },
 	toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
 }));
 vi.mock('$app/navigation', () => ({ goto }));
@@ -93,7 +93,7 @@ beforeEach(() => {
 	workflowActivity.state = null;
 	currentRun.current = null;
 	currentRun.panelOpen = false;
-	pageState.url.pathname = '/projects/p1/settings/general';
+	pageState.url.pathname = '/projects/p1/settings/project';
 	toast.success.mockReset();
 	toast.error.mockReset();
 	toast.warning.mockReset();

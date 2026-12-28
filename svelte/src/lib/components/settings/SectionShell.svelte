@@ -27,7 +27,6 @@
 		back,
 		sections,
 		listLabel,
-		listHead,
 		status,
 		footer,
 		children
@@ -38,8 +37,6 @@
 		sections: readonly ShellSection[];
 		/** What the list is called. */
 		listLabel: string;
-		/** Above the list. */
-		listHead?: Snippet;
 		/** At the end of the strip. */
 		status?: Snippet;
 		/** Pinned to the bottom of the pane. */
@@ -55,7 +52,6 @@
 </script>
 
 {#snippet list()}
-	{@render listHead?.()}
 	<ul class="space-y-1">
 		{#each sections as section (section.label)}
 			{@const active = section === current}

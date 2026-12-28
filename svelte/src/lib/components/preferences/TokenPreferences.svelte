@@ -13,7 +13,7 @@
 	import type { components } from '#lib/api/schema.js';
 	import RecentMfaDialog from '#lib/components/admin/RecentMfaDialog.svelte';
 	import { Field } from '#lib/components/ui/field/index.js';
-	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import SectionPage from '#lib/components/settings/SectionPage.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -165,7 +165,7 @@
 	<RecentMfaDialog />
 {/if}
 
-<ConfigSection title={m.tokens_title()} description={m.tokens_description()}>
+<SectionPage wide title={m.tokens_title()} description={m.tokens_description()}>
 	{#if !authStore.user}
 		<!-- A `disabled` deployment has no accounts and the section is hidden
 			 there; this answers someone who typed its address. -->
@@ -328,7 +328,7 @@
 			{/if}
 		</PreferenceSection>
 	{/if}
-</ConfigSection>
+</SectionPage>
 
 <ConfirmDialog
 	bind:open={confirmOpen}

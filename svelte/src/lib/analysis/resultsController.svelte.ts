@@ -175,8 +175,8 @@ export function createAnalysisResultsController(
 			// reader's pick is kept, so the same metric repaints when they return.
 			// Open on the first metric the list shows; a hidden one is still
 			// pickable from a link, never the default.
-			if (metrics.length)
-				selectFamily((metrics.find((m) => m.display === 'shown') ?? metrics[0]).key);
+			const first = metrics.find((m) => m.display === 'shown');
+			if (first) selectFamily(first.key);
 			else heldFrame.reset();
 		}
 	});

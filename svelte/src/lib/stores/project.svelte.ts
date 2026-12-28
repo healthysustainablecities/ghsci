@@ -42,8 +42,7 @@ export {
 	DEFAULT_INTERSECTION_TOLERANCE_M,
 	DEFAULT_METHODOLOGY,
 	defaultStreetNetwork,
-	disabledThreshold,
-	restoreDefaultSettings
+	disabledThreshold
 } from './project/defaults';
 
 // Autosave retry: a transient failure (network blip / backend restart / 5xx)

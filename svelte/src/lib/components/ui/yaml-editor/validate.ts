@@ -45,9 +45,7 @@ export function makeValidator(schema: object): Validator {
 	return new Validator(schema as ConstructorParameters<typeof Validator>[0], '2020-12', false);
 }
 
-/** cfworker reports `instanceLocation` as a `#`-prefixed JSON pointer (`#/region/kind`).
- *  Consumers — `settingsGuideForConfigPath` — split on `/` after stripping a leading
- *  `/` only, so a surviving `#` would send EVERY issue to the fallback guide. */
+/** cfworker reports `instanceLocation` as a `#`-prefixed JSON pointer (`#/region/kind`). */
 function pathOf(instanceLocation: string): string {
 	return instanceLocation.replace(/^#/, '') || '/';
 }
