@@ -184,6 +184,21 @@ test('while it runs: what is running now, Cancel, and no other command', async (
 	expect(act).toHaveBeenCalledWith('cancel');
 });
 
+test('once cancelled or finished, nothing says that it goes on', async () => {
+	const goesOn = () => page.getByText(/It goes on if you close this page\./).query();
+	const cancelling = await open({
+		running: true,
+		action: { label: 'Cancelling…', kind: 'cancel', disabled: true },
+		phases: views({ indicator_computation: { status: 'running', completedAt: null } })
+	});
+	await expect.element(heading()).toBeVisible();
+	expect(goesOn()).toBeNull();
+	await cancelling.unmount();
+	await open();
+	await expect.element(heading()).toBeVisible();
+	expect(goesOn()).toBeNull();
+});
+
 test('says why the results are out of date and which ones are seen', async () => {
 	await open(
 		{ phases: views({ indicator_computation: { freshness: 'stale' } }) },

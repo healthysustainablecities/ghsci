@@ -85,7 +85,9 @@
 			going && at >= 0 ? m.run_phase_of({ index: at + 1, total: own.length }) : null,
 			start === null ? null : stamp(start),
 			!going && took && (shown.status === 'succeeded' ? took : m.run_took_stopped({ time: took })),
-			going && m.overview_running_detail()
+			going &&
+				!(status.ask?.kind === 'cancel' && status.ask.disabled) &&
+				m.overview_running_detail()
 		]
 			.filter(Boolean)
 			.join(' · ');

@@ -8,7 +8,8 @@ import {
 import { expect, test } from './fixtures';
 
 // A run is said once: by the top bar's pill, on every page. No page says its
-// phase again, and the pill's words are never cut. Measured with the real CSS.
+// phase again, and the pill's ordinary words are whole: only a very long status
+// ends in an ellipsis. Measured with the real CSS.
 
 const es = JSON.parse(
 	readFileSync(new URL('../../../messages/es.json', import.meta.url), 'utf8')
@@ -32,14 +33,18 @@ function phase(key: string, status: string, position: number, tasks: object[] = 
 	};
 }
 
-async function running(page: Page, phases: ReturnType<typeof phase>[]) {
+async function running(
+	page: Page,
+	phases: ReturnType<typeof phase>[],
+	waiting_reason: string | null = null
+) {
 	const state = {
 		workflow_run_id: 'run-once',
 		status: 'running',
 		scope: 'through_descendants',
 		target_phase: 'report_generation',
 		error: null,
-		waiting_reason: null,
+		waiting_reason,
 		phases
 	};
 	await page.route('**/api/v1/projects/*/workflow-state', (route) =>
@@ -118,6 +123,25 @@ for (const width of [1280, 800, 375])
 		}
 	});
 
+test('on a phone a run waiting for a slot says so in words', async ({ page }) => {
+	await page.setViewportSize({ width: 375, height: 844 });
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.indicator_computation_running);
+	await running(
+		page,
+		[
+			phase('data_preparation', 'pending', 100),
+			phase('indicator_computation', 'blocked', 200),
+			phase('report_generation', 'blocked', 300)
+		],
+		'waiting_for_capacity'
+	);
+	await page.goto(PROJECT);
+	const words = page.locator('#run-details').getByTitle('Waiting for a free slot');
+	// More than the 1 px of words for screen readers only.
+	await expect.poll(async () => (await words.boundingBox())?.width ?? 0).toBeGreaterThan(20);
+	expect(await pushedOut(page)).toEqual([]);
+});
+
 test('on the Overview at 800 px a run is cancelled in two taps', async ({ page }) => {
 	await page.setViewportSize({ width: 800, height: 844 });
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.indicator_computation_running);
@@ -138,8 +162,14 @@ test('on the Overview at 800 px a run is cancelled in two taps', async ({ page }
 });
 
 /** A run in `language`, beside a long project name, on the Analysis page. */
-async function longName(page: Page, language: string, phases: ReturnType<typeof phase>[]) {
+async function longName(
+	page: Page,
+	language: string,
+	phases: ReturnType<typeof phase>[],
+	routes?: () => Promise<unknown>
+) {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.preparation_running);
+	await routes?.();
 	await page.addInitScript(
 		(language) => localStorage.setItem('ghsci_ui_language', language),
 		language
@@ -211,3 +241,37 @@ for (const width of WIDTHS)
 			expect(await pushedOut(page)).toEqual([]);
 		});
 	}
+
+// Signed in, the account menu is one more button for the pill to keep clear of.
+for (const width of [640, 1024])
+	test(`signed in, an ordinary phase is whole (${width} px, es)`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 844 });
+		await longName(
+			page,
+			'es',
+			[
+				phase('data_preparation', 'succeeded', 100),
+				phase('indicator_computation', 'running', 200),
+				phase('report_generation', 'blocked', 300)
+			],
+			() =>
+				page.route('**/api/v1/auth/me', (route) =>
+					route.fulfill({
+						json: {
+							id: 'u1',
+							email: 'someone@example.org',
+							display_name: null,
+							role: 'member',
+							mfa_required: false,
+							ui_language: 'es'
+						}
+					})
+				)
+		);
+		await expect(
+			page.getByTestId('utility-actions').getByRole('button', { name: es.account_label })
+		).toBeVisible();
+		await expect(page.locator('#run-details')).toContainText(es.phase_compute_active);
+		expect(await cut(page)).toEqual([]);
+		expect(await pushedOut(page)).toEqual([]);
+	});

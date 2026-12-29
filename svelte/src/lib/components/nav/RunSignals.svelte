@@ -100,7 +100,8 @@
 	}
 
 	function tell(ended: Ended, away: boolean): void {
-		// Outside the project's pages the panel comes with one of them.
+		// While no run is open here (none yet, or another project's address), the
+		// Analysis page opens it.
 		const onClick = () =>
 			currentRun.current
 				? currentRun.open()

@@ -1014,11 +1014,15 @@ test('the Study area page applies a searched place with no save step', async ({ 
 
 test('the way out of Settings, its pages and what is next stay on screen', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	// Something still to give, so that the bar at the bottom has its line.
+	await page.route('**/api/v1/projects/*/draft', (route) =>
+		route.fulfill({ json: { name: 'No boundary', codename: 'none', country: { code: 'ES' } } })
+	);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/data-sources`);
 	const kept = [
 		page.getByTestId('settings-breadcrumb-back'),
 		page.getByRole('navigation', { name: 'Settings sections' }),
-		page.getByRole('main').getByRole('status').getByRole('button')
+		page.getByRole('main').getByRole('status').getByRole('link')
 	];
 	for (const one of kept) await expect(one).toBeInViewport();
 	await page.locator('main').evaluate((el) => el.scrollTo(0, el.scrollHeight));

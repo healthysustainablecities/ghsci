@@ -16,6 +16,7 @@ vi.mock('$app/state', async () => ({
 
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { currentRun } from '#lib/workflow/currentRun.svelte.js';
+import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 import { setUrl } from './projects/[project_id]/pageMock.svelte';
 import Layout from './+layout.svelte';
 
@@ -53,12 +54,16 @@ test('the run pill stays on a page outside the project, and goes with the projec
 	setUrl('/preferences/appearance');
 	await show();
 	await expect.poll(pill).not.toBeNull();
+	// The browser tab's title says the run too.
+	await expect.poll(() => document.title).toMatch(/^\(/);
 
 	currentRun.open();
 	projectStore.close();
 	await expect.poll(pill).toBeNull();
 	expect(currentRun.current).toBeNull();
 	expect(currentRun.panelOpen).toBe(false);
+	await expect.poll(() => workflowActivity.state).toBeNull();
+	await expect.poll(() => document.title).not.toMatch(/^\(/);
 });
 
 test('a project’s run is not on the address of another, and follows the switch', async () => {

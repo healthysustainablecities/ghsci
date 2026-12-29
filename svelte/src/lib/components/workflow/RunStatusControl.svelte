@@ -3,7 +3,7 @@
 	// button that opens the run panel, and the one action the state asks for. Short of room,
 	// the project's name gives way first; then the words end in an ellipsis. Below 1280 px
 	// Cancel is in the panel, below 1024 px the count goes, and on a phone only the icon and
-	// the count stay. The end-of-run message is RunSignals'.
+	// the count stay, or the words of a run that has no count. The end-of-run message is RunSignals'.
 	import { Play, Square } from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
@@ -61,7 +61,11 @@
 		class="hover:bg-accent aria-expanded:bg-accent focus-visible:ring-ring touch-area flex h-full min-w-0 items-center gap-2 rounded-full px-3 whitespace-nowrap outline-hidden focus-visible:ring-2"
 	>
 		<ConditionIcon condition={status.condition} icon={status.icon} />
-		<span class="truncate font-medium max-sm:sr-only" title={status.headline}>
+		<!-- On a phone the count stands for the words; a run without one still says them. -->
+		<span
+			class={['truncate font-medium', (status.detail || !run.running) && 'max-sm:sr-only']}
+			title={status.headline}
+		>
 			{status.headline}
 		</span>
 		{#if status.detail}

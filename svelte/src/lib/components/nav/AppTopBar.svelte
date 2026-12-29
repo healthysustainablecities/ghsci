@@ -62,7 +62,9 @@
 		// undefined = not yet resolved (initial load / key change): keep what we
 		// have rather than blanking the app-wide signal. null = the server said
 		// "no workflow", which IS a real answer.
-		if (projectWorkflow.data !== undefined) workflowActivity.state = projectWorkflow.data;
+		// With no project open there is no run to show: the tab's ring and title go too.
+		if (!projectStore.id) workflowActivity.clear();
+		else if (projectWorkflow.data !== undefined) workflowActivity.state = projectWorkflow.data;
 	});
 	refreshAfterPhases(
 		() => projectStore.id || null,
@@ -172,7 +174,8 @@
 							{/if}
 						{/key}
 					{:catch}
-						<!-- The page's own status still says how the run stands. -->
+						<!-- No page says it instead, so the bar says that it cannot. -->
+						<span class="text-muted-foreground truncate text-sm">{m.run_status_failed()}</span>
 					{/await}
 				</div>
 			{/if}

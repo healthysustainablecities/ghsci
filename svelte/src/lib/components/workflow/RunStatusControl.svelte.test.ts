@@ -61,6 +61,19 @@ test('short of room the pill gives way: its words end in an ellipsis, kept whole
 	expect(details().element().parentElement!.classList).not.toContain('shrink-0');
 });
 
+test('on a phone a run with no count says its words; with a count, the count stands for them', async () => {
+	await page.viewport(375, 800);
+	const headline = () => details().element().querySelector('span[title]')!;
+	const shown = props({ ...RUNNING, notice: { kind: 'capacity', text: 'No free slot' } });
+	await render(RunStatusControl, shown);
+	expect(headline().classList).not.toContain('max-sm:sr-only');
+	becomes(shown, RUNNING);
+	await expect.poll(() => headline().classList.contains('max-sm:sr-only')).toBe(true);
+	becomes(shown);
+	await expect.element(details()).toHaveAccessibleName(/Up to date/);
+	expect(headline().classList).toContain('max-sm:sr-only');
+});
+
 test('Cancel is in the pill on wide screens only; the panel has it below that', async () => {
 	await render(RunStatusControl, props(RUNNING));
 	const cancel = page.getByRole('button', { name: 'Cancel', exact: true }).element();
