@@ -65,9 +65,9 @@ def test_a_draft_that_is_not_a_valid_config_is_a_typed_problem(
 ) -> None:
     """The draft is permissive by design — completeness is enforced when a
     workflow starts, which is the boundary that has to freeze a snapshot from
-    it. An unknown field must surface there as RFC 9457, not a 500."""
+    it. A value that is not valid must surface there as RFC 9457, not a 500."""
     payload = workflow_config(tmp_path)
-    payload["unexpected"] = "boom"
+    payload["target_year"] = "boom"
     pid = str(uuid4())
     seed_draft(workflow_client, pid, payload)
 
