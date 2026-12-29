@@ -116,6 +116,15 @@
 	// the last leaves the map (switched off, or replaced by a new run's).
 	let withdrawn = $state.raw<string[]>([]);
 	const banner = $derived(withdrawn.length ? m.map_layers_withdrawn() : failure?.message);
+	// The names of MapLibre's own controls, read once as the map is made: a change of
+	// language reloads the page.
+	const mapLocale = {
+		'Map.Title': m.map_title(),
+		'NavigationControl.ZoomIn': m.map_zoom_in(),
+		'NavigationControl.ZoomOut': m.map_zoom_out(),
+		'NavigationControl.ResetBearing': m.map_reset_north(),
+		'AttributionControl.ToggleAttribution': m.map_toggle_attribution()
+	};
 	// Style precedence: a pick from the style menu (session-local, never
 	// persisted) beats the theme's default basemap. So the map opens on a canvas
 	// that matches the app theme and follows it live, but a user who chose a style
@@ -335,6 +344,7 @@
 		center={BASEMAP_CONFIG.initialCenter}
 		zoom={BASEMAP_CONFIG.initialZoom}
 		{interactive}
+		locale={mapLocale}
 		autoloadGlobalCss={false}
 		attributionControl={false}
 		onerror={onMapError}
