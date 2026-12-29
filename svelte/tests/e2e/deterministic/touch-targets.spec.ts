@@ -126,7 +126,8 @@ test('the lines of the indicator list are big enough to touch, and fit the phone
 }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	await page.goto(`${PROJECT}/analysis`);
-	await page.getByRole('button', { name: 'Indicators', exact: true }).tap();
+	// The bar over the map names the mapped indicator and opens the list.
+	await page.getByRole('button', { name: 'Access to fresh food', exact: true }).tap();
 	const lines = page.getByRole('group', { name: 'Indicators', exact: true }).getByRole('button');
 	await expect(lines).toHaveCount(4); // the topic and its three
 	expect(await tooSmall(lines)).toEqual([]);
