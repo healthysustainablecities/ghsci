@@ -37,7 +37,7 @@ import { themeStore } from '#lib/stores/theme.svelte.js';
 import ProfileMapHarness from './ProfileMapHarness.svelte';
 import { walkingLegend, walkingScale } from '#lib/choropleth/index.js';
 import { scaleColours } from '#lib/colours/index.js';
-import { MAP_INK } from './profile.js';
+import { MAP_INK } from '#lib/components/map/basemap.js';
 import type { MapRaster } from './profileMap.js';
 import { metricsOf } from '#lib/test/topics.js';
 import { topicViews } from './topics.js';

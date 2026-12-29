@@ -1,14 +1,16 @@
 // Which map the pages get: the one there is, or another (empty style: nothing leaves
 // the machine).
+import type { Map as MlMap } from 'maplibre-gl';
 import { render } from 'vitest-browser-svelte';
 import { afterEach, expect, test, vi } from 'vitest';
 
-const basemap = vi.hoisted(() => ({ url: {} as unknown }));
+const basemap = vi.hoisted(() => ({ url: {} as unknown, id: 'positron' }));
 vi.mock('./basemap', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./basemap')>()),
-	defaultBasemapStyleFor: () => ({ id: 'positron', label: '', url: basemap.url })
+	defaultBasemapStyleFor: () => ({ id: basemap.id, label: '', url: basemap.url })
 }));
 
+import { themeStore } from '#lib/stores/theme.svelte.js';
 import Harness from './MapStageHarness.svelte';
 
 const EMPTY = { version: 8, sources: {}, layers: [] };
@@ -55,4 +57,32 @@ test('a map that cannot be made says so, and can be asked for again', async () =
 	expect(HTMLCanvasElement.prototype.getContext).toBe(real);
 	await retry.click();
 	await idle();
+});
+
+test('the ground stays from page to page, and the names are as each page has them', async () => {
+	basemap.id = 'dark';
+	basemap.url = {
+		version: 8,
+		glyphs: '/no-glyphs/{fontstack}/{range}.pbf',
+		sources: { none: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } } },
+		layers: [
+			{ id: 'background', type: 'background' },
+			{ id: 'name', type: 'symbol', source: 'none', paint: { 'text-color': '#656565' } }
+		]
+	};
+	themeStore.setMode('dark');
+	const area = { type: 'FeatureCollection' as const, features: [] };
+	let map: MlMap | undefined;
+	const onmap = (given: MlMap) => (map = given);
+	const screen = await render(Harness, { page: 'overview', place: 'a', area, onmap });
+	const state = () => [
+		map?.getLayersOrder().indexOf('study-area-ground'),
+		map?.getPaintProperty('name', 'text-color')
+	];
+	await expect.poll(state).toEqual([1, '#656565']);
+	await screen.rerender({ page: 'analysis', place: 'a' });
+	await expect.poll(state).toEqual([1, '#f8fafc']);
+	await screen.rerender({ page: 'overview', place: 'a' });
+	await expect.poll(state).toEqual([1, '#656565']);
+	themeStore.setMode('light');
 });

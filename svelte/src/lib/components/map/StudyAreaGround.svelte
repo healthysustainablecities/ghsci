@@ -1,14 +1,15 @@
 <script lang="ts">
-	// In the dark theme, a neutral grey ground under the data, on the study area:
-	// over the basemap's land and water, under its roads and names and everything the
-	// app draws. Without it the dark end of a scale sinks into the dark basemap, and a
-	// square with no value is drawn on nothing. Mounted inside a map (`BaseMap`).
+	// In the dark theme on the dark basemap, a neutral grey ground on the study area,
+	// just over the basemap's background: its water, parks, woods, roads and names and
+	// everything the app draws stay on top. With it, a square with no value reads as
+	// ground rather than as a hole in the map. Mounted inside a map (`BaseMap`).
 	import type { FeatureCollection } from 'geojson';
 	import type { Map as MlMap } from 'maplibre-gl';
+	import { getContext } from 'svelte';
 	import { getMapContext } from 'svelte-maplibre-gl';
 	import { STUDY_AREA_GROUND_DARK } from '#lib/colours/index.js';
 	import { AOI_REGION_FILTER } from '#lib/components/map/aoi.js';
-	import { MAP_INK } from '#lib/components/project/home/profile.js';
+	import { DARK_BASEMAP, NAME_PAINT, nameInk } from '#lib/components/map/basemap.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 
 	let {
@@ -23,27 +24,23 @@
 	} = $props();
 
 	const ID = 'study-area-ground';
-	/** What a basemap draws over its land and water. */
-	const OVER_GROUND = ['building', 'aeroway', 'transportation', 'boundary'];
-	const LETTERING = ['text-color', 'text-halo-color', 'text-halo-width'] as const;
-	const INK = [MAP_INK.dark.pin, MAP_INK.dark.pinHalo, 1.5];
+	const INK = nameInk('dark');
 
 	const mapContext = getMapContext();
+	const darkBasemap = getContext<() => boolean>(DARK_BASEMAP);
+	// Both: the theme flips before the style it brings, and a pick beats the theme.
+	const on = $derived(themeStore.resolved === 'dark' && darkBasemap());
 
 	function show(map: MlMap, data: FeatureCollection, names: boolean): () => void {
 		/** Each name's own lettering, to give back. */
 		const own: Record<string, (string | number | undefined)[]> = {};
 		// At every change of the style: another basemap comes without any of this.
 		const draw = () => {
-			// Undefined until the style is in.
-			const layers = map.getStyle()?.layers ?? [];
-			const before = layers.find(
-				(layer) =>
-					layer.type === 'symbol' ||
-					((layer.type === 'fill' || layer.type === 'line') &&
-						OVER_GROUND.includes(layer['source-layer'] ?? ''))
-			);
-			if (!before) return;
+			// Not `getStyle`, which serializes the whole style at every change of it.
+			const order = map.getLayersOrder();
+			const background = order.indexOf('background');
+			// No basemap, or not yet.
+			if (background < 0) return;
 			if (!map.getLayer(ID)) {
 				if (!map.getSource(ID)) map.addSource(ID, { type: 'geojson', data });
 				map.addLayer(
@@ -54,16 +51,17 @@
 						filter: AOI_REGION_FILTER,
 						paint: { 'fill-color': STUDY_AREA_GROUND_DARK }
 					},
-					before.id
+					order[background + 1]
 				);
 			}
 			if (!names) return;
-			for (const { id, type } of layers) {
-				if (type !== 'symbol' || map.getPaintProperty(id, LETTERING[0]) === INK[0]) continue;
-				own[id] = LETTERING.map(
+			for (const id of order) {
+				if (map.getLayer(id)?.type !== 'symbol') continue;
+				if (map.getPaintProperty(id, NAME_PAINT[0]) === INK[0]) continue;
+				own[id] = NAME_PAINT.map(
 					(property) => map.getPaintProperty(id, property) as string | number | undefined
 				);
-				INK.forEach((value, i) => map.setPaintProperty(id, LETTERING[i], value));
+				INK.forEach((value, i) => map.setPaintProperty(id, NAME_PAINT[i], value));
 			}
 		};
 		draw();
@@ -75,13 +73,13 @@
 			if (map.getLayer(ID)) map.removeLayer(ID);
 			if (map.getSource(ID)) map.removeSource(ID);
 			for (const [id, paint] of Object.entries(own))
-				if (map.getLayer(id) && map.getPaintProperty(id, LETTERING[0]) === INK[0])
-					paint.forEach((value, i) => map.setPaintProperty(id, LETTERING[i], value));
+				if (map.getLayer(id) && map.getPaintProperty(id, NAME_PAINT[0]) === INK[0])
+					paint.forEach((value, i) => map.setPaintProperty(id, NAME_PAINT[i], value));
 		};
 	}
 
 	$effect(() => {
 		const map = mapContext.map;
-		if (map && themeStore.resolved === 'dark') return show(map, area, brightNames);
+		if (map && on) return show(map, area, brightNames);
 	});
 </script>
