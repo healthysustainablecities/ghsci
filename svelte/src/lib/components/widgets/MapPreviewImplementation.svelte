@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The study-area map: the shared BaseMap shell with the region on it and, on
-	// the region page, the draw tool. Every map in the app is this one shell, so
+	// Settings › Study area, the draw tool. Every map in the app is this one shell, so
 	// theme following, error handling, the reveal curtain and the camera behave
 	// here exactly as they do on the results map.
 	//
@@ -45,13 +45,13 @@
 		refit?: boolean;
 		/** The camera frames once per key; a caller whose padding changes passes a new one. */
 		fitKey?: string;
-		/** The region page's draw tool. A preview that only depicts has none. */
+		/** The study area's draw tool. A preview that only depicts has none. */
 		draw?: { bufferM: number; ondrawn: (region: RegionInput) => void } | null;
 		/** Points over the area, in the results map's transit-stop paint (the stops
-		 *  of a timetable, on the public transport settings). */
+		 *  of a timetable, on Settings › Data sources). */
 		points?: GeoJSON.FeatureCollection | null;
 		/** The custom areas over the region, and their parts outside it (the
-		 *  aggregation settings' preview). */
+		 *  preview of Settings › Study area). */
 		areas?: { areas: GeoJSON.FeatureCollection; outside: GeoJSON.FeatureCollection } | null;
 		class?: string;
 	} = $props();

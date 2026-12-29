@@ -190,6 +190,36 @@ def network_flatgeobuf_from_parquet(
     con.execute(sql, [target_crs, str(edges_path)])
 
 
+def network_edges(attrs: Mapping[str, Any]) -> tuple[Path, str]:
+    """The file and CRS of the street network's edges, from its feature's attributes."""
+    edges_path = Path(str(attrs.get("edges_path") or ""))
+    if not edges_path.is_file():
+        raise NotFoundError(
+            f"network edges artifact missing on disk: {edges_path}",
+            context={"edges_path": str(edges_path)},
+        )
+    return edges_path, str(attrs.get("target_crs") or "EPSG:3857")
+
+
+def check_geoparquet_export(
+    type_slug: str, output_path: Path, include_attributes: tuple[str, ...]
+) -> None:
+    """Refuse an export that would overwrite a file, copy the network or name an
+    attribute that is not a plain identifier; makes the folder it goes in."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if output_path.exists():
+        raise FileExistsError(output_path)
+    if type_slug == "network":
+        raise ValueError(
+            "network is not exported to GeoParquet: its geometry already "
+            "lives in an immutable GeoParquet artifact, which a snapshot "
+            "references rather than copies"
+        )
+    for key in include_attributes:
+        if not _IDENT_RE.match(key):
+            raise ValueError(f"invalid feature attribute: {key!r}")
+
+
 class DuckdbTileReader:
     """Vector-tile reads over ``curated.feature`` (+ the network sentinel's
     on-disk GeoParquet). Holds only the tiling SQL; the connection is the same
@@ -306,19 +336,7 @@ class DuckdbTileReader:
         The query is the layer's; ``write_geoparquet`` owns the file: the
         Hilbert order, the native GEOMETRY type and the one ``geo`` key.
         """
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        if output_path.exists():
-            raise FileExistsError(output_path)
-        if type_slug == "network":
-            raise ValueError(
-                "network is not exported to GeoParquet: its geometry already "
-                "lives in an immutable GeoParquet artifact, which a snapshot "
-                "references rather than copies"
-            )
-
-        for key in include_attributes:
-            if not _IDENT_RE.match(key):
-                raise ValueError(f"invalid feature attribute: {key!r}")
+        check_geoparquet_export(type_slug, output_path, include_attributes)
         write_geoparquet(
             self._con,
             select_sql=(
@@ -387,13 +405,7 @@ class DuckdbTileReader:
         attrs = (
             json.loads(attrs_raw) if isinstance(attrs_raw, str) else (attrs_raw or {})
         )
-        edges_path = Path(str(attrs.get("edges_path") or ""))
-        if not edges_path.is_file():
-            raise NotFoundError(
-                f"network edges artifact missing on disk: {edges_path}",
-                context={"edges_path": str(edges_path)},
-            )
-        target_crs = str(attrs.get("target_crs") or "EPSG:3857")
+        edges_path, target_crs = network_edges(attrs)
         geom_expr = parquet_geometry_expr(self._con, edges_path)
         if geom_expr is None:
             return None

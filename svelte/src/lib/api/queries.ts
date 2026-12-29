@@ -59,7 +59,7 @@ export const fetchRegionPreview = (
 		derive_country_code: options.deriveCountryCode ?? false
 	});
 
-/** Region×grain cell estimate for the Aggregation editor's ceiling check.
+/** Region×grain cell estimate for the ceiling check of the grid setting.
  *  Same endpoint as the preview, but geometry-free (tiny response) and keyed
  *  by cell size too — see `queryKeys.regionGridEstimate`. */
 export function regionGridEstimateQuery(
@@ -198,7 +198,7 @@ async function fetchCustomAreasPreview(input: CustomAreasPreviewInput) {
 }
 
 /** The custom areas as the run would read them, clipped to the draft region:
- *  for the Aggregation page's map and summary. Deterministic for its input, as
+ *  for the map and summary under Settings › Study area. Deterministic for its input, as
  *  the region preview is. */
 export function customAreasPreviewQuery(input: () => CustomAreasPreviewInput | null) {
 	return createQuery(() => ({

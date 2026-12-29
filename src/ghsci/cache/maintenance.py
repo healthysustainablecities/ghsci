@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -171,6 +172,60 @@ def collect_shared_cache_garbage(
     )
 
 
+def _stored_artifacts(
+    repository: SqliteCacheCatalogRepository, resolved_root: Path
+) -> Iterator[tuple[CacheArtifactRecord, Path, int]]:
+    """Every catalogued artifact under the root, its directory and its size."""
+    for artifact in repository.list_artifacts():
+        landing = _safe_logical_dir(
+            Path(artifact.landing_path).absolute().parent, resolved_root
+        )
+        if landing is not None:
+            yield artifact, landing, _filesystem_bytes(landing)
+
+
+def _remove_artifact(
+    repository: SqliteCacheCatalogRepository,
+    artifact: CacheArtifactRecord,
+    landing: Path,
+    observed_size: int,
+    *,
+    accessed_before: datetime | None = None,
+) -> int | None:
+    """Remove one artifact under its lease and return the bytes freed; ``None`` when
+    it is leased, was replaced since it was listed, or was used since
+    ``accessed_before``. Source selection is provenance, not cached bytes: it stays
+    pinned, and a later fetch must revalidate the same identity or fail closed."""
+
+    def in_use(record: CacheArtifactRecord) -> bool:
+        return accessed_before is not None and (
+            record.last_accessed_at >= accessed_before
+        )
+
+    if in_use(artifact):
+        return None
+    owner = f"retention:{uuid4()}"
+    now = datetime.now(UTC)
+    if not repository.acquire_lease(
+        artifact.artifact_key, owner, now=now, expires_at=now + _MAINTENANCE_LEASE
+    ):
+        return None
+    try:
+        current = repository.get_artifact(artifact.artifact_key)
+        if (
+            current is None
+            or current.generation_id != artifact.generation_id
+            or in_use(current)
+        ):
+            return None
+        reclaimed = _filesystem_bytes(landing) or observed_size
+        _remove(landing)
+        repository.delete_artifact(artifact.artifact_key)
+        return reclaimed
+    finally:
+        repository.release_lease(artifact.artifact_key, owner)
+
+
 def enforce_shared_cache_budget(
     root: Path,
     repository: SqliteCacheCatalogRepository,
@@ -192,44 +247,20 @@ def enforce_shared_cache_budget(
     }
     candidates: list[tuple[CacheArtifactRecord, Path, int]] = []
     total = 0
-    for artifact in repository.list_artifacts():
-        landing = _safe_logical_dir(
-            Path(artifact.landing_path).absolute().parent, resolved_root
-        )
-        if landing is None:
-            continue
-        size = _filesystem_bytes(landing)
+    for artifact, landing, size in _stored_artifacts(repository, resolved_root):
         total += size
         if artifact.artifact_key not in pinned:
             candidates.append((artifact, landing, size))
 
     before = total
     removed = 0
-    for artifact, landing, observed_size in candidates:
+    for artifact, landing, size in candidates:
         if total <= max_bytes:
             break
-        owner = f"retention:{uuid4()}"
-        now = datetime.now(UTC)
-        if not repository.acquire_lease(
-            artifact.artifact_key,
-            owner,
-            now=now,
-            expires_at=now + _MAINTENANCE_LEASE,
-        ):
-            continue
-        try:
-            current = repository.get_artifact(artifact.artifact_key)
-            if current is None or current.generation_id != artifact.generation_id:
-                continue
-            reclaimed = _filesystem_bytes(landing) or observed_size
-            _remove(landing)
-            repository.delete_artifact(artifact.artifact_key)
-            # Source selection is provenance, not cached bytes. Keep it pinned;
-            # a later fetch must revalidate the same identity or fail closed.
+        reclaimed = _remove_artifact(repository, artifact, landing, size)
+        if reclaimed is not None:
             total = max(0, total - reclaimed)
             removed += 1
-        finally:
-            repository.release_lease(artifact.artifact_key, owner)
 
     return CachePruneResult(before, total, removed, garbage)
 
@@ -260,45 +291,19 @@ def prune_stale_project_artifacts(
     garbage = collect_shared_cache_garbage(root, repository)
     candidates: list[tuple[CacheArtifactRecord, Path, int]] = []
     total = 0
-    for artifact in repository.list_artifacts():
-        landing = _safe_logical_dir(
-            Path(artifact.landing_path).absolute().parent, resolved_root
-        )
-        if landing is None:
-            continue
-        size = _filesystem_bytes(landing)
+    for artifact, landing, size in _stored_artifacts(repository, resolved_root):
         total += size
         candidates.append((artifact, landing, size))
 
     before = total
     removed = 0
-    for artifact, landing, observed_size in candidates:
-        if artifact.last_accessed_at >= accessed_before:
-            continue
-        owner = f"retention:{uuid4()}"
-        now = datetime.now(UTC)
-        if not repository.acquire_lease(
-            artifact.artifact_key,
-            owner,
-            now=now,
-            expires_at=now + _MAINTENANCE_LEASE,
-        ):
-            continue
-        try:
-            current = repository.get_artifact(artifact.artifact_key)
-            if (
-                current is None
-                or current.generation_id != artifact.generation_id
-                or current.last_accessed_at >= accessed_before
-            ):
-                continue
-            reclaimed = _filesystem_bytes(landing) or observed_size
-            _remove(landing)
-            repository.delete_artifact(artifact.artifact_key)
+    for artifact, landing, size in candidates:
+        reclaimed = _remove_artifact(
+            repository, artifact, landing, size, accessed_before=accessed_before
+        )
+        if reclaimed is not None:
             total = max(0, total - reclaimed)
             removed += 1
-        finally:
-            repository.release_lease(artifact.artifact_key, owner)
 
     return CachePruneResult(before, total, removed, garbage)
 

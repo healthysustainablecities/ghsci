@@ -21,6 +21,7 @@ from ghsci.api.map_generation import published_snapshot
 from ghsci.catalog.attribution import Credit, read_credits
 from ghsci.settings import ProjectConfig
 from ghsci.settings.draft import stored_project_config
+from ghsci.storage.errors import PreconditionFailedError
 
 
 def published_generation(
@@ -33,6 +34,19 @@ def published_generation(
         return None
     published, snapshot = found
     return published.output.phase_run_id, stored_project_config(snapshot.config_json)
+
+
+def require_published_generation(
+    request: Request, project_id: UUID
+) -> tuple[str, ProjectConfig]:
+    """``published_generation``, or 409 before one is published."""
+    found = published_generation(request, project_id)
+    if found is None:
+        raise PreconditionFailedError(
+            "the project has no published analysis yet",
+            context={"project_id": str(project_id)},
+        )
+    return found
 
 
 def published_credits(
@@ -62,4 +76,9 @@ def credit_links(credits: list[Credit], project_id: UUID) -> str:
     return ", ".join(links)
 
 
-__all__ = ["credit_links", "published_credits", "published_generation"]
+__all__ = [
+    "credit_links",
+    "published_credits",
+    "published_generation",
+    "require_published_generation",
+]

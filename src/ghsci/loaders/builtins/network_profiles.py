@@ -61,16 +61,6 @@ class NetworkProfileSpec(BaseModel):
             for rule in self.exclusions
         )
 
-    @property
-    def overpass_filter(self) -> str:
-        """Render the equivalent Overpass filter for parity/reference tools."""
-
-        required = "".join(f'["{key}"]' for key in self.required_tags)
-        excluded = "".join(
-            f'["{rule.key}"!~"{rule.pattern}"]' for rule in self.exclusions
-        )
-        return required + excluded
-
 
 def _rules(*items: tuple[str, str]) -> tuple[ExcludeTagRegex, ...]:
     return tuple(ExcludeTagRegex(key=key, pattern=pattern) for key, pattern in items)

@@ -20,7 +20,10 @@ from typing import Any
 
 import duckdb
 
-from ghsci.storage._fk import inactive_feature_ids_error, unknown_feature_ids_error
+from ghsci.storage._fk import (
+    require_current_features,
+    unknown_feature_ids_error,
+)
 
 
 def aware(dt: Any) -> Any:
@@ -251,10 +254,4 @@ def validate_feature_ids_current(
         f"SELECT id, is_current FROM curated.feature WHERE id IN ({ph})",
         list(ids),
     ).fetchall()
-    found = {str(r[0]) for r in rows}
-    missing = ids - found
-    if missing:
-        raise unknown_feature_ids_error(entity, missing)
-    inactive = {str(fid) for fid, is_current in rows if not is_current}
-    if inactive:
-        raise inactive_feature_ids_error(entity, inactive)
+    require_current_features(entity, ids, rows)

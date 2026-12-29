@@ -76,7 +76,6 @@ from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.filters import (
     FeatureFilter,
     ThresholdFilter,
-    preapplied_filter_identities,
 )
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
@@ -839,9 +838,6 @@ class SamplePointLoader:
                 }
             },
             materialize_applied_rows=False,
-            preapplied_filter_identities=preapplied_filter_identities(
-                self.build_filters(ctx.params)
-            ),
         )
 
     def _emit_grid_origins(

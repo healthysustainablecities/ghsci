@@ -17,13 +17,13 @@ import pytest
 from shapely.geometry import LineString, Point
 
 from ghsci.indicators.builtins._accessibility_core import (
-    _batch_nearest_distance,
     _build_edge_index_tables,
     _build_rx_network_tables,
     _edge_traversal,
     _snap_points_to_edges,
     is_directed_graph,
 )
+from tests._support.nearest_distances import batch_nearest_distance
 
 pytestmark = pytest.mark.unit
 
@@ -99,7 +99,7 @@ def test_distance_is_origin_to_destination_not_the_reverse() -> None:
     graph, _kd, nid = _build_rx_network_tables(tables, bidirectional=False)
     index = _build_edge_index_tables(tables, nid, bidirectional=False)
 
-    distances = _batch_nearest_distance(
+    distances = batch_nearest_distance(
         rx_graph=graph,
         edge_index=index,
         destinations=[Point(0.0, 0.0)],  # at node 1
@@ -109,7 +109,7 @@ def test_distance_is_origin_to_destination_not_the_reverse() -> None:
     assert nid[2] not in distances and nid[3] not in distances
 
     # Mirror image: a destination at node 3 IS reachable from 1 and 2.
-    reachable = _batch_nearest_distance(
+    reachable = batch_nearest_distance(
         rx_graph=graph,
         edge_index=index,
         destinations=[Point(200.0, 0.0)],

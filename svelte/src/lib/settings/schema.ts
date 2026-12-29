@@ -49,3 +49,39 @@ export function numberRuleAt(schema: JsonSchema, path: string): NumberRule {
 		optional: !!(node.anyOf as JsonSchema[] | undefined)?.some(({ type }) => type === 'null')
 	};
 }
+
+/** Every form a value can take, their references followed. */
+function forms(schema: JsonSchema, node: JsonSchema): JsonSchema[] {
+	const own = follow(schema, node);
+	const options = (own.anyOf ?? own.oneOf) as JsonSchema[] | undefined;
+	return options ? options.flatMap((option) => forms(schema, option)) : [own];
+}
+
+/** The names in `value` that no form of it has, with dots. */
+export function unknownKeys(
+	schema: JsonSchema,
+	value: unknown,
+	nodes: JsonSchema[] = [schema],
+	at = ''
+): string[] {
+	if (!value || typeof value !== 'object') return [];
+	if (Array.isArray(value)) {
+		const items = nodes.flatMap(({ items }) => (items ? forms(schema, items as JsonSchema) : []));
+		return value.flatMap((item, index) => unknownKeys(schema, item, items, `${at}${index}.`));
+	}
+	const models = nodes.filter(
+		({ properties, additionalProperties }) => properties || additionalProperties
+	);
+	// Anything goes there, or nothing is said of it.
+	if (!models.length || models.some(({ additionalProperties }) => additionalProperties === true))
+		return [];
+	return Object.entries(value).flatMap(([key, held]) => {
+		const next = models.flatMap(({ properties, additionalProperties }) => {
+			const node = (properties as Record<string, JsonSchema> | undefined)?.[key];
+			return node || additionalProperties
+				? forms(schema, node ?? (additionalProperties as JsonSchema))
+				: [];
+		});
+		return next.length ? unknownKeys(schema, held, next, `${at}${key}.`) : [`${at}${key}`];
+	});
+}

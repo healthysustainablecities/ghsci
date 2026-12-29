@@ -158,11 +158,7 @@ function settingsFailure(subtype: string | null): SettingsFailure | null {
 }
 
 /** Codes where only an operator can help, and a user retry is actively unwise. */
-const OPERATOR_ONLY = new Set([
-	'worker_process_crash',
-	'runtime_incompatible',
-	'orchestration_invariant'
-]);
+const OPERATOR_ONLY = new Set(['worker_process_crash', 'orchestration_invariant']);
 
 /**
  * Map one failed step to its presentation.
@@ -203,9 +199,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			title:
 				step.error_code === 'worker_process_crash'
 					? m.run_failure_crash()
-					: step.error_code === 'runtime_incompatible'
-						? m.run_failure_server()
-						: m.run_failure_internal(),
+					: m.run_failure_internal(),
 			message,
 			action: 'operator',
 			showRetry: true

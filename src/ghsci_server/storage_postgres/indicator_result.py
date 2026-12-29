@@ -34,7 +34,11 @@ import pyarrow as pa
 from psycopg.types.json import Jsonb
 
 from ghsci.performance import task_performance_phase
-from ghsci.storage._fk import grid_rows_error, unknown_feature_ids_error
+from ghsci.storage._fk import (
+    grid_rows_error,
+    reject_duplicate_results,
+    unknown_feature_ids_error,
+)
 from ghsci.storage.errors import (
     DuplicateRunError,
     NotFoundError,
@@ -865,24 +869,9 @@ class PostgresIndicatorResultRepository:
         materialized: list[IndicatorResultRow],
         seen_feature_ids: set[str],
     ) -> int:
-        duplicate_feature_ids: set[str] = set()
-        for r in materialized:
-            fid = str(r.feature_id)
-            if fid in seen_feature_ids:
-                duplicate_feature_ids.add(fid)
-            else:
-                seen_feature_ids.add(fid)
-        if duplicate_feature_ids:
-            examples = sorted(duplicate_feature_ids)[:5]
-            raise PreconditionFailedError(
-                "indicator_result rows must be unique per "
-                f"(result_set_id, feature_id); duplicate feature_id(s): {examples}",
-                context={
-                    "result_set_id": str(result_set_id),
-                    "duplicate_feature_ids": examples,
-                    "duplicate_count": len(duplicate_feature_ids),
-                },
-            )
+        reject_duplicate_results(
+            result_set_id, (r.feature_id for r in materialized), seen_feature_ids
+        )
         with task_performance_phase("persist_results.validate_features"):
             self._validate_features_exist(
                 conn, {str(r.feature_id) for r in materialized}

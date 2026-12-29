@@ -7,11 +7,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Field } from '#lib/components/ui/field/index.js';
-	import {
-		FileField,
-		type StoredFile,
-		type UploadedFile
-	} from '#lib/components/ui/file-dropzone/index.js';
+	import { FileField, type StoredFile, type UploadedFile } from '#lib/components/upload/index.js';
 	import { TextField } from '#lib/components/ui/text-field/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { REPORT_LANGUAGES } from '#lib/report/languages.js';
@@ -44,12 +40,18 @@
 	}
 
 	function setLanguage(tag: string, on: boolean): void {
-		if (on) texts()[tag] ??= {};
-		else delete texts()[tag];
+		if (on) return void (texts()[tag] ??= {});
+		const removed = $state.snapshot(texts()[tag]);
+		delete texts()[tag];
+		if (Object.keys(removed ?? {}).length)
+			offerUndo(
+				m.report_settings_language_removed({ language: languageName(tag) }),
+				() => (texts()[tag] = removed)
+			);
 	}
 
 	let editing = $state('en');
-	const shown = $derived(selected.includes(editing) ? editing : selected[0]);
+	const shown = $derived(selected.includes(editing) ? editing : (selected[0] ?? 'en'));
 
 	/** Field, label, hint, and its lines when it takes more than one. */
 	const TEXT: [ReportTextField, () => string, () => string, number?][] = [
@@ -75,8 +77,8 @@
 	function placeholder(field: ReportTextField): string | undefined {
 		if (field === 'name') return projectStore.config.name;
 		const code = projectStore.config.country?.code;
-		if (field === 'country' && code)
-			return new Intl.DisplayNames([shown], { type: 'region' }).of(code);
+		if (field === 'country' && /^[A-Z]{2}$/.test(code ?? ''))
+			return new Intl.DisplayNames([shown], { type: 'region' }).of(code!);
 	}
 
 	function setText(field: ReportTextField, value: string): void {

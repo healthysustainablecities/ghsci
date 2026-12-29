@@ -165,3 +165,32 @@ test('a boundary layer gets a legend name from its file until one is written', a
 	undo();
 	expect(reporting()!.boundary_layers!.administrative!.source).toBe('IGN (2019)');
 });
+
+test('a language turned off comes back with its texts', async () => {
+	projectStore.config.reporting = { languages: { en: {}, es: { name: 'Turín' } } };
+	const screen = await mount();
+	await screen.getByRole('checkbox', { name: 'Spanish', exact: true }).click();
+	expect(Object.keys(reporting()!.languages!)).toEqual(['en']);
+	undo();
+	expect(reporting()!.languages!.es).toEqual({ name: 'Turín' });
+});
+
+test('a country or a language list that a project file got wrong does not break the page', async () => {
+	projectStore.config.country = { code: 'Italy' };
+	projectStore.config.reporting = { languages: {} };
+	const screen = await mount();
+	await expect.element(screen.getByLabelText('City name')).toBeVisible();
+});
+
+test('with the report off, a file dropped on it is not sent', async () => {
+	projectStore.config.reporting = { templates: [] };
+	const screen = await mount();
+	const files = new DataTransfer();
+	files.items.add(new File(['x'], 'cover.jpg'));
+	const area = screen.getByRole('button', { name: 'Cover photograph' });
+	await expect.element(area).toBeDisabled();
+	area
+		.element()
+		.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: files }));
+	expect(upload).not.toHaveBeenCalled();
+});

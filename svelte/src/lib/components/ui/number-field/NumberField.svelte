@@ -34,8 +34,12 @@
 		placeholder?: string;
 	} = $props();
 
-	// What is typed; the value's own again as soon as that changes.
-	let text = $derived(value === null ? '' : String(value));
+	// What is typed, as it is typed ("1.0" on the way to 1.05), while the value is still the
+	// one it stands for.
+	let typing = $state.raw<{ text: string; value: number | null } | null>(null);
+	const text = $derived(
+		typing?.value === value ? typing.text : value === null ? '' : String(value)
+	);
 
 	function problemOf(typed: number | null, unreadable: boolean): string | null {
 		if (typed === null && optional && !unreadable) return null;
@@ -58,9 +62,9 @@
 	}
 
 	function read(field: HTMLInputElement): void {
-		text = field.value;
 		const typed = field.value === '' ? null : field.valueAsNumber;
 		const problem = problemOf(typed, field.validity.badInput);
+		typing = { text: field.value, value: problem ? value : typed };
 		onproblem?.(problem);
 		if (!problem && typed !== value) onchange(typed);
 	}

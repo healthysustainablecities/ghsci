@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Field, type FieldControl } from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -78,13 +78,22 @@
 		say(said);
 		if (!said) set(text);
 	}
+	/** A link that is not in a sentence: a button's size on a touch screen. */
+	const ALONE = 'px-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11';
+
+	/** Focus goes on to the setting: the button is gone with the change. */
+	async function reset(): Promise<void> {
+		resetValue(id, projectStore.config, schema);
+		await tick();
+		document.getElementById(id)?.focus({ preventScroll: true });
+	}
 	// What was typed goes with its field.
 	$effect(() => () => void problems.delete(id));
 </script>
 
 {#snippet notes()}
 	{#if onretry}
-		<Button variant="link" size="xs" class="px-0" onclick={onretry}>{m.try_again()}</Button>
+		<Button variant="link" size="xs" class={ALONE} onclick={onretry}>{m.try_again()}</Button>
 	{/if}
 	{#if !shownError && needs(projectStore.config).includes(id)}
 		<p class="text-attention-foreground text-xs font-medium">{m.setting_needed()}</p>
@@ -97,9 +106,9 @@
 				<Button
 					variant="link"
 					size="xs"
-					class="touch-area h-auto px-0"
+					class={ALONE}
 					aria-label={m.setting_reset_label({ setting: setting.label() })}
-					onclick={() => resetValue(id, projectStore.config, schema)}
+					onclick={reset}
 				>
 					{m.setting_reset()}
 				</Button>

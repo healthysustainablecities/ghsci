@@ -348,7 +348,7 @@ def _validate(
     if "source_path" not in pop_params and "fetch" not in pop_params:
         raise UnresolvableConfigError(
             "No population raster has been provided. Upload a population "
-            "GeoTIFF in the Population section, choose a dataset to auto-"
+            "GeoTIFF under Data sources, choose a dataset to auto-"
             "download (GHSL / WorldPop), or set "
             "sources.population.params.source_path to a server-side raster, "
             "before applying.",

@@ -86,13 +86,14 @@
 	function onDrop(e: DragEvent): void {
 		e.preventDefault();
 		dragActive = false;
-		if (disabled) return;
+		// Its own, or a disabled fieldset's, which stops a press but not a drop.
+		if (input.matches(':disabled')) return;
 		accept_(e.dataTransfer?.files?.[0]);
 	}
 
 	function onDragOver(e: DragEvent): void {
 		e.preventDefault();
-		if (!disabled) dragActive = true;
+		if (!input.matches(':disabled')) dragActive = true;
 	}
 </script>
 

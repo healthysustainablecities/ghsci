@@ -15,13 +15,15 @@ from osmnx.graph import _create_graph
 
 from ghsci.spatial.columnar_fold import (
     NO_PATH,
-    ONEWAY_VALUES,
-    REVERSED_ONEWAY_VALUES,
     FoldedStreets,
     FoldGraph,
     build_arcs,
 )
 from ghsci.spatial.columnar_network import ColumnarNetworkBuildError  # noqa: F401
+from ghsci.storage.duckdb.osm_network import (
+    _ONEWAY_VALUES,
+    _REVERSED_ONEWAY_VALUES,
+)
 from ghsci.storage.interfaces.osm_network import OsmNetworkReadStats, RawWayTables
 
 Node = tuple[int, float, float]
@@ -60,14 +62,14 @@ def tables_from(nodes: list[Node], ways: list[Way]) -> RawWayTables:
         way_id=np.array([w for w, _, _ in ways], dtype=np.int64),
         way_oneway=np.array(
             [
-                tags.get("oneway") in ONEWAY_VALUES
+                tags.get("oneway") in _ONEWAY_VALUES
                 or tags.get("junction") == "roundabout"
                 for _, _, tags in ways
             ],
             dtype=bool,
         ),
         way_reversed=np.array(
-            [tags.get("oneway") in REVERSED_ONEWAY_VALUES for _, _, tags in ways],
+            [tags.get("oneway") in _REVERSED_ONEWAY_VALUES for _, _, tags in ways],
             dtype=bool,
         ),
         way_highway=np.array(

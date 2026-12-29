@@ -608,7 +608,7 @@ areas of a file that tiles the region to add up to it, and under legacy GHSCI 4.
 cannot, because the region counts its border cells whole and an area counts its share.
 Decided 2026-11-08 (Rossano): new projects default to the GHSCI method on the canonical
 grid, `methodology: legacy_v0` and `aggregation: {method: canonical}` (Settings ›
-Aggregation › Custom), where every grid value counts toward a boundary by the share of
+Study area › a worldwide grid), where every grid value counts toward a boundary by the share of
 the cell inside it ([ADR 0021](../adr/0021-one-cell-transfer-rule.md), Decisions 3 and 4).
 Legacy GHSCI 4.16 stays opt-in for parity (Settings › Study area, the standard grid) and keeps
 its figures: under it, Las Palmas 2025 still gives 379,235 people and 10,192 per km². On

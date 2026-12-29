@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import get_args
+from typing import Any, get_args
 
 import pytest
 
@@ -38,10 +38,19 @@ def test_resolve_profile_raises_on_unknown() -> None:
         resolve_profile("flying")
 
 
+def _overpass_filter(profile: Any) -> str:
+    """The profile as the Overpass filter OSMnx would send."""
+    required = "".join(f'["{key}"]' for key in profile.required_tags)
+    excluded = "".join(
+        f'["{rule.key}"!~"{rule.pattern}"]' for rule in profile.exclusions
+    )
+    return required + excluded
+
+
 @pytest.mark.unit
 def test_ghsci_profile_renders_published_filter_exactly() -> None:
     profile = NETWORK_PROFILES["ghsci_pedestrian"]
-    assert profile.overpass_filter == _LEGACY_PEDESTRIAN_FILTER
+    assert _overpass_filter(profile) == _LEGACY_PEDESTRIAN_FILTER
     assert profile.bidirectional is True
     assert profile.filter_version == "ghsci-pedestrian-v1"
 
@@ -84,7 +93,7 @@ def test_vendored_profiles_match_the_pinned_osmnx_filters(
 
     from osmnx._overpass import _get_network_filter
 
-    assert NETWORK_PROFILES[profile].overpass_filter == _get_network_filter(
+    assert _overpass_filter(NETWORK_PROFILES[profile]) == _get_network_filter(
         osmnx_network_type
     )
 

@@ -3,7 +3,6 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { TextField } from '#lib/components/ui/text-field/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { formatNumber } from '#lib/utils.js';
 
 	// A boundary as text: the corners of a rectangle, WKT or GeoJSON, told apart by how it
 	// starts.
@@ -13,11 +12,16 @@
 		onregion
 	}: { region: RegionInput; busy: boolean; onregion: (region: RegionInput) => void } = $props();
 
-	const plain = (n: number) => formatNumber(n, { useGrouping: false, maximumFractionDigits: 6 });
-	let text = $derived(
-		region.kind === 'bounds' && region.bbox ? region.bbox.map(plain).join(' ') : ''
-	);
-	let crs = $state('EPSG:4326');
+	// As it is read below, in every language: with decimal points.
+	function written(): string {
+		if (region.kind === 'wkt') return region.wkt ?? '';
+		if (region.kind === 'geojson') return JSON.stringify(region.geojson);
+		return region.kind === 'bounds' && region.bbox
+			? region.bbox.map((n) => +n.toFixed(6)).join(' ')
+			: '';
+	}
+	let text = $derived(written());
+	let crs = $derived((region.kind === 'wkt' && region.crs) || 'EPSG:4326');
 	let problem = $state<string | null>(null);
 
 	const trimmed = $derived(text.trim());

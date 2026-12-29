@@ -26,7 +26,6 @@ from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._input_resolver import point_features_of
 from ghsci.indicators._result_writer import batch_rows
 from ghsci.indicators.builtins._accessibility_config import SAMPLE_POINT_KEYS
-from ghsci.indicators.builtins._accessibility_core import _batch_nearest_distance
 from ghsci.indicators.builtins.accessibility import (
     DensityProducerParams,
     DistanceProducerParams,
@@ -53,6 +52,7 @@ from ghsci.storage.ids import (
     IngestionRunId,
 )
 from ghsci.storage.interfaces.feature import FeatureRow
+from tests._support.nearest_distances import batch_nearest_distance
 
 # ---------------------------------------------------------------------
 # Param models.
@@ -370,11 +370,11 @@ def _edge_index_for(tables: Any) -> Any:
 
 
 @pytest.mark.unit
-def test_batch_nearest_distance_uses_multi_source_dijkstra() -> None:
+def testbatch_nearest_distance_uses_multi_source_dijkstra() -> None:
     tables = _line_tables([(0, 100.0), (100, 100.0), (200, 100.0), (300, 0.0)])
     rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
     edge_index = _build_edge_index_tables(tables, nid_to_idx)
-    distances = _batch_nearest_distance(
+    distances = batch_nearest_distance(
         rx_graph=rx_graph,
         edge_index=edge_index,
         destinations=[sg.Point(200, 0)],
@@ -388,11 +388,11 @@ def test_batch_nearest_distance_uses_multi_source_dijkstra() -> None:
 
 
 @pytest.mark.unit
-def test_batch_nearest_distance_returns_min_across_sources() -> None:
+def testbatch_nearest_distance_returns_min_across_sources() -> None:
     tables = _line_tables([(0, 50.0), (50, 50.0), (100, 50.0), (150, 50.0), (200, 0.0)])
     rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
     edge_index = _build_edge_index_tables(tables, nid_to_idx)
-    distances = _batch_nearest_distance(
+    distances = batch_nearest_distance(
         rx_graph=rx_graph,
         edge_index=edge_index,
         destinations=[sg.Point(0, 0), sg.Point(200, 0)],
@@ -406,7 +406,7 @@ def test_batch_nearest_distance_returns_min_across_sources() -> None:
 
 
 @pytest.mark.unit
-def test_batch_nearest_distance_restores_graph_between_calls() -> None:
+def testbatch_nearest_distance_restores_graph_between_calls() -> None:
     """The search never touches the shared graph: its super-source is a row
     appended to a CSR copy, so the sibling producers reusing one rx_graph see
     no pollution."""
@@ -415,7 +415,7 @@ def test_batch_nearest_distance_restores_graph_between_calls() -> None:
     edge_index = _build_edge_index_tables(tables, nid_to_idx)
     n_nodes, n_edges = rx_graph.num_nodes(), rx_graph.num_edges()
     for _ in range(3):
-        _batch_nearest_distance(
+        batch_nearest_distance(
             rx_graph=rx_graph,
             edge_index=edge_index,
             destinations=[sg.Point(0, 0)],
@@ -426,7 +426,7 @@ def test_batch_nearest_distance_restores_graph_between_calls() -> None:
 
 
 @pytest.mark.unit
-def test_batch_nearest_distance_dijkstra_is_bounded(
+def testbatch_nearest_distance_dijkstra_is_bounded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Bounded search: the radius reaches scipy's Dijkstra as ``limit``, so a
@@ -449,7 +449,7 @@ def test_batch_nearest_distance_dijkstra_is_bounded(
         return real_dijkstra(*args, **kwargs)
 
     monkeypatch.setattr(csgraph, "dijkstra", traced_dijkstra)
-    distances = _batch_nearest_distance(
+    distances = batch_nearest_distance(
         rx_graph=rx_graph,
         edge_index=edge_index,
         destinations=[sg.Point(0, 0)],
@@ -1263,7 +1263,7 @@ def test_a_destination_off_the_network_charges_the_walk_along_the_street() -> No
     rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
     edge_index = _build_edge_index_tables(tables, nid_to_idx)
 
-    distances = _batch_nearest_distance(
+    distances = batch_nearest_distance(
         rx_graph=rx_graph,
         edge_index=edge_index,
         destinations=[sg.Point(150, 10)],
@@ -1321,7 +1321,7 @@ def test_a_reversed_edge_geometry_does_not_swap_the_two_offsets() -> None:
     rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
     edge_index = _build_edge_index_tables(tables, nid_to_idx)
 
-    distances = _batch_nearest_distance(
+    distances = batch_nearest_distance(
         rx_graph=rx_graph,
         edge_index=edge_index,
         destinations=[sg.Point(10, 5)],
@@ -1357,7 +1357,7 @@ def test_a_multilinestring_edge_geometry_falls_back_to_the_straight_line() -> No
     rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
     edge_index = _build_edge_index_tables(tables, nid_to_idx)  # must not raise
 
-    distances = _batch_nearest_distance(
+    distances = batch_nearest_distance(
         rx_graph=rx_graph,
         edge_index=edge_index,
         destinations=[sg.Point(25, 5)],

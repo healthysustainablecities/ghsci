@@ -413,9 +413,7 @@ def _build_z_component(z: _ZComponent) -> tuple[dict[str, Any], KernelBody]:
     ), body
 
 
-_REGISTERED_Z_COMPONENTS = register_from_table(
-    _Z_COMPONENTS, _build_z_component, module=__name__
-)
+register_from_table(_Z_COMPONENTS, _build_z_component, module=__name__)
 
 
 # ---- 3.5 + 3.6: comparisons with the 25-city reference (grid) ---------
@@ -573,9 +571,7 @@ def _build_reference_flag(flag: ReferenceFlag) -> tuple[dict[str, Any], KernelBo
     ), body
 
 
-_REGISTERED_REFERENCE_FLAGS = register_from_table(
-    REFERENCE_FLAGS, _build_reference_flag, module=__name__
-)
+register_from_table(REFERENCE_FLAGS, _build_reference_flag, module=__name__)
 
 
 def published_thresholds(sets: Mapping[str, Any]) -> dict[str, float]:

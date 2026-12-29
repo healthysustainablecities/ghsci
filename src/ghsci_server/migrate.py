@@ -482,7 +482,7 @@ def _publish_map(project: ProjectBackend, source: Path, target: Path) -> list[st
 def _unreadable(layer: _Layer, problem: str) -> MigrationError:
     return MigrationError(
         f"the grid layer {layer.name!r}, grid/{layer.digest}.tif, is {problem}. Open "
-        "the project in the desktop app, repair it in Settings, Maintenance, run it "
+        "the project in the desktop app, repair it in Settings, Reset and delete, run it "
         "again, or clear its results there, and re-run this"
     )
 

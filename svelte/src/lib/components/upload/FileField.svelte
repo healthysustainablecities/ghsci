@@ -13,7 +13,7 @@
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { formatBytes } from '#lib/utils.js';
-	import FileDropzone from './FileDropzone.svelte';
+	import { FileDropzone } from '#lib/components/ui/file-dropzone/index.js';
 
 	// A file sent to the server when it is chosen. It shows the one the settings have
 	// (`stored`), which stays until another has arrived. What each kind of file may be is
@@ -24,7 +24,7 @@
 		onfile,
 		onremove,
 		check,
-		disabled = false,
+		busy = $bindable(false),
 		...control
 	}: Partial<FieldControl> & {
 		kind: UploadKind;
@@ -33,7 +33,8 @@
 		onremove?: () => void;
 		/** Why a file that arrived cannot be used here; null when it can. */
 		check?: (result: UploadResult) => string | null;
-		disabled?: boolean;
+		/** While a file is being sent, which ends with this field. */
+		busy?: boolean;
 	} = $props();
 
 	const profiles = uploadProfilesQuery();
@@ -51,7 +52,8 @@
 	/** The button that was pressed is gone: focus goes on to the one in its place. */
 	async function passFocus(id: string | undefined): Promise<void> {
 		await tick();
-		if (id && document.activeElement === document.body) document.getElementById(id)?.focus();
+		if (id && document.activeElement === document.body)
+			document.getElementById(id)?.focus({ preventScroll: true });
 	}
 
 	async function send(file: File): Promise<void> {
@@ -59,6 +61,7 @@
 		const mine = () => sending?.stop === stop;
 		sending = { filename: file.name, share: 0, stop };
 		failure = null;
+		busy = true;
 		void passFocus(`${uid}-cancel`);
 		try {
 			const result = await uploadFile(file, kind, {
@@ -77,6 +80,7 @@
 		} finally {
 			if (mine()) {
 				sending = null;
+				busy = false;
 				void passFocus(control.id);
 			}
 		}
@@ -96,8 +100,8 @@
 	</div>
 {/snippet}
 
-{#if sending}
-	{@const { filename, share, stop } = sending}
+{#snippet progress()}
+	{@const { filename, share, stop } = sending!}
 	{#snippet cancel()}
 		<Button id="{uid}-cancel" variant="ghost" size="sm" onclick={() => stop.abort()}>
 			{m.upload_cancel()}
@@ -107,48 +111,48 @@
 		{@render row(filename, null, cancel)}
 		<Progress value={Math.round(share * 100)} aria-label={m.upload_uploading({ filename })} />
 	</div>
-{:else}
-	{#snippet present(choose: () => void)}
-		{#snippet actions()}
+{/snippet}
+
+{#snippet present(choose: () => void)}
+	{#snippet actions()}
+		<Button
+			variant="ghost"
+			size="sm"
+			id={control.id}
+			aria-label={m.upload_replace_label({ filename: stored!.filename })}
+			aria-describedby={control['aria-describedby']}
+			onclick={choose}
+		>
+			{m.upload_replace()}
+		</Button>
+		{#if onremove}
 			<Button
 				variant="ghost"
 				size="sm"
-				{disabled}
-				id={control.id}
-				aria-label={m.upload_replace_label({ filename: stored!.filename })}
-				aria-describedby={control['aria-describedby']}
-				onclick={choose}
+				aria-label={m.upload_remove_label({ filename: stored!.filename })}
+				onclick={() => {
+					onremove();
+					void passFocus(control.id);
+				}}
 			>
-				{m.upload_replace()}
+				{m.upload_remove()}
 			</Button>
-			{#if onremove}
-				<Button
-					variant="ghost"
-					size="sm"
-					{disabled}
-					aria-label={m.upload_remove_label({ filename: stored!.filename })}
-					onclick={() => {
-						onremove();
-						void passFocus(control.id);
-					}}
-				>
-					{m.upload_remove()}
-				</Button>
-			{/if}
-		{/snippet}
-		{@render row(
-			stored!.filename,
-			stored!.sizeBytes ? formatBytes(stored!.sizeBytes) : null,
-			actions
-		)}
+		{/if}
 	{/snippet}
-	<FileDropzone
-		{...control}
-		accept={profile?.accept}
-		maxSizeBytes={profile?.max_size_bytes}
-		{disabled}
-		{error}
-		onselect={send}
-		children={stored ? present : undefined}
-	/>
-{/if}
+	{@render row(
+		stored!.filename,
+		stored!.sizeBytes ? formatBytes(stored!.sizeBytes) : null,
+		actions
+	)}
+{/snippet}
+
+<!-- While sending too: a file dropped then would otherwise open in the browser. -->
+<FileDropzone
+	{...control}
+	accept={profile?.accept}
+	maxSizeBytes={profile?.max_size_bytes}
+	disabled={!!sending}
+	{error}
+	onselect={send}
+	children={sending ? progress : stored ? present : undefined}
+/>

@@ -1872,7 +1872,7 @@ The values on the grid are files, `data/artifacts/<project>/grid/`, and they are
 data. The tool checks each one the project uses against its digest, and copies it
 when the server has another data folder. A missing or damaged file stops the move
 of that project, by name, and nothing of it stays on the server: open the project
-on the desktop, repair it in Settings, Maintenance, run it again, and repeat the
+on the desktop, repair it in Settings, Reset and delete, run it again, and repeat the
 move. A run makes only the results of its own travel mode again; for a lost result of
 another one, clear the project's results first. The map's records are made on the
 server at the end. With another data folder, copy `global.sqlite`, the uploads and

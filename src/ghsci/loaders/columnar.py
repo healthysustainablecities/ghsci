@@ -16,9 +16,8 @@ between those loaders and the runner/storage:
   row emit produced — same objects field-for-field — so ``derive()`` keeps
   its historical row contract for tests and direct callers, and parity
   between the two forms is definitional, not re-implemented.
-- ``apply_filters_columnar`` mirrors ``loaders.filters.apply_filters``
-  (ThresholdFilter semantics) over the columnar form, cascading dropped
-  features to their relationships and grid layers.
+- A columnar loader applies its own filters while it builds the columns; the
+  runner's Filter phase is for rows.
 
 Scope note: this is deliberately NOT a general replacement for
 ``CuratedWriteBatch`` — only uniform single-feature-type batches use it,
@@ -27,16 +26,14 @@ which is precisely the metro-scale shape. Everything else keeps rows.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import numpy as np
 
-from ghsci.loaders.filters import FeatureFilter, FilterIdentity
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.spatial.lattice import Lattice
 from ghsci.storage.grid_layers import GridLayerWrite
@@ -143,8 +140,6 @@ class ColumnarCuratedBatch:
     rebuilding millions of Python objects immediately after bulk insertion.
     Upstream-producing columnar loaders keep the compatibility default.
     """
-    preapplied_filter_identities: frozenset[FilterIdentity] = frozenset()
-    """Exact, versioned filter policies already applied before row encoding."""
     required_artifacts: list[RequiredArtifact] = field(default_factory=list)
 
     @property
@@ -187,96 +182,10 @@ def batch_counts(
     )
 
 
-def apply_filters_columnar(
-    batch: ColumnarCuratedBatch, filters: list[FeatureFilter]
-) -> ColumnarCuratedBatch:
-    """Columnar mirror of ``loaders.filters.apply_filters``: drop features any
-    filter rejects, cascading their relationships and their values in the grid
-    layers. A filter reads a feature's attributes and, under its key, its value in
-    each layer."""
-    if not filters:
-        return batch
-
-    class _Feature:
-        __slots__ = ("attributes_json",)
-
-        def __init__(self, attrs: dict[str, Any]) -> None:
-            self.attributes_json = attrs
-
-    f = batch.features
-    values: dict[Any, dict[str, float | None]] = {}
-    for layer in batch.grid_layers:
-        for fid, value in zip(layer.feature_ids, layer.values.tolist(), strict=True):
-            values.setdefault(fid, {})[layer.attribute_key] = (
-                None if math.isnan(value) else value
-            )
-    seen = (
-        _Feature({**attrs, **values.get(fid, {})})
-        for fid, attrs in zip(f.ids, f.attributes_json, strict=True)
-    )
-    keep = np.fromiter(
-        (all(flt.keep(feature) for flt in filters) for feature in seen),  # type: ignore[arg-type]
-        dtype=np.bool_,
-        count=len(f),
-    )
-    if keep.all():
-        return batch
-
-    kept_idx = np.flatnonzero(keep)
-    old_to_new = np.full(len(f), -1, dtype=np.int64)
-    old_to_new[kept_idx] = np.arange(kept_idx.size)
-
-    features = ColumnarFeatures(
-        ids=[f.ids[i] for i in kept_idx],
-        geometry_wkb=[f.geometry_wkb[int(i)] for i in kept_idx],
-        source_record_ref=[f.source_record_ref[i] for i in kept_idx],
-        attributes_json=[f.attributes_json[int(i)] for i in kept_idx],
-        feature_type_id=f.feature_type_id,
-        type_slug=f.type_slug,
-        source_id=f.source_id,
-        ingestion_run_id=f.ingestion_run_id,
-        valid_from=f.valid_from,
-        name=f.name,
-    )
-
-    kept_ids = set(features.ids)
-    grid_layers = []
-    for layer in batch.grid_layers:
-        kept = [i for i, fid in enumerate(layer.feature_ids) if fid in kept_ids]
-        grid_layers.append(
-            replace(
-                layer,
-                feature_ids=[layer.feature_ids[i] for i in kept],
-                values=layer.values[kept],
-            )
-        )
-
-    relationships = batch.relationships
-    if relationships is not None:
-        r_keep = keep[relationships.child_idx]
-        relationships = ColumnarRelationships(
-            parent_ids=[
-                p for p, k in zip(relationships.parent_ids, r_keep, strict=True) if k
-            ],
-            child_idx=old_to_new[relationships.child_idx[r_keep]],
-            relationship_kind=relationships.relationship_kind,
-            derived_from_ingestion_run_id=relationships.derived_from_ingestion_run_id,
-            valid_from=relationships.valid_from,
-        )
-
-    return replace(
-        batch,
-        features=features,
-        relationships=relationships,
-        grid_layers=grid_layers,
-    )
-
-
 __all__ = [
     "ColumnarCuratedBatch",
     "ColumnarFeatures",
     "ColumnarRelationships",
-    "apply_filters_columnar",
     "batch_counts",
 ]
 

@@ -38,10 +38,9 @@ test.describe('Project overview', () => {
 	});
 
 	test('every route it offers actually resolves', async ({ page, project }) => {
-		// The only tier that catches this class of bug. `readiness.firstMissingHref`
-		// is relative by contract ('settings/region'), and three call sites used it
-		// unscoped — which renders happily in a component test and resolves to
-		// /projects/settings/region once a real router sees it.
+		// The only tier that catches this class of bug. A link without the
+		// project in it renders happily in a component test and resolves to
+		// /projects/settings/… once a real router sees it.
 		await page.goto(`/projects/${project.id}`);
 		await waitForMapReady(page);
 

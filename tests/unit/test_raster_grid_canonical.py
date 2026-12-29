@@ -1598,7 +1598,7 @@ def test_an_uploaded_raster_claims_no_vintage_and_no_fetch(tmp_path: Path) -> No
     batch = RasterGridLoader().derive(ctx, {"region": _region_upstream(_aoi_4326())})
 
     assert batch.details_json["allocation_manifest"]["vintage"] is None
-    # The standard grid refused anything that was not that dataset, so it is proven.
+    # The worldwide grid refused anything that was not that dataset, so it is proven.
     assert batch.details_json["population_source"] == {
         "dataset_id": "ghs_pop_2023a",
         "certified": True,

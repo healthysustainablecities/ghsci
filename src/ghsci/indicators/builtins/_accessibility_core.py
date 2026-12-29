@@ -411,36 +411,6 @@ def _interpolate_density(
     return v1 if v1 is not None else v2
 
 
-def _batch_nearest_distance(
-    *,
-    rx_graph: Any,
-    edge_index: _EdgeIndex,
-    destinations: list[shapely.geometry.Point],
-    max_distance_m: float,
-    policy: Any = None,
-) -> dict[int, float]:
-    """``{node: distance}`` for every node within reach of a destination: the
-    mapping form of :func:`nearest_destination_distances`, for callers that look
-    nodes up one at a time."""
-    return reached_distances(
-        nearest_destination_distances(
-            rx_graph=rx_graph,
-            edge_index=edge_index,
-            destinations=destinations,
-            max_distance_m=max_distance_m,
-            policy=policy,
-        )
-    )
-
-
-def reached_distances(distances: Any) -> dict[int, float]:
-    """``{node: distance}`` for the finite entries of a per-node distance array."""
-    import numpy as np
-
-    reached = np.flatnonzero(np.isfinite(distances))
-    return dict(zip(reached.tolist(), distances[reached].tolist(), strict=True))
-
-
 def nearest_destination_distances(
     *,
     rx_graph: Any,
@@ -1166,7 +1136,6 @@ __all__ = [
     "_DestSnap",
     "_EdgeIndex",
     "_SPEndpoints",
-    "_batch_nearest_distance",
     "_bounded_dijkstra_distances",
     "_build_edge_index_tables",
     "_build_rx_network_tables",
@@ -1176,5 +1145,4 @@ __all__ = [
     "_reproject",
     "_snap_points_to_edges",
     "nearest_destination_distances",
-    "reached_distances",
 ]

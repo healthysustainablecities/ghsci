@@ -60,10 +60,17 @@ export function defaultOf(id: SettingId, config: ProjectDraftConfig, schema: Jso
 	return as ? as.read(value) : value;
 }
 
+/** What a run uses for a setting the project file leaves out: the server's own default grid,
+ *  which is not a new project's, and what goes with it. */
+const leftOut = (path: string, config: ProjectDraftConfig, schema: JsonSchema): unknown =>
+	path === 'aggregation'
+		? canonicalGrid()
+		: storedDefault(path, { ...config, aggregation: canonicalGrid() }, schema);
+
 export function valueOf(id: SettingId, config: ProjectDraftConfig, schema: JsonSchema): unknown {
 	const { path, stored: as } = settingOf(id);
-	const value = stored(config, path);
-	if (value === undefined) return defaultOf(id, config, schema);
+	let value = stored(config, path);
+	if (value === undefined) value = leftOut(path, config, schema);
 	return as ? as.read(value) : value;
 }
 
@@ -112,5 +119,5 @@ export function restoreDefaults(config: ProjectDraftConfig, schema: JsonSchema):
 	problems.clear();
 }
 
-/** Why what is typed in a setting was not saved. */
-export const problems = new SvelteMap<SettingId, string>();
+/** Why what is typed in a setting, or in the project file, was not saved. */
+export const problems = new SvelteMap<SettingId | 'file', string>();

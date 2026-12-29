@@ -270,20 +270,6 @@ class TileReadTimeout(StorageError):
     status = 503
 
 
-class RuntimeIncompatibleError(StorageError):
-    """The process is running a DuckDB build or configuration that has not been
-    validated for the geometry write path.
-
-    503 rather than 409: this is an unavailable/misconfigured runtime, not a
-    conflict with the client's request, and no amount of client retrying fixes
-    it. Raised at run admission so a mismatch fails fast without opening a
-    project database or creating a run — reads are unaffected and keep serving.
-    """
-
-    code = "runtime_incompatible"
-    status = 503
-
-
 class OrchestrationInvariantError(StorageError):
     """An orchestration invariant was violated — e.g. a task marked ``failed``
     with no ``FailureEnvelope`` to explain it.
@@ -337,7 +323,6 @@ __all__ = [
     "OrchestrationInvariantError",
     "PreconditionFailedError",
     "ProjectDbUnavailableError",
-    "RuntimeIncompatibleError",
     "ScenarioImmutabilityError",
     "StorageError",
     "TileReadTimeout",

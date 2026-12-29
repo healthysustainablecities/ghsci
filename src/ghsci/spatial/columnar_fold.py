@@ -42,13 +42,6 @@ Int64 = npt.NDArray[np.int64]
 Float64 = npt.NDArray[np.float64]
 Bool = npt.NDArray[np.bool_]
 
-# OSMnx's ``_add_paths``: the values of the ``oneway`` tag that make a way one-way,
-# and those among them that mean "against the order of its nodes". The reader has
-# already turned them into booleans; they are named here so a change in OSMnx shows
-# up in the tests that compare this module with it.
-ONEWAY_VALUES = frozenset({"yes", "true", "1", "-1", "reverse", "T", "F"})
-REVERSED_ONEWAY_VALUES = frozenset({"-1", "reverse", "T"})
-
 NO_PATH = -1
 
 
@@ -184,19 +177,6 @@ def _keys(u: Int64, v: Int64, nodes: int, earlier: Int64 | None = None) -> Int64
     key = np.empty(pair_code.shape[0], dtype=np.int64)
     key[by_pair] = np.arange(pair_code.shape[0]) - first_of_pair
     return key if earlier is None else key + earlier
-
-
-def successors_in_order(graph: FoldGraph) -> tuple[Int64, Int64, Int64]:
-    """The graph's adjacency as ``(node, successor, key)`` rows in the order
-    ``G.edges(keys=True)`` visits them: nodes in order, each node's successors by the
-    first arc that reached them, each pair's keys in order. The seed of the walk's
-    adjacency and the form the tests compare with OSMnx's graph."""
-    pair_code = graph.u * graph.nodes + graph.v
-    _, first_arrival, inverse = np.unique(
-        pair_code, return_index=True, return_inverse=True
-    )
-    order = np.lexsort((graph.key, first_arrival[inverse], graph.u))
-    return graph.u[order], graph.v[order], graph.key[order]
 
 
 # ---------------------------------------------------------------------------- subgraphs

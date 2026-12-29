@@ -27,6 +27,7 @@ vi.mock('#lib/components/region/RegionMap.svelte', async () => ({
 
 import { problems } from '#lib/settings/draft.svelte.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
+import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
 import { applyGrid, defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import Harness from '../SettingsPageTestHarness.svelte';
 import Page from './+page.svelte';
@@ -354,4 +355,61 @@ test("a method that is not the grid's is listed, and goes back to it", async () 
 	await screen.getByRole('button', { name: /Reset.*Method version/ }).click();
 	expect(projectStore.config.methodology).toBe('legacy_v4_16');
 	await expect.element(screen.getByText('Method version')).not.toBeInTheDocument();
+});
+
+test.each([
+	{
+		kind: 'bounds' as const,
+		bbox: [-15.468, 28.05, -15.38, 28.18] as [number, number, number, number]
+	},
+	{ kind: 'wkt' as const, wkt: 'POLYGON((0 0, 0 1, 1 1, 0 0))', crs: 'EPSG:32628' },
+	{ kind: 'geojson' as const, geojson: { type: 'Polygon', coordinates: [[[1.5, 1]]] } }
+])('a boundary given as text is there to correct, in Spanish too: $kind', async (given) => {
+	const locale = getLocale();
+	overwriteGetLocale(() => 'es');
+	try {
+		projectStore.config.region = { ...given, buffer_m: 1600 };
+		const screen = await open();
+		await screen.getByRole('button', { name: 'Usar esta área' }).click();
+		await expect.poll(() => toast.success.mock.calls.length).toBe(1);
+		expect(region()).toEqual({ ...given, buffer_m: 1600 });
+	} finally {
+		overwriteGetLocale(() => locale);
+	}
+});
+
+test('what is chosen while a boundary is read stays chosen', async () => {
+	let arrive: (value: unknown) => void = () => {};
+	answer((path) => (path === RESOLVE ? new Promise((resolve) => (arrive = resolve)) : null));
+	const screen = await open();
+	await pick(screen);
+	await expect.poll(() => calls(RESOLVE).length).toBe(1);
+	const file = screen.getByRole('radio', { name: 'A file' });
+	await file.click();
+	arrive({
+		data: summary({
+			osm_type: 'relation',
+			osm_id: LAS_PALMAS.osm_id,
+			region: asRegion(LAS_PALMAS)
+		})
+	});
+	await expect.poll(() => region().osm_id).toBe(LAS_PALMAS.osm_id);
+	await expect.element(file).toBeChecked();
+});
+
+test('Restore is not undone by a boundary still being read', async () => {
+	projectStore.config.region = asRegion(TURIN);
+	let arrive: (value: unknown) => void = () => {};
+	const screen = await open();
+	await pick(screen);
+	await expect.element(screen.getByRole('button', { name: 'Restore' })).toBeVisible();
+	answer((path) => (path === PREVIEW ? new Promise((resolve) => (arrive = resolve)) : null));
+	await screen.getByRole('radio', { name: 'Coordinates or pasted text' }).click();
+	await screen.getByRole('textbox', { name: 'Coordinates, WKT or GeoJSON' }).fill('10 45 11 46');
+	await screen.getByRole('button', { name: 'Use this area' }).click();
+	const late = arrive;
+	await screen.getByRole('button', { name: 'Restore' }).click();
+	late({ data: summary() });
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	expect(region()).toEqual(asRegion(TURIN));
 });

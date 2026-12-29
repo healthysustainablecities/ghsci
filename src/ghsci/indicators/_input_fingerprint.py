@@ -269,20 +269,14 @@ def compute_input_fingerprint(
             entry["parents"] = sorted(
                 (str(child), str(parent)) for child, parent in resolved.data.items()
             )
-            if resolved.relationships:
-                entry["relationships"] = sorted(
-                    _relationship_lineage_tuple(r) for r in resolved.relationships
-                )
+            _add_relationships(entry, resolved)
             payload["inputs"][alias] = entry
             continue
         if isinstance(declared, FeatureAttributeInput):
             entry["attribute_values"] = _attribute_fingerprint_items(
                 resolved.data, grouped=declared.grouped_by is not None
             )
-            if resolved.relationships:
-                entry["relationships"] = sorted(
-                    _relationship_lineage_tuple(r) for r in resolved.relationships
-                )
+            _add_relationships(entry, resolved)
             payload["inputs"][alias] = entry
             continue
         # For ``IndicatorResultInput``, identity is the digest of the values the
@@ -321,10 +315,7 @@ def compute_input_fingerprint(
         else:
             row_iter = _iter_rows_for_fingerprint(resolved.data)
             entry["rows"] = sorted(_row_lineage_tuple(r) for r in row_iter)
-        if resolved.relationships:
-            entry["relationships"] = sorted(
-                _relationship_lineage_tuple(r) for r in resolved.relationships
-            )
+        _add_relationships(entry, resolved)
         # What a weighted_mean weighed by under a scenario: values, as a fraction or a
         # grid's population can change with no row of its own to show it. The whole
         # set, not only the cells that took part: over-invalidation is safe. ``None``
@@ -389,6 +380,13 @@ def _iter_rows_for_fingerprint(data: Any) -> Iterator[HasLineage]:
             yield from group_rows
     else:
         yield from data
+
+
+def _add_relationships(entry: dict[str, Any], resolved: Any) -> None:
+    if resolved.relationships:
+        entry["relationships"] = sorted(
+            _relationship_lineage_tuple(r) for r in resolved.relationships
+        )
 
 
 def _relationship_lineage_tuple(rel: HasRelationshipLineage) -> tuple[str, str]:

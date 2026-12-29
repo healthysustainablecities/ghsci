@@ -21,7 +21,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.api.attribution import published_generation
+from ghsci.api.attribution import require_published_generation
 from ghsci.api.class_counts import (
     cell_class_counts,
     checked_breaks,
@@ -196,14 +196,8 @@ async def get_access_view(
         raise NotFoundError("unknown destination", context={"key": key})
 
     def _read() -> AccessViewResponse:
-        built = published_generation(request, project_id)
-        if built is None:
-            raise PreconditionFailedError(
-                "the project has no published analysis yet",
-                context={"project_id": str(project_id)},
-            )
         # The points, squares, people and shares change only with a data preparation.
-        generation, config = built
+        generation, config = require_published_generation(request, project_id)
         network_mode = config.street_network.profile
         area_name = config.own_areas.original_filename if config.own_areas else None
         results = get_control_plane(request).phase_output.get_current(

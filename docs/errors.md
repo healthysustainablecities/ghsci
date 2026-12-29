@@ -147,7 +147,7 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 
 | Code | Status | Meaning and what to do |
 | --- | --- | --- |
-| <a id="gtfs_no_study_area"></a>`gtfs_no_study_area` | 409 | Timetables are found for the study area, and the project has none yet. Set it under Region. |
+| <a id="gtfs_no_study_area"></a>`gtfs_no_study_area` | 409 | Timetables are found for the study area, and the project has none yet. Set it under Study area. |
 | <a id="gtfs_catalogue_unavailable"></a>`gtfs_catalogue_unavailable` | 503 | The timetable catalogue cannot be reached and no copy is cached. Retry after `Retry-After`. |
 | <a id="gtfs_feed_unreadable"></a>`gtfs_feed_unreadable` | 422 | The timetable's file could not be downloaded, or is not a GTFS zip. |
 | <a id="gtfs_checked_on_add"></a>`gtfs_checked_on_add` | 422 | The timetable's server sends its file whole, so it is checked once added. |
@@ -164,7 +164,6 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 | <a id="maintenance_in_progress"></a>`maintenance_in_progress` | 503 | A factory reset or a deployment holds the server; changes are refused, reads still work. Retry after `Retry-After`. `context.reason`. |
 | <a id="maintenance_unsafe_configuration"></a>`maintenance_unsafe_configuration` | 409 | A configured reset target failed its safety check; nothing was changed. `context.categories`. |
 | <a id="maintenance_cleanup_failed"></a>`maintenance_cleanup_failed` | 500 | A reset could not clear every target. It is safe to retry. `context.categories`. |
-| <a id="runtime_incompatible"></a>`runtime_incompatible` | 503 | The server runs a database build not validated for this operation. Tell the operator. |
 | <a id="internal_error"></a>`internal_error` | 500 | An unexpected error. `detail` carries a reference to quote to the operator. |
 | <a id="db_invalidated"></a>`db_invalidated` | 500 | A fatal database error left the database unusable until it is reopened. Tell the operator. |
 | <a id="orchestration_invariant"></a>`orchestration_invariant` | 500 | An internal invariant of the run machinery failed. Tell the operator. |

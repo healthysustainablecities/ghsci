@@ -6,6 +6,8 @@ const { get, post, put } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put:
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get, POST: post, PUT: put } }));
 const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), dismiss: vi.fn() } }));
 vi.mock('svelte-sonner', () => ({ toast }));
+const { uploadFile } = vi.hoisted(() => ({ uploadFile: vi.fn() }));
+vi.mock('#lib/api/uploads.js', () => ({ uploadFile }));
 vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
 	default: (await import('#lib/test/MapPreviewStub.svelte')).default
 }));
@@ -535,4 +537,27 @@ test('a removed link is not offered back: the server dropped its key with it', a
 	await screen.getByRole('button', { name: 'Remove Feed' }).click();
 	expect(gtfs()).toEqual([]);
 	expect(toast.success).not.toHaveBeenCalled();
+});
+
+test('adding a timetable does not stop another being sent', async () => {
+	let stopped = false;
+	let arrive: (value: unknown) => void = () => {};
+	uploadFile.mockImplementation((_file, _kind, { signal }) => {
+		signal.addEventListener('abort', () => (stopped = true));
+		return new Promise((resolve) => (arrive = resolve));
+	});
+	const screen = await mount();
+	const add = screen.getByRole('button', { name: 'Add Azienda Trasporti Milanesi (ATM)' });
+	await expect.element(add).toBeVisible();
+	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+	const files = new DataTransfer();
+	files.items.add(new File(['x'], 'mine.zip'));
+	input.files = files.files;
+	input.dispatchEvent(new Event('change', { bubbles: true }));
+	await add.click();
+	expect(gtfs()).toHaveLength(1);
+	expect(stopped).toBe(false);
+	arrive({ path: '/uploads/mine.zip', filename: 'mine.zip', size_bytes: 1 });
+	await expect.poll(() => gtfs().length).toBe(2);
+	await expect.element(screen.getByRole('button', { name: 'Add another' })).toBeVisible();
 });

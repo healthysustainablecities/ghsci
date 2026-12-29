@@ -461,7 +461,7 @@ class GridLayers:
         else:
             why = (
                 f"{name} cannot be read from its file, grid/{path.name}. If the file "
-                "is damaged, repair the project in Settings, Maintenance, and run "
+                "is damaged, repair the project in Settings, Reset and delete, and run "
                 f"{again} again"
             )
         raise GridLayerUnavailable(why, context=context) from unreadable

@@ -83,7 +83,6 @@ from ghsci.indicators.builtins._accessibility_core import (
     _SPEndpoints,
     nearest_destination_distances,
     reached_cell_means,
-    reached_distances,
 )
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._spatial_ops import (
@@ -819,11 +818,6 @@ class DestinationField:
     found: bool
     distances: Any
     stats: Mapping[str, int]
-
-    def node_distances(self) -> dict[int, float]:
-        """``{node: distance}`` within reach, as the consumer's own dict: the
-        shared field stays a compact array for the whole phase."""
-        return reached_distances(self.distances)
 
 
 def nearest_destination_field(

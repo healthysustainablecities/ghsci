@@ -13,18 +13,32 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import osmium
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from ghsci.loaders.builtins.network_profiles import NETWORK_PROFILES
-from ghsci.spatial.columnar_fold import FoldGraph, build_arcs, successors_in_order
+from ghsci.spatial.columnar_fold import FoldGraph, build_arcs
 from ghsci.storage.duckdb.osm_network import DuckDbOsmPbfNetworkReader
 from ghsci.storage.interfaces.osm_network import OsmNetworkReadSpec, OsmTagExclusion
 from tests._support.fold_oracle import Node, Way, grid, osmnx_graph, tables_from
 
 pytestmark = pytest.mark.unit
+
+
+def successors_in_order(graph: FoldGraph) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The graph's adjacency as ``(node, successor, key)`` rows in the order
+    ``G.edges(keys=True)`` visits them: nodes in order, each node's successors by the
+    first arc that reached them, each pair's keys in order. The form
+    compared with OSMnx's graph."""
+    pair_code = graph.u * graph.nodes + graph.v
+    _, first_arrival, inverse = np.unique(
+        pair_code, return_index=True, return_inverse=True
+    )
+    order = np.lexsort((graph.key, first_arrival[inverse], graph.u))
+    return graph.u[order], graph.v[order], graph.key[order]
 
 
 def _same_as_osmnx(arcs: FoldGraph, graph: Any) -> None:

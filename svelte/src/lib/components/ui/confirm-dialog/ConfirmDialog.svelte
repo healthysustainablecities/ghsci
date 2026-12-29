@@ -32,6 +32,7 @@
 		onconfirm: () => void;
 	} = $props();
 
+	const uid = $props.id();
 	let typed = $state('');
 	// Reset the typed phrase whenever the dialog (re)opens so a prior attempt
 	// never leaves the confirm button pre-enabled.
@@ -53,12 +54,17 @@
 		{/if}
 		{#if requireText != null}
 			<div class="space-y-2">
-				<p class="text-muted-foreground text-sm">
+				<p id={uid} class="text-muted-foreground text-sm">
 					{typeBefore}<span class="text-foreground font-mono font-semibold">
 						{requireText}
 					</span>{typeAfter}
 				</p>
-				<Input bind:value={typed} placeholder={requireText} autocomplete="off" />
+				<Input
+					bind:value={typed}
+					aria-labelledby={uid}
+					placeholder={requireText}
+					autocomplete="off"
+				/>
 			</div>
 		{/if}
 		<div class="flex justify-end gap-3 pt-2">

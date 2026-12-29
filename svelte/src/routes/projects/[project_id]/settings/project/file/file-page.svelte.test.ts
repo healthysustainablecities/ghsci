@@ -16,10 +16,14 @@ vi.mock('#lib/api/client.js', () => ({
 		GET: vi.fn().mockResolvedValue({ data: undefined, error: undefined, response: { status: 200 } })
 	}
 }));
+const { uploadFile } = vi.hoisted(() => ({ uploadFile: vi.fn() }));
+vi.mock('#lib/api/uploads.js', () => ({ uploadFile }));
 
 import { api } from '#lib/api/client.js';
 import Harness from '../../SettingsPageTestHarness.svelte';
 import FilePage from './+page.svelte';
+import baseline from '../../../../../../../../tests/fixtures/project_config_schema_baseline.json';
+import { problems } from '#lib/settings/draft.svelte.js';
 import { needs } from '#lib/settings/readiness.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
@@ -111,5 +115,58 @@ test('a file is loaded only after a yes, and never sent as an upload', async () 
 	await screen.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
 	await new Promise((resolve) => setTimeout(resolve, 600));
 	expect(projectStore.config.name).toBe('Turin');
-	expect(api.POST).not.toHaveBeenCalledWith('/api/v1/uploads', expect.anything());
+	expect(uploadFile).not.toHaveBeenCalled();
+});
+
+const open = async () => {
+	const screen = await render(Harness, { page: FilePage, client: new QueryClient() });
+	await expect.element(screen.getByRole('textbox', { name: /yaml/i })).toBeInTheDocument();
+	return screen;
+};
+
+test('a name no setting has is said, since a run would ignore it', async () => {
+	vi.mocked(api.GET).mockResolvedValueOnce({
+		data: baseline,
+		error: undefined,
+		response: { status: 200 }
+	} as never);
+	const screen = await open();
+	await expect.element(screen.getByText(/a run ignores it/)).not.toBeInTheDocument();
+	await replaceWith(screen, 'name: Milan\naccess_scores:\n  search_limt_m: 3000\n');
+	await expect
+		.element(screen.getByText('a run ignores it: access_scores.search_limt_m'))
+		.toBeVisible();
+	await expect.element(screen.getByText('No issues found')).not.toBeInTheDocument();
+});
+
+test('text that cannot be read is not validated, and not left without asking', async () => {
+	const screen = await open();
+	await replaceWith(screen, 'name: [Milan');
+	await expect.element(screen.getByRole('button', { name: 'Validate' })).toBeDisabled();
+	expect(problems.has('file')).toBe(true);
+	await screen.unmount();
+	expect(problems.has('file')).toBe(false);
+});
+
+test('Validate reads what was just typed, and says when nobody answers', async () => {
+	const screen = await open();
+	await replaceWith(screen, 'name: Milan\n');
+	vi.mocked(api.POST).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+	(screen.getByRole('button', { name: 'Validate' }).element() as HTMLButtonElement).click();
+	expect(api.POST).toHaveBeenLastCalledWith('/api/v1/config/validate', {
+		body: expect.objectContaining({ name: 'Milan' })
+	});
+	await expect.element(screen.getByRole('button', { name: 'Validate' })).toBeEnabled();
+	await expect.element(screen.getByText(/request failed/i)).toBeVisible();
+});
+
+test('the same file loaded again replaces the edits', async () => {
+	const screen = await open();
+	await replaceWith(screen, 'name: Milan\n');
+	const editor = screen.getByRole('textbox', { name: /yaml/i });
+	await expect.element(editor).toHaveTextContent('name: Milan');
+	await editor.fill('name: Rome');
+	await expect.element(editor).toHaveTextContent('name: Rome');
+	await replaceWith(screen, 'name: Milan\n');
+	await expect.element(editor).toHaveTextContent('name: Milan');
 });

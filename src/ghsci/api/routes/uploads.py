@@ -124,7 +124,7 @@ def list_profiles() -> dict[str, UploadProfileInfo]:
 
 
 def _fits_worldwide_grid(path: Path) -> bool:
-    """By the check the run makes of a raster on a worldwide grid."""
+    """By the checks the run makes of a raster on a worldwide grid."""
     import rasterio
     from rasterio.errors import RasterioIOError
 
@@ -132,19 +132,16 @@ def _fits_worldwide_grid(path: Path) -> bool:
         get_population_dataset,
     )
     from ghsci.loaders.builtins._raster_grid_canonical import certification_mismatch
+    from ghsci.loaders.builtins._raster_preflight import validate_raster_source
 
     certification = get_population_dataset("ghs_pop_2023a")
     try:
         with rasterio.open(path) as raster:
-            return (
-                raster.crs is not None
-                and certification_mismatch(
-                    certification, raster.crs.to_wkt(), raster.transform
-                )
-                is None
-            )
-    except RasterioIOError:  # not a raster the run could read either
+            profile = validate_raster_source(raster, band=1, source_path=path.name)
+    except (ValueError, RasterioIOError):  # not a raster the run could read either
         return False
+    mismatch = certification_mismatch(certification, profile.crs, profile.transform)
+    return mismatch is None
 
 
 def _free_bytes(path: Path) -> int:

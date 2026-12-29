@@ -13,12 +13,11 @@ would destroy the crash evidence.
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 
 import pytest
 
-from ghsci.diagnostics_log import BoundedRotatingHandler, BoundedRotatingWriter
+from ghsci.diagnostics_log import BoundedRotatingWriter
 
 
 def _total_bytes(directory: Path) -> int:
@@ -71,41 +70,3 @@ def test_bytes_pass_through_unchanged(tmp_path: Path) -> None:
     writer.close()
 
     assert path.read_bytes() == raw
-
-
-@pytest.mark.unit
-def test_handler_truncates_an_oversized_record_before_emitting(
-    tmp_path: Path,
-) -> None:
-    """Truncating BEFORE emit is what makes the handler's bound hard; a stock
-    handler writes the record whole and only then notices it should rotate."""
-    path = tmp_path / "worker.log"
-    handler = BoundedRotatingHandler(
-        path, max_bytes=1_000_000, backups=1, max_record_bytes=500
-    )
-    handler.setFormatter(logging.Formatter("%(message)s"))
-    record = logging.LogRecord("t", logging.INFO, "p", 1, "Z" * 50_000, None, None)
-
-    handler.emit(record)
-    handler.close()
-
-    written = path.read_bytes()
-    assert len(written) <= 500
-    assert b"truncated" in written
-
-
-@pytest.mark.unit
-def test_handler_never_raises_into_application_code(tmp_path: Path) -> None:
-    """This handler is most active while something else is already going wrong,
-    so it must not add a second failure to the first."""
-
-    class _Exploding(logging.Formatter):
-        def format(self, record: logging.LogRecord) -> str:
-            raise RuntimeError("formatter exploded")
-
-    handler = BoundedRotatingHandler(tmp_path / "worker.log")
-    handler.setFormatter(_Exploding())
-    handler.handleError = lambda record: None  # type: ignore[method-assign]
-
-    handler.emit(logging.LogRecord("t", logging.INFO, "p", 1, "x", None, None))
-    handler.close()

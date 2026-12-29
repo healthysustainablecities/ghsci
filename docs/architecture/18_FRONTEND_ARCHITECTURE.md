@@ -228,7 +228,7 @@ src/lib/components/
   ui/                     # primitives (button, input, dialog, legend, dropzone, ...)
   map/ layers/ results/   # MapLibre shell, layer catalog + paint, results map + chart
   analysis/               # analysis side panel, indicator list, areas, downloads
-  config/ settings/       # the settings pages' parts
+  settings/               # the settings pages' parts
   region/ population/ osm/ gtfs/ network/ country/  # per-source editors
   indicators/ preferences/ project/ workflow/ onboarding/ nav/ auth/ admin/ widgets/
 ```
@@ -240,7 +240,7 @@ Conventions:
 - **Composition over inheritance.** Primitives compose into domain components; domain components compose into page sections.
 - **Storybook is deferred** to v2; there are no `*.stories.*` files — components are exercised by browser-mode Vitest suites next to their sources.
 
-**Reusable file upload (`lib/components/ui/file-dropzone/`).** A container/presentational pair,
+**Reusable file upload (`lib/components/upload/`).** A container/presentational pair,
 both region-agnostic so any feature reuses them: **`FileDropzone`** — a presentational primitive
 (native `<input type=file>` + HTML5 drag-drop, client-side type/size validation, a11y) that emits a
 `File`; **`FileField`** — composes it with the upload call (`lib/api/uploads.ts`), shows the file

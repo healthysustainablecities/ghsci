@@ -3,7 +3,7 @@ import baseline from '../../../../tests/fixtures/project_config_schema_baseline.
 import { applyGrid, defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import { isChanged, resetValue, setValue, valueOf } from './draft.svelte.js';
 import { settingIds, settingOf } from './registry.js';
-import { numberRuleAt, ruleAt, type JsonSchema } from './schema.js';
+import { numberRuleAt, ruleAt, unknownKeys, type JsonSchema } from './schema.js';
 
 const schema = baseline as JsonSchema;
 const draft = (grid: 'legacy_grid' | 'canonical' = 'legacy_grid') => {
@@ -64,4 +64,40 @@ test('a merge radius of 0 counts every intersection', () => {
 	expect(config.street_network?.intersection_count_tolerance_m).toBeNull();
 	resetValue('intersection-radius', config, schema);
 	expect(config.street_network?.intersection_count_tolerance_m).toBe(12);
+});
+
+test('what a project file leaves out is what the server uses, not what a new project has', () => {
+	const config = draft();
+	delete config.aggregation;
+	delete config.methodology;
+	delete config.sample_points;
+	expect(changed(config)).toEqual(['grid']);
+	config.aggregation = { method: 'legacy_grid' };
+	expect(changed(config)).toEqual([
+		'methodology',
+		'points-outside-grid',
+		'points-in-parks',
+		'points-few-people'
+	]);
+});
+
+test('a name no setting has is found, wherever it is', () => {
+	expect(unknownKeys(schema, draft())).toEqual([]);
+	expect(unknownKeys(schema, draft('canonical'))).toEqual([]);
+	expect(
+		unknownKeys(schema, {
+			...draft(),
+			targetyear: 2020,
+			access_scores: { search_limt_m: 3000 },
+			region: { kind: 'bounds', bbox: [1, 2, 3, 4], bufer_m: 1 },
+			sources: { ...draft().sources, gtfs: [{ loader: 'gtfs_loader', metdata: {} }] },
+			reporting: { languages: { en: { nme: 'x' } } }
+		})
+	).toEqual([
+		'region.bufer_m',
+		'sources.gtfs.0.metdata',
+		'targetyear',
+		'access_scores.search_limt_m',
+		'reporting.languages.en.nme'
+	]);
 });

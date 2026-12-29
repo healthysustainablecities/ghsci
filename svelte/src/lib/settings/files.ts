@@ -1,4 +1,4 @@
-import type { StoredFile, UploadedFile } from '#lib/components/ui/file-dropzone/index.js';
+import type { StoredFile, UploadedFile } from '#lib/components/upload/index.js';
 import type { FileNames } from '#lib/stores/project/types.js';
 
 export const namesOf = ({ filename, sizeBytes }: UploadedFile): Required<FileNames> => ({

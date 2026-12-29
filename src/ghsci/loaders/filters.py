@@ -7,8 +7,7 @@ concrete filter, ``ThresholdFilter``, keeps a feature iff an attribute meets a
 minimum. A filterable layer stamps the value it filters on onto the feature's
 ``attributes_json`` during Build (open-space ``area_ha``, sample-point
 ``cell_population``), so this phase never needs per-layer code — it reads an attribute
-and compares. The values of the grid's squares are in the batch's grid layers, and a
-columnar batch shows a filter those as attributes too (``apply_filters_columnar``).
+and compares. A columnar batch arrives already filtered by its loader.
 
 See ``05_DATA_PIPELINE.md`` "Build vs Filter": Build rejects the *invalid* (nodata /
 NaN / empty geometry); Filter removes the *configured-out* (policy thresholds).
@@ -38,10 +37,6 @@ class FeatureFilter(Protocol):
     def keep(self, feature: FeatureWrite) -> bool: ...
 
 
-type FilterIdentity = tuple[str, str, bool, float | None, str, bool]
-"""Stable identity for a filter whose work may safely be performed early."""
-
-
 @dataclass(frozen=True)
 class ThresholdFilter:
     """Keep a feature iff ``attributes_json[attribute] >= threshold.value`` (when the
@@ -53,22 +48,6 @@ class ThresholdFilter:
     attribute: str
     threshold: Threshold
     round_value: bool = False
-
-    def identity(self) -> FilterIdentity:
-        """Return every value that can affect this filter's decision.
-
-        The identity lets a vectorized loader prove that it already applied
-        this *exact* policy. Unknown future filter implementations deliberately
-        have no identity and therefore always run in the generic Filter phase.
-        """
-        return (
-            "threshold_v1",
-            self.attribute,
-            self.threshold.enabled,
-            self.threshold.value,
-            self.threshold.on_missing,
-            self.round_value,
-        )
 
     def keep(self, feature: FeatureWrite) -> bool:
         t = self.threshold
@@ -120,19 +99,8 @@ def apply_filters(
     )
 
 
-def preapplied_filter_identities(
-    filters: Sequence[FeatureFilter],
-) -> frozenset[FilterIdentity]:
-    """Return identities only for filters with a trusted early-apply contract."""
-    return frozenset(
-        flt.identity() for flt in filters if isinstance(flt, ThresholdFilter)
-    )
-
-
 __all__ = [
     "FeatureFilter",
-    "FilterIdentity",
     "ThresholdFilter",
     "apply_filters",
-    "preapplied_filter_identities",
 ]
