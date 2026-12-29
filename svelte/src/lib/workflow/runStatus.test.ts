@@ -356,3 +356,32 @@ describe('run rules shared by the Analysis controller and the global source', ()
 		expect(runAffected(undefined)).toBe('');
 	});
 });
+
+test('only a failed required download warns during preparation and keeps Cancel', () => {
+	const task = {
+		key: 'derived.gtfs.download',
+		label: 'Transit timetable',
+		requiredDownload: true,
+		status: 'failed'
+	};
+	const preparation = {
+		key: 'data_preparation',
+		label: 'Prepare data',
+		status: 'running',
+		tasks: [task]
+	};
+	const view = (requiredDownload: boolean, stopping = false) =>
+		runStatus(
+			input({
+				phases: [{ ...preparation, tasks: [{ ...task, requiredDownload }] }],
+				running: true,
+				action: { ...CANCEL, disabled: stopping }
+			})
+		);
+	expect(view(true).headline).toContain('Transit timetable');
+	expect(view(true).answer).toContain('Other steps');
+	expect(view(true).ask?.kind).toBe('cancel');
+	expect(view(true).canCheckUpdates).toBe(false);
+	expect(view(false).headline).not.toContain('Transit timetable');
+	expect(view(true, true).headline).not.toContain('Transit timetable');
+});

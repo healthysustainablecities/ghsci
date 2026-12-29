@@ -351,3 +351,35 @@ def test_a_failed_download_has_its_own_code_and_says_so(
     assert "could not be downloaded" in envelope.user_message
     assert envelope.severity == "error"
     assert envelope.database_invalidated is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (401, "source_access_denied"),
+        (403, "source_access_denied"),
+        (503, "source_unavailable"),
+        (404, None),
+        (None, "source_interrupted"),
+    ],
+)
+def test_download_guidance_uses_the_cause_not_error_text(
+    tmp_path: Path, status: int | None, reason: str | None
+) -> None:
+    import httpx
+
+    from ghsci.loaders._download import DownloadHTTPError
+
+    detail = "HTTP 403 https://private.invalid/feed"
+    exc = (
+        httpx.ReadError(detail)
+        if status is None
+        else DownloadHTTPError(detail, status_code=status)
+    )
+    failure = _factory(tmp_path).from_exception(
+        exc, component="loader.gtfs", operation="download"
+    )
+    assert failure.error_code == "source_fetch_failed"
+    assert failure.error_subtype == reason
+    assert "private.invalid" not in failure.user_message
