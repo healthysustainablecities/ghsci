@@ -21,7 +21,6 @@ import numpy as np
 import numpy.typing as npt
 from rasterio.io import MemoryFile
 
-from ghsci.imagery.errors import EarthEngineUnavailable
 from ghsci.imagery.grid import Grid
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.settings.deployment import DeploymentConfig
@@ -48,6 +47,10 @@ _M_PER_DEGREE = 111319.49079327357
 
 _lock = threading.Lock()
 _connected = False
+
+
+class EarthEngineUnavailable(RuntimeError):
+    """Earth Engine cannot be used: not configured, not reachable, or it refused."""
 
 
 class _Transient(Exception):

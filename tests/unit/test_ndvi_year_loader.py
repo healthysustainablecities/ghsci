@@ -22,7 +22,7 @@ from ghsci.imagery import (
     sentinel2,
     zonal,
 )
-from ghsci.imagery.errors import EarthEngineUnavailable
+from ghsci.imagery.earth_engine_client import EarthEngineUnavailable
 from ghsci.loaders._artifact_cache import required_artifacts_available
 from ghsci.loaders.builtins import _imagery_layers as layers
 from ghsci.loaders.builtins import ndvi_year

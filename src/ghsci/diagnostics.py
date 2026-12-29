@@ -19,7 +19,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from ghsci.imagery.errors import EarthEngineUnavailable
 from ghsci.redaction import Redactor
 from ghsci.storage.errors import ProjectDbUnavailableError, StorageError
 from ghsci.storage.ids import new_row_id
@@ -215,14 +214,21 @@ class FailureEnvelopeFactory:
 
     def _is_earth_engine(self, exc: BaseException) -> bool:
         """Earth Engine could not be used, raised directly or ``from`` it."""
-        cause: BaseException | None = exc
-        seen: set[int] = set()
-        while cause is not None and id(cause) not in seen:
-            if isinstance(cause, EarthEngineUnavailable):
-                return True
-            seen.add(id(cause))
-            cause = cause.__cause__
-        return False
+        try:
+            from ghsci.imagery.earth_engine_client import (  # noqa: PLC0415 - as above
+                EarthEngineUnavailable,
+            )
+
+            cause: BaseException | None = exc
+            seen: set[int] = set()
+            while cause is not None and id(cause) not in seen:
+                if isinstance(cause, EarthEngineUnavailable):
+                    return True
+                seen.add(id(cause))
+                cause = cause.__cause__
+            return False
+        except Exception:  # noqa: BLE001
+            return False
 
     def _is_fetch_failure(self, exc: BaseException) -> bool:
         """A download that failed in transport or was refused by its server,

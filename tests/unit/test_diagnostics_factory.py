@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from ghsci.diagnostics import FailureEnvelopeFactory
-from ghsci.imagery.errors import EarthEngineUnavailable
+from ghsci.imagery.earth_engine_client import EarthEngineUnavailable
 from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionError
 from ghsci.redaction import Redactor
 from ghsci.storage.duckdb import connection
