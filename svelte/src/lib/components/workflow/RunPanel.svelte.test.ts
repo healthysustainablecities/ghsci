@@ -272,6 +272,14 @@ test('on the Overview it explains the run and leads to Analysis, where the comma
 	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();
 });
 
+test('a run going can be cancelled from the Overview too', async () => {
+	pageState.url.pathname = '/projects/p1';
+	await open({ running: true, action: { label: 'Cancel', kind: 'cancel' } });
+	await page.getByRole('button', { name: 'Cancel run' }).click();
+	expect(act).toHaveBeenCalledExactlyOnceWith('cancel');
+	await expect.element(page.getByRole('link', { name: 'Open Analysis' })).toBeVisible();
+});
+
 test('a run between two phases has not stopped', async () => {
 	const waiting = recorded('w2', 'running');
 	Object.assign(waiting.phases[1], { status: 'blocked', started_at: null, completed_at: null });

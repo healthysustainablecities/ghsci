@@ -118,6 +118,25 @@ for (const width of [1280, 800, 375])
 		}
 	});
 
+test('on the Overview at 800 px a run is cancelled in two taps', async ({ page }) => {
+	await page.setViewportSize({ width: 800, height: 844 });
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.indicator_computation_running);
+	await running(page, [
+		phase('data_preparation', 'succeeded', 100),
+		phase('indicator_computation', 'running', 200),
+		phase('report_generation', 'blocked', 300)
+	]);
+	const sent: string[] = [];
+	await page.route('**/api/v1/workflow-runs/*/cancel', (route) => {
+		sent.push(new URL(route.request().url()).pathname);
+		return route.fulfill({ status: 202, json: {} });
+	});
+	await page.goto(PROJECT);
+	await page.locator('#run-details').click();
+	await page.getByTestId('run-panel').getByRole('button', { name: 'Cancel run' }).click();
+	await expect.poll(() => sent).toEqual(['/api/v1/workflow-runs/run-once/cancel']);
+});
+
 /** A run in `language`, beside a long project name, on the Analysis page. */
 async function longName(page: Page, language: string, phases: ReturnType<typeof phase>[]) {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.preparation_running);

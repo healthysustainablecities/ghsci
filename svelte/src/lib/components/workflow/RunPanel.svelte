@@ -337,19 +337,21 @@
 				{/if}
 			</div>
 		{/if}
-	{:else if overview}
-		<div class="shrink-0 border-t px-4 py-3">
-			<Button
-				variant="outline"
-				href={projectSectionHref(run.projectId, 'analysis')}
-				onclick={currentRun.leave}
-			>
-				{m.run_open_analysis()}
-			</Button>
-		</div>
-	{:else if actor && run.running}
+	{:else if overview || (actor && run.running)}
 		<div class="flex shrink-0 flex-col gap-2 border-t px-4 py-3">
-			<RunNotifySwitch />
+			{#if overview}
+				<Button
+					variant="outline"
+					class="self-start"
+					href={projectSectionHref(run.projectId, 'analysis')}
+					onclick={currentRun.leave}
+				>
+					{m.run_open_analysis()}
+				</Button>
+			{:else}
+				<RunNotifySwitch />
+			{/if}
+			<!-- On every page: below 1280 px the top bar has no Cancel. -->
 			{#if status.ask?.kind === 'cancel'}
 				<Button
 					variant="outline"
