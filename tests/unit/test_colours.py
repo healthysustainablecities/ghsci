@@ -54,6 +54,15 @@ def test_a_midpoint_scale_has_limits_around_zero() -> None:
             assert low == -high
 
 
+def test_the_densities_keep_the_scale_of_amounts() -> None:
+    for key in (
+        "neighbourhood_population_density",
+        "neighbourhood_intersection_density",
+        "population_density",
+    ):
+        assert colours.scale_of_metric(key, "walkability") == "amount"
+
+
 def test_an_unknown_topic_is_an_error() -> None:
     with pytest.raises(KeyError):
         colours.scale_of_metric("new_metric", "new_topic")

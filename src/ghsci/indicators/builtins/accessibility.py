@@ -1659,7 +1659,7 @@ def _build_density(
         # Symmetric metric family (population vs intersection); the grid + region
         # roll-ups inherit it via their aggregate ``grouped_by`` edges.
         metric_family=f"neighbourhood_{attribute_kind}_density",
-        category=Topic.DENSITY,
+        category=Topic.WALKABILITY,
         version="1",
         computation_kind="direct",
         result_grain="sample_point",

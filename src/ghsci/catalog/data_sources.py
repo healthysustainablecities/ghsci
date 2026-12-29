@@ -65,13 +65,10 @@ ROLE_TOPICS: dict[str, frozenset[Topic]] = {
             Topic.CITY_PROFILE,
             Topic.ACCESS,
             Topic.WALKABILITY,
-            Topic.DENSITY,
             Topic.URBAN_HEAT,
         }
     ),
-    "osm": frozenset(
-        {Topic.CITY_PROFILE, Topic.ACCESS, Topic.WALKABILITY, Topic.DENSITY}
-    ),
+    "osm": frozenset({Topic.CITY_PROFILE, Topic.ACCESS, Topic.WALKABILITY}),
     "gtfs": frozenset({Topic.ACCESS, Topic.WALKABILITY}),
     "ndvi_year": frozenset({Topic.ACCESS, Topic.GREEN_SPACE}),
     "s2_hot_season": frozenset({Topic.URBAN_HEAT}),

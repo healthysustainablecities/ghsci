@@ -24,7 +24,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.indicators._metric_labels import MetricLabel, Topic
+from ghsci.indicators._metric_labels import Group, MetricLabel, Topic
 from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     population_boundary_lineage,
@@ -239,7 +239,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="sp_daily_living_score",
         to_grain="grid_cell",
         slug="local_daily_living",
-        category=Topic.ACCESS,
+        category=Topic.WALKABILITY,
         name="Grid-cell mean daily living score",
         unit="index",
     ),
@@ -247,7 +247,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="local_daily_living",
         to_grain="region",
         slug="pop_daily_living",
-        category=Topic.ACCESS,
+        category=Topic.WALKABILITY,
         name="Population-weighted regional daily living score",
         unit="index",
         valid_min=None,
@@ -255,6 +255,7 @@ _OTHER: tuple[Rollup, ...] = (
     Rollup(
         publication=MetricLabel(
             label="All daily needs nearby",
+            order=2,
             summary=(
                 "A food market, a convenience store and a public transport stop, "
                 "each within a 500 m walk."
@@ -265,7 +266,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="sp_all_daily_needs",
         to_grain="grid_cell",
         slug="pct_all_daily_needs",
-        category=Topic.ACCESS,
+        category=Topic.WALKABILITY,
         name="Grid-cell share with all daily needs",
         unit="score_0_100",
         valid_max=100.0,
@@ -274,7 +275,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="pct_all_daily_needs",
         to_grain="region",
         slug="pop_pct_all_daily_needs",
-        category=Topic.ACCESS,
+        category=Topic.WALKABILITY,
         name="Population share with all daily needs",
         unit="percent_0_100",
         valid_max=100.0,
@@ -305,13 +306,15 @@ _OTHER: tuple[Rollup, ...] = (
     Rollup(
         publication=MetricLabel(
             label="Neighbourhood population density",
+            group=Group.DENSITY,
+            order=1,
             summary="People per km² in the surrounding walkable neighbourhood.",
             unit_label="people per km²",
         ),
         base_slug="sp_local_nh_avg_pop_density",
         to_grain="grid_cell",
         slug="local_nh_population_density",
-        category=Topic.DENSITY,
+        category=Topic.WALKABILITY,
         name="Grid-cell mean local-neighbourhood population density",
         unit="people_per_km2",
         grid_alias="sp_density",
@@ -320,20 +323,22 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="local_nh_population_density",
         to_grain="region",
         slug="pop_nh_pop_density",
-        category=Topic.DENSITY,
+        category=Topic.WALKABILITY,
         name="Population-weighted regional neighbourhood population density",
         unit="people_per_km2",
     ),
     Rollup(
         publication=MetricLabel(
             label="Neighbourhood street connectivity",
+            group=Group.STREETS,
+            order=1,
             summary="Street intersections per km² in the surrounding walkable neighbourhood.",
             unit_label="intersections per km²",
         ),
         base_slug="sp_local_nh_avg_intersection_density",
         to_grain="grid_cell",
         slug="local_nh_intersection_density",
-        category=Topic.DENSITY,
+        category=Topic.WALKABILITY,
         name="Grid-cell mean local-neighbourhood intersection density",
         unit="intersections_per_km2",
         grid_alias="sp_density",
@@ -342,7 +347,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="local_nh_intersection_density",
         to_grain="region",
         slug="pop_nh_intersection_density",
-        category=Topic.DENSITY,
+        category=Topic.WALKABILITY,
         name="Population-weighted regional neighbourhood intersection density",
         unit="intersections_per_km2",
     ),
@@ -354,7 +359,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="local_nh_population_density",
         to_grain="region",
         slug="mean_nh_pop_density",
-        category=Topic.DENSITY,
+        category=Topic.WALKABILITY,
         name="Regional mean neighbourhood population density",
         unit="people_per_km2",
         weighting="none",
@@ -363,7 +368,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="local_nh_intersection_density",
         to_grain="region",
         slug="mean_nh_intersection_density",
-        category=Topic.DENSITY,
+        category=Topic.WALKABILITY,
         name="Regional mean neighbourhood intersection density",
         unit="intersections_per_km2",
         weighting="none",
@@ -372,7 +377,7 @@ _OTHER: tuple[Rollup, ...] = (
         base_slug="local_daily_living",
         to_grain="region",
         slug="mean_daily_living",
-        category=Topic.ACCESS,
+        category=Topic.WALKABILITY,
         name="Regional mean daily living score",
         unit="index",
         valid_min=None,
@@ -424,6 +429,7 @@ def _heat_rollups() -> list[Rollup]:
             name=f"Population-weighted {lst.name.removeprefix('Grid cell ')}",
             publication=MetricLabel(
                 label="Land surface temperature",
+                order=1,
                 summary="How hot the ground gets in the hottest four months.",
                 unit_label="°C",
             ),
