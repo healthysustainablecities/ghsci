@@ -696,7 +696,7 @@ _AREA_RATIOS: tuple[Ratio, ...] = (
         unit="people_per_km2",
         numerator=("population", AREA_POPULATION_SLUG),
         denominator=("area", "area_sqkm"),
-        category=Topic.DENSITY,
+        category=Topic.WALKABILITY,
         aggregation_method="weighted_mean",
         output_of="pop_per_sqkm",
     ),

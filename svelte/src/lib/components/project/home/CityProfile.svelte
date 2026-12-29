@@ -6,6 +6,7 @@
 	import type { AddressLookupResponse } from '#lib/api/addressLookup.js';
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
 	import { exactDistance } from '#lib/choropleth/index.js';
+	import { BAND, CHOSEN } from '#lib/components/indicators/listStyles.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import HelpHint from '#lib/components/ui/help-hint/HelpHint.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -55,9 +56,7 @@
 		if (!measure) return analysisHref;
 		const { source } = measure.map;
 		if ('layer' in source) return `${analysisHref}?layer=${encodeURIComponent(source.layer)}`;
-		return measure.metric
-			? `${analysisHref}?metric=${encodeURIComponent(measure.metric)}`
-			: analysisHref;
+		return `${analysisHref}?metric=${encodeURIComponent(measure.metric)}`;
 	});
 	const shares = $derived(rows.some(({ residents }) => residents !== null));
 	const only = $derived(rows.every(({ text, residents }) => !text || residents !== null));
@@ -105,7 +104,7 @@
 			<div
 				role="group"
 				aria-label={m.topics_label()}
-				class="-mx-4 flex border-b md:mt-2 lg:-mx-5 [@media(max-height:760px)]:md:mt-0"
+				class="-mx-4 flex flex-wrap border-b md:mt-2 lg:-mx-5 [@media(max-height:760px)]:md:mt-0"
 			>
 				{#each topics as one (one.id)}
 					<button
@@ -156,9 +155,7 @@
 						{@const chosen = row === measure}
 						{@const walk = walkOf(row)}
 						{#if row.heading && row.heading !== rows[index - 1]?.heading}
-							<h2
-								class="heading bg-muted text-foreground px-4 text-[0.8125rem] font-semibold lg:px-5"
-							>
+							<h2 class={cn('heading', BAND, 'px-4 lg:px-5')}>
 								{row.heading}
 							</h2>
 						{/if}
@@ -167,7 +164,7 @@
 							aria-pressed={chosen}
 							class={cn(
 								'row hover:bg-accent focus-visible:ring-ring w-full px-4 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-inset lg:px-5',
-								chosen && 'bg-sky-50 font-medium hover:bg-sky-50 dark:bg-sky-950/60'
+								chosen && CHOSEN
 							)}
 							onclick={() => (selected = row.slug)}
 						>
@@ -243,12 +240,6 @@
 		align-items: center;
 		min-height: var(--row);
 		padding-block: 0.25rem;
-	}
-
-	.heading {
-		display: flex;
-		align-items: center;
-		height: 1.875rem;
 	}
 
 	/* Over the map the card has one size and its list alone scrolls, under the heading of

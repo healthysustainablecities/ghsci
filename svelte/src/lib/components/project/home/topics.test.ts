@@ -5,6 +5,7 @@ import { legendClasses } from '#lib/choropleth/index.js';
 import { scaleColours, scaleOfLayer, scaleOfMetric } from '#lib/colours/index.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
+import { metricsOf } from '#lib/test/topics.js';
 import { definitions, formatOf, heatPeriod, scaleFor, topicViews } from './topics.js';
 
 const walkSlug = (key: string) => `pop_pct_access_500m_${key}_score`;
@@ -29,13 +30,13 @@ const ROWS = {
 		...['restaurant', 'cafe', 'fast_food', 'bar', 'pub', 'food_court'].map(walkSlug)
 	],
 	walkability: [NEEDS, INDEX, DENSITY, CONNECTIVITY],
-	'green-heat': [COVER, NDVI, SURFACE, HEAT]
+	green_space: [COVER, NDVI],
+	urban_heat: [SURFACE, HEAT]
 };
 // Not in the page's order.
 const ALL = Object.values(ROWS).flat().reverse();
 
-const metric = (key: string, slug: string, display = 'shown') =>
-	({ key, display, grains: [{ grain: 'region', slug }] }) as unknown as ProjectMetric;
+const metric = (key: string, slug: string): ProjectMetric => ({ ...metricsOf([slug])[0], key });
 
 type Over = {
 	slugs?: string[];
@@ -46,7 +47,7 @@ type Over = {
 	outdated?: boolean;
 };
 const inputOf = (over: Over) => ({
-	metrics: over.metrics ?? [],
+	metrics: over.metrics ?? metricsOf(ALL),
 	figures: over.figures ?? (over.slugs ?? ALL).map((slug) => ({ slug, value: 31.4 })),
 	heatWindow: over.window === undefined ? ['2026-05-01', '2026-08-31'] : over.window,
 	config: { ...defaultProjectDraft(), ...over.config },
@@ -68,15 +69,40 @@ const figure = (slug: string, value: number, walk?: CityFigure['walk']) => ({
 	figures: [{ slug, value, walk }]
 });
 
-test('three topics and their measures, in the page’s order', () => {
+test('four topics and their measures, in the page’s order', () => {
 	expect(rowsOf()).toEqual(ROWS);
-	expect(views().map(({ title }) => title)).toEqual(['Access', 'Walkability', 'Green and heat']);
+	expect(views().map(({ title }) => title)).toEqual([
+		'Access',
+		'Walkability',
+		'Vegetation',
+		'Heat'
+	]);
+});
+
+test('titles and headings are the catalogue’s words', () => {
+	const renamed = metricsOf(ALL).map((one) => ({
+		...one,
+		topic_label: `${one.topic_label}!`,
+		group_label: one.group_label && `${one.group_label}?`
+	}));
+	const [access, , , heat] = views({ metrics: renamed });
+	expect([access.title, heat.title]).toEqual(['Access!', 'Heat!']);
+	expect(access.measures[0].heading).toBe('Food shops?');
+});
+
+test('a topic holds only what has a result, and goes without any', () => {
+	expect(rowsOf({ slugs: [SURFACE] })).toEqual({ urban_heat: [SURFACE] });
+	expect(rowsOf({ slugs: [COVER] })).toEqual({ green_space: [COVER] });
+});
+
+test('a figure the catalogue does not publish has no row', () => {
+	expect(rowsOf({ slugs: [FOOD, HEAT], metrics: metricsOf([FOOD]) })).toEqual({ access: [FOOD] });
 });
 
 test('only Access has headings', () => {
 	const [access, ...others] = views();
 	expect([...new Set(access.measures.map(({ heading }) => heading))]).toEqual([
-		'Daily needs',
+		'Food shops',
 		'Public transport',
 		'Open space',
 		'Eating out'
@@ -233,12 +259,12 @@ test('green cover explains itself with the project’s own limit', () => {
 
 test('a hidden metric has no row, and a topic left empty goes', () => {
 	const rows = rowsOf({
-		metrics: ROWS.walkability.map((slug) => metric(slug, slug, 'hidden'))
+		metrics: [...metricsOf(ROWS.access), ...metricsOf(ROWS.walkability, 'hidden')]
 	});
 	expect(rows).not.toHaveProperty('walkability');
 	expect(rows.access).toEqual(ROWS.access);
 	// Nor when it was never computed.
-	expect(rowsOf({ slugs: [], metrics: [metric('a', DENSITY, 'hidden')] })).toEqual({});
+	expect(rowsOf({ slugs: [], metrics: metricsOf([DENSITY], 'hidden') })).toEqual({});
 });
 
 test('the notes, word for word', () => {
@@ -246,9 +272,7 @@ test('the notes, word for word', () => {
 		'Shares weight 100 m grid squares by estimated residents. Average scheduled interval between departures, weekday timetable (GTFS), in the time window set for the project. Daily needs: a food market, a convenience store and a public transport stop, each within its walk. Density: 5,700+ residents per km² within a 1 km walk. Connectivity: 100+ intersections per km². Benchmarks associated with walking for transport (Lancet Global Health, 2022); not predictions. Green cover: share of valid Sentinel-2 pixels with annual mean vegetation index (NDVI) 0.2+. Vegetation index (NDVI): mean of valid Sentinel-2 pixels over the year. Surface temperature: Landsat 8, May 1 – August 31, 2026, averaged over grid squares weighted by residents. Not air temperature. Heat vulnerability index (Turner et al., 2025): exposure, sensitivity, adaptive capacity; class 5 of 5. Shares leave out residents of squares without a class.'
 	);
 	// Of what is measured only.
-	expect(notes({ slugs: [FOOD], metrics: [metric('heat', HEAT)] })).toBe(
-		'Shares weight 100 m grid squares by estimated residents.'
-	);
+	expect(notes({ slugs: [FOOD] })).toBe('Shares weight 100 m grid squares by estimated residents.');
 });
 
 test('no heat period: its wording is left out', () => {
@@ -337,13 +361,13 @@ test('a map is on the scale of what it measures, as on Analysis and in the repor
 	const scaleOf = (slug: string) => measure(slug).map.scale;
 	for (const slug of ROWS.access)
 		expect(scaleOf(slug)).toBe(scaleOfMetric('sp_access_bar_score', 'access'));
-	expect(scaleOf(DENSITY)).toBe(scaleOfMetric('neighbourhood_population_density', 'density'));
+	expect(scaleOf(DENSITY)).toBe(scaleOfMetric('neighbourhood_population_density', 'walkability'));
 	expect(scaleOf(CONNECTIVITY)).toBe(
-		scaleOfMetric('neighbourhood_intersection_density', 'density')
+		scaleOfMetric('neighbourhood_intersection_density', 'walkability')
 	);
 	expect(scaleOf(COVER)).toBe(scaleOfMetric('green_cover_pct', 'green_space'));
 	expect(scaleOf(NDVI)).toBe(scaleOfMetric('green_index', 'green_space'));
-	expect(scaleOf(NEEDS)).toBe(scaleOfMetric('sp_daily_living_score', 'access'));
+	expect(scaleOf(NEEDS)).toBe(scaleOfMetric('sp_daily_living_score', 'walkability'));
 	expect(scaleOf(INDEX)).toBe(scaleOfMetric('sp_walkability_index', 'walkability'));
 	expect(scaleOf(HEAT)).toBe(scaleOfMetric('urban_heat_guhvi_class', 'urban_heat'));
 	expect(scaleOf(SURFACE)).toBe(scaleOfLayer('heat_lst'));

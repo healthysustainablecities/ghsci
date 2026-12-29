@@ -116,9 +116,6 @@ _GHSL_PIXEL_M = 100.0
 _GHSL_TILE_M = 1_000_000.0
 _GHSL_GRID_X0 = -18_041_000.0  # west edge of column 1
 _GHSL_GRID_Y0 = 9_000_000.0  # north edge of row 1
-_GHSL_ORIGIN = (_GHSL_GRID_X0, _GHSL_GRID_Y0)
-#: The product's longer side: 36 columns, the last 1,082 km wide.
-_GHSL_SIZE_PX = 360_820
 
 # The tiles that EXIST: 375 of the 18 x 36 = 648 slots, one bit per column (bit 0 =
 # C1) per row (R1 first). The rest are ocean and 404. Probed on the live server on
@@ -776,8 +773,6 @@ def _mosaic_clip(
     import rasterio
     from rasterio.merge import merge
 
-    from ghsci.imagery.ee_emulation import product_tags
-
     _require_tiles_on_the_lattice(tif_paths)
     srcs = [rasterio.open(p) for p in tif_paths]
     try:
@@ -796,7 +791,6 @@ def _mosaic_clip(
         def _write(part: Path) -> None:
             with rasterio.open(part, "w", **profile) as dst:
                 dst.write(mosaic)
-                dst.update_tags(**product_tags(_GHSL_SIZE_PX, _GHSL_ORIGIN))
 
         atomic_write(out_path, _write)
     finally:

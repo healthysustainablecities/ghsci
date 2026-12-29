@@ -154,6 +154,7 @@ def english() -> dict[str, str]:
     from ghsci.indicators._metric_labels import (
         BASIS_NOTES,
         GRAIN_LABELS,
+        Group,
         Topic,
     )
     from ghsci.indicators.builtins.destinations import (
@@ -167,6 +168,8 @@ def english() -> dict[str, str]:
     words: dict[str, str] = {}
     for key, copy in metric_publications().items():
         words[f"metric.{key}.label"] = copy.label
+        if copy.short_label:
+            words[f"metric.{key}.short_label"] = copy.short_label
         words[f"metric.{key}.summary"] = copy.summary
         words[f"metric.{key}.unit_label"] = copy.unit_label
         if copy.grid_unit_label:
@@ -176,6 +179,7 @@ def english() -> dict[str, str]:
         words[f"destination.{key}.noun"] = noun
         words[f"destination.{key}.indefinite"] = indefinite
     words.update({f"topic.{topic.value}": topic.label for topic in Topic})
+    words.update({f"group.{group.value}": group.label for group in Group})
     words.update({f"grain.{key}": label for key, label in GRAIN_LABELS.items()})
     words.update({f"basis.{key}": note for key, note in BASIS_NOTES.items()})
     for layer_id, style in LAYER_REGISTRY.items():
@@ -224,16 +228,14 @@ def english() -> dict[str, str]:
 def localized_metrics(
     items: list[PublishedMetric], locale: str
 ) -> list[PublishedMetric]:
-    """The portal metric catalogue in ``locale``, re-sorted by the translated
-    labels within each topic, as English is."""
+    """The portal metric catalogue in ``locale``, in the order given."""
     if locale == BASE_LOCALE:
         return items
-    from ghsci.indicators._metric_labels import BASIS_NOTES, Topic
+    from ghsci.indicators._metric_labels import BASIS_NOTES
     from ghsci.indicators.metrics import metric_publications
 
     publications = metric_publications()
     basis_of = {note: kind for kind, note in BASIS_NOTES.items()}
-    topic_rank = {topic.value: rank for rank, topic in enumerate(Topic)}
 
     def say(key: str, english_text: str) -> str:
         return translate(locale, key, english_text)
@@ -250,22 +252,26 @@ def localized_metrics(
             }
         )
 
-    translated = [
-        m.model_copy(
+    def metric(m: PublishedMetric) -> PublishedMetric:
+        label = say(f"metric.{m.key}.label", m.label)
+        named_short = publications[m.key].short_label is not None
+        return m.model_copy(
             update={
-                "label": say(f"metric.{m.key}.label", m.label),
+                "label": label,
+                "short_label": say(f"metric.{m.key}.short_label", m.short_label)
+                if named_short
+                else label,
                 "summary": say(f"metric.{m.key}.summary", m.summary),
                 "unit_label": say(f"metric.{m.key}.unit_label", m.unit_label),
                 "topic_label": say(f"topic.{m.topic}", m.topic_label),
+                "group_label": say(f"group.{m.group}", m.group_label)
+                if m.group_label
+                else None,
                 "grains": [grain(m.key, g) for g in m.grains],
             }
         )
-        for m in items
-    ]
-    return sorted(
-        translated,
-        key=lambda m: (topic_rank[m.topic], _collation_key(m.label)),
-    )
+
+    return [metric(m) for m in items]
 
 
 def localized_poi_category(category_id: str, label: str, locale: str) -> str:

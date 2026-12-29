@@ -77,11 +77,11 @@ remain integration-test responsibilities.
   feature, observation and upstream-result dependencies belong in `inputs`, not here.
 - `category=Topic.<X>` is the indicator's topic, the one grouping every view uses
   (portal, Settings › Indicators, run timeline). The topics are `access`,
-  `walkability`, `density`, `destinations`, `city_profile`, `green_space` and
-  `urban_heat`, in display order;
+  `walkability`, `green_space`, `urban_heat` and `city_profile`, in display order;
   `GET /api/v1/catalog/enums` serves their headings in the reader's language.
   Members of one family share their topic.
-- `publication=MetricPublication(label=..., summary=..., unit_label=...)` opts a
+- `publication=MetricPublication(label=..., short_label=..., group=Group.<X>, order=...,
+  summary=..., unit_label=...)` opts a
   family into publication at supported portal grains, under the topic of the spec
   that declares it (a publication without a `category` is a definition error). Declare it
   on exactly **one** family member; rollups and independently computed siblings
