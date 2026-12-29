@@ -39,7 +39,6 @@
 		city_profile: m.data_topic_city_profile,
 		access: m.data_topic_access,
 		walkability: m.data_topic_walkability,
-		density: m.data_topic_density,
 		green_space: m.data_topic_green_space,
 		urban_heat: m.data_topic_urban_heat
 	};

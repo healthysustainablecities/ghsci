@@ -13,6 +13,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { compareCsv, compareSections } from '#lib/components/compare/compare.js';
 	import { topicIcon } from '#lib/components/indicators/families.js';
+	import { BAND } from '#lib/components/indicators/listStyles.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Card } from '#lib/components/ui/card/index.js';
 	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
@@ -163,18 +164,25 @@
 				{#each sections as section (section.topic)}
 					{@const Icon = topicIcon(section.topic)}
 					<tbody>
-						<tr class="bg-muted/40 border-t">
+						<tr class="border-t">
 							<th scope="colgroup" colspan={ids.length + 1} class="px-4 py-2 text-left">
-								<span class="flex items-center gap-2 text-xs font-semibold">
+								<span class="flex items-center gap-2 font-semibold">
 									<Icon class="text-muted-foreground size-3.5" aria-hidden="true" />
 									{section.label}
 								</span>
 							</th>
 						</tr>
-						{#each section.rows as row (row.key)}
+						{#each section.rows as row, position (row.key)}
+							{#if row.group && row.group !== section.rows[position - 1]?.group}
+								<tr>
+									<th scope="colgroup" colspan={ids.length + 1} class="p-0">
+										<span class={[BAND, 'px-4']}>{row.group}</span>
+									</th>
+								</tr>
+							{/if}
 							<tr class="border-t">
 								<th scope="row" class="px-4 py-2.5 text-left font-normal">
-									{row.label}
+									{row.shortLabel}
 									<span class="text-muted-foreground block text-xs">{row.unit}</span>
 								</th>
 								{#each row.values as value, index (ids[index])}

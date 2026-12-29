@@ -2,10 +2,10 @@
 // the whole city or for one of its areas.
 import type { PublishedMetric } from '#lib/api/metrics.js';
 import type { components } from '#lib/api/schema.js';
-import { byTopic, csvText, type TopicSection } from './compare.js';
+import { byTopic, csvText, rowName, type RowName, type TopicSection } from './compare.js';
 
 export type ChangeFigure = components['schemas']['ChangeFigure'];
-export type ChangeRow = { key: string; label: string; unit: string; figure: ChangeFigure };
+export type ChangeRow = RowName & { unit: string; figure: ChangeFigure };
 
 /** The areas compared, by name. */
 export const areaNames = (figures: readonly ChangeFigure[]) =>
@@ -19,10 +19,10 @@ export function changeSections(
 ): TopicSection<ChangeRow>[] {
 	const bySlug = new Map(figures.filter((f) => f.area === area).map((f) => [f.slug, f]));
 	const wanted = area === null ? 'region' : 'custom_area';
-	return byTopic(metrics, ({ key, label, grains }) => {
-		const grain = grains.find((g) => g.grain === wanted);
+	return byTopic(metrics, (metric) => {
+		const grain = metric.grains.find((g) => g.grain === wanted);
 		const figure = grain && bySlug.get(grain.slug);
-		return figure ? { key, label, unit: grain.unit_label, figure } : null;
+		return figure ? { ...rowName(metric), unit: grain.unit_label, figure } : null;
 	});
 }
 

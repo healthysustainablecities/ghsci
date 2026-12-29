@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/svelte-query';
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { TOPIC_KEYS } from '#lib/test/topics.js';
+import { servedIn } from '#lib/test/topics.js';
 
 const { GET, current } = vi.hoisted(() => ({
 	GET: vi.fn(),
@@ -27,11 +27,19 @@ const CATALOG = {
 			{
 				key: 'pop',
 				label: 'City population',
-				topic: TOPIC_KEYS['City profile'],
-				topic_label: 'City profile',
+				short_label: 'City population',
+				...servedIn('city_profile'),
 				default_display: 'shown',
 				grains: [{ grain: 'region', slug: 'pop', unit_label: 'people' }]
-			}
+			},
+			...['Food market', 'Convenience store'].map((short_label) => ({
+				key: short_label,
+				label: `Access to: ${short_label}`,
+				short_label,
+				...servedIn('access', 'food_shops'),
+				default_display: 'shown',
+				grains: [{ grain: 'region', slug: short_label, unit_label: '% with access' }]
+			}))
 		]
 	}
 };
@@ -68,6 +76,28 @@ test('names no city until the project list answers', async () => {
 	answer(PROJECTS);
 	await expect.element(screen.getByRole('link', { name: 'Ada' })).toBeVisible();
 	await expect.element(screen.getByText('1,234')).toBeVisible();
+});
+
+test('a group is a heading over its measures', async () => {
+	answers.a = {
+		data: {
+			figures: [
+				{ slug: 'Food market', value: 40 },
+				{ slug: 'Convenience store', value: 60 }
+			]
+		}
+	};
+	const screen = await open();
+	await expect.element(screen.getByText('Convenience store')).toBeVisible();
+	const heads = [...document.querySelectorAll('tbody th')].map((th) => th.textContent?.trim());
+	expect(heads.map((text) => text?.split(/\s{2,}|%/)[0].trim())).toEqual([
+		'City profile',
+		'City population people',
+		'Access',
+		'Food shops',
+		'Food market',
+		'Convenience store'
+	]);
 });
 
 test('a project list that failed is not a missing project, and can be asked for again', async () => {
