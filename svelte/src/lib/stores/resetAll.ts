@@ -28,7 +28,8 @@ export const PERSISTED_KEYS = [
 	'ghsci_onboarding',
 	'ghsci_explore_layers_v2',
 	'ghsci_explore_top_surface_v1',
-	'ghsci_explore_hidden_categories_v1'
+	'ghsci_explore_hidden_categories_v1',
+	'ghsci_open_topics_v1'
 ] as const;
 
 /** Per-project keys (`<prefix><project id>:<indicator>`) holding the access

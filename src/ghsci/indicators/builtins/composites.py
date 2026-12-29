@@ -38,7 +38,7 @@ from typing import Any, Literal, NamedTuple, cast
 
 from pydantic import BaseModel
 
-from ghsci.indicators._metric_labels import MetricLabel, Topic
+from ghsci.indicators._metric_labels import Group, MetricLabel, Topic
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import (
     element_wise_max,
@@ -122,7 +122,8 @@ def sp_access_pt_any_score(
 
 @indicator(
     publication=MetricLabel(
-        label="Daily living amenities nearby",
+        label="Number of daily needs nearby",
+        order=3,
         summary="How many of food, convenience and transport are within a 500 m walk.",
         unit_label="amenities nearby (0 to 3)",
     ),
@@ -135,7 +136,7 @@ def sp_access_pt_any_score(
         "incl. public_open_space_any; default weights equal (0.25 each), "
         "rebalanced per-project via DailyLivingParams.weights."
     ),
-    category=Topic.ACCESS,
+    category=Topic.WALKABILITY,
     version="1",
     computation_kind="composite",
     result_grain="sample_point",
@@ -210,7 +211,7 @@ _DAILY_NEEDS = ("fresh_food_market", "convenience", "pt_any")
         "nowhere in the city counts as not met. Read from the three scores and not "
         "from the daily living score, whose optional weighted mean has another range."
     ),
-    category=Topic.ACCESS,
+    category=Topic.WALKABILITY,
     version="1",
     computation_kind="composite",
     result_grain="sample_point",
@@ -248,6 +249,8 @@ def sp_all_daily_needs(
 @indicator(
     publication=MetricLabel(
         label="Walkability",
+        short_label="Walkability index",
+        order=1,
         summary="Density, street connectivity and daily living combined. 0 is this city's average.",
         unit_label="relative score",
     ),
@@ -338,6 +341,9 @@ _Z_COMPONENTS: tuple[_ZComponent, ...] = (
         "local_nh_population_density",
         MetricLabel(
             label="Neighbourhood population density relative to 25 cities",
+            short_label="Population density compared",
+            group=Group.COMPARED,
+            order=5,
             summary="People per km² nearby, against the average of 25 cities worldwide.",
             unit_label="relative score",
         ),
@@ -347,6 +353,9 @@ _Z_COMPONENTS: tuple[_ZComponent, ...] = (
         "local_nh_intersection_density",
         MetricLabel(
             label="Neighbourhood street connectivity relative to 25 cities",
+            short_label="Street connectivity compared",
+            group=Group.COMPARED,
+            order=6,
             summary="Street intersections nearby, against the average of 25 cities worldwide.",
             unit_label="relative score",
         ),
@@ -356,6 +365,9 @@ _Z_COMPONENTS: tuple[_ZComponent, ...] = (
         "local_daily_living",
         MetricLabel(
             label="Daily living amenities relative to 25 cities",
+            short_label="Daily living compared",
+            group=Group.COMPARED,
+            order=4,
             summary="Daily living amenities nearby, against the average of 25 cities worldwide.",
             unit_label="relative score",
         ),
@@ -374,6 +386,9 @@ _BENCHMARK_INPUT = ObservationInput(
 @indicator(
     publication=MetricLabel(
         label="Walkability relative to 25 cities",
+        short_label="Walkability compared",
+        group=Group.COMPARED,
+        order=1,
         summary="Density, street connectivity and daily living combined. 0 is the average of 25 cities worldwide.",
         unit_label="relative score",
     ),
@@ -516,7 +531,7 @@ def _threshold_flag(
 
 
 def _median_flag(
-    side: str, relationship: str, strictly: str, comparative: str
+    side: str, relationship: str, strictly: str, comparative: str, order: int
 ) -> ReferenceFlag:
     slug = f"all_cities_walkability_{side}_median"
     return ReferenceFlag(
@@ -535,6 +550,9 @@ def _median_flag(
         ),
         publication=MetricLabel(
             label=f"Walkability {side} the 25-city median",
+            short_label=f"{side.capitalize()} the median",
+            group=Group.COMPARED,
+            order=order,
             summary=f"Walkability {comparative} than the median of 25 cities worldwide.",
             unit_label="% of people",
             grid_unit_label=f"{side} the median (100) or not (0)",
@@ -551,6 +569,8 @@ REFERENCE_FLAGS: tuple[ReferenceFlag, ...] = (
         "density",
         MetricLabel(
             label="Dense enough for walking",
+            group=Group.DENSITY,
+            order=2,
             summary="Enough people nearby to walk for transport: 5,700 per km², unless the project sets another.",
             unit_label="% of people",
             grid_unit_label="meets the threshold (100) or not (0)",
@@ -563,14 +583,16 @@ REFERENCE_FLAGS: tuple[ReferenceFlag, ...] = (
         "connectivity",
         MetricLabel(
             label="Connected enough for walking",
+            group=Group.STREETS,
+            order=2,
             summary="Enough intersections nearby to walk for transport: 100 per km², unless the project sets another.",
             unit_label="% of people",
             grid_unit_label="meets the threshold (100) or not (0)",
         ),
         IntersectionDensityThresholdParams,
     ),
-    _median_flag("above", ">", "greater", "higher"),
-    _median_flag("below", "<", "less", "lower"),
+    _median_flag("above", ">", "greater", "higher", order=2),
+    _median_flag("below", "<", "less", "lower", order=3),
 )
 
 

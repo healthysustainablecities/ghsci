@@ -10,7 +10,7 @@
 	import HelpHint from '#lib/components/ui/help-hint/HelpHint.svelte';
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import GroupedList, { type ListGroup } from '#lib/components/ui/grouped-list/GroupedList.svelte';
-	import { indicatorGroups, shortLabel } from '#lib/components/analysis/indicatorGroups.js';
+	import { metricGroups, topicIcon } from '#lib/components/indicators/families.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import { createDownloads } from '#lib/analysis/downloads.svelte.js';
 	import { formatNumber, languageName } from '#lib/utils.js';
@@ -58,10 +58,14 @@
 		if (dl.reportNote) reportRows.push({ kind: 'note', key: 'report-note' });
 		if (reportRows.length)
 			out.push({ key: 'report', label: msg.download_report(), icon: FileText, items: reportRows });
-		for (const g of indicatorGroups(workspace.metrics))
+		for (const { topic, label, groups } of metricGroups(workspace.metrics))
 			out.push({
-				...g,
-				items: g.items.map((metric) => ({ kind: 'metric', key: metric.key, metric }))
+				key: topic,
+				label,
+				icon: topicIcon(topic),
+				items: groups
+					.flatMap(({ items }) => items)
+					.map((metric) => ({ kind: 'metric', key: metric.key, metric }))
 			});
 		if (workspace.layers.length)
 			out.push({
@@ -80,14 +84,14 @@
 		return out;
 	});
 
-	// The group's own (translated) heading is searched too, by the list.
+	// The headings are searched too, by the list.
 	const keywords = (row: Row): string[] =>
 		row.kind === 'report'
 			? [languageName(row.report.language), 'PDF']
 			: row.kind === 'note'
 				? [dl.reportNote?.text ?? '']
 				: row.kind === 'metric'
-					? [row.metric.label, row.metric.summary]
+					? [row.metric.shortLabel, row.metric.label, row.metric.summary]
 					: row.kind === 'layer'
 						? [
 								row.name,
@@ -105,25 +109,25 @@
 		'hover:bg-background text-muted-foreground hover:text-foreground shrink-0 rounded px-1.5 py-0.5 text-xs';
 </script>
 
-{#snippet tick(ticked: Set<string>, key: string, name: string, shown = name)}
+{#snippet tick(ticked: Set<string>, key: string, name: string, title = name)}
 	<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
 		<Checkbox
 			checked={ticked.has(key)}
 			onCheckedChange={() => flip(ticked, key)}
 			aria-label={name}
 		/>
-		<span class="min-w-0 flex-1 truncate" title={name}>{shown}</span>
+		<span class="min-w-0 flex-1" {title}>{name}</span>
 	</label>
 {/snippet}
 
 <GroupedList
-	as="list"
 	class="h-full"
 	label={msg.downloads_label()}
 	placeholder={msg.downloads_search()}
 	{groups}
 	itemKey={(row) => row.key}
 	{keywords}
+	band={(row) => (row.kind === 'metric' ? row.metric.groupLabel : null)}
 >
 	{#snippet row(row)}
 		{#if row.kind === 'report'}
@@ -154,7 +158,7 @@
 				</Button>
 			{/if}
 		{:else if row.kind === 'metric'}
-			{@render tick(dl.metricKeys, row.key, row.metric.label, shortLabel(row.metric.label))}
+			{@render tick(dl.metricKeys, row.key, row.metric.shortLabel, row.metric.label)}
 			{#if row.metric.key === workspace.selectedFamilyKey}
 				<span class="text-muted-foreground shrink-0 text-xs">{msg.download_on_map()}</span>
 			{/if}

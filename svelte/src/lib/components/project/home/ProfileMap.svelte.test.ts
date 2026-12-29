@@ -39,6 +39,7 @@ import { walkingLegend, walkingScale } from '#lib/choropleth/index.js';
 import { scaleColours } from '#lib/colours/index.js';
 import { MAP_INK } from './profile.js';
 import type { MapRaster } from './profileMap.js';
+import { metricsOf } from '#lib/test/topics.js';
 import { topicViews } from './topics.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 
@@ -55,13 +56,14 @@ const region = {
 	]
 };
 const url = (key: string) => `/api/v1/projects/p1/rasters/${key}.json`;
+const FIGURES = [
+	{ slug: 'pop_pct_access_500m_fresh_food_market_score', value: 56 },
+	{ slug: 'pop_pct_nh_population_density_meets_threshold', value: 88 },
+	{ slug: 'pop_urban_heat_land_surface_temp_c', value: 31 }
+];
 const [WALK, DENSITY, TEMPERATURE] = topicViews({
-	metrics: [],
-	figures: [
-		{ slug: 'pop_pct_access_500m_fresh_food_market_score', value: 56 },
-		{ slug: 'pop_pct_nh_population_density_meets_threshold', value: 88 },
-		{ slug: 'pop_urban_heat_land_surface_temp_c', value: 31 }
-	],
+	metrics: metricsOf(FIGURES.map(({ slug }) => slug)),
+	figures: FIGURES,
 	heatWindow: null,
 	config: defaultProjectDraft(),
 	outdated: false

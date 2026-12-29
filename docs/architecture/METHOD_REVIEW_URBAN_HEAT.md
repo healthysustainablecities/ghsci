@@ -11,7 +11,7 @@ is, and the path from review to decision to code, is at the top of
 The product computes the index legacy's way on both routes: `legacy_ee` with legacy's
 own sources on Earth Engine, `legacy_open` with open sources and the same formulas
 (design: `docs/superpowers/specs/2026-12-09-urban-heat-layers-earth-engine-design.md`).
-Every point below is a change for a later release; none is in the code. The decision
+Every point below is a change for a later release; only points 4 and 22 are in the code. The decision
 to run legacy's method on both routes, and to keep these as proposals, is
 [ADR 0025](../adr/0025-urban-heat-legacy-methods.md).
 
@@ -25,7 +25,7 @@ Evidence is marked *measured* (with date and cities), *from legacy's code* (with
 | 1 | The vulnerable share divides by a total population raster that need not equal the sum of its own age bands | divide by the sum of the age bands | low |
 | 2 | Age profiles are one per administrative unit, so the vulnerable share and child dependency are flat across a city | say so in the output; consider dropping them where flat | method decision |
 | 3 | A rate of exactly 0 is treated as no data | keep 0 as a value | low |
-| 4 | Population density is one raster pixel read at the cell centre | the people in the cell over the area populated, from the project's cells | low |
+| 4 | Population density was one raster pixel read at the cell centre | done 2026-12-29: the people in the square over its area | done |
 | 5 | Seven inputs' ranges come from single edge pixels (min-max over the region) | robust ranges (percentiles) for those seven | method decision |
 | 6 | The season comes from five years of MODIS day temperature | a climatological season (e.g. CHELSA) | method decision |
 | 7 | A square on the region's edge weighs its inputs by Earth Engine's approximate share of it inside the region | the exact share | low |
@@ -43,7 +43,7 @@ Evidence is marked *measured* (with date and cities), *from legacy's code* (with
 | 19 | Two NDVI pictures, green's and heat's | one monthly NDVI layer | method decision |
 | 20 | A season that ended days ago can be composited short of its last scenes | accept it some days after its end | low |
 | 21 | "Not checked against legacy" is only in the run's details | show it on the Data page and in the report | low |
-| 22 | Density on a projected raster that is not equal-area uses the map's pixel area | the geodesic pixel area | low |
+| 22 | Density on a projected raster that is not equal-area used the map's pixel area | done 2026-12-29: the square's geodesic area | done |
 
 ## 1. Vulnerable share: total band, not the age bands' sum
 
@@ -86,16 +86,15 @@ missing value. *Not measured* how often it happens at 1 km.
 ## 4. Population density: one pixel at the cell centre
 
 **Legacy** (`legacy:1491-1497`): `GUHVI/POPD`, a 1 km people-per-km² raster, read at the
-cell. The product reads the project's own population raster the same way and turns its
-pixel into people per km² (design, option A, 2026-12-11).
+cell, and its range is over that raster's pixels. The product read the project's own
+population raster the same way (design, option A, 2026-12-11).
 
-**Weak point.** A pixel read at the centre ignores how much of the cell is populated
-or covered; with a raster finer than the cell, Earth Engine's pyramid averages blocks
-that need not line up with the cell.
+**Weak point.** On a 100 m raster the range ended at the most crowded 100 m pixel while
+the cells held averages of about 1 km, so every score was too low; and an uploaded file,
+which does not name its product's size, was read at one 100 m pixel per cell.
 
-**Suggestion.** The people in the cell over the area it covers, from the project's
-cells (the method the product used before 2026-12-11: `_heat_population.density_on`, removed
-in slice 4; in git history).
+**Done** (2026-12-29, ADR 0025 decision 5 as amended). The people inside the square over
+its area, from the project's raster, and the range over the squares.
 
 ## 5. Ranges set by single pixels
 
@@ -335,13 +334,12 @@ inputs. Low.
 
 ## 22. Density on a projected raster that is not equal-area
 
-**Product** (*not measured*): `imagery/legacy_heat_inputs.py` turns a population raster's
-people per pixel into people per km² with the pixel's area: geodesic for a raster in
-degrees, the CRS's own area otherwise.
+**Product** (until 2026-12-29, *not measured*): `imagery/legacy_heat_inputs.py` turned a
+population raster's people per pixel into people per km² with the pixel's area: geodesic
+for a raster in degrees, the CRS's own area otherwise.
 
 **Weak point.** A projected CRS that is not equal-area (e.g. an uploaded raster in
 EPSG:3857) has pixels whose ground area is not their map area: off by a factor of
 1/cos² of the latitude (about 1.3 at Las Palmas, 2 at 45°).
 
-**Suggestion.** The geodesic pixel area for any CRS (or only an equal-area CRS taken
-as is). Lives in `legacy_heat_inputs`. Low.
+**Done** (2026-12-29). The geodesic area of the square, in any CRS.

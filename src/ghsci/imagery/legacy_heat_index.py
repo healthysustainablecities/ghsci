@@ -5,8 +5,8 @@ Layers in, per-cell results out: no file and no network. Every rule is the parit
 study's replica of legacy's Earth Engine script (``lf_guhvi_x.py``):
 
 - **Range.** An input's smallest and largest value over the lattice pixels whose centre
-  is inside the simplified region. Child dependency and the two deprivation components
-  are scored on a fixed 0 to 100.
+  is inside the simplified region; population density's, over the cells (``ranges``).
+  Child dependency and the two deprivation components are scored on a fixed 0 to 100.
 - **Score.** The value's place in its range, 0 to 100, times the cell's land share.
 - **Sub-index.** The mean of its inputs' scores weighted by their masks, each clipped
   to the region (the smaller of the mask and the share inside). Where nobody lives
@@ -107,7 +107,7 @@ def covered(points: Points, geometry: Any) -> Values:
 def input_range(
     layer: Layer,
     counted: npt.NDArray[np.bool_],
-    transform: Callable[[Values], Values],
+    transform: Callable[[Values], Values] = _same,
 ) -> Range | None:
     """The smallest and largest transformed value of ``layer`` over the pixels that are
     ``counted``, have a mask above 0 and a finite value. ``None`` with no such pixel, or

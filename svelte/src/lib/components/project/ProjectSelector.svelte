@@ -27,6 +27,7 @@
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { projectPath } from '#lib/nav/paths.js';
+	import { plain } from '#lib/search.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { onboardingStore } from '#lib/stores/onboarding.svelte.js';
 	import type { ProjectCreateInput } from '#lib/stores/project.svelte.js';
@@ -108,16 +109,11 @@
 		error: 'attention',
 		none: 'none'
 	};
-	const fold = (text: string) =>
-		text
-			.normalize('NFD')
-			.replace(/\p{Diacritic}/gu, '')
-			.toLowerCase();
 	const searched = $derived.by(() => {
-		const needle = fold(query.trim());
+		const needle = plain(query.trim());
 		if (!needle) return cards;
 		return cards.filter((card) =>
-			fold(`${card.name} ${countryName(card.country_code) ?? ''}`).includes(needle)
+			plain(`${card.name} ${countryName(card.country_code) ?? ''}`).includes(needle)
 		);
 	});
 	const bucketOf = (card: ProjectCardData) =>

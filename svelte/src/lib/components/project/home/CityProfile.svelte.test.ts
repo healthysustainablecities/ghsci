@@ -8,6 +8,7 @@ import type { ProjectMetric } from '#lib/api/metrics.js';
 import type { WorkspaceReports } from '#lib/api/workspace.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import { FOUND } from '#lib/test/addressLookup.js';
+import { metricsOf } from '#lib/test/topics.js';
 import CityProfile from './CityProfile.svelte';
 import { factTexts, minutes, visibleFigures } from './profile.js';
 import { topicViews } from './topics.js';
@@ -28,36 +29,39 @@ const FIGURES: CityFigure[] = [
 	{ slug: DENSITY, value: 65.16 },
 	{ slug: HEAT, value: 12.4 }
 ];
-const metric = (slug: string, display: ProjectMetric['display'] = 'shown') =>
-	({ key: `key-${slug}`, display, grains: [{ grain: 'region', slug }] }) as ProjectMetric;
+const metric = (slug: string, display?: ProjectMetric['display']): ProjectMetric => ({
+	...metricsOf([slug], display)[0],
+	key: `key-${slug}`
+});
 const topics = topicViews({
-	metrics: [metric(FOOD), metric(INDEX)],
+	metrics: [FOOD, STOP, PARK, DENSITY, INDEX, HEAT].map((slug) => metric(slug)),
 	figures: FIGURES,
 	heatWindow: null,
 	config: defaultProjectDraft(),
 	outdated: false
 });
 /** Every entry of Access, of four headings. */
+const TWELVE = [
+	...[
+		'fresh_food_market',
+		'convenience',
+		'pt_any',
+		'pt_gtfs_freq_20',
+		'public_open_space_any',
+		'public_open_space_large',
+		'restaurant',
+		'cafe',
+		'fast_food',
+		'bar',
+		'pub',
+		'food_court'
+	].map((key) => ({ slug: `pop_pct_access_500m_${key}_score`, value: 50 })),
+	{ slug: DENSITY, value: 65.16 },
+	{ slug: INDEX, value: 0.02 }
+];
 const twelve = topicViews({
-	metrics: [],
-	figures: [
-		...[
-			'fresh_food_market',
-			'convenience',
-			'pt_any',
-			'pt_gtfs_freq_20',
-			'public_open_space_any',
-			'public_open_space_large',
-			'restaurant',
-			'cafe',
-			'fast_food',
-			'bar',
-			'pub',
-			'food_court'
-		].map((key) => ({ slug: `pop_pct_access_500m_${key}_score`, value: 50 })),
-		{ slug: DENSITY, value: 65.16 },
-		{ slug: INDEX, value: 0.02 }
-	],
+	metrics: metricsOf(TWELVE.map(({ slug }) => slug)),
+	figures: TWELVE,
 	heatWindow: null,
 	config: defaultProjectDraft(),
 	outdated: false
@@ -126,7 +130,7 @@ test('nothing below the choice moves with it', async () => {
 	const top = () =>
 		document.querySelector('[data-role="next-action"]')!.getBoundingClientRect().top;
 	const before = top();
-	for (const name of [/^Large public open space/, 'Walkability', 'Green and heat']) {
+	for (const name of [/^Large public open space/, 'Walkability', 'Heat']) {
 		await screen.getByRole('button', { name }).click();
 		expect(top()).toBe(before);
 	}
@@ -138,7 +142,7 @@ const headings = () => [...list().querySelectorAll('h2')].map((one) => one.textC
 
 test('Access names its groups; the other topics have no headings', async () => {
 	const screen = await render(CityProfile, props);
-	expect(headings()).toEqual(['Daily needs', 'Public transport', 'Open space']);
+	expect(headings()).toEqual(['Food shops', 'Public transport', 'Open space']);
 	await screen.getByRole('button', { name: 'Walkability' }).click();
 	expect(headings()).toEqual([]);
 });

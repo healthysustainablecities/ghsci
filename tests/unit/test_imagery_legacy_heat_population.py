@@ -140,16 +140,39 @@ def _raster(
     return path
 
 
+def _people(tmp_path: Path, values: np.ndarray, pixel: float, **profile: Any) -> Path:
+    """``values`` people per pixel of ``pixel`` metres, north-west corner at
+    ``(WEST, SOUTH + 4000)``."""
+    path = tmp_path / f"people_{pixel:g}.tif"
+    options = {
+        "driver": "GTiff",
+        "height": values.shape[0],
+        "width": values.shape[1],
+        "count": 1,
+        "dtype": "float64",
+        "crs": UTM,
+        "transform": from_origin(WEST, SOUTH + 4000, pixel, pixel),
+        "nodata": -1.0,
+    }
+    with rasterio.open(path, "w", **options | profile) as dst:
+        dst.write(values, 1)
+    return path
+
+
+def _density(path: Path, points: Points, **options: Any) -> Layer:
+    given = {"nodata_is_nobody": True} | options
+    return inputs.density(path, {"cells": points}, **given)["cells"]
+
+
 def test_density_per_km2_in_degrees_and_metres(tmp_path: Path) -> None:
-    """Legacy reads a people-per-km² raster at the cell (``legacy:1491``); a raster of
-    people per pixel gives the same once each pixel is divided by its area."""
+    """A raster of people per pixel becomes people per km² in any CRS."""
     centre = _one(WEST + 500, SOUTH + 500)
     metric = _raster(
         tmp_path, 7.0, UTM, from_origin(WEST - 1000, SOUTH + 3000, 100, 100)
     )
-    value, mask = inputs.density(metric, {"cells": centre})["cells"]
-    assert value[0, 0] == pytest.approx(700.0)
-    assert mask[0, 0] == 1.0
+    value, mask = _density(metric, centre)
+    assert value[0, 0] == pytest.approx(700.0, rel=2e-3)
+    assert mask[0, 0] == pytest.approx(1.0)
 
     (lon,), (lat,) = reproject_coordinates(
         np.array([WEST + 500]),
@@ -157,13 +180,29 @@ def test_density_per_km2_in_degrees_and_metres(tmp_path: Path) -> None:
         src_crs=UTM,
         dst_crs="EPSG:4326",
     )
-    step = 0.0005
+    step = 0.001
     degrees = _raster(
-        tmp_path, 3.0, "EPSG:4326", from_origin(lon - 0.01, lat + 0.01, step, step)
+        tmp_path, 3.0, "EPSG:4326", from_origin(lon - 0.02, lat + 0.02, step, step)
     )
-    value, _ = inputs.density(degrees, {"cells": centre})["cells"]
+    value, _ = _density(degrees, centre)
     pixel = shapely.box(lon - step / 2, lat - step / 2, lon + step / 2, lat + step / 2)
-    assert value[0, 0] == pytest.approx(3.0 / geodesic_area_km2(pixel), rel=1e-3)
+    assert value[0, 0] == pytest.approx(3.0 / geodesic_area_km2(pixel), rel=2e-3)
+
+
+def test_density_does_not_depend_on_the_rasters_resolution(tmp_path: Path) -> None:
+    """The same people at 100 m and summed to 1 km give one density in every square.
+    One crowded pixel at a square's centre is not that square's density."""
+    fine = np.random.default_rng(1).gamma(0.3, 60.0, (40, 40))
+    fine[5, 5] = 900.0
+    coarse = fine.reshape(4, 10, 4, 10).sum(axis=(1, 3))
+    x, y = np.meshgrid(
+        WEST + 500 + 1000 * np.arange(4), SOUTH + 3500 - 1000 * np.arange(4)
+    )
+    squares = Points(x, y, UTM, 1000.0)
+    from_fine, _ = _density(_people(tmp_path, fine, 100.0), squares)
+    from_coarse, _ = _density(_people(tmp_path, coarse, 1000.0), squares)
+    np.testing.assert_allclose(from_fine, from_coarse, rtol=1e-9)
+    np.testing.assert_allclose(from_fine, coarse, rtol=2e-3)
 
 
 def test_density_reads_the_grids_band(tmp_path: Path) -> None:
@@ -171,35 +210,30 @@ def test_density_reads_the_grids_band(tmp_path: Path) -> None:
     path = _raster(
         tmp_path, (1.0, 7.0), UTM, from_origin(WEST - 1000, SOUTH + 3000, 100, 100)
     )
-    centre = {"cells": _one(WEST + 500, SOUTH + 500)}
-    assert inputs.density(path, centre, band=2)["cells"][0][0, 0] == pytest.approx(
-        700.0
-    )
-    assert inputs.density(path, centre)["cells"][0][0, 0] == pytest.approx(100.0)
+    centre = _one(WEST + 500, SOUTH + 500)
+    assert _density(path, centre, band=2)[0][0, 0] == pytest.approx(700.0, rel=2e-3)
+    assert _density(path, centre)[0][0, 0] == pytest.approx(100.0, rel=2e-3)
 
 
-def test_density_is_ranged_on_the_rasters_own_pixels_centred_in_the_region(
-    tmp_path: Path,
-) -> None:
-    """``legacy:1892``: ``reduceRegion(minMax, scale)`` on one image reads it in its
-    own projection, so the range is over the raster's pixels whose centres are in
-    the region, not over legacy's lattice."""
-    path = tmp_path / "people.tif"
-    values = np.arange(16, dtype=np.float32).reshape(4, 4) * 10.0
-    with rasterio.open(
-        path,
-        "w",
-        driver="GTiff",
-        width=4,
-        height=4,
-        count=1,
-        dtype="float32",
-        crs=UTM,
-        transform=from_origin(WEST, SOUTH + 4000, 1000, 1000),
-        nodata=-1.0,
-    ) as dst:
-        dst.write(values, 1)
-    # pixel (row 1, col 1) is 50, its centre in; (row 2, col 2) is 100, centre in;
-    # the region reaches into (row 3, col 3) = 150 but not to its centre
-    region = shapely.box(WEST + 1200, SOUTH + 600, WEST + 3400, SOUTH + 2800)
-    assert inputs.density_range(path, region, UTM) == pytest.approx((50.0, 100.0))
+def test_density_takes_the_products_meaning_of_nodata(tmp_path: Path) -> None:
+    """Half a square without data: nobody there, or left out of people and area."""
+    values = np.full((40, 40), 5.0)
+    values[:, :5] = -1.0
+    path, square = _people(tmp_path, values, 100.0), _one(WEST + 500, SOUTH + 3500)
+    value, mask = _density(path, square)
+    assert value[0, 0] == pytest.approx(250.0, rel=2e-3)
+    assert mask[0, 0] == pytest.approx(1.0)
+    value, mask = _density(path, square, nodata_is_nobody=False)
+    assert value[0, 0] == pytest.approx(500.0, rel=2e-3)
+    assert mask[0, 0] == pytest.approx(0.5)
+
+
+def test_density_past_the_rasters_edge_is_unknown(tmp_path: Path) -> None:
+    """Outside the file nothing is known, whatever NoData means inside it."""
+    path = _people(tmp_path, np.full((40, 40), 5.0), 100.0)
+    value, mask = _density(path, _one(WEST, SOUTH + 3500))
+    assert value[0, 0] == pytest.approx(500.0, rel=2e-3)
+    assert mask[0, 0] == pytest.approx(0.5)
+    value, mask = _density(path, _one(WEST - 50_000, SOUTH + 3500))
+    assert np.isnan(value[0, 0])
+    assert mask[0, 0] == 0.0

@@ -1,4 +1,5 @@
 import { render } from 'vitest-browser-svelte';
+import { saveOpenTopics } from '#lib/stores/openTopics.js';
 import { TOPIC_KEYS } from '#lib/test/topics.js';
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
@@ -359,7 +360,7 @@ function wireGet(
 						summary: `What ${it.name} measures.`,
 						unit_label: 'units',
 						topic: 'access',
-						topic_label: 'Access to destinations',
+						topic_label: 'Access',
 						grains: [
 							{
 								grain: it.result_grain as string,
@@ -374,6 +375,11 @@ function wireGet(
 						]
 					}));
 				const items = families.map((family) => ({
+					short_label: family.label
+						.replace(/^Access to an? /, '')
+						.replace(/^./, (c) => c.toUpperCase()),
+					group: null,
+					group_label: null,
 					display: opts.hidden?.includes(family.key) ? 'hidden' : 'shown',
 					default_display: 'shown',
 					...family
@@ -490,6 +496,9 @@ const cityItem: ListItem = {
 
 beforeEach(() => {
 	localStorage.clear();
+	// Every topic open, as a reader who uses them all has left it: the folding is the
+	// list's own test.
+	saveOpenTopics(Object.values(TOPIC_KEYS));
 	get.mockReset();
 	apiFetch.mockReset();
 	apiFetch.mockImplementation(() => Promise.resolve(Response.json({ tiles: [] })));
@@ -542,9 +551,9 @@ beforeEach(() => {
 // re-assert the layout's behaviour, and the leftover copy it replaced was dead code —
 // the layout never renders this page without a project.
 
-/** The indicator list marks the mapped row: aria-checked. */
+/** The indicator list marks the mapped row: aria-pressed. */
 const mapped = (row: { query(): Element | null }) =>
-	row.query()?.getAttribute('aria-checked') === 'true';
+	row.query()?.getAttribute('aria-pressed') === 'true';
 /** The run's status in the top bar (the harness stands in for the layouts). */
 const topChip = (screen: Awaited<ReturnType<typeof render>>) => screen.getByTestId('top-bar-run');
 const runPanel = (screen: Awaited<ReturnType<typeof render>>) => screen.getByTestId('run-panel');
@@ -688,7 +697,9 @@ test('a replacement compute keeps the published generation usable', async () => 
 	expect(screen.getByText(/computing indicators/i).query()).toBeNull();
 	await expect
 		.element(
-			screen.getByTestId('indicators-panel').getByRole('option', { name: 'Population density' })
+			screen
+				.getByTestId('indicators-panel')
+				.getByRole('button', { name: 'Population density', exact: true })
 		)
 		.toBeEnabled();
 	expect(goto).not.toHaveBeenCalled();
@@ -712,7 +723,7 @@ test('an indicator run keeps this run’s input layers and previews what is comi
 		label: key,
 		summary: `What ${key} measures.`,
 		unit_label: 'units',
-		topic: TOPIC_KEYS[topic],
+		topic: 'walkability',
 		topic_label: topic,
 		grains: [
 			{ grain: 'grid_cell', slug, label: 'Map grid', unit_label: 'units', basis_note: 'Per cell.' }
@@ -723,9 +734,9 @@ test('an indicator run keeps this run’s input layers and previews what is comi
 		resultsStatus: 'running',
 		mapLayersStatus: 'current',
 		families: [
-			metric('Population density', 'Density and street connectivity', 'density_slug'),
+			metric('Population density', 'Walkability', 'density_slug'),
 			metric('Walkability index', 'Walkability', 'walk_slug'),
-			metric('Transit access', 'Access to destinations', 'gtfs_slug')
+			metric('Transit access', 'Access', 'gtfs_slug')
 		],
 		workflow: {
 			workflow_run_id: 'w1',
@@ -762,11 +773,11 @@ test('an indicator run keeps this run’s input layers and previews what is comi
 	const rail = screen.getByRole('complementary', { name: 'Indicators' });
 	await expect.element(rail.getByText('Computing', { exact: true })).toBeVisible();
 	expect(rail.getByText('14 of 32').query()).toBeNull();
-	const coming = rail.getByRole('list', { name: 'Indicators being computed' });
-	await expect.element(coming.getByText('Density and street connectivity')).toBeVisible();
-	await expect.element(coming.getByText('Walkability')).toBeVisible();
+	const coming = rail.getByRole('group', { name: 'Indicators being computed' });
+	await expect.element(coming.getByText('Population density')).toBeVisible();
+	await expect.element(coming.getByRole('heading', { name: 'Walkability' })).toBeVisible();
 	// No transit metric is promised: no transit step is scheduled in this run.
-	expect(coming.getByText('Access to destinations').query()).toBeNull();
+	expect(coming.getByText('Transit access').query()).toBeNull();
 	// Nothing in the preview can be opened yet, so nothing is a button.
 	expect(coming.getByRole('button').elements()).toHaveLength(0);
 });
@@ -799,7 +810,9 @@ test('indicators open as soon as the set publishes, while the phase still bakes 
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 	const panel = screen.getByTestId('indicators-panel');
-	await expect.element(panel.getByRole('option', { name: 'Population density' })).toBeVisible();
+	await expect
+		.element(panel.getByRole('button', { name: 'Population density', exact: true }))
+		.toBeVisible();
 	expect(panel.getByText('Computing', { exact: true }).query()).toBeNull();
 });
 
@@ -933,7 +946,9 @@ test('the first computed indicator is auto-selected', async () => {
 	await expect
 		.poll(() =>
 			mapped(
-				screen.getByTestId('indicators-panel').getByRole('option', { name: 'Population density' })
+				screen
+					.getByTestId('indicators-panel')
+					.getByRole('button', { name: 'Population density', exact: true })
 			)
 		)
 		.toBe(true);
@@ -985,8 +1000,8 @@ function wireAreas() {
 		label: 'Population density',
 		summary: 'People per km² in each place itself, not its surroundings.',
 		unit_label: 'people per km²',
-		topic: 'density',
-		topic_label: 'Density and street connectivity',
+		topic: 'walkability',
+		topic_label: 'Walkability',
 		grains: [
 			{
 				grain: 'grid_cell',
@@ -1086,7 +1101,7 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
 
 	await screen.getByRole('button', { name: 'Indicators' }).click();
-	await screen.getByRole('option', { name: 'Population density' }).click();
+	await screen.getByRole('button', { name: 'Population density', exact: true }).click();
 
 	await expect.element(map).toHaveAttribute('data-visible', 'true');
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
@@ -1153,7 +1168,9 @@ test('nothing is painted until the values arrive, then they are applied to the m
 	await expect
 		.poll(() =>
 			mapped(
-				screen.getByTestId('indicators-panel').getByRole('option', { name: 'Population density' })
+				screen
+					.getByTestId('indicators-panel')
+					.getByRole('button', { name: 'Population density', exact: true })
 			)
 		)
 		.toBe(true);
@@ -1227,7 +1244,7 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 	// Switch to the other metric in the Indicators list.
 	await screen
 		.getByTestId('indicators-panel')
-		.getByRole('option', { name: 'Population density' })
+		.getByRole('button', { name: 'Population density', exact: true })
 		.click();
 
 	// Consistency: the map keeps painting the PREVIOUS metric (not blank), and says what it waits for.
@@ -1266,7 +1283,10 @@ test('the next metric waits on its own scale while the first keeps its colours',
 	const access = scaleColours('access', 5).join();
 	await expect.element(map).toHaveAttribute('data-colors', access);
 
-	await screen.getByTestId('indicators-panel').getByRole('option', { name: 'Walkability' }).click();
+	await screen
+		.getByTestId('indicators-panel')
+		.getByRole('button', { name: 'Walkability', exact: true })
+		.click();
 	await expect
 		.element(map)
 		.toHaveAttribute('data-staged-colors', scaleColours('midpoint', 5).join());
@@ -1306,7 +1326,7 @@ test('an indicator whose distribution cannot be read says so, and the map stops 
 	await expect.element(map).toHaveAttribute('data-raster-url', painted('intersection_density'));
 
 	const panel = screen.getByTestId('indicators-panel');
-	await panel.getByRole('option', { name: 'Population density' }).click();
+	await panel.getByRole('button', { name: 'Population density', exact: true }).click();
 
 	// Nothing more is coming, so nothing says it is, and the map does not go on
 	// showing the previous metric under the one the reader chose.
@@ -1316,7 +1336,7 @@ test('an indicator whose distribution cannot be read says so, and the map stops 
 	await expect.element(screen.getByText('Loading…')).not.toBeInTheDocument();
 	await expect.element(screen.getByTestId('results-legend')).not.toBeInTheDocument();
 
-	await panel.getByRole('option', { name: 'Intersection density' }).click();
+	await panel.getByRole('button', { name: 'Intersection density', exact: true }).click();
 	await expect.element(map).toHaveAttribute('data-raster-url', painted('intersection_density'));
 	await expect.element(screen.getByTestId('map-failed')).not.toBeInTheDocument();
 });
@@ -1479,7 +1499,7 @@ test('a metric published at two grains is one entry, and the map paints the grid
 				summary: 'People living within a 500 m walk of a fresh food market.',
 				unit_label: '% with access',
 				topic: 'access',
-				topic_label: 'Access to destinations',
+				topic_label: 'Access',
 				grains: [
 					{
 						grain: 'grid_cell',
@@ -1613,7 +1633,7 @@ test('?layer= opens Analysis on that input layer, and a pick brings the indicato
 		.toBeChecked();
 	await screen
 		.getByTestId('indicators-panel')
-		.getByRole('option', { name: 'Population density' })
+		.getByRole('button', { name: 'Population density', exact: true })
 		.click();
 	await expect.element(map).toHaveAttribute('data-visible', 'true');
 });
@@ -1627,7 +1647,7 @@ test('a pick made after ?metric= sticks, and a later link to another metric stil
 	await expect.element(map).toHaveAttribute('data-raster-url', painted('walkability'));
 	await screen
 		.getByTestId('indicators-panel')
-		.getByRole('option', { name: 'Population density' })
+		.getByRole('button', { name: 'Population density', exact: true })
 		.click();
 	await expect.element(map).toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 	// A metrics refetch must not re-apply the link.
@@ -1661,10 +1681,12 @@ test('a full re-run repaints the indicator the reader chose, not the first one',
 	const screen = await render(Harness, { client });
 	const panel = screen.getByTestId('indicators-panel');
 	await expect
-		.poll(() => mapped(panel.getByRole('option', { name: 'Population density' })))
+		.poll(() => mapped(panel.getByRole('button', { name: 'Population density', exact: true })))
 		.toBe(true);
-	await panel.getByRole('option', { name: 'Walkability' }).click();
-	await expect.poll(() => mapped(panel.getByRole('option', { name: 'Walkability' }))).toBe(true);
+	await panel.getByRole('button', { name: 'Walkability', exact: true }).click();
+	await expect
+		.poll(() => mapped(panel.getByRole('button', { name: 'Walkability', exact: true })))
+		.toBe(true);
 
 	wireGet(manifest({ has_data: true, data_state: 'running', layers: [gridLayer] }), {
 		indicators: [],
@@ -1672,13 +1694,19 @@ test('a full re-run repaints the indicator the reader chose, not the first one',
 		mapLayersStatus: 'running'
 	});
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
-	await expect.element(panel.getByRole('option', { name: 'Walkability' })).not.toBeInTheDocument();
+	await expect
+		.element(panel.getByRole('button', { name: 'Walkability', exact: true }))
+		.not.toBeInTheDocument();
 
 	published('rs-2', 'rs-w2');
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
 	await expect
 		.poll(() =>
-			mapped(screen.getByTestId('indicators-panel').getByRole('option', { name: 'Walkability' }))
+			mapped(
+				screen
+					.getByTestId('indicators-panel')
+					.getByRole('button', { name: 'Walkability', exact: true })
+			)
 		)
 		.toBe(true);
 });
@@ -1895,7 +1923,9 @@ test('a full re-run never paints the sets it replaces when they come back mid-ru
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
 	await expect
 		.element(
-			screen.getByTestId('indicators-panel').getByRole('option', { name: 'Population density' })
+			screen
+				.getByTestId('indicators-panel')
+				.getByRole('button', { name: 'Population density', exact: true })
 		)
 		.toBeInTheDocument();
 	await new Promise((resolve) => setTimeout(resolve, 300));
@@ -2008,7 +2038,8 @@ test('a whole-city-only result is not offered on the map', async () => {
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	await expect.element(screen.getByRole('button', { name: 'Input layers' })).toBeInTheDocument();
 	await expect.element(screen.getByRole('button', { name: 'Downloads' })).toBeInTheDocument();
-	expect(screen.getByTestId('indicators-panel').getByRole('option').query()).toBeNull();
+	expect(screen.getByTestId('indicators-panel').getByRole('listitem').query()).toBeNull();
+	expect(screen.getByText(/Nothing matches/).query()).toBeNull();
 	expect(screen.getByTestId('results-legend').query()).toBeNull();
 	expect(goto).not.toHaveBeenCalled();
 });
@@ -2032,7 +2063,9 @@ test('the indicator surface can be hidden without clearing the selection', async
 	await expect
 		.poll(() =>
 			mapped(
-				screen.getByTestId('indicators-panel').getByRole('option', { name: 'Population density' })
+				screen
+					.getByTestId('indicators-panel')
+					.getByRole('button', { name: 'Population density', exact: true })
 			)
 		)
 		.toBe(true);
@@ -2465,7 +2498,7 @@ test('no rail, no status bar: a side panel with the list and a Downloads drill-i
 	const screen = await render(Harness, { client: new QueryClient() });
 	const side = screen.getByRole('complementary', { name: 'Indicators' });
 	await expect
-		.element(side.getByRole('option', { name: 'Population density' }))
+		.element(side.getByRole('button', { name: 'Population density', exact: true }))
 		.toBeInTheDocument();
 	expect(screen.getByTestId('workflow-status-bar').query()).toBeNull();
 	expect(screen.getByRole('progressbar', { name: 'Analysis run' }).query()).toBeNull();
@@ -2663,7 +2696,7 @@ test('phone: the map takes the screen, a pill opens the list', async () => {
 
 	await screen.getByRole('button', { name: 'Intersection density', exact: true }).click();
 	const sheet = screen.getByRole('dialog', { name: 'Indicators' });
-	await sheet.getByRole('option', { name: 'Population density' }).click();
+	await sheet.getByRole('button', { name: 'Population density', exact: true }).click();
 	await expect.poll(() => screen.getByRole('dialog').elements()).toHaveLength(0);
 	await expect
 		.element(screen.getByTestId('results-map'))
@@ -2765,16 +2798,16 @@ test('a never-run project previews the catalog, greyed, and offers no downloads'
 		indicators: [],
 		resultsStatus: 'missing',
 		families: [
-			metric('Population density', 'density', 'Density and street connectivity'),
+			metric('Population density', 'walkability', 'Walkability'),
 			metric('Walkability index', 'walkability', 'Walkability')
 		]
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 	const side = screen.getByRole('complementary', { name: 'Indicators' });
-	const preview = side.getByRole('list', { name: 'Indicators this analysis computes' });
-	await expect.element(preview.getByText('Walkability')).toBeVisible();
+	const preview = side.getByRole('group', { name: 'Indicators this analysis computes' });
+	await expect.element(preview.getByText('Walkability index')).toBeVisible();
 	await expect.element(preview).toHaveClass(/opacity-60/);
-	expect(side.getByRole('option').query()).toBeNull();
+	expect(side.getByRole('searchbox').query()).toBeNull();
 	expect(side.getByRole('button', { name: 'Downloads' }).query()).toBeNull();
 });
 
@@ -2866,7 +2899,7 @@ function wireAccess(generation = 1, walks: { distance?: false; none?: true } = {
 				summary: 'A bar within a 500 m walk.',
 				unit_label: '% with access',
 				topic: 'access',
-				topic_label: 'Access to destinations',
+				topic_label: 'Access',
 				grains: [
 					{
 						grain: 'grid_cell',
@@ -2886,7 +2919,7 @@ function wireAccess(generation = 1, walks: { distance?: false; none?: true } = {
 				summary: '',
 				unit_label: '',
 				topic: 'access',
-				topic_label: 'Access to destinations',
+				topic_label: 'Access',
 				grains: [{ grain: 'grid_cell', slug, label: 'Map grid', unit_label: '', basis_note: '' }]
 			}))
 		],
@@ -3097,7 +3130,7 @@ test('Distance stays from one access indicator to the next, and the address foll
 	// No metric was in the address: the one on screen is written with the view.
 	expect(written()).toEqual({ metric: 'sp_access_bar_score', view: 'distance' });
 
-	await screen.getByRole('option', { name: 'Cafe' }).click();
+	await screen.getByRole('button', { name: 'Cafe', exact: true }).click();
 	expect(written()).toEqual({ metric: 'cafe', view: 'distance' });
 	await expect.element(choice(screen, 'Distance')).toBeChecked();
 	await expect
@@ -3188,7 +3221,7 @@ test('another indicator under Distance: the last walk stays whole until the next
 	const seen = watchMap(screen);
 	const walks = holdWalks();
 
-	await screen.getByRole('option', { name: 'Cafe' }).click();
+	await screen.getByRole('button', { name: 'Cafe', exact: true }).click();
 	const next = screen.getByRole('button', { name: 'staged tiles loaded' });
 	// The walk is asked for at once: the published squares are not loaded for it.
 	await expect.poll(walks.asked).toBe(1);
@@ -3225,18 +3258,18 @@ test('another indicator whose distance will not come: the last walk stays until 
 	holdWalks({ code: 'precondition_failed', status: 409 });
 	const cafe = painted('pct_access_500m_cafe_score');
 	const next = screen.getByRole('button', { name: 'staged tiles loaded' });
-	await screen.getByRole('option', { name: 'Cafe' }).click();
+	await screen.getByRole('button', { name: 'Cafe', exact: true }).click();
 	await expect.element(map).toHaveAttribute('data-staged-url', cafe);
 	expect(mapUrl(screen)).toBe(WALK);
 	await next.click();
 	await expect.element(map).toHaveAttribute('data-raster-url', cafe);
 
 	// Back and again: that there is none is known from the first.
-	await screen.getByRole('option', { name: 'Bar' }).click();
+	await screen.getByRole('button', { name: 'Bar', exact: true }).click();
 	await expect.element(map).toHaveAttribute('data-staged-url', WALK);
 	await next.click();
 	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
-	await screen.getByRole('option', { name: 'Cafe' }).click();
+	await screen.getByRole('button', { name: 'Cafe', exact: true }).click();
 	await expect.element(map).toHaveAttribute('data-staged-url', cafe);
 	expect(mapUrl(screen)).toBe(WALK);
 	await next.click();
@@ -3287,7 +3320,7 @@ test('from an indicator without a distance, its chart stays until the walk is in
 	const walks = holdWalks();
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.poll(distribution).not.toBeNull();
-	await screen.getByRole('option', { name: 'Bar' }).click();
+	await screen.getByRole('button', { name: 'Bar', exact: true }).click();
 	await expect.poll(walks.asked).toBe(1);
 	// The two bars have the same place.
 	expect(distribution()).not.toBeNull();
@@ -3469,11 +3502,11 @@ test('back to the indicator still on the map, there is nothing to wait for', asy
 	const screen = await render(Harness, { client: new QueryClient() });
 	const map = screen.getByTestId('results-map');
 	await expect.element(map).toHaveAttribute('data-raster-url', '/r/walkability/rs-walk.json');
-	await screen.getByRole('option', { name: 'Bar' }).click();
+	await screen.getByRole('button', { name: 'Bar', exact: true }).click();
 	await expect.poll(walks.asked).toBe(1);
 	await expect.element(map).toHaveAttribute('data-waiting', 'Loading Access to a bar…');
 
-	await screen.getByRole('option', { name: 'Walkability' }).click();
+	await screen.getByRole('button', { name: 'Walkability', exact: true }).click();
 	// Well under the time a raster is given.
 	await expect.poll(() => map.element().getAttribute('data-waiting'), { timeout: 1000 }).toBe('');
 	expect(mapUrl(screen)).toBe('/r/walkability/rs-walk.json');
@@ -3497,7 +3530,7 @@ test('picking an indicator within a distance leaves the address alone', async ()
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('button', { name: '50.0%' })).toBeVisible();
-	await screen.getByRole('option', { name: 'Cafe' }).click();
+	await screen.getByRole('button', { name: 'Cafe', exact: true }).click();
 	expect(replaceState).not.toHaveBeenCalled();
 });
 
@@ -3508,12 +3541,16 @@ test('Back opens the map the address names, not the one it was first opened on',
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(choice(screen, 'Distance')).toBeChecked();
-	await expect.poll(() => mapped(screen.getByRole('option', { name: 'Cafe' }))).toBe(true);
+	await expect
+		.poll(() => mapped(screen.getByRole('button', { name: 'Cafe', exact: true })))
+		.toBe(true);
 	// The layer the address no longer names does not hide it.
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'true');
 	// A later link is another address.
 	setUrl('/projects/p1/analysis?metric=sp_access_bar_score');
-	await expect.poll(() => mapped(screen.getByRole('option', { name: 'Bar' }))).toBe(true);
+	await expect
+		.poll(() => mapped(screen.getByRole('button', { name: 'Bar', exact: true })))
+		.toBe(true);
 });
 
 test('an address that names an indicator names the one picked, back on Within too', async () => {
@@ -3522,7 +3559,7 @@ test('an address that names an indicator names the one picked, back on Within to
 	await choice(screen, 'Distance').click();
 	await choice(screen, 'Within').click();
 	expect(written()).toEqual({ metric: 'sp_access_bar_score' });
-	await screen.getByRole('option', { name: 'Cafe' }).click();
+	await screen.getByRole('button', { name: 'Cafe', exact: true }).click();
 	expect(written()).toEqual({ metric: 'cafe' });
 });
 
@@ -3567,7 +3604,7 @@ test('the areas take the walking distance, and a picked measure is in the addres
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
 	await choice(screen, 'Distance').click();
-	await screen.getByRole('option', { name: 'Walkability' }).click();
+	await screen.getByRole('button', { name: 'Walkability', exact: true }).click();
 	await screen.getByRole('button', { name: 'Custom areas' }).click();
 	await screen.getByRole('combobox').selectOptions('Access to a bar');
 	expect(written()).toEqual({ metric: 'sp_access_bar_score', view: 'distance' });
@@ -3692,13 +3729,13 @@ test('another metric brings its own distribution with it', async () => {
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('button', { name: 'Average 2.3k' })).toBeVisible();
 
-	await screen.getByRole('option', { name: 'Walkability' }).click();
+	await screen.getByRole('button', { name: 'Walkability', exact: true }).click();
 	await expect.element(screen.getByRole('button', { name: 'Average 678' })).toBeVisible();
-	await screen.getByRole('option', { name: 'Population density' }).click();
+	await screen.getByRole('button', { name: 'Population density', exact: true }).click();
 	await expect.element(screen.getByRole('button', { name: 'Average 2.3k' })).toBeVisible();
 
 	// Back to a metric already read: every answer is there at once.
-	await screen.getByRole('option', { name: 'Walkability' }).click();
+	await screen.getByRole('button', { name: 'Walkability', exact: true }).click();
 	await expect.element(screen.getByRole('button', { name: 'Average 678' })).toBeVisible();
 });
 
@@ -3720,7 +3757,7 @@ test('two metrics on the same fixed scale never mix their people', async () => {
 		label,
 		summary: '',
 		unit_label: '',
-		topic: 'heat',
+		topic: 'urban_heat',
 		topic_label: 'Heat',
 		grains: [{ grain: 'grid_cell', slug: key, label: 'Map grid', unit_label: '', basis_note: '' }]
 	});
@@ -3755,7 +3792,7 @@ test('two metrics on the same fixed scale never mix their people', async () => {
 	await expect.poll(seen).toMatch(/^Average 23(\.0)? first tall$/);
 	const states = new Set<string>();
 	const watch = setInterval(() => states.add(seen()), 10);
-	await screen.getByRole('option', { name: 'Heat two' }).click();
+	await screen.getByRole('button', { name: 'Heat two', exact: true }).click();
 	await expect.poll(seen, { timeout: 5000 }).toMatch(/^Average 67(\.0)? first short$/);
 	clearInterval(watch);
 	// Only ever one metric or the other, whole.

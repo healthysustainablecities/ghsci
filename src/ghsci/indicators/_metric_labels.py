@@ -8,36 +8,52 @@ unit phrases are authored information, not inferred from technical slugs.
 topic, and everything that groups indicators (the catalog, the run timeline,
 Settings, the metric picker, Compare) groups by it. A published metric's topic is
 its publication owner's category, so no second field can disagree with it.
+:class:`Group` divides a topic in the lists of published metrics.
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict
 
 
-class Topic(StrEnum):
-    """The reading groups, in display order (coarsest interest first), each with its
-    English heading; ``api/vocabulary`` translates the headings (``topic.<key>``).
-
-    The member order *is* the display order: the backend sorts by it, so no
-    frontend ranking table has to agree with it."""
+class _Heading(StrEnum):
+    """A stable key with its English heading. The member order *is* the display order:
+    the backend sorts by it, so no frontend ranking table has to agree with it."""
 
     label: str
 
-    def __new__(cls, key: str, label: str) -> Topic:
+    def __new__(cls, key: str, label: str) -> Self:
         member = str.__new__(cls, key)
         member._value_ = key
         member.label = label
         return member
 
-    ACCESS = "access", "Access to destinations"
+
+class Topic(_Heading):
+    """The reading topics, in display order, each with its English heading;
+    ``api/vocabulary`` translates the headings (``topic.<key>``)."""
+
+    ACCESS = "access", "Access"
     WALKABILITY = "walkability", "Walkability"
-    DENSITY = "density", "Density and street connectivity"
+    GREEN_SPACE = "green_space", "Vegetation"
+    URBAN_HEAT = "urban_heat", "Heat"
     CITY_PROFILE = "city_profile", "City profile"
-    GREEN_SPACE = "green_space", "Green space"
-    URBAN_HEAT = "urban_heat", "Urban heat"
+
+
+class Group(_Heading):
+    """The groups inside the topics, in display order; ``group.<key>`` translates them.
+    A topic's metrics without a group come before its groups."""
+
+    FOOD_SHOPS = "food_shops", "Food shops"
+    PUBLIC_TRANSPORT = "public_transport", "Public transport"
+    OPEN_SPACE = "open_space", "Open space"
+    EATING_OUT = "eating_out", "Eating out"
+    DENSITY = "density", "Density"
+    STREETS = "streets", "Streets"
+    COMPARED = "compared", "Compared with 25 cities"
 
 
 class MetricLabel(BaseModel):
@@ -49,6 +65,17 @@ class MetricLabel(BaseModel):
     """Title in the picker and panel headers. Grain-neutral: the same metric is a
     map surface and a city figure, so a label naming either one is wrong half the
     time."""
+
+    short_label: str | None = None
+    """Its name in a list, under the headings of its topic and group ("Food market"
+    under "Food shops"); ``None`` = the label. No two metrics share one."""
+
+    group: Group | None = None
+    """Its group inside the topic; ``None`` = directly under the topic."""
+
+    order: int = 0
+    """Its place inside the topic and group, from 1. Published metrics must name one
+    (a test holds them to it)."""
 
     summary: str
     """What the metric IS, in one short sentence — never how it is computed or which
@@ -99,4 +126,4 @@ when the catalog does, which is why the basis is derived and only its wording li
 here. This is what lets the City summary state its method instead of a row count."""
 
 
-__all__ = ["BASIS_NOTES", "GRAIN_LABELS", "MetricLabel", "Topic"]
+__all__ = ["BASIS_NOTES", "GRAIN_LABELS", "Group", "MetricLabel", "Topic"]
