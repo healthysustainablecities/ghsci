@@ -11,6 +11,11 @@ export const SCALES = Object.keys(__COLOURS__.scales) as ScaleName[];
 /** The study area's outline and fill. */
 export const STUDY_AREA = __COLOURS__.study_area;
 
+/** The land of the study area under the data, in the dark theme: it keeps the dark
+ *  end of a scale apart from the basemap. It does not give 3:1 contrast with it
+ *  (measured: 1.22 to 1.91). The report is light and does not draw it. */
+export const STUDY_AREA_GROUND_DARK = __COLOURS__.study_area_ground_dark;
+
 /** The classes of a map of shares, or of one classed by the city's own values. */
 export const CLASSES = __COLOURS__.classes;
 
