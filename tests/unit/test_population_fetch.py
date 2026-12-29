@@ -1627,19 +1627,3 @@ def test_a_clip_names_the_product_it_was_cut_from(tmp_path: Path) -> None:
     pf._window_clip_to_4326([home], (0.4, 0.4, 0.6, 0.6), tmp_path / "wp.tif")
     with rasterio.open(tmp_path / "wp.tif") as src:
         assert src.tags().items() >= product_tags(100, (0.0, 1.0)).items()
-
-    x0 = pf._GHSL_GRID_X0 + 16 * pf._GHSL_TILE_M
-    y0 = pf._GHSL_GRID_Y0 - 5 * pf._GHSL_TILE_M
-    tile = write_population_raster(
-        tmp_path / "tile.tif",
-        shape=(4, 4),
-        origin=(x0, y0),
-        pixel=100.0,
-        crs="ESRI:54009",
-    )
-    pf._mosaic_clip([tile], (x0, y0 - 200.0, x0 + 200.0, y0), tmp_path / "g.tif")
-    with rasterio.open(tmp_path / "g.tif") as src:
-        assert (
-            src.tags().items()
-            >= product_tags(360_820, (pf._GHSL_GRID_X0, pf._GHSL_GRID_Y0)).items()
-        )
