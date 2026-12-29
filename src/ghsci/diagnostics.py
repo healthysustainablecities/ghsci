@@ -73,10 +73,9 @@ _USER_MESSAGES = {
         "server may be down."
     ),
     _EARTH_ENGINE_CODE: (
-        "Satellite images could not be read: this server has no working Google "
-        "Earth Engine account. Green space and heat were not measured; everything "
-        "else is complete. Ask whoever runs the server to set the account, then "
-        "run again."
+        "Satellite images could not be read from Google Earth Engine, so green "
+        "space and heat were not measured. Ask whoever runs the server to check the "
+        "Earth Engine account and its quota, then run again."
     ),
     "worker_process_crash": (
         "The build stopped unexpectedly before it could report a result. Contact "
