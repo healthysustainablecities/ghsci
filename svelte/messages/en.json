@@ -718,6 +718,7 @@
 	"download_failed": "The last attempt to make it stopped.",
 	"download_format": "Format",
 	"download_grid_layers": "Population and heat index inputs",
+	"download_landsat_layers": "Land surface temperature and reflectivity",
 	"download_layers": "Input layers",
 	"download_legacy": "Legacy GHSCI tables",
 	"download_legacy_failed": "This table could not be downloaded.",

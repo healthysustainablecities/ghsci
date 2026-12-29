@@ -471,6 +471,33 @@ def test_a_changed_setting_on_top_of_a_fetch_revision_is_still_a_settings_change
     assert state.map_layers.reason_codes == ["settings_changed"]
 
 
+def test_results_from_before_an_indicator_was_added_are_out_of_date(
+    plane: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A release that adds one asks each project for one update of its indicators, not
+    of its data: "All daily needs nearby" and the map of the temperature come with it."""
+    from ghsci.indicators import config as indicator_config
+
+    service = _service(plane, stored_results={"walkability"})
+    now = indicator_config.indicator_settings_identities
+    added = {"sp_all_daily_needs", "pct_all_daily_needs", "pop_pct_all_daily_needs"}
+    with monkeypatch.context() as earlier:
+        earlier.setattr(
+            indicator_config,
+            "indicator_settings_identities",
+            lambda config: {k: v for k, v in now(config).items() if k not in added},
+        )
+        before = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, before.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, before.indicators, position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "current"
+    assert state.indicators.status == "stale"
+
+
 def test_a_failed_publication_is_visible_without_a_failed_phase(plane: Any) -> None:
     """A workflow can fail with every phase succeeded (its publication was
     abandoned). That failure must reach the read model — it used to vanish."""

@@ -14,7 +14,7 @@ from ghsci.spatial.layer_registry import (
 pytestmark = pytest.mark.unit
 
 _HEAT = {
-    "heat_lst": ("landsat_hot_season", "°C"),
+    "heat_lst": ("grid_cell", "°C"),
     "heat_albedo": ("landsat_hot_season", "albedo (0 to 1)"),
     "heat_ndvi": ("s2_hot_season", "NDVI (-1 to 1)"),
     "heat_ndbi": ("s2_hot_season", "NDBI (-1 to 1)"),
@@ -51,7 +51,7 @@ def test_every_heat_input_shown_by_exactly_one_layer() -> None:
         if s.feature_type.endswith("hot_season")
     ]
     # satellite input -> the composite band that shows it
-    bands = {"lst": "lst", "lsa": "albedo", "ndvi": "ndvi", "ndbi": "ndbi"}
+    bands = {"lsa": "albedo", "ndvi": "ndvi", "ndbi": "ndbi"}
     for k, (key, _) in INPUT_COLUMNS.items():
         if k == "land":
             continue

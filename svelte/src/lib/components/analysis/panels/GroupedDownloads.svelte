@@ -44,7 +44,9 @@
 	const fileName = (type: string, layers: Layer[]) =>
 		type === 'grid_cell' && layers.some((layer) => layer.id.startsWith('heat_'))
 			? msg.download_grid_layers()
-			: layers.map((layer) => layer.name).join(', ');
+			: type === 'landsat_hot_season'
+				? msg.download_landsat_layers()
+				: layers.map((layer) => layer.name).join(', ');
 
 	const groups = $derived.by<ListGroup<Row>[]>(() => {
 		const out: ListGroup<Row>[] = [];

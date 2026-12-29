@@ -243,7 +243,7 @@ test('two bands of one composite are two rows, named by the manifest', async () 
 	const band = (id: string, name: string, z_index: number) =>
 		layer({
 			id,
-			type_slug: 'landsat_hot_season',
+			type_slug: 's2_hot_season',
 			name,
 			theme: 'urban_heat',
 			transport: 'raster',
@@ -253,15 +253,15 @@ test('two bands of one composite are two rows, named by the manifest', async () 
 			visible: false
 		});
 	const layers = $state([
-		band('heat_lst', 'Land surface temperature', 0),
-		band('heat_albedo', 'Surface reflectivity', 1)
+		band('heat_ndvi', 'Hot-season vegetation', 0),
+		band('heat_ndbi', 'Built-up surface', 1)
 	]);
 	const screen = await render(GroupedLayers, { layers });
-	await show(screen, 'Surface reflectivity').click();
-	await show(screen, 'Land surface temperature').click();
+	await show(screen, 'Built-up surface').click();
+	await show(screen, 'Hot-season vegetation').click();
 	const row = (id: string) => screen.getByTestId(`layer-row-${id}`);
-	await expect.element(row('heat_lst').getByTestId('map-layer')).toBeInTheDocument();
-	expect(row('heat_albedo').getByTestId('map-layer').query()).toBeNull();
+	await expect.element(row('heat_ndvi').getByTestId('map-layer')).toBeInTheDocument();
+	expect(row('heat_ndbi').getByTestId('map-layer').query()).toBeNull();
 });
 
 test("a raster layer's symbol shows the scale its map is drawn on", async () => {

@@ -718,6 +718,7 @@
 	"download_failed": "El último intento de generarlo se detuvo.",
 	"download_format": "Formato",
 	"download_grid_layers": "Población y datos de entrada del índice de calor",
+	"download_landsat_layers": "Temperatura y reflectividad de la superficie",
 	"download_layers": "Capas de entrada",
 	"download_legacy": "Tablas de GHSCI anterior",
 	"download_legacy_failed": "No se ha podido descargar esta tabla.",
