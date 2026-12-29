@@ -44,7 +44,7 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		// its post-test accessibility audit.
 		await expect(page).toHaveTitle('GHSCI — Analysis');
 		// Whole-city results alone paint nothing, so the list offers none of them.
-		const options = page.getByRole('complementary', { name: 'Indicators' }).getByRole('option');
+		const options = page.getByRole('complementary', { name: 'Indicators' }).getByRole('listitem');
 		if (scenario.hasRenderableResults) await expect(options.first()).toBeVisible();
 		else await expect(options).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Input layers' })).toHaveCount(
@@ -62,7 +62,7 @@ test('the comparison shows the city with others, side by side', async ({ page })
 
 	const table = page.getByTestId('city-comparison');
 	await expect(table.getByRole('columnheader', { name: /Deterministic City/ })).toBeVisible();
-	await expect(table.getByRole('rowheader', { name: /Access to fresh food/ })).toBeVisible();
+	await expect(table.getByRole('rowheader', { name: /^Fresh food/ })).toBeVisible();
 	await expect(table.getByText('72.5%')).toBeVisible();
 	// One project in the fixture, and it is already in the comparison.
 	await expect(page.getByRole('button', { name: 'Add city' })).toBeDisabled();
@@ -350,7 +350,7 @@ const ROW_LABEL: Record<string, string> = {
 async function pickMetric(page: Page, name: string): Promise<void> {
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('option', { name: ROW_LABEL[name] ?? name })
+		.getByRole('button', { name: ROW_LABEL[name] ?? name, exact: true })
 		.click();
 }
 
@@ -408,11 +408,11 @@ test('a still pointer reads the metric switched to', async ({ page }) => {
 	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
 
 	// Chosen from the keyboard, so the pointer never moves: only what is drawn under
-	// it changes, and the card follows. The list is a combobox: type to the row,
-	// Enter picks the highlighted option.
+	// it changes, and the card follows. Type to the row, Enter picks the
+	// first match.
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('combobox', { name: 'Indicators' })
+		.getByRole('searchbox', { name: 'Search indicators' })
 		.fill('public transport');
 	await page.keyboard.press('Enter');
 	await expect.poll(() => tooltipValue(page, TRANSIT)).toBe(cell.values.access_to_public_transport);
@@ -797,7 +797,7 @@ test('switching metric cancels the request for the metric left behind', async ({
 
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('option', { name: /Public transport/ })
+		.getByRole('button', { name: 'Public transport', exact: true })
 		.click();
 
 	expect((await abandoned).failure()?.errorText).toBe('net::ERR_ABORTED');
@@ -813,11 +813,11 @@ test('the side panel drills into Downloads and back; the layers open from the ma
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 
 	const side = page.getByRole('complementary', { name: 'Indicators' });
-	await expect(side.getByRole('combobox', { name: 'Indicators' })).toBeVisible();
+	await expect(side.getByRole('searchbox', { name: 'Search indicators' })).toBeVisible();
 	await side.getByRole('button', { name: 'Downloads' }).click();
 	await expect(side.getByRole('heading', { name: 'Downloads' })).toBeVisible();
 	await side.getByRole('button', { name: 'Indicators' }).click();
-	await expect(side.getByRole('combobox', { name: 'Indicators' })).toBeVisible();
+	await expect(side.getByRole('searchbox', { name: 'Search indicators' })).toBeVisible();
 
 	await page.getByRole('button', { name: 'Input layers' }).click();
 	await expect(
@@ -1186,7 +1186,7 @@ test('the Data page lists the sources of the results, and opens each on how to c
 	await page.getByRole('button', { name: /WorldPop/ }).click();
 	await expect(page.getByText('worldpop_2025.tif')).toBeVisible();
 	// anywhere on the row: the button covers it, so the click is meant to land there
-	await page.getByText('Access, green space, urban heat').click({ force: true });
+	await page.getByText('Access, vegetation, heat').click({ force: true });
 	await expect(page.getByText('399 satellite scenes')).toBeVisible();
 	await expect(page.getByText('Contains modified Copernicus Sentinel data')).toBeVisible();
 });

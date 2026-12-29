@@ -1,5 +1,8 @@
 // The backend's topics and groups (`Topic` and `Group` in
 // ghsci.indicators._metric_labels), for test catalogues.
+import type { ProjectMetric } from '#lib/api/metrics.js';
+import published from '../../../../tests/fixtures/indicators/published_metrics.json';
+
 const TOPICS = {
 	access: 'Access',
 	walkability: 'Walkability',
@@ -48,3 +51,12 @@ export const placed = (
 	groupLabel: group && GROUPS[group],
 	display: 'shown' as const
 });
+
+/** The metrics that publish `slugs`, as the server's own catalogue has them. */
+export const metricsOf = (
+	slugs: readonly string[],
+	display: ProjectMetric['display'] = 'shown'
+): ProjectMetric[] =>
+	(published as unknown as ProjectMetric[])
+		.filter(({ grains }) => grains.some(({ slug }) => slugs.includes(slug)))
+		.map((metric) => ({ ...metric, display }));

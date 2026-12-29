@@ -72,7 +72,7 @@ test('Back to Analysis opens the map its address names', async ({ page }) => {
 	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
 	await page.goto(`${OVERVIEW}/analysis`);
 	// Not the indicator the page opens on by itself.
-	const healthcare = page.getByRole('option', { name: 'Healthcare' });
+	const healthcare = page.getByRole('button', { name: 'Healthcare', exact: true });
 	await healthcare.click();
 	const distance = page.getByRole('radio', { name: 'Distance' });
 	await distance.click();
@@ -85,7 +85,7 @@ test('Back to Analysis opens the map its address names', async ({ page }) => {
 	await page.goBack();
 	await expect(page).toHaveURL(address);
 	await expect(distance).toBeChecked();
-	await expect(healthcare).toHaveAttribute('aria-checked', 'true');
+	await expect(healthcare).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('the address, the legend and the squares agree in each of the two views', async ({ page }) => {

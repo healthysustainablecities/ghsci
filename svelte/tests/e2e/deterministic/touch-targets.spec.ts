@@ -121,6 +121,21 @@ test("the access map's switch and its legend's buttons are big enough to touch",
 	}
 });
 
+test('the lines of the indicator list are big enough to touch, and fit the phone', async ({
+	page
+}) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	await page.goto(`${PROJECT}/analysis`);
+	await page.getByRole('button', { name: 'Indicators', exact: true }).tap();
+	const lines = page.getByRole('group', { name: 'Indicators', exact: true }).getByRole('button');
+	await expect(lines).toHaveCount(4); // the topic and its three
+	expect(await tooSmall(lines)).toEqual([]);
+	const wide = await lines.evaluateAll((all) =>
+		all.filter((one) => one.scrollWidth > one.clientWidth).map((one) => one.textContent)
+	);
+	expect(wide).toEqual([]);
+});
+
 /** With the legend's classes open, the map's buttons can be pressed, touch no other
  *  control, and open what they open whole. */
 async function buttonsStayFree(page: Page, width: number, height: number) {
