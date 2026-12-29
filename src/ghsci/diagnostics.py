@@ -55,10 +55,6 @@ _USER_MESSAGES = {
     "db_invalidated_consequence": (
         "This step could not finish because the project's storage had already stopped."
     ),
-    "runtime_incompatible": (
-        "The server is running an unvalidated database configuration, so builds "
-        "are blocked deliberately. Contact your operator."
-    ),
     "expectation_failure": (
         "A data check did not pass: a step produced fewer records than this "
         "project requires."

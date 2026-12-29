@@ -41,7 +41,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ghsci.loaders.builtins._raster_grid_core import resolve_partial_nodata_value
+from ghsci.loaders.builtins._raster_grid_core import (
+    outward_window,
+    resolve_partial_nodata_value,
+)
 from ghsci.loaders.builtins._raster_preflight import (
     RasterSourceProfile,
     read_decoded_band,
@@ -783,20 +786,9 @@ def _decoded_source(
     requested = rasterio.windows.from_bounds(
         min_x, min_y, max_x, max_y, transform=src.transform
     )
-    # Round outward, then clamp — the same integer arithmetic as `resolve_region_window`.
-    # `round_offsets`/`round_lengths` round the offset and the length independently, which
-    # can shave a row off one edge and leave the window transform describing a different
-    # rectangle than the array.
-    col_off = max(0, math.floor(requested.col_off))
-    row_off = max(0, math.floor(requested.row_off))
-    col_end = min(src.width, math.ceil(requested.col_off + requested.width))
-    row_end = min(src.height, math.ceil(requested.row_off + requested.height))
-    if col_end <= col_off or row_end <= row_off:
+    window = outward_window(src, requested)
+    if window is None:
         return None
-
-    window = rasterio.windows.Window(
-        col_off, row_off, col_end - col_off, row_end - row_off
-    )
     values = read_decoded_band(
         src,
         profile=profile,

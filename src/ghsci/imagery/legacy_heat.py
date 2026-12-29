@@ -127,6 +127,28 @@ def _levels(
     return level
 
 
+def _albedo(
+    level: Callable[[str, Literal["mean", "sample"], Any], Layer],
+    no_cloud: Any,
+    weighted_band: Callable[[str, float, Any], Any],
+) -> Layer:
+    """The albedo of a scene's five bands, ``weighted_band`` giving each one's
+    weight times its reflectance, from its stored numbers."""
+    bands = {
+        asset: level(asset, "mean", _has_value) for asset in landsat.ALBEDO_WEIGHTS
+    }
+    weighted = np.sum(
+        [
+            weighted_band(asset, weight, bands[asset][0])
+            for asset, weight in landsat.ALBEDO_WEIGHTS.items()
+        ],
+        axis=0,
+    )
+    albedo = (weighted + _ALBEDO_CONSTANT) / landsat.ALBEDO_DIVISOR
+    in_every_band = np.minimum.reduce([band[1] for band in bands.values()])
+    return albedo, in_every_band * no_cloud
+
+
 def _landsat_on(
     item: dict[str, Any], points: Points, blocks: Cache | None, with_albedo: bool
 ) -> tuple[Layer, Layer]:
@@ -147,19 +169,11 @@ def _landsat_on(
     lst = thermal * landsat.ST_SCALE + landsat.ST_OFFSET - landsat.KELVIN
     if not with_albedo:
         return (lst, seen * clear), _nothing(points)
-    bands = {
-        asset: level(asset, "mean", _has_value) for asset in landsat.ALBEDO_WEIGHTS
-    }
-    weighted = np.sum(
-        [
-            weight * (bands[asset][0] * landsat.SR_SCALE + landsat.SR_OFFSET)
-            for asset, weight in landsat.ALBEDO_WEIGHTS.items()
-        ],
-        axis=0,
+    return (lst, seen * clear), _albedo(
+        level,
+        no_cloud,
+        lambda _, weight, dn: weight * (dn * landsat.SR_SCALE + landsat.SR_OFFSET),
     )
-    albedo = (weighted + _ALBEDO_CONSTANT) / landsat.ALBEDO_DIVISOR
-    in_every_band = np.minimum.reduce([band[1] for band in bands.values()])
-    return (lst, seen * clear), (albedo, in_every_band * no_cloud)
 
 
 def landsat_scene(
@@ -192,21 +206,13 @@ def _toa_on(item: dict[str, Any], points: Points, blocks: Cache | None) -> Layer
         return _nothing(points)
     sun = math.sin(math.radians(float(item["properties"]["sun_elevation"])))
     coefficients = item["properties"]["toa"]
-    bands = {
-        asset: level(asset, "mean", _has_value) for asset in landsat.ALBEDO_WEIGHTS
-    }
-    weighted = np.sum(
-        [
-            weight
-            * (coefficients[asset][0] * bands[asset][0] + coefficients[asset][1])
-            / sun
-            for asset, weight in landsat.ALBEDO_WEIGHTS.items()
-        ],
-        axis=0,
+    return _albedo(
+        level,
+        no_cloud,
+        lambda asset, weight, dn: (
+            weight * (coefficients[asset][0] * dn + coefficients[asset][1]) / sun
+        ),
     )
-    albedo = (weighted + _ALBEDO_CONSTANT) / landsat.ALBEDO_DIVISOR
-    in_every_band = np.minimum.reduce([band[1] for band in bands.values()])
-    return albedo, in_every_band * no_cloud
 
 
 def toa_scene(

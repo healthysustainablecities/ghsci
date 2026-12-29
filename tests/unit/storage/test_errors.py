@@ -17,7 +17,6 @@ from ghsci.storage.errors import (
     NotFoundError,
     OrchestrationInvariantError,
     PreconditionFailedError,
-    RuntimeIncompatibleError,
     ScenarioImmutabilityError,
     StorageError,
 )
@@ -40,9 +39,6 @@ _CASES = [
     # the connection must be discarded rather than retried.
     (DbLockedError, "db_locked", 409),
     (DatabaseInvalidatedError, "db_invalidated", 500),
-    # 503, not 409: an unvalidated DuckDB build is an unavailable runtime, not
-    # a conflict with the client's request.
-    (RuntimeIncompatibleError, "runtime_incompatible", 503),
     (OrchestrationInvariantError, "orchestration_invariant", 500),
 ]
 

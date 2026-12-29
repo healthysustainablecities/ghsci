@@ -586,6 +586,13 @@ def create_workflow_run(
 __all__ = ["router", "runs_router"]
 
 
+def _workflow_or_404(plane: Any, workflow_run_id: UUID) -> Any:
+    workflow = plane.workflow.get_workflow(str(workflow_run_id))
+    if workflow is None:
+        raise NotFoundError(f"workflow run {workflow_run_id} not found")
+    return workflow
+
+
 @runs_router.get("/{workflow_run_id}", response_model=WorkflowStateResponse)
 async def get_workflow_run(
     workflow_run_id: UUID, request: Request, gate: DbGateDep
@@ -601,9 +608,7 @@ async def get_workflow_run(
 
     def read() -> WorkflowStateResponse:
         plane = get_control_plane(request)
-        workflow = plane.workflow.get_workflow(str(workflow_run_id))
-        if workflow is None:
-            raise NotFoundError(f"workflow run {workflow_run_id} not found")
+        workflow = _workflow_or_404(plane, workflow_run_id)
         return _workflow_state_response(
             workflow=workflow,
             plane=plane,
@@ -632,9 +637,7 @@ async def remove_workflow_run(
 
     def remove() -> None:
         plane = get_control_plane(request)
-        workflow = plane.workflow.get_workflow(str(workflow_run_id))
-        if workflow is None:
-            raise NotFoundError(f"workflow run {workflow_run_id} not found")
+        workflow = _workflow_or_404(plane, workflow_run_id)
         if not plane.workflow.delete_workflows(
             str(workflow.project_id), workflow.scenario_key, only=workflow.id
         ):
@@ -658,9 +661,7 @@ def cancel_workflow_run(
     """Request cancellation of the workflow's currently executing phase."""
 
     plane = get_control_plane(request)
-    workflow = plane.workflow.get_workflow(str(workflow_run_id))
-    if workflow is None:
-        raise NotFoundError(f"workflow run {workflow_run_id} not found")
+    workflow = _workflow_or_404(plane, workflow_run_id)
     requested = _cancel_workflow_run(
         workflow.id,
         plane=plane,

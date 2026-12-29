@@ -12,7 +12,9 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from ghsci.storage._fk import inactive_feature_ids_error, unknown_feature_ids_error
+from ghsci.storage._fk import (
+    require_current_features,
+)
 from ghsci.storage.ids import ProjectId
 
 
@@ -46,13 +48,7 @@ def validate_feature_ids_current(
         "SELECT id, is_current FROM feature WHERE project_id = %s AND id = ANY(%s)",
         (project_id, sorted(ids)),
     ).fetchall()
-    found = {str(r[0]) for r in rows}
-    missing = ids - found
-    if missing:
-        raise unknown_feature_ids_error(entity, missing)
-    inactive = {str(fid) for fid, is_current in rows if not is_current}
-    if inactive:
-        raise inactive_feature_ids_error(entity, inactive)
+    require_current_features(entity, ids, rows)
 
 
 def feature_types_for_ids(

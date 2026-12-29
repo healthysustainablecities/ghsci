@@ -5,7 +5,7 @@
 baseline, prototypes, parity results; `bench/` harness on this branch)
 **Owner conventions honoured:** PR-per-phase, exact-parity gates, zero
 non-succeeded tasks per verification run, scalar-reference-as-oracle pattern
-(`_iterate_pixels_scalar_reference`), Arrow bulk-insert storage posture.
+(`iterate_pixels_scalar_reference`), Arrow bulk-insert storage posture.
 
 ## 1. Goal and non-goals
 

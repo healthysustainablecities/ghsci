@@ -38,6 +38,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureRow
 from tests._support.grid import grid_rows
+from tests._support.raster_grid_oracle import iterate_pixels_scalar_reference
 
 
 def _make_synthetic_raster(
@@ -1395,14 +1396,13 @@ def _call_scalar_and_vectorized(
     params: Any, ctx: LoaderContext, region_4326: Any
 ) -> tuple[Any, Any]:
     from ghsci.loaders.builtins._raster_grid_core import (
-        _iterate_pixels_scalar_reference,
         iterate_pixels_vectorized_columnar,
     )
     from ghsci.storage.ids import FeatureId
 
     ft = FeatureTypeId(uuid4())
     rid = FeatureId(uuid4())
-    scalar = _iterate_pixels_scalar_reference(ctx, params, region_4326, ft, rid)
+    scalar = iterate_pixels_scalar_reference(ctx, params, region_4326, ft, rid)
     vector = iterate_pixels_vectorized_columnar(ctx, params, region_4326, ft, rid)
     return scalar, grid_rows(vector)
 
@@ -1528,7 +1528,6 @@ def test_vectorized_iterate_pixels_error_policy_parity(tmp_path: Path) -> None:
     )
     ctx = _make_ctx(params.model_dump(), tmp_path)
     from ghsci.loaders.builtins._raster_grid_core import (
-        _iterate_pixels_scalar_reference,
         iterate_pixels_vectorized_columnar,
     )
     from ghsci.storage.ids import FeatureId
@@ -1536,7 +1535,7 @@ def test_vectorized_iterate_pixels_error_policy_parity(tmp_path: Path) -> None:
     ft = FeatureTypeId(uuid4())
     rid = FeatureId(uuid4())
     with pytest.raises(ValueError, match="no data"):
-        _iterate_pixels_scalar_reference(ctx, params, region, ft, rid)
+        iterate_pixels_scalar_reference(ctx, params, region, ft, rid)
     with pytest.raises(ValueError, match="no data"):
         iterate_pixels_vectorized_columnar(ctx, params, region, ft, rid)
 
@@ -1575,7 +1574,7 @@ def test_vectorized_multi_stripe_is_byte_identical_and_row_major(
     ft = FeatureTypeId(uuid4())
     rid = FeatureId(uuid4())
 
-    scalar = core._iterate_pixels_scalar_reference(ctx, params, region, ft, rid)
+    scalar = iterate_pixels_scalar_reference(ctx, params, region, ft, rid)
     monkeypatch.setattr(core, "_MAX_STRIPE_PIXELS", 8)  # 1 row per stripe
     vector = grid_rows(
         core.iterate_pixels_vectorized_columnar(ctx, params, region, ft, rid)

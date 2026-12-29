@@ -105,14 +105,19 @@ def _validate_components(components: dict[str, dict[str, float]]) -> None:
 _BENCHMARK_GEOMETRY_WKB_HEX = "010100000000000000000000000000000000000000"  # POINT(0 0)
 
 
+def _bundled() -> dict[str, Any]:
+    package, name = _BUNDLED_PATH
+    text = resources.files(package).joinpath(name).read_text(encoding="utf-8")
+    raw: dict[str, Any] = yaml.safe_load(text)
+    return raw
+
+
 def load_bundled_benchmark() -> tuple[dict[str, dict[str, float]], str]:
     """Read the bundled YAML and return ``(components, precision)``
     where ``precision`` is the machine-readable provisional/exact
     flag from the YAML (defaults to ``'unspecified'`` if missing).
     """
-    package, name = _BUNDLED_PATH
-    text = resources.files(package).joinpath(name).read_text(encoding="utf-8")
-    raw = yaml.safe_load(text)
+    raw = _bundled()
     components: dict[str, dict[str, float]] = {}
     for component_name, stats in raw.get("components", {}).items():
         components[component_name] = {
@@ -155,9 +160,7 @@ class Reference25City:
 
 def load_25city_reference() -> Reference25City:
     """Read the report reference values from the bundled YAML."""
-    package, name = _BUNDLED_PATH
-    text = resources.files(package).joinpath(name).read_text(encoding="utf-8")
-    raw = yaml.safe_load(text)
+    raw = _bundled()
     return Reference25City(
         access={
             slug: Percentiles(float(p["p25"]), float(p["p50"]), float(p["p75"]))

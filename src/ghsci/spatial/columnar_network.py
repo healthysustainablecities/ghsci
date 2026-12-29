@@ -198,7 +198,9 @@ def _canonicalize_edges(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     )
 
 
-def _street_counts_from_directed_edges(edges: gpd.GeoDataFrame) -> pd.Series:
+def street_counts_from_directed_edges(
+    edges: pd.DataFrame, *, loops_once: bool = True
+) -> pd.Series:
     """Reproduce OSMnx's undirected-view street count without a graph object.
 
     OSMnx assigns edge keys independently in each direction, then counts the
@@ -225,10 +227,11 @@ def _street_counts_from_directed_edges(edges: gpd.GeoDataFrame) -> pd.Series:
         .rename("count")
         .reset_index()
     )
-    # OSMnx converts all self-loop edges to keyless ``(u, u)`` tuples and
-    # places them in a set before counting. Consequently any number of loop
-    # edge keys at one node represents one physical loop (two incidences).
-    undirected.loc[undirected["low"] == undirected["high"], "count"] = 1
+    if loops_once:
+        # OSMnx converts all self-loop edges to keyless ``(u, u)`` tuples and
+        # places them in a set before counting. Consequently any number of loop
+        # edge keys at one node represents one physical loop (two incidences).
+        undirected.loc[undirected["low"] == undirected["high"], "count"] = 1
     incident = pd.concat(
         [
             undirected[["low", "count"]].rename(columns={"low": "node"}),
@@ -292,7 +295,7 @@ def build_columnar_network(
     stages["guarded_simplified"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
     # Match the deployed OSMnx operation order: street counts describe the
     # simplified guarded graph and are attached before final-region truncation.
-    street_counts = _street_counts_from_directed_edges(edges)
+    street_counts = street_counts_from_directed_edges(edges)
     nodes["street_count"] = (
         street_counts.reindex(nodes["id"]).fillna(0).to_numpy(dtype=np.int64)
     )

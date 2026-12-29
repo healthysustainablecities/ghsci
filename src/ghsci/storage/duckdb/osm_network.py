@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
+from ghsci.spatial.columnar_network import street_counts_from_directed_edges
 from ghsci.storage.duckdb._session import configure_scan_session
 from ghsci.storage.interfaces.osm_network import (
     OsmNetworkReadSpec,
@@ -460,7 +461,9 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader, OsmPbfWayReader):
             edges = self._directed_edges(edge_frame, bidirectional=True)
         else:
             edges = self._directed_edges(edge_frame, bidirectional=False)
-            physical_incidence = self._osmnx_directed_street_counts(edges)
+            physical_incidence = street_counts_from_directed_edges(
+                edges, loops_once=False
+            )
             nodes["street_count"] = (
                 physical_incidence.reindex(nodes["id"])
                 .fillna(0)
@@ -646,43 +649,6 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader, OsmPbfWayReader):
                 spill_bytes=spill_bytes,
             ),
         )
-
-    @staticmethod
-    def _osmnx_directed_street_counts(edges: Any) -> Any:
-        """Match OSMnx's directed-key then undirected-view street semantics.
-
-        MultiDiGraph assigns integer keys independently for each direction.
-        ``to_undirected`` subsequently coalesces opposing edges with the same
-        key, so an unordered endpoint pair contributes the larger directional
-        multiplicity rather than the sum. This observable legacy behavior is
-        part of exact compatibility for cycling/driving profiles.
-        """
-
-        u = edges["u"].to_numpy(dtype=np.int64)
-        v = edges["v"].to_numpy(dtype=np.int64)
-        directed = pd.DataFrame(
-            {
-                "low": np.minimum(u, v),
-                "high": np.maximum(u, v),
-                "forward": u <= v,
-            }
-        )
-        directional_counts = (
-            directed.groupby(["low", "high", "forward"], sort=False)
-            .size()
-            .groupby(["low", "high"], sort=False)
-            .max()
-            .rename("count")
-            .reset_index()
-        )
-        incident = pd.concat(
-            [
-                directional_counts[["low", "count"]].rename(columns={"low": "node"}),
-                directional_counts[["high", "count"]].rename(columns={"high": "node"}),
-            ],
-            ignore_index=True,
-        )
-        return incident.groupby("node", sort=False)["count"].sum()
 
     @staticmethod
     def _directed_edges(edge_frame: Any, *, bidirectional: bool) -> Any:

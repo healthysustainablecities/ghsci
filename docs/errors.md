@@ -164,7 +164,6 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 | <a id="maintenance_in_progress"></a>`maintenance_in_progress` | 503 | A factory reset or a deployment holds the server; changes are refused, reads still work. Retry after `Retry-After`. `context.reason`. |
 | <a id="maintenance_unsafe_configuration"></a>`maintenance_unsafe_configuration` | 409 | A configured reset target failed its safety check; nothing was changed. `context.categories`. |
 | <a id="maintenance_cleanup_failed"></a>`maintenance_cleanup_failed` | 500 | A reset could not clear every target. It is safe to retry. `context.categories`. |
-| <a id="runtime_incompatible"></a>`runtime_incompatible` | 503 | The server runs a database build not validated for this operation. Tell the operator. |
 | <a id="internal_error"></a>`internal_error` | 500 | An unexpected error. `detail` carries a reference to quote to the operator. |
 | <a id="db_invalidated"></a>`db_invalidated` | 500 | A fatal database error left the database unusable until it is reopened. Tell the operator. |
 | <a id="orchestration_invariant"></a>`orchestration_invariant` | 500 | An internal invariant of the run machinery failed. Tell the operator. |

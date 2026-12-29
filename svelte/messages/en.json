@@ -1668,7 +1668,6 @@
 	"run_failure_projection_title": "The map projection does not fit this study area",
 	"run_failure_region_message": "The study area could not be read: its file is missing, too large or in an unsupported format, or the place was chosen without its OpenStreetMap boundary. Under Study area, set the boundary again, then run the analysis again.",
 	"run_failure_region_title": "The study area cannot be used",
-	"run_failure_server": "Server needs attention",
 	"run_failure_service_day_message": "Public transport is missing its representative service date, or its feeds name different ones. Choose one representative service date under Data sources, then run the analysis again.",
 	"run_failure_service_day_title": "Public transport needs one representative service date",
 	"run_failure_stopped": "The analysis stopped",

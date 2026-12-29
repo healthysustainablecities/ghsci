@@ -334,6 +334,25 @@ def _establish_session(
     )
 
 
+def _sign_in(
+    runtime: AuthRuntime,
+    repo: IdentityRepository,
+    response: Response,
+    user: AuthUser,
+    *,
+    old: Identity | None,
+    now: datetime,
+    request: Request,
+) -> SessionState:
+    """Record the login and give ``user`` a session, in the state it starts in."""
+    repo.record_login(user.id, now)
+    state = _session_state_for(user)
+    _establish_session(
+        runtime, repo, response, user, old=old, now=now, request=request, state=state
+    )
+    return state
+
+
 # --- routes ----------------------------------------------------------
 
 
@@ -392,9 +411,7 @@ def login(
                 user = reread_verified_user(repo, user)
                 if rehashed is not None:
                     repo.set_password(user.id, rehashed, changed_at=now)
-                repo.record_login(user.id, now)
-                state = _session_state_for(user)
-                _establish_session(
+                state = _sign_in(
                     runtime,
                     repo,
                     response,
@@ -402,7 +419,6 @@ def login(
                     old=identity,
                     now=now,
                     request=request,
-                    state=state,
                 )
     audit(
         "auth.login",
@@ -585,9 +601,7 @@ def accept_invite(
                     repo.revoke_access_tokens_for_user(user.id, at=now)
                 if not repo.redeem_invite(live.id, accepted_user_id=user.id, at=now):
                     raise InvalidInviteAcceptProblem()
-                repo.record_login(user.id, now)
-                state = _session_state_for(user)
-                _establish_session(
+                state = _sign_in(
                     runtime,
                     repo,
                     response,
@@ -595,7 +609,6 @@ def accept_invite(
                     old=identity,
                     now=now,
                     request=request,
-                    state=state,
                 )
     audit(
         "auth.invite.accept",
@@ -1524,9 +1537,7 @@ def confirm_signup(
                         flow_started_at=None,
                     ):
                         raise SignupLinkInvalidProblem()
-                    repo.record_login(user.id, now)
-                    state = _session_state_for(user)
-                    _establish_session(
+                    state = _sign_in(
                         runtime,
                         repo,
                         response,
@@ -1534,7 +1545,6 @@ def confirm_signup(
                         old=identity,
                         now=now,
                         request=request,
-                        state=state,
                     )
     except SignupLinkInvalidProblem:
         audit(
@@ -1710,9 +1720,7 @@ def confirm_password_reset(
                 for invite in repo.list_invites_for_email(user.email_normalized):
                     if invite.accepted_at is None and invite.revoked_at is None:
                         repo.revoke_invite(invite.id, now)
-                repo.record_login(user.id, now)
-                state = _session_state_for(user)
-                _establish_session(
+                state = _sign_in(
                     runtime,
                     repo,
                     response,
@@ -1720,7 +1728,6 @@ def confirm_password_reset(
                     old=identity,
                     now=now,
                     request=request,
-                    state=state,
                 )
             # The owner proved the mailbox: earlier wrong guesses at the old
             # password no longer count against the new one.

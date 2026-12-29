@@ -80,6 +80,27 @@ class StoredPlanDriftError(RuntimeError):
     another one merges two planner generations (ADR D5)."""
 
 
+def _progress_backend(
+    plane: SqliteControlPlane,
+    workflow: Any,
+    phase: PhaseRunRow,
+    on_phase_terminal: Any,
+    *,
+    snapshot_id: str | None = None,
+) -> WorkflowProgressBackend:
+    """``snapshot_id``: the configuration the phase runs on, when it is not the
+    workflow's."""
+    return WorkflowProgressBackend(
+        workflows=plane.workflow,
+        phase=phase,
+        project_id=workflow.project_id,
+        config_snapshot_id=snapshot_id or workflow.config_snapshot_id,
+        code_version=code_version(),
+        incidents=plane.incident,
+        on_phase_terminal=on_phase_terminal,
+    )
+
+
 def indicator_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
     """Build the indicator phase's subprocess and test-adapter thunks.
 
@@ -160,15 +181,7 @@ def indicator_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> An
             )
 
         def build_orch() -> Any:
-            progress = WorkflowProgressBackend(
-                workflows=workflows,
-                phase=phase,
-                project_id=workflow.project_id,
-                config_snapshot_id=workflow.config_snapshot_id,
-                code_version=code_version(),
-                incidents=plane.incident,
-                on_phase_terminal=on_phase_terminal,
-            )
+            progress = _progress_backend(plane, workflow, phase, on_phase_terminal)
             orch = Orchestrator(
                 global_backend=progress,
                 project_backend=project_backend,
@@ -273,15 +286,7 @@ def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
             raise NoSchedulableWorkError("the report phase runs in the API process")
 
         def build_orch() -> Any:
-            progress = WorkflowProgressBackend(
-                workflows=workflows,
-                phase=phase,
-                project_id=workflow.project_id,
-                config_snapshot_id=workflow.config_snapshot_id,
-                code_version=code_version(),
-                incidents=plane.incident,
-                on_phase_terminal=on_phase_terminal,
-            )
+            progress = _progress_backend(plane, workflow, phase, on_phase_terminal)
             run_id = RunId(_uuid(phase.id))
 
             def forget_cancellation() -> None:
@@ -676,14 +681,8 @@ def data_preparation_thunks(
                 ),
                 kept_layers=kept_folder(paths.artifact_root),
             )
-            progress = WorkflowProgressBackend(
-                workflows=workflows,
-                phase=phase,
-                project_id=workflow.project_id,
-                config_snapshot_id=str(snapshot.id),
-                code_version=code_version(),
-                incidents=plane.incident,
-                on_phase_terminal=on_phase_terminal,
+            progress = _progress_backend(
+                plane, workflow, phase, on_phase_terminal, snapshot_id=str(snapshot.id)
             )
             orch = Orchestrator(
                 global_backend=progress,

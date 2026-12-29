@@ -19,7 +19,7 @@ from fastapi import APIRouter, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from ghsci.api.attribution import published_generation
+from ghsci.api.attribution import require_published_generation
 from ghsci.api.dependencies import get_db_gate, get_geocoder
 from ghsci.api.errors import GeocoderUnavailableError
 from ghsci.api.openapi import problem_responses
@@ -122,13 +122,7 @@ async def lookup_address(
     ensure_project_readable(request, project_id)
 
     def _read() -> tuple[Any, dict[str, Any], str]:
-        built = published_generation(request, project_id)
-        if built is None:
-            raise PreconditionFailedError(
-                "the project has no published analysis yet",
-                context={"project_id": str(project_id)},
-            )
-        generation, config = built
+        generation, config = require_published_generation(request, project_id)
         backend = open_project_backend_or_404(request, project_id)
         rows = backend.feature.list_current_features(feature_type_slug="region")
         region = analysis_region(rows)

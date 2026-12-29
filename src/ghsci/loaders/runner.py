@@ -1252,31 +1252,10 @@ class LoaderRunner:
         filters: list[FeatureFilter] = build_filters(ctx.params)
         if not filters:
             return batch
-        from ghsci.loaders.columnar import (
-            ColumnarCuratedBatch,
-            apply_filters_columnar,
-        )
+        from ghsci.loaders.columnar import ColumnarCuratedBatch
 
         if isinstance(batch, ColumnarCuratedBatch):
-            remaining_filters = [
-                flt
-                for flt in filters
-                if not (
-                    isinstance(flt, ThresholdFilter)
-                    and flt.identity() in batch.preapplied_filter_identities
-                )
-            ]
-            if not remaining_filters:
-                return batch
-            filtered_col = apply_filters_columnar(batch, remaining_filters)
-            if batch.n_features and not filtered_col.n_features:
-                raise ValueError(
-                    f"{cls.__name__}: a filter removed all "
-                    f"{batch.n_features:,} feature(s) — "
-                    f"{_describe_filters(remaining_filters)}. Relax or disable "
-                    "it, or check the data it filters on is present."
-                )
-            return filtered_col
+            return batch  # its loader filtered it while building the columns
         filtered = apply_filters(batch, filters)
         # Distinguish "a policy filter removed everything" from "the loader built
         # nothing" — otherwise an on-by-default threshold (e.g. the origin

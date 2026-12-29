@@ -164,6 +164,12 @@ class NominatimGeocoder:
         digest = canonical_digest(payload)
         return f"geocode:{self._cache_version}:{digest}"
 
+    def _cached_result(self, key: Any) -> GeocodeResult | None:
+        if key is None or self._cache is None:
+            return None
+        hit = self._cache.get(key)
+        return None if hit is None else self._result_from_cache(hit)
+
     def _result_from_cache(self, data: Any) -> GeocodeResult | None:
         """Rebuild a cached result, or ``None`` if the stored shape no longer
         validates (schema drift) — treat that as a miss, not an error."""
@@ -247,12 +253,9 @@ class NominatimGeocoder:
             else None
         )
         # Fast path: cache hit returns WITHOUT taking the throttle lock.
-        if key is not None and self._cache is not None:
-            hit = self._cache.get(key)
-            if hit is not None:
-                result = self._result_from_cache(hit)
-                if result is not None:
-                    return result
+        cached = self._cached_result(key)
+        if cached is not None:
+            return cached
 
         # Miss path: hold the request lock across the whole resolve so (a) the
         # ≤1 req/s throttle is honoured and (b) N concurrent identical misses
@@ -261,12 +264,9 @@ class NominatimGeocoder:
         with self._request_lock:
             # Double-checked: another thread may have populated it while we
             # waited for the lock.
-            if key is not None and self._cache is not None:
-                hit = self._cache.get(key)
-                if hit is not None:
-                    result = self._result_from_cache(hit)
-                    if result is not None:
-                        return result
+            cached = self._cached_result(key)
+            if cached is not None:
+                return cached
 
             # Narrowed in the branch rather than via a precomputed bool: mypy
             # only learns `osm_type`/`osm_id` are non-None from the `is not None`

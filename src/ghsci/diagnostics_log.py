@@ -1,15 +1,11 @@
-"""Bounded, rotating diagnostic logs for apply runs.
+"""Bounded, rotating diagnostic logs for the worker of a run.
 
-Two writers, because the two sources have genuinely different shapes:
+The worker is a subprocess whose stdout/stderr carries raw **bytes** — native
+GDAL/GEOS chatter and ``PYTHONFAULTHANDLER`` stack dumps, which are not logging
+records and may not even be valid UTF-8. Decoding or reformatting that would
+destroy the crash evidence it exists to preserve.
 
-* The apply **worker** is a subprocess whose stdout/stderr carries raw **bytes** —
-  native GDAL/GEOS chatter and ``PYTHONFAULTHANDLER`` stack dumps, which are not
-  logging records and may not even be valid UTF-8. Decoding or reformatting that
-  would destroy the crash evidence it exists to preserve.
-* **In-process** runs (``indicator_computation``, ``report_generation``, dev applies) produce
-  ordinary ``LogRecord``s.
-
-Why not ``logging.handlers.RotatingFileHandler`` for either: it rotates *after*
+Why not ``logging.handlers.RotatingFileHandler``: it rotates *after*
 writing, so a single record larger than ``maxBytes`` lands whole and the file
 exceeds the limit. On a single-host deployment where the same disk holds every
 project database, "usually bounded" is not a bound — a runaway worker can fill
@@ -22,13 +18,10 @@ write can exceed what is left in the current file, whatever the caller passes.
 
 from __future__ import annotations
 
-import logging
 import threading
 from pathlib import Path
 
-__all__ = ["BoundedRotatingHandler", "BoundedRotatingWriter"]
-
-_ELISION = b"\n[... truncated: record exceeded the per-record limit ...]\n"
+__all__ = ["BoundedRotatingWriter"]
 
 
 class BoundedRotatingWriter:
@@ -97,43 +90,3 @@ class BoundedRotatingWriter:
         with self._lock:
             if not self._fh.closed:
                 self._fh.close()
-
-
-class BoundedRotatingHandler(logging.Handler):
-    """``logging.Handler`` over :class:`BoundedRotatingWriter`.
-
-    Oversized records are truncated **before** emit, with an explicit marker.
-    Truncating first is what makes the bound hard — a stock handler writes the
-    record whole and only then notices it should have rotated.
-    """
-
-    def __init__(
-        self,
-        path: Path,
-        *,
-        max_bytes: int = 10 * 1024 * 1024,
-        backups: int = 4,
-        max_record_bytes: int = 1024 * 1024,
-    ) -> None:
-        super().__init__()
-        self._writer = BoundedRotatingWriter(path, max_bytes=max_bytes, backups=backups)
-        self._max_record_bytes = max_record_bytes
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            payload = (self.format(record) + "\n").encode("utf-8", errors="replace")
-            if len(payload) > self._max_record_bytes:
-                keep = max(0, self._max_record_bytes - len(_ELISION))
-                payload = payload[:keep] + _ELISION
-            self._writer.write(payload)
-        except Exception:  # noqa: BLE001
-            # A logging handler must never raise into application code — least
-            # of all this one, which is most active while something else is
-            # already going wrong.
-            self.handleError(record)
-
-    def close(self) -> None:
-        try:
-            self._writer.close()
-        finally:
-            super().close()

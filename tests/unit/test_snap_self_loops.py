@@ -22,12 +22,12 @@ from shapely.geometry import LineString, Point
 import ghsci.indicators.builtins.accessibility as accessibility
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators.builtins._accessibility_core import (
-    _batch_nearest_distance,
     _build_edge_index_tables,
     _build_rx_network_tables,
     _snap_points_to_edges,
 )
 from ghsci.indicators.methodology import resolve_methodology
+from tests._support.nearest_distances import batch_nearest_distance
 
 pytestmark = pytest.mark.unit
 
@@ -65,7 +65,7 @@ def test_a_destination_beside_a_loop_snaps_onto_it_and_is_as_far_as_the_short_wa
 
     def distances(self_loops: bool) -> dict[int, float]:
         index = _build_edge_index_tables(tables, nid, self_loops=self_loops)
-        return _batch_nearest_distance(
+        return batch_nearest_distance(
             rx_graph=graph,
             edge_index=index,
             destinations=destination,

@@ -129,6 +129,16 @@ def scale_bar(width_m: float) -> tuple[float, int, str]:
     return (km * 1000.0, km, "kilometer")
 
 
+def _on_page(geometry: Any, xmin: float, ymax: float, s: float) -> Any:
+    """``geometry`` in SVG points from the top left corner, ``s`` points a unit,
+    snapped and normalised."""
+    flipped = shapely.transform(
+        geometry,
+        lambda xy: np.column_stack(((xy[:, 0] - xmin) * s, (ymax - xy[:, 1]) * s)),
+    )
+    return shapely.normalize(shapely.set_precision(flipped, SVG_GRID))
+
+
 def map_svg(
     cells: Iterable[tuple[Any, str | None]],
     *,
@@ -161,11 +171,7 @@ def map_svg(
     height_pt = (ymax - ymin) * s
 
     def to_svg(geometry: Any) -> Any:
-        flipped = shapely.transform(
-            geometry,
-            lambda xy: np.column_stack(((xy[:, 0] - xmin) * s, (ymax - xy[:, 1]) * s)),
-        )
-        return shapely.normalize(shapely.set_precision(flipped, SVG_GRID))
+        return _on_page(geometry, xmin, ymax, s)
 
     cells = list(cells)
     coloured = [(geometry, colour) for geometry, colour in cells if colour is not None]
@@ -753,11 +759,7 @@ def study_region_map(
     s = width / (xmax - xmin)
 
     def path(geometry: Any) -> str:
-        flipped = shapely.transform(
-            geometry,
-            lambda xy: np.column_stack(((xy[:, 0] - xmin) * s, (ymax - xy[:, 1]) * s)),
-        )
-        return _path(shapely.normalize(shapely.set_precision(flipped, SVG_GRID)))
+        return _path(_on_page(geometry, xmin, ymax, s))
 
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(width)} {_n(height)}" '

@@ -311,6 +311,18 @@ class IndicatorWorker:
                 ),
                 "code": indicator_code_version(spec),
             }
+
+        def resolve_inputs() -> dict[str, Any]:
+            with task_performance_phase("resolve_inputs"):
+                return self._resolver.resolve(
+                    spec,
+                    scenario_id=scenario_id,
+                    network_mode=network_mode,
+                    unavailable_upstreams=unavailable_upstreams,
+                    policy=policy,
+                    upstream_result_sets=upstream_result_sets,
+                )
+
         # Cheap structural reuse key FIRST: the same change signals as the
         # detailed fingerprint, derived from per-alias SQL digests without
         # materialising any input rows. ``None`` (scenario runs, undigestable
@@ -335,15 +347,7 @@ class IndicatorWorker:
         reuse_key_used = fingerprint is not None
         resolved_inputs: dict[str, Any] | None = None
         if fingerprint is None:
-            with task_performance_phase("resolve_inputs"):
-                resolved_inputs = self._resolver.resolve(
-                    spec,
-                    scenario_id=scenario_id,
-                    network_mode=network_mode,
-                    unavailable_upstreams=unavailable_upstreams,
-                    policy=policy,
-                    upstream_result_sets=upstream_result_sets,
-                )
+            resolved_inputs = resolve_inputs()
             with task_performance_phase("fingerprint_inputs"):
                 fingerprint = compute_input_fingerprint(
                     spec, params_json, resolved_inputs, scenario_id, network_mode
@@ -410,15 +414,7 @@ class IndicatorWorker:
         # Reuse-key hit missed: a real compute is needed, so resolve now (the
         # fallback path resolved already, before fingerprinting).
         if resolved_inputs is None:
-            with task_performance_phase("resolve_inputs"):
-                resolved_inputs = self._resolver.resolve(
-                    spec,
-                    scenario_id=scenario_id,
-                    network_mode=network_mode,
-                    unavailable_upstreams=unavailable_upstreams,
-                    policy=policy,
-                    upstream_result_sets=upstream_result_sets,
-                )
+            resolved_inputs = resolve_inputs()
 
         with task_performance_phase("open_result_set"):
             rs = self._backend.indicator_result.open_result_set(

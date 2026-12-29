@@ -18,7 +18,6 @@ from shapely.geometry import LineString, Point
 import ghsci.indicators.builtins.accessibility as accessibility
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators.builtins._accessibility_core import (
-    _batch_nearest_distance,
     _bounded_dijkstra_distances,
     _build_edge_index_tables,
     _build_rx_network_tables,
@@ -30,6 +29,7 @@ from ghsci.indicators.builtins._accessibility_core import (
 )
 from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.methodology import resolve_methodology
+from tests._support.nearest_distances import batch_nearest_distance, reached_distances
 
 pytestmark = pytest.mark.unit
 
@@ -151,7 +151,7 @@ def test_scipy_search_matches_the_rustworkx_super_source_search(
         expected = _rustworkx_super_source_search(
             graph, index, destinations, radius, policy
         )
-        actual = _batch_nearest_distance(
+        actual = batch_nearest_distance(
             rx_graph=graph,
             edge_index=index,
             destinations=destinations,
@@ -250,7 +250,7 @@ def test_one_search_per_category_serves_every_producer(
 
     grid_side, sample_side = field(convenience), field(convenience)
     assert grid_side is sample_side and len(searches) == 1
-    assert grid_side.found and grid_side.node_distances()
+    assert grid_side.found and reached_distances(grid_side.distances)
     assert not grid_side.distances.flags.writeable  # shared, so read-only
 
     field(fresh)

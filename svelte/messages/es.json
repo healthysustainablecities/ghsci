@@ -1668,7 +1668,6 @@
 	"run_failure_projection_title": "La proyección cartográfica no es adecuada para esta área de estudio",
 	"run_failure_region_message": "No se pudo leer el área de estudio: su archivo falta, es demasiado grande o tiene un formato no admitido, o el lugar se eligió sin su límite de OpenStreetMap. En Área de estudio, define de nuevo el límite y vuelve a ejecutar el análisis.",
 	"run_failure_region_title": "El área de estudio no se puede usar",
-	"run_failure_server": "El servidor necesita atención",
 	"run_failure_service_day_message": "Falta la fecha de servicio representativa del transporte público, o sus archivos indican fechas distintas. Elige una sola fecha de servicio representativa en Fuentes de datos y vuelve a ejecutar el análisis.",
 	"run_failure_service_day_title": "El transporte público necesita una fecha de servicio representativa",
 	"run_failure_stopped": "El análisis se detuvo",

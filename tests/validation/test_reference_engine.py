@@ -1,6 +1,6 @@
 """Tier 2 — the engine against an independent shortest-path implementation.
 
-``_batch_nearest_distance`` is not just a Dijkstra: it snaps destinations to
+``batch_nearest_distance`` is not just a Dijkstra: it snaps destinations to
 EDGES, seeds a virtual super-source with a per-endpoint offset, folds
 duplicate seeds by minimum, and (under v1) charges a connector. Every one of
 those steps is a place a distance can quietly gain or lose metres, and none of
@@ -26,11 +26,11 @@ import pytest
 from shapely.geometry import LineString, Point
 
 from ghsci.indicators.builtins._accessibility_core import (
-    _batch_nearest_distance,
     _build_edge_index_tables,
     _build_rx_network_tables,
 )
 from ghsci.indicators.methodology import resolve_methodology
+from tests._support.nearest_distances import batch_nearest_distance
 
 pytestmark = pytest.mark.validation
 
@@ -148,7 +148,7 @@ def _reference_distances(
 def _engine_distances(tables, destinations: list[Point], *, cutoff: float, policy):
     graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
     index = _build_edge_index_tables(tables, nid_to_idx)
-    by_index = _batch_nearest_distance(
+    by_index = batch_nearest_distance(
         rx_graph=graph,
         edge_index=index,
         destinations=destinations,

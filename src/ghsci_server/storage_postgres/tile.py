@@ -231,6 +231,7 @@ class PostgresTileReader:
 
         if type_slug == "network":
             from ghsci.storage.duckdb.tile import (
+                network_edges,
                 network_flatgeobuf_from_parquet,
                 parquet_geometry_expr,
             )
@@ -238,13 +239,7 @@ class PostgresTileReader:
             attrs = self._network_sentinel_attrs()
             if attrs is None:
                 raise NotFoundError("network source artifact is not available")
-            edges_path = Path(str(attrs.get("edges_path") or ""))
-            if not edges_path.is_file():
-                raise NotFoundError(
-                    f"network edges artifact missing on disk: {edges_path}",
-                    context={"edges_path": str(edges_path)},
-                )
-            target_crs = str(attrs.get("target_crs") or "EPSG:3857")
+            edges_path, target_crs = network_edges(attrs)
             with _SCRATCH_DUCK_LOCK:
                 con = _scratch_duckdb()
                 geom_expr = parquet_geometry_expr(con, edges_path)
@@ -300,19 +295,9 @@ class PostgresTileReader:
         DuckDB holds the layer while it orders it.
         """
         from ghsci.storage.duckdb.geoparquet import write_arrow_geoparquet
+        from ghsci.storage.duckdb.tile import check_geoparquet_export
 
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        if output_path.exists():
-            raise FileExistsError(output_path)
-        if type_slug == "network":
-            raise ValueError(
-                "network is not exported to GeoParquet: its geometry already "
-                "lives in an immutable GeoParquet artifact, which a snapshot "
-                "references rather than copies"
-            )
-        for key in include_attributes:
-            if not _IDENT_RE.match(key):
-                raise ValueError(f"invalid feature attribute: {key!r}")
+        check_geoparquet_export(type_slug, output_path, include_attributes)
         metadata = layer_file_metadata(file_metadata)
 
         columns, sql, params = self._export_sql(
@@ -398,6 +383,7 @@ class PostgresTileReader:
         simplify_tolerance_m: float | None,
     ) -> bytes | None:
         from ghsci.storage.duckdb.tile import (
+            network_edges,
             network_tile_from_parquet,
             parquet_geometry_expr,
         )
@@ -405,13 +391,7 @@ class PostgresTileReader:
         attrs = self._network_sentinel_attrs()
         if attrs is None:
             return None
-        edges_path = Path(str(attrs.get("edges_path") or ""))
-        if not edges_path.is_file():
-            raise NotFoundError(
-                f"network edges artifact missing on disk: {edges_path}",
-                context={"edges_path": str(edges_path)},
-            )
-        target_crs = str(attrs.get("target_crs") or "EPSG:3857")
+        edges_path, target_crs = network_edges(attrs)
         with _SCRATCH_DUCK_LOCK:
             con = _scratch_duckdb()
             geom_expr = parquet_geometry_expr(con, edges_path)

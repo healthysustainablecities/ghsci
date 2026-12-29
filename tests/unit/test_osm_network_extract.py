@@ -373,7 +373,7 @@ def test_columnar_street_count_collapses_parallel_directed_self_loops() -> None:
     import geopandas as gpd
     import shapely.geometry as sg
 
-    from ghsci.spatial.columnar_network import _street_counts_from_directed_edges
+    from ghsci.spatial.columnar_network import street_counts_from_directed_edges
 
     edges = gpd.GeoDataFrame(
         {
@@ -390,4 +390,4 @@ def test_columnar_street_count_collapses_parallel_directed_self_loops() -> None:
 
     # OSMnx's keyless self-loop set contributes two incidences, plus the
     # ordinary edge: three streets at node 1 and one at node 2.
-    assert _street_counts_from_directed_edges(edges).to_dict() == {1: 3, 2: 1}
+    assert street_counts_from_directed_edges(edges).to_dict() == {1: 3, 2: 1}

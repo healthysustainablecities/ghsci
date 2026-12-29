@@ -556,11 +556,13 @@ test('manifest error → shows a load-failure message, and Try again loads the p
 	wireGet(manifest({}), { layersError: true });
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText(/could not load the results/i)).toBeInTheDocument();
+	const again = screen.getByRole('button', { name: 'Try again' }).element() as HTMLButtonElement;
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
 	});
-	await screen.getByRole('button', { name: 'Try again' }).click();
+	// At once: the page also asks again by itself, and the button goes when that works.
+	again.click();
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 });
 

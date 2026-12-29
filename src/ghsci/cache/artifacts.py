@@ -180,13 +180,9 @@ class ArtifactCache:
             )
 
         if not force and record is not None and record.state == "ready":
-            valid, fully_verified = self._validate(record, landing_dir, now=now)
-            if valid:
-                if fully_verified:
-                    self._repo.mark_artifact_verified(artifact_key, now=now)
-                else:
-                    self._repo.touch_artifact(artifact_key, now=now)
-                return self._verified(record, "hit")
+            hit = self._hit(record, landing_dir, now=now)
+            if hit is not None:
+                return hit
             self._repo.mark_artifact_corrupt(artifact_key, now=now)
 
         owner = f"{os.getpid()}:{uuid4()}"
@@ -206,13 +202,9 @@ class ArtifactCache:
                 and record.state == "ready"
                 and _satisfies_request(record)
             ):
-                valid, fully_verified = self._validate(record, landing_dir, now=now)
-                if valid:
-                    if fully_verified:
-                        self._repo.mark_artifact_verified(artifact_key, now=now)
-                    else:
-                        self._repo.touch_artifact(artifact_key, now=now)
-                    return self._verified(record, "hit")
+                hit = self._hit(record, landing_dir, now=now)
+                if hit is not None:
+                    return hit
             if time.monotonic() >= deadline:
                 raise TimeoutError(
                     f"timed out waiting for cache artifact {artifact_key}"
@@ -303,6 +295,19 @@ class ArtifactCache:
             ),
             None,
         )
+
+    def _hit(
+        self, record: CacheArtifactRecord, landing_dir: Path, *, now: datetime
+    ) -> VerifiedArtifact | None:
+        """The stored artifact, its use recorded; ``None`` when it does not check out."""
+        valid, fully_verified = self._validate(record, landing_dir, now=now)
+        if not valid:
+            return None
+        if fully_verified:
+            self._repo.mark_artifact_verified(record.artifact_key, now=now)
+        else:
+            self._repo.touch_artifact(record.artifact_key, now=now)
+        return self._verified(record, "hit")
 
     @staticmethod
     def _verified(
