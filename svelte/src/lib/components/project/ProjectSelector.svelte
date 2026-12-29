@@ -291,7 +291,7 @@
 	{/if}
 {/snippet}
 
-<div class="mx-auto flex max-w-[77.5rem] flex-col gap-5 px-6 pt-8 pb-16">
+<div class="mx-auto flex max-w-6xl flex-col gap-5 px-6 pt-8 pb-16">
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<div class="flex items-baseline gap-2.5">
 			<h1 class="text-2xl font-semibold tracking-tight">{m.projects_title()}</h1>

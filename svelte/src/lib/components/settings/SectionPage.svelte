@@ -14,13 +14,14 @@
 		/** The page this one was opened from. */
 		back?: { href: string; label: string };
 		description?: string;
+		/** What is inside may run wider than the reading column: a table, a list, an editor. */
 		wide?: boolean;
 		children: Snippet;
 	} = $props();
 </script>
 
 <section class={cn('space-y-6', !wide && 'max-w-2xl')}>
-	<header>
+	<header class="max-w-2xl">
 		{#if back}
 			<a href={back.href} class="text-muted-foreground hover:text-foreground touch-area text-sm">
 				← {back.label}
