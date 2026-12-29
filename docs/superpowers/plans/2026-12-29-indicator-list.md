@@ -203,7 +203,7 @@ Also `test_no_two_metrics_share_a_short_name`: the short names of `published_met
 
 - [ ] **Step 11: Run** `.venv/bin/python -m pytest tests/unit tests/decorator tests/e2e/test_catalog_endpoints.py -q` and `make lint type-check`. Expected: all pass.
 
-- [ ] **Step 12: Commit** `feat(catalog)!: indicators name their group, place and short name`. The body says every project shows as out of date once and needs one update.
+- [ ] **Step 12: Commit** `feat(catalog)!: indicators name their group, place and short name`. (Correction after the build: no project goes out of date, since the status reads settings, not code.)
 
 ---
 
@@ -381,7 +381,7 @@ test('a group heading names its rows', …)                 // getByRole('list',
 
 > - **The indicator list in Analysis folds by topic** and names its groups: Food shops, Public transport, Open space, Eating out, Density, Streets. Names are short and no longer cut; the search also finds groups and topics. The browser remembers which topics are open. The downloads, Settings, the comparison and the preview of a run show the same groups.
 > - Topics are now Access, Walkability, Vegetation, Heat and City profile; density and street connectivity are part of Walkability. On the Overview, Vegetation and Heat are two topics, and the heading "Daily needs" is "Food shops". "Daily living amenities nearby" is now "Number of daily needs nearby".
-> - Every project shows its results as out of date once and needs one update. No method changed and no data is downloaded again.
+> - No project needs an update for this: the new names show at once. The next run of a project computes its indicators again, because their code changed; no method changed and no data is downloaded again.
 
   The line above it in the file that says the Overview has three topics is about the same unreleased build: change it to say four.
 

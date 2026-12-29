@@ -83,10 +83,10 @@ covers both of its indicators.
   and "Daily living amenities nearby" would keep that name on the map while the list says "Number of daily needs
   nearby".
 - ***With the indicators on the server*** (proposed). Topic, group, order and short name are declared once, in both
-  languages, and every page reads them. Cost: these declarations are part of each result's identity, so **every
-  project shows as out of date once and needs one update**. On the Las Palmas test project the same kind of update took
-  17 seconds and downloaded nothing; larger cities are not measured. A project that has not been updated since the
-  Overview change of 2026-12-29 needs one update for both.
+  languages, and every page reads them. Cost: these declarations are part of each result's identity, so the next
+  run of a project computes its indicators again. No project shows as out of date: the status reads settings, not code
+  (measured after the build; the design first said otherwise). On the Las Palmas test project that run took 12 seconds,
+  downloaded nothing and changed no value; larger cities are not measured.
 
 ## What changes underneath
 
