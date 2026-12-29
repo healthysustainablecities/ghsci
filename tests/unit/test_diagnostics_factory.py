@@ -395,8 +395,8 @@ def test_an_unusable_earth_engine_has_its_own_code_and_says_so(
 
     assert envelope.error_code == "earth_engine_unavailable"
     assert envelope.user_message == (
-        "Satellite images could not be read from Google Earth Engine, so green "
-        "space and heat were not measured. Ask whoever runs the server to check the "
-        "Earth Engine account and its quota, then run again."
+        "Satellite images could not be read from Google Earth Engine, so the green "
+        "space or heat results that depend on it were not measured. Ask whoever runs "
+        "the server to check the Earth Engine account and its quota, then run again."
     )
     assert envelope.retryable is False
