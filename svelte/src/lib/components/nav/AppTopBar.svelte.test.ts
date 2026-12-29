@@ -286,13 +286,13 @@ test('on Settings with no run the chip shows the rest state', async () => {
 	await expect.element(screen.getByRole('button', { name: 'Update analysis' })).toBeInTheDocument();
 });
 
-test('on the Overview it says how the run stands, and gives no command', async () => {
+test('on the Overview a running workflow offers Cancel too', async () => {
 	await page.viewport(1280, 800);
 	pageState.url.pathname = '/projects/p1';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
-	expect(screen.getByRole('button', { name: 'Cancel' }).query()).toBeNull();
+	await expect.element(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
 });
 
 test('its action starts the run from any page, with no move to another', async () => {

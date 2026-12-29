@@ -164,14 +164,11 @@
 			{#if tabsBeside.current}{@render tabs()}{/if}
 
 			{#if currentRun.current}
-				<div class="flex min-w-0 max-sm:shrink-0" data-tour={TOUR_ANCHORS.run}>
+				<div class="flex shrink-0" data-tour={TOUR_ANCHORS.run}>
 					{#await import('#lib/components/workflow/RunStatusControl.svelte') then { default: RunStatusControl }}
 						{#key currentRun.current}
 							{#if currentRun.current}
-								<RunStatusControl
-									run={currentRun.current}
-									commands={activeSection !== 'overview'}
-								/>
+								<RunStatusControl run={currentRun.current} />
 							{/if}
 						{/key}
 					{:catch}
