@@ -186,13 +186,16 @@
 		<div class="ml-auto flex items-center gap-3" data-testid="utility-actions">
 			{#if projectStore.id}
 				<Button
-					variant={activeSection === 'settings' ? 'default' : 'ghost'}
+					variant="ghost"
 					size="icon-sm"
 					href={projectSectionHref(projectStore.id, 'settings')}
 					aria-label={m.topbar_settings()}
 					title={m.topbar_project_settings()}
 					aria-current={activeSection === 'settings' ? 'page' : undefined}
-					class={[UTILITY, activeSection !== 'settings' && 'text-muted-foreground']}
+					class={[
+						UTILITY,
+						activeSection === 'settings' ? 'bg-accent text-foreground' : 'text-muted-foreground'
+					]}
 				>
 					<Settings />
 				</Button>

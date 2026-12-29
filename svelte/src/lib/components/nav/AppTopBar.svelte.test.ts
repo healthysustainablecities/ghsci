@@ -124,6 +124,10 @@ test('project settings links to the settings workspace and highlights every sett
 	await expect
 		.element(screen.getByRole('link', { name: 'Settings' }))
 		.toHaveAttribute('aria-current', 'page');
+	await expect.element(screen.getByRole('link', { name: 'Settings' })).toHaveClass('bg-accent');
+	await expect
+		.element(screen.getByRole('link', { name: 'Settings' }))
+		.not.toHaveClass('bg-primary');
 });
 
 test('marks the global preferences destination current on every Preferences page', async () => {
