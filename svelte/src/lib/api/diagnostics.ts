@@ -342,13 +342,16 @@ export function failedStepsOf(diagnostics: RunDiagnostics | undefined): FailedSt
 }
 
 /** Failed steps by what stopped them: twenty indicators that could not read one missing
- *  file are one problem. */
+ *  file are one problem. So are the satellite steps Earth Engine stopped, though each
+ *  words its own error. */
 export function byCause(steps: readonly FailedStep[]): FailedStep[][] {
 	const causes = new Map<string, FailedStep[]>();
 	for (const step of steps) {
 		const cause = step.from_run_root
 			? 'run'
-			: JSON.stringify([step.error_code, step.error_subtype, step.technical_summary]);
+			: step.error_code === 'earth_engine_unavailable'
+				? step.error_code
+				: JSON.stringify([step.error_code, step.error_subtype, step.technical_summary]);
 		causes.set(cause, [...(causes.get(cause) ?? []), step]);
 	}
 	return [...causes.values()];

@@ -48,6 +48,7 @@
 	/** A known cause has a title; of any other, only the steps are known. */
 	function title(steps: FailedStep[], shown: FailurePresentation): string {
 		const [step] = steps;
+		if (step.error_code === 'earth_engine_unavailable') return m.run_problem_satellite_title();
 		if (step.from_run_root || (shown.action !== 'retry' && step.incident_id !== null))
 			return shown.title;
 		return steps.length > 1
@@ -62,13 +63,20 @@
 		});
 	}
 
+	/** The first step's lines, then whatever the others of its block said differently. */
+	function detailsOf(steps: FailedStep[]): string[] {
+		const [first, ...rest] = steps.map((step) => technicalDetails(step, root));
+		const said = rest.flat().filter((line) => line.startsWith('Detail: '));
+		return [...new Set([...first, ...said])];
+	}
+
 	let confirming = $state(false);
 </script>
 
 {#each causes as steps (steps[0].task_id)}
 	{@const shown = failurePresentation(steps[0])}
 	{@const heading = title(steps, shown)}
-	{@const details = technicalDetails(steps[0], root)}
+	{@const details = detailsOf(steps)}
 	<div
 		data-testid="run-problem"
 		class={[
@@ -78,7 +86,8 @@
 	>
 		<p class={['font-medium', phase.status === 'failed' && 'text-destructive']}>{heading}</p>
 		{#if shown.message}<p class="break-words">{shown.message}</p>{/if}
-		{#if steps.length > 1 || heading === shown.title}
+		<!-- Only "This step failed: {step}" already names the step. -->
+		{#if steps.length > 1 || heading !== m.problem_step_failed({ step: stepName(steps[0]) })}
 			<p class="text-muted-foreground text-xs">{stepList(steps)}</p>
 		{/if}
 

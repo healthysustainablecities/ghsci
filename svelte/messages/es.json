@@ -1706,6 +1706,7 @@
 	"run_notify_stopped_title": "{project}: el análisis se detuvo",
 	"run_open_analysis": "Abrir Análisis",
 	"run_phase_of": "Fase {index} de {total}",
+	"run_problem_satellite_title": "No se pudieron leer las imágenes de satélite",
 	"run_publishing": "Publicando los resultados",
 	"run_purpose_compute": "Solo indicadores",
 	"run_purpose_full": "Ejecución completa",
