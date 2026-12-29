@@ -40,6 +40,8 @@
 	"access_note_beyond": ">{limit} km includes squares farther than {horizon}, the search limit.",
 	"access_threshold_explanation": "{share} of residents live within {distance} (about {minutes} min on foot) of the nearest {destination}, walking along streets.",
 	"access_threshold_failed": "Could not read this distance.",
+	"access_step_less": "{metres} m less",
+	"access_step_more": "{metres} m more",
 	"access_view_distance": "Distance",
 	"access_view_show": "Show",
 	"access_view_threshold": "Walking distance: {distance} m",

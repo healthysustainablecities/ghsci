@@ -40,6 +40,8 @@
 	"access_note_beyond": "draft",
 	"access_threshold_explanation": "draft",
 	"access_threshold_failed": "draft",
+	"access_step_less": "draft",
+	"access_step_more": "draft",
 	"access_view_distance": "draft",
 	"access_view_show": "draft",
 	"access_view_threshold": "draft",

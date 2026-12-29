@@ -152,13 +152,12 @@ test('on a phone the switch stands above the slider or the chart, in a bar of on
 
 	await screen.rerender({ ...given, ...props('distance') });
 	expect.soft(await measured('[role="img"]')).toEqual(within);
-	// The last limit under the bars stays clear of the line before the readout.
-	const divider = document
-		.querySelector('[data-slot="access-distance"] > :last-child')!
-		.getBoundingClientRect().left;
+	// The last limit under the bars stays inside the bar.
 	const ends = [...document.querySelectorAll('[data-end]')];
 	expect(ends).toHaveLength(2);
-	expect.soft(ends[1].getBoundingClientRect().right).toBeLessThan(divider);
+	expect
+		.soft(ends[1].getBoundingClientRect().right)
+		.toBeLessThan(box('[data-slot="access-distance"]').right);
 });
 
 test('from 640 px up the bar is one line', async () => {
@@ -173,4 +172,35 @@ test('from 640 px up the bar is one line', async () => {
 		expect(show.top + show.height / 2).toBeCloseTo(bar.top + 20, 0);
 		await screen.unmount();
 	}
+});
+
+test('on a phone, a button moves the distance one step', async () => {
+	await page.viewport(375, 812);
+	const given = props('within');
+	const screen = await render(AccessDistanceControl, given);
+	await screen.getByRole('button', { name: '50 m more' }).click();
+	expect(given.access.set).toHaveBeenLastCalledWith(550);
+	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '550');
+	await screen.getByRole('button', { name: '50 m less' }).click();
+	expect(given.access.set).toHaveBeenLastCalledWith(500);
+});
+
+test('the step buttons stop at the ends of the slider', async () => {
+	await page.viewport(375, 812);
+	const at = (value: number) => ({
+		...props('within'),
+		access: { ...answered('within'), value } as AccessController
+	});
+	const screen = await render(AccessDistanceControl, at(100));
+	await expect.element(screen.getByRole('button', { name: '50 m less' })).toBeDisabled();
+	await expect.element(screen.getByRole('button', { name: '50 m more' })).toBeEnabled();
+	await screen.rerender(at(2000));
+	await expect.element(screen.getByRole('button', { name: '50 m more' })).toBeDisabled();
+	await expect.element(screen.getByRole('button', { name: '50 m less' })).toBeEnabled();
+});
+
+test('a mouse on a wide screen has the slider alone', async () => {
+	const screen = await render(AccessDistanceControl, props('within'));
+	await expect.element(screen.getByRole('slider')).toBeVisible();
+	expect(screen.getByRole('button', { name: '50 m more' }).query()).toBeNull();
 });

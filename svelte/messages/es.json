@@ -40,6 +40,8 @@
 	"access_note_beyond": ">{limit} km incluye los cuadrados a más de {horizon}, el límite de búsqueda.",
 	"access_threshold_explanation": "{share} de los residentes vive a menos de {distance} (unos {minutes} min a pie) del destino más cercano ({destination}), caminando por las calles.",
 	"access_threshold_failed": "No se pudo leer esta distancia.",
+	"access_step_less": "{metres} m menos",
+	"access_step_more": "{metres} m más",
 	"access_view_distance": "Distancia",
 	"access_view_show": "Mostrar",
 	"access_view_threshold": "Distancia a pie: {distance} m",

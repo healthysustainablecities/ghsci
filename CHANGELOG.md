@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- On phones and touch screens, the Analysis page's controls are easier to hit: the walking distance slider has a larger handle and a button on each side that moves it 50 m.
 - **The Overview has three topics**: Access, Walkability, and Green and heat. Access holds every walk to a place, under the headings Daily needs, Public transport, Open space and Eating out. Walkability opens with the residents who have all three daily needs nearby, and gains the walkability index as a map. Green and heat gains the vegetation index (NDVI). What has no result is left out instead of saying "Not measured", and large public green space is now in Analysis and the report only.
 - Overview: the card keeps one size and its list scrolls inside it; on a phone the page scrolls. What explains a figure, and "About these figures", are behind the information button beside it. Long names wrap instead of being cut.
 - New indicator, **All daily needs nearby**: the share of residents with a food market, a convenience store and a public transport stop, each within its walk. Every project shows its results as out of date once, though no setting changed, and needs one update to get it; no data is downloaded again.

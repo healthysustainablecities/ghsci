@@ -503,7 +503,11 @@
 					'pointer-events-none absolute inset-x-3 z-10 flex flex-col items-center gap-2',
 					showAccessControl || distribution ? 'top-16' : 'top-4',
 					// On a phone the access bar has two lines (AccessDistanceControl).
-					showAccessControl ? 'max-sm:top-36' : distribution ? 'max-sm:top-28' : 'max-sm:top-16'
+					showAccessControl
+						? 'max-sm:top-40 sm:pointer-coarse:top-28'
+						: distribution
+							? 'max-sm:top-28'
+							: 'max-sm:top-16'
 				]}
 			>
 				{#if results.refreshing && !areaFrame && results.indicatorVisible}

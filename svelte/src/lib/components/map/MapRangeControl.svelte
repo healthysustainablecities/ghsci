@@ -3,6 +3,8 @@
 	// readout whose explanation opens on hover (mouse) or tap. Generic: the
 	// caller supplies every word.
 	import type { Snippet } from 'svelte';
+	import { Minus, Plus } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import MapControlBar from './MapControlBar.svelte';
 
@@ -22,6 +24,8 @@
 		explanation,
 		onCommit,
 		ariaLabel,
+		lessLabel,
+		moreLabel,
 		lead,
 		class: className = ''
 	}: {
@@ -42,6 +46,9 @@
 		explanation: string | null;
 		onCommit: (v: number) => void;
 		ariaLabel: string;
+		/** Names of the phone's buttons, one step down and up. */
+		lessLabel: string;
+		moreLabel: string;
 		/** What stands before the slider. */
 		lead?: Snippet;
 		/** Placement overrides, merged over the default top-centre spot. */
@@ -110,6 +117,11 @@
 		commit(v);
 	}
 
+	function nudge(by: number) {
+		value = Math.min(max, Math.max(min, value + by));
+		commit(value);
+	}
+
 	$effect(() => () => clearTimeout(timer));
 </script>
 
@@ -124,6 +136,19 @@
 	<p class="text-muted-foreground [&_b]:text-foreground">{@html shown?.html}</p>
 {/snippet}
 
+{#snippet stepper(by: number, label: string, Icon: typeof Minus)}
+	<Button
+		variant="ghost"
+		size="icon"
+		class="phone:inline-flex hidden size-11"
+		aria-label={label}
+		disabled={by < 0 ? value <= min : value >= max}
+		onclick={() => nudge(by)}
+	>
+		<Icon aria-hidden="true" />
+	</Button>
+{/snippet}
+
 <MapControlBar
 	slotName="map-range-control"
 	readout={shown?.readout ?? null}
@@ -133,7 +158,11 @@
 	class={className}
 >
 	{@render lead?.()}
-	<div class="relative flex min-w-12 flex-1 items-center" onpointerdowncapture={startDrag}>
+	{@render stepper(-step, lessLabel, Minus)}
+	<div
+		class="phone:h-11 relative flex min-w-12 flex-1 items-center"
+		onpointerdowncapture={startDrag}
+	>
 		<!-- `exact`: the thumb sits on the dot of the distance it holds. -->
 		<Slider
 			bind:value
@@ -144,6 +173,7 @@
 			{onValueChange}
 			{onValueCommit}
 			thumbPositioning="exact"
+			class="phone:h-11 phone:[&_[data-slider-thumb]]:size-7"
 		/>
 		{#each shownStops as s (s)}
 			<span
@@ -154,6 +184,7 @@
 			></span>
 		{/each}
 	</div>
+	{@render stepper(step, moreLabel, Plus)}
 	<!-- Stacked in one cell with its narrowest and widest readings, drawn
 		 invisibly by CSS (so no text or screen-reader output), so its width never
 		 changes as the value does. -->

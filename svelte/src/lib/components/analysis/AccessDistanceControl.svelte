@@ -77,11 +77,13 @@
 		group?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
 	}
 
-	// On a phone the switch has a line of its own at the top of the bar (`views`), and the
-	// slider or the chart the whole width under it: a finger needs the longer track.
+	// On a phone the switch and the readout have a line of their own at the top of the
+	// bar, and the slider or the chart the whole width under it: a finger needs the
+	// longer track, and 44 px to land on.
 	const bar = $derived(
 		cn(
-			'gap-2 px-3 max-sm:h-18 max-sm:rounded-2xl max-sm:pt-7 max-sm:text-xs lg:w-[32rem] lg:gap-3 lg:px-4',
+			'gap-2 px-3 phone:h-22 phone:rounded-2xl phone:pt-10 max-sm:text-xs lg:w-[32rem] lg:gap-3 lg:px-4',
+			'phone:[&>:last-child]:absolute phone:[&>:last-child]:top-1.5 phone:[&>:last-child]:right-3 phone:[&>:last-child]:border-l-0',
 			className
 		)
 	);
@@ -94,7 +96,7 @@
 		onValueChange={(next) => void choose(next as AccessMode)}
 		orientation="horizontal"
 		aria-label={msg.access_view_show()}
-		class="flex gap-2.5 border-r pr-2 max-sm:absolute max-sm:top-0.5 max-sm:border-r-0 lg:pr-3"
+		class="phone:absolute phone:top-1 phone:left-3 phone:border-r-0 flex gap-2.5 border-r pr-2 lg:pr-3"
 	>
 		{#each [{ value: 'within', label: msg.access_view_within() }, { value: 'distance', label: msg.access_view_distance() }] as option (option.value)}
 			<RadioGroup.Item value={option.value}>
@@ -155,8 +157,10 @@
 					destination: view.destination
 				})}
 		onCommit={(v) => access.set(v)}
-		class={bar}
+		class={cn(bar, 'phone:gap-0.5 phone:pr-2 phone:pl-1')}
 		ariaLabel={msg.access_view_threshold({ distance: formatNumber(value) })}
+		lessLabel={msg.access_step_less({ metres: formatNumber(ACCESS_STEP_M) })}
+		moreLabel={msg.access_step_more({ metres: formatNumber(ACCESS_STEP_M) })}
 	/>
 {:else}
 	<MapControlBar
@@ -169,7 +173,7 @@
 	>
 		{@render views()}
 		<!-- On a phone, room for the half of the last limit that hangs over the chart's end. -->
-		<div class="min-w-12 flex-1 max-sm:pr-2">
+		<div class="phone:pr-2 min-w-12 flex-1">
 			{#if bars}{@render chart(bars, 'small')}{/if}
 		</div>
 	</MapControlBar>

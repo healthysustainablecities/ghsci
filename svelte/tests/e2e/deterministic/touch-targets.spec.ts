@@ -200,8 +200,35 @@ test('the small chart of the walks leaves room above its tallest bar', async ({ 
 		return { room: Math.min(...tops) - top, height };
 	});
 	// On a phone the switch has a line of its own above the chart.
-	expect(height).toBe(72);
+	expect(height).toBe(88);
 	expect(room).toBeGreaterThanOrEqual(4);
+});
+
+test('the walking distance has a 28 px thumb in a 44 px row, between two buttons', async ({
+	page
+}) => {
+	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+	await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
+	const bar = page.locator('[data-slot="map-range-control"]');
+	const thumb = (await bar.getByRole('slider').boundingBox())!;
+	expect(thumb.width).toBeGreaterThanOrEqual(28);
+	expect(thumb.height).toBeGreaterThanOrEqual(28);
+	const row = (await bar.locator('[data-slot="slider"]').boundingBox())!;
+	expect(row.height).toBeGreaterThanOrEqual(44);
+	const steps = bar.getByRole('button', { name: /^50 m (less|more)$/ });
+	await expect(steps).toHaveCount(2);
+	expect(await tooSmall(steps)).toEqual([]);
+});
+
+test('a touch screen wider than a phone has the step buttons too', async ({ page }) => {
+	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+	await page.setViewportSize({ width: 768, height: 700 });
+	await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
+	const bar = page.locator('[data-slot="map-range-control"]');
+	const steps = bar.getByRole('button', { name: /^50 m (less|more)$/ });
+	await expect(steps).toHaveCount(2);
+	expect(await tooSmall(steps)).toEqual([]);
+	expect((await bar.getByRole('slider').boundingBox())!.width).toBeGreaterThanOrEqual(28);
 });
 
 test("what the map says stands below the access map's bar", async ({ page }) => {
