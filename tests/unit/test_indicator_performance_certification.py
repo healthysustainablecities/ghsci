@@ -59,14 +59,16 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     # (``sp_access_pt_any_score``), read as a grouped mean next to its two sources.
     # ... and the four unweighted regional means of the ``local_*`` grid indicators
     # (S4.2), a plain grouped mean at the region.
-    assert len(inventory["relational_rollup.mean"]) == 9
+    # ... and the share of a cell's points with all daily needs.
+    assert len(inventory["relational_rollup.mean"]) == 10
     # 13 + the two walking-threshold shares (S5.3) + the above-the-25-city-median
     # share (S5.2) + the below-the-median share (G1).
     # ... + the green space destination's regional share (LPUGS).
     # ... + the population-weighted heat figures (15).
     # ... + the share of people with a heat index.
     # ... - the nine heat inputs' regional figures (map layers now).
-    assert len(inventory["relational_rollup.weighted_mean"]) == 31
+    # ... + the share of people with all daily needs.
+    assert len(inventory["relational_rollup.weighted_mean"]) == 32
     # ... plus the four columns of legacy's population grid (S3.6): area, population,
     # intersection count and intersection density. -2 (ratios): ``population_per_sqkm`` and
     # ``grid_intersections_per_sqkm`` are composite ratios of stored results now

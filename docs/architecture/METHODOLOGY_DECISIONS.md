@@ -1330,6 +1330,25 @@ misread. A reviewed method should keep 0; legacy does not, and the parity versio
 cannot show a missing score where the category is really absent would argue for keeping 0 in a reviewed method and for a flag on
 the null (the lineage reason is already there), never in `legacy_v4_16`.
 
+## All daily needs nearby counts the people who have all three, not the average number of needs
+
+**What we do.** `sp_all_daily_needs` is 100 at a sample point where a food market, a convenience store and a public
+transport stop are each within the walk of its own access score, else 0. A grid cell's figure is the mean over its
+sample points, so the share of its street points with all three. The city's is the population-weighted mean of the
+cells, `pop_pct_all_daily_needs`. Each need follows its own walking distance, whatever the project set. A need nobody
+in the city can reach counts as not met, so the share is 0.
+
+**Why.** The daily living score averages how many of the three are near. Its city figure, a number between 0 and 3,
+does not say how many people have what they need: 2 is everyone with two, or two thirds with all three and the rest
+with none. A share of residents reads without explanation and compares with the access shares beside it.
+
+**The alternative.** Read it off `sp_daily_living_score` as "equal to 3". That score has an optional weighted mean of
+four components, with another range. Under `absent_category_score="nan"` it also skips a category that is missing
+everywhere, so its highest value there is 2 and nobody would ever have all three. Reading the three scores directly
+gives the same answer in every setting.
+
+**What would change our mind.** A published definition of daily needs with other or more places.
+
 ## Large open space and frequent service have sample-point distances and scores again
 
 **What we do.** Under every methodology, the sample-point distance and score for three destination categories run

@@ -253,6 +253,33 @@ _OTHER: tuple[Rollup, ...] = (
         valid_min=None,
     ),
     Rollup(
+        publication=MetricLabel(
+            label="All daily needs nearby",
+            summary=(
+                "A food market, a convenience store and a public transport stop, "
+                "each within a 500 m walk."
+            ),
+            unit_label="% with all three",
+            grid_unit_label="Street points with all three (%)",
+        ),
+        base_slug="sp_all_daily_needs",
+        to_grain="grid_cell",
+        slug="pct_all_daily_needs",
+        category=Topic.ACCESS,
+        name="Grid-cell share with all daily needs",
+        unit="score_0_100",
+        valid_max=100.0,
+    ),
+    Rollup(
+        base_slug="pct_all_daily_needs",
+        to_grain="region",
+        slug="pop_pct_all_daily_needs",
+        category=Topic.ACCESS,
+        name="Population share with all daily needs",
+        unit="percent_0_100",
+        valid_max=100.0,
+    ),
+    Rollup(
         base_slug="sp_walkability_index",
         to_grain="grid_cell",
         slug="local_walkability",

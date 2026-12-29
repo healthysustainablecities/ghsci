@@ -580,18 +580,22 @@ class WalkRule(BaseModel):
 def published_walk_rules(
     sets: Mapping[str, IndicatorResultSetRow],
 ) -> dict[str, WalkRule]:
-    """Per published ``pop_pct_access_500m_<key>_score`` of ``sets``, the walk it was
-    scored with (its sources' stored parameters), whatever the project overrode. A
-    share whose scores are not published has none."""
+    """Per published ``pop_pct_access_500m_<key>_score`` of ``sets``, and for the
+    share with all daily needs, the walk it was scored with (its sources' stored
+    parameters), whatever the project overrode. A share whose scores are not published
+    has none."""
     prefix, suffix = access_share_slug("|").split("|")
     rules = {}
     for slug in sets:
-        if not (slug.startswith(prefix) and slug.endswith(suffix)):
+        if slug == "pop_pct_all_daily_needs":
+            key = DAILY_NEEDS
+        elif slug.startswith(prefix) and slug.endswith(suffix):
+            key = slug.removeprefix(prefix).removesuffix(suffix)
+        else:
             continue
-        key = slug.removeprefix(prefix).removesuffix(suffix)
         scored = (
             [score_slug(source) for source in _source_keys(key, sets)]
-            if key == "pt_any"
+            if key in ("pt_any", DAILY_NEEDS)
             else [grid_access_slug(key)]
         )
         if any(source not in sets for source in scored):

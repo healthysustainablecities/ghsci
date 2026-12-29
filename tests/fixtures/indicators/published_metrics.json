@@ -300,6 +300,31 @@
     "default_display": "shown"
   },
   {
+    "key": "sp_all_daily_needs",
+    "label": "All daily needs nearby",
+    "summary": "A food market, a convenience store and a public transport stop, each within a 500 m walk.",
+    "unit_label": "% with all three",
+    "topic": "access",
+    "topic_label": "Access to destinations",
+    "grains": [
+      {
+        "grain": "grid_cell",
+        "slug": "pct_all_daily_needs",
+        "label": "Map grid",
+        "unit_label": "Street points with all three (%)",
+        "basis_note": "Averaged across the sample points inside each map square."
+      },
+      {
+        "grain": "region",
+        "slug": "pop_pct_all_daily_needs",
+        "label": "Whole city",
+        "unit_label": "% with all three",
+        "basis_note": "Averaged across the whole city, weighted by where people live."
+      }
+    ],
+    "default_display": "shown"
+  },
+  {
     "key": "sp_daily_living_score",
     "label": "Daily living amenities nearby",
     "summary": "How many of food, convenience and transport are within a 500 m walk.",

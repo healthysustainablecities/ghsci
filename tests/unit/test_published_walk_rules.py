@@ -35,3 +35,16 @@ def test_each_share_has_the_walk_of_its_own_scores() -> None:
         share("convenience"): WalkRule(distances_m=[800]),
         share("pt_any"): WalkRule(distances_m=[400, 500]),
     }
+
+
+@pytest.mark.unit
+def test_daily_needs_has_the_walks_of_all_its_scores() -> None:
+    scored: dict[str, dict[str, Any]] = {
+        "sp_access_fresh_food_market_score": {"threshold_m": 500},
+        "sp_access_convenience_score": {"threshold_m": 800},
+        "sp_access_pt_osm_any_score": {"threshold_m": 400},
+    }
+    rules = published_walk_rules(_sets(pop_pct_all_daily_needs={}, **scored))
+    assert rules == {"pop_pct_all_daily_needs": WalkRule(distances_m=[400, 500, 800])}
+    del scored["sp_access_convenience_score"]
+    assert published_walk_rules(_sets(pop_pct_all_daily_needs={}, **scored)) == {}
