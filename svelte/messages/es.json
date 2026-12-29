@@ -569,6 +569,9 @@
 		}
 	],
 	"config_to_finish": "Para terminar este proyecto:",
+	"config_unknown": "Nombres desconocidos",
+	"config_unknown_hint": "Revisa cómo está escrito, o quítalo si es un ajuste que ya no existe.",
+	"config_unknown_title": "No es un ajuste, así que el cálculo no lo tiene en cuenta: {names}",
 	"config_valid": "Válida: esta configuración está completa y lista para aplicarse.",
 	"config_validate": "Validar",
 	"config_validating": "Validando…",
@@ -1496,6 +1499,7 @@
 	"report_settings_hazards": "Peligros ambientales",
 	"report_settings_hazards_hint": "Peligros a los que probablemente se enfrentará la ciudad en los próximos 5 a 10 años. Solo se imprime si lo escribes.",
 	"report_settings_introduction": "Fotografía de la introducción",
+	"report_settings_language_removed": "{language}: idioma quitado del informe, con sus textos.",
 	"report_settings_layer_administrative": "Límite administrativo",
 	"report_settings_layer_citation": "Referencia",
 	"report_settings_layer_filter": "Solo los elementos que cumplan (opcional)",

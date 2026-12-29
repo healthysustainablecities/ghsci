@@ -10,7 +10,7 @@
 
 	// What is next, in one line under every Settings page: a value to correct, one still to
 	// give, or what the results need.
-	const unsaved = $derived(problems.keys().next().value as SettingId | undefined);
+	const unsaved = $derived([...problems.keys()].find((id) => id !== 'file'));
 	const missing = $derived(needs(projectStore.config)[0]);
 	const run = $derived(currentRun.current);
 	const status = $derived(run?.status);

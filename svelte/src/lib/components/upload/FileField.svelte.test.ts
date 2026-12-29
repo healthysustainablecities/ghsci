@@ -124,3 +124,15 @@ test('the keyboard stays where the button it pressed was', async () => {
 	await cancel.click();
 	await expect.element(screen.getByRole('button', { name: 'Replace old.geojson' })).toHaveFocus();
 });
+
+test('a file dropped while another is sent is not opened by the browser, nor sent', async () => {
+	uploadFile.mockImplementation(() => new Promise(() => {}));
+	const { screen, choose } = await open();
+	choose();
+	const cancel = screen.getByRole('button', { name: 'Cancel' });
+	await expect.element(cancel).toBeVisible();
+	const drop = new DragEvent('drop', { bubbles: true, cancelable: true });
+	cancel.element().dispatchEvent(drop);
+	expect(drop.defaultPrevented).toBe(true);
+	expect(uploadFile).toHaveBeenCalledTimes(1);
+});

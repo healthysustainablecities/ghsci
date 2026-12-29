@@ -1,4 +1,3 @@
-import type { PageSlug } from '#lib/settings/registry.js';
 // The single place the project-scoped URL shape is encoded.
 //
 // The project id is part of the address, so a deep link and every browser tab name
@@ -6,6 +5,8 @@ import type { PageSlug } from '#lib/settings/registry.js';
 //
 // Registries (nav sections, settings sections, onboarding steps) hold RELATIVE
 // slugs and prefix at render, so the id is not threaded through every literal.
+
+import type { PageSlug } from '#lib/settings/registry.js';
 
 /** The project's own root (the Overview), or a section under it, e.g.
  *  `projectPath(id, 'analysis')`. */

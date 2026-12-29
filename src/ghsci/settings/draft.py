@@ -12,7 +12,8 @@ def stored_project_config(stored: object) -> ProjectConfig:
 
     A key this version does not know is skipped, so removing a setting leaves every
     stored project readable; a value that is no longer valid is still an error.
-    Settings from outside (a file, a request) never come here: they stay strict,
-    so a misspelt key is refused."""
+    A draft is stored as it is sent, so a misspelt key is skipped here too: the
+    project file's page names every key no setting has, and ``/config/validate``
+    refuses it."""
     raw = json.loads(stored) if isinstance(stored, str) else stored
     return ProjectConfig.model_validate(raw, extra="ignore")

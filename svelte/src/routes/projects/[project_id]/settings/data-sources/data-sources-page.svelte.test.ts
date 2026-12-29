@@ -148,3 +148,12 @@ test('a population file is still there after a look at a download', async () => 
 	await screen.getByRole('radio', { name: 'Your own file' }).first().click();
 	expect(population()).toEqual(file);
 });
+
+test('a project file that gives both a file and a download shows the file, which the run reads', async () => {
+	projectStore.config.sources.osm!.params = {
+		source_path: '/data/turin.pbf',
+		osm_extract_source: 'Geofabrik'
+	};
+	const screen = await open();
+	await expect.element(screen.getByText('turin.pbf').first()).toBeVisible();
+});

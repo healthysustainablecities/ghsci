@@ -28,9 +28,7 @@
 		'aria-describedby': describedby,
 		onselect
 	}: {
-		/** Names the field for a `<Label for>` and for anything that sends focus
-		 *  here — the "Re-select the place" action does exactly that, and without a
-		 *  real id it has nothing to focus. */
+		/** Names the field for its label and for what sends focus here. */
 		id?: string;
 		/** The text in the field. Bindable so the page can show the applied name. */
 		value?: string;

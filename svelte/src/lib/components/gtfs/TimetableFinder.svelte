@@ -13,7 +13,7 @@
 	import type * as GeoJSON from 'geojson';
 	import { debounced } from '#lib/async/debounced.svelte.js';
 	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
-	import { FileField, type UploadedFile } from '#lib/components/ui/file-dropzone/index.js';
+	import { FileField, type UploadedFile } from '#lib/components/upload/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Card } from '#lib/components/ui/card/index.js';
 	import { Disclosure } from '#lib/components/ui/disclosure/index.js';
@@ -40,6 +40,7 @@
 		projectId,
 		region,
 		added,
+		uploading = $bindable(false),
 		onadd,
 		onuploaded,
 		onlink
@@ -48,6 +49,8 @@
 		region: RegionInput | null | undefined;
 		/** Feed ids already in the project. */
 		added: ReadonlySet<string>;
+		/** While a timetable is being sent, which closing this would stop. */
+		uploading?: boolean;
 		onadd: (candidate: Candidate) => void;
 		onuploaded: (file: UploadedFile) => void;
 		/** A pasted link to a GTFS zip: added as a timetable and checked like one;
@@ -350,7 +353,13 @@
 				</form>
 				<Field id="gtfs-file" label={m.gtfs_or_file()} class="min-w-0 flex-[1_1_16rem]">
 					{#snippet children(field)}
-						<FileField {...field} kind="gtfs_zip" stored={null} onfile={onuploaded} />
+						<FileField
+							{...field}
+							kind="gtfs_zip"
+							stored={null}
+							onfile={onuploaded}
+							bind:busy={uploading}
+						/>
 					{/snippet}
 				</Field>
 			</div>

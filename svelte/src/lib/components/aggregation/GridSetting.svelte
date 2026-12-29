@@ -35,8 +35,10 @@
 			value: name,
 			label: m.grid_worldwide({ size: size(cell_size_m) })
 		})),
-		// The project's own, when the list of them could not be read.
-		...(grid.method === 'canonical' && grids.isError ? [{ value: chosen, label: chosen }] : []),
+		// The project's own, when the list could not be read or does not have it.
+		...(grid.method === 'canonical' && !grids.isPending && !lattice
+			? [{ value: chosen, label: chosen }]
+			: []),
 		// Only a project file can choose these two.
 		...(grid.method === 'metric_regular'
 			? [{ value: 'metric_regular', label: m.aggregation_fishnet() }]

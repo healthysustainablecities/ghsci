@@ -7,7 +7,7 @@
 	import Setting from '#lib/components/settings/Setting.svelte';
 	import SettingsGroup from '#lib/components/settings/SettingsGroup.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import type { UploadedFile } from '#lib/components/ui/file-dropzone/index.js';
+	import type { UploadedFile } from '#lib/components/upload/index.js';
 	import { gtfsDaysQuery } from '#lib/api/queries.js';
 	import { linkCitation, sameDays, storedLink, type Candidate } from '#lib/api/gtfs.js';
 	import { namesOf } from '#lib/settings/files.js';
@@ -51,6 +51,7 @@
 	);
 
 	let finding = $state(false);
+	let uploading = $state(false);
 	const showFinder = $derived(feeds.length === 0 || finding);
 
 	const days = gtfsDaysQuery(() => ({
@@ -119,9 +120,9 @@
 		return params as GtfsSource['params'];
 	}
 
-	/** Closes the finder on the timetable it led to. */
+	/** Closes the finder on the timetable it led to, unless it is sending another. */
 	async function show(index: number): Promise<void> {
-		finding = false;
+		finding = uploading;
 		await tick();
 		document.getElementById(`gtfs-card-${index}`)?.focus();
 	}
@@ -152,6 +153,7 @@
 	}
 
 	function addUpload(file: UploadedFile): void {
+		uploading = false;
 		const title = file.filename.replace(/\.zip$/i, '');
 		append({
 			params: { source_path: file.path },
@@ -241,6 +243,7 @@
 		{projectId}
 		{region}
 		{added}
+		bind:uploading
 		onadd={addCandidate}
 		onuploaded={addUpload}
 		onlink={addLink}

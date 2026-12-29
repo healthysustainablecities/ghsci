@@ -29,7 +29,7 @@ class IndicatorListItem(BaseModel):
     parameter model) so the web UI can render a per-indicator config form. The
     catalog is a single unified set — the legacy/modern method choice is a
     *parameter* on each slug, not a separate ``__legacy`` twin. The current
-    per-project override/disabled *values* are NOT here — the UI reads those from
+    per-project override and display *values* are NOT here — the UI reads those from
     its own project draft (``config.indicators``)."""
 
     model_config = ConfigDict(extra="forbid")

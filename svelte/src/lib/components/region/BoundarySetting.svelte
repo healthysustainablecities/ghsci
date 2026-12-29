@@ -1,3 +1,9 @@
+<script lang="ts" module>
+	/** The last boundary asked for: an earlier answer is late, also from before the page was
+	 *  left. */
+	let latest = 0;
+</script>
+
 <script lang="ts">
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import type * as GeoJSON from 'geojson';
@@ -94,9 +100,9 @@
 		};
 	}
 
-	let latest = 0;
 	async function change(next: RegionInput): Promise<void> {
 		const mine = ++latest;
+		const asked = chosen;
 		const { config } = projectStore;
 		// Overtaken by another choice, or by another project.
 		const over = () => mine !== latest || projectStore.config !== config;
@@ -118,8 +124,9 @@
 				!same({ ...before.region, buffer_m: null }, { ...found, buffer_m: null })
 					? before
 					: null;
-			// A drawing is stored as coordinates, and can be drawn again.
-			if (chosen !== 'drawing') chosen = null;
+			// A drawing is stored as coordinates, and can be drawn again. What was chosen since
+			// stays, with the file it may be sending.
+			if (chosen === asked && chosen !== 'drawing') chosen = null;
 			search = placeQuery(found);
 			const name = describe(found);
 			toast.success(
@@ -141,6 +148,8 @@
 	function restore(): void {
 		if (!previous) return;
 		const { region: back, country } = previous;
+		latest++; // One still being read is not wanted any more.
+		applying = false;
 		// It was read when it was stored.
 		projectStore.config.region = { ...back, ...buffer } as typeof projectStore.config.region;
 		projectStore.config.country = country ? { code: country } : null;

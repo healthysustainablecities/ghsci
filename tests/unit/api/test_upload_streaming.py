@@ -23,7 +23,7 @@ import pytest
 from fastapi import FastAPI
 from pyproj import CRS
 from rasterio.io import MemoryFile
-from rasterio.transform import from_origin
+from rasterio.transform import Affine, from_origin
 
 from ghsci.api.auth_errors import RateLimitedProblem
 from ghsci.api.errors import ProblemError, problem_error_handler
@@ -231,10 +231,12 @@ def test_content_that_is_not_the_profiles_is_refused_and_not_kept(
         pytest.param(CRS.from_user_input("ESRI:54009").to_wkt(), 100.0, True, id="wkt"),
         pytest.param("ESRI:54009", 1000.0, False, id="mollweide-1km"),
         pytest.param("EPSG:32628", 100.0, False, id="utm"),
+        pytest.param("ESRI:54009", Affine(100, 5, 0, 5, -100, 0), False, id="sheared"),
+        pytest.param("ESRI:54009", Affine(100, 0, 0, 0, 100, 0), False, id="south-up"),
     ],
 )
 def test_a_population_upload_says_whether_it_fits_the_worldwide_grids(
-    tmp_path: Path, crs: str, pixel: float, fits: bool
+    tmp_path: Path, crs: str, pixel: float | Affine, fits: bool
 ) -> None:
     with MemoryFile() as memory:
         with memory.open(
@@ -244,7 +246,9 @@ def test_a_population_upload_says_whether_it_fits_the_worldwide_grids(
             count=1,
             dtype="float32",
             crs=crs,
-            transform=from_origin(0, 0, pixel, pixel),
+            transform=pixel
+            if isinstance(pixel, Affine)
+            else from_origin(0, 0, pixel, pixel),
         ) as raster:
             raster.write(np.ones((1, 2, 2), dtype="float32"))
         content = memory.read()

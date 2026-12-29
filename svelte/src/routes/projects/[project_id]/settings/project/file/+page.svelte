@@ -5,8 +5,10 @@
 	import { settingsHref } from '#lib/nav/paths.js';
 	import { configSchemaQuery } from '#lib/api/queries.js';
 	import { api } from '#lib/api/client.js';
-	import { problemMessage } from '#lib/api/submit.js';
+	import { problemMessage, settled } from '#lib/api/submit.js';
+	import { problems } from '#lib/settings/draft.svelte.js';
 	import { settingForPath, settingLink, settingOf } from '#lib/settings/registry.js';
+	import { unknownKeys, type JsonSchema } from '#lib/settings/schema.js';
 	import SectionPage from '#lib/components/settings/SectionPage.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { FieldError } from '#lib/components/ui/field-error/index.js';
@@ -56,7 +58,10 @@
 		}
 	});
 
-	let parseError = $state<string | null>(null);
+	// Kept with what the pages could not save, so that leaving asks first.
+	const parseError = $derived(problems.get('file'));
+	const say = (said: string | null) =>
+		said ? problems.set('file', said) : problems.delete('file');
 	let schemaErrors = $state.raw<YamlIssue[]>([]);
 	let serverResult = $state.raw<{ ok: boolean; message: string } | null>(null);
 	let uploadError = $state<string | null>(null);
@@ -104,17 +109,20 @@
 	onDestroy(() => {
 		forget();
 		applyTyped();
+		say(null);
 	});
 	function onEditorChange(result: YamlResult & { text: string }): void {
+		editorValue = result.text; // So that the same file, loaded again, replaces the edits.
 		serverResult = null;
 		if (result.parseError) {
-			parseError = result.errors[0]?.message ?? m.config_invalid_yaml();
+			say(result.errors[0]?.message ?? m.config_invalid_yaml());
 			return; // never write un-parseable text into the draft
 		}
 		clearTimeout(applyTimer);
 		typed = null;
-		parseError = structureProblem(result.value);
-		if (parseError || !isSection(result.value)) return;
+		const problem = structureProblem(result.value);
+		say(problem);
+		if (problem || !isSection(result.value)) return;
 		schemaErrors = result.errors; // advisory — the draft is permissive
 		// A section left out comes back as its default, as it does when the draft is read.
 		typed = { ...defaultProjectDraft(), ...result.value } as ProjectDraftConfig;
@@ -122,6 +130,7 @@
 	}
 
 	async function download(): Promise<void> {
+		applyTyped();
 		downloading = true;
 		try {
 			const yamlText = await fetchAnnotated(); // same render the editor shows
@@ -151,23 +160,26 @@
 	}
 
 	async function validateOnServer(): Promise<void> {
+		applyTyped();
 		validating = true;
 		serverResult = null;
-		try {
-			const { error } = await api.POST('/api/v1/config/validate', {
-				body: projectStore.config
-			});
-			serverResult = error
-				? { ok: false, message: problemMessage(error) }
-				: { ok: true, message: m.config_valid() };
-		} finally {
-			validating = false;
-		}
+		const { error } = await settled(
+			api.POST('/api/v1/config/validate', { body: projectStore.config })
+		);
+		serverResult = error
+			? { ok: false, message: problemMessage(error) }
+			: { ok: true, message: m.config_valid() };
+		validating = false;
 	}
 
 	/** The settings to correct, by name. */
 	const wrong = $derived(
 		[...new Set(schemaErrors.map(({ path }) => settingForPath(path)))].filter((id) => id !== null)
+	);
+
+	/** Names no setting has, which a run leaves out: misspelt, or of a setting since removed. */
+	const ignored = $derived(
+		schema.data ? unknownKeys(schema.data as JsonSchema, projectStore.config) : []
 	);
 
 	const status = $derived.by(() => {
@@ -177,7 +189,8 @@
 				variant: 'pending',
 				label: m.config_sections_to_complete({ count: wrong.length })
 			} as const;
-		// Client-advisory only (ajv over the served schema). It catches missing
+		if (ignored.length) return { variant: 'pending', label: m.config_unknown() } as const;
+		// Client-advisory only (cfworker over the served schema). It catches missing
 		// required fields + union branches, but not Pydantic's cross-field
 		// validators — so it says "no issues found", not "valid". The Validate
 		// button (and apply) are the authoritative completeness check.
@@ -198,7 +211,12 @@
 		<Button variant="outline" onclick={download} disabled={downloading} loading={downloading}>
 			{downloading ? m.config_preparing() : m.config_download()}
 		</Button>
-		<Button variant="outline" onclick={validateOnServer} disabled={validating} loading={validating}>
+		<Button
+			variant="outline"
+			onclick={validateOnServer}
+			disabled={validating || !!parseError}
+			loading={validating}
+		>
 			{validating ? m.config_validating() : m.config_validate()}
 		</Button>
 		<StatusPill variant={status.variant} label={status.label} />
@@ -231,6 +249,14 @@
 					{settingOf(id).label()}
 				</a>{/each}
 		</p>
+	{/if}
+
+	{#if ignored.length}
+		<InlineMessage
+			variant="warning"
+			title={m.config_unknown_title({ names: ignored.join(', ') })}
+			description={m.config_unknown_hint()}
+		/>
 	{/if}
 
 	{#if serverResult}

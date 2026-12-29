@@ -115,8 +115,6 @@ test('the name already applied is displayed, not searched for', async () => {
 });
 
 test('the field names itself, so anything that sends focus here has a target', async () => {
-	// The "Re-select the place" action focuses this id, and `<Label for>` names it.
-	// While it resolved to nothing, both were inert and neither said so.
 	post.mockResolvedValue(answer([]));
 	const screen = await mount({ id: 'region-search' });
 

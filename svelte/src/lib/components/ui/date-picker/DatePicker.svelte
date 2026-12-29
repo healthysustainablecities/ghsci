@@ -15,12 +15,14 @@
 		value = $bindable(''),
 		onValueChange,
 		'aria-invalid': ariaInvalid = false,
+		'aria-describedby': describedby,
 		class: className
 	}: {
 		id?: string;
 		value?: string;
 		onValueChange?: (value: string) => void;
 		'aria-invalid'?: boolean | 'true' | 'false';
+		'aria-describedby'?: string;
 		class?: string;
 	} = $props();
 
@@ -121,6 +123,7 @@
 			value={text}
 			placeholder={PLACEHOLDER}
 			aria-invalid={ariaInvalid}
+			aria-describedby={describedby}
 			class="pr-9"
 			oninput={(e) => handleTextInput(e.currentTarget.value)}
 			onblur={handleBlur}

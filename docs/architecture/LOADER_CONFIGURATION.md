@@ -111,7 +111,6 @@ pixels, a project-local metric fishnet, and the governed canonical lattice.
 | `nodata` | float \| None | `None` (use raster's) | `-200.0` for the GHS-POP nodata sentinel; else `None` |
 | `pixel_inclusion` | Literal | `"intersect"` | `"intersect"` (area-weighted) or `"centroid"` |
 | `min_intersection_pct` | float \| None | `None` | typically `None` or `0.5` (not applicable in centroid mode) |
-| `threshold` | `Threshold` | `{enabled:false}` | `{enabled:false}`; set `{enabled:true, value:1.0}` to drop sub-threshold cells (applied in the ingestion Filter phase, not the pixel read) |
 | `round_value` | bool | `False` | raster pixels only; allocated grids reject rounding. `true` for `legacy_grid`, which alone sets it |
 | `resample_m` | float \| None | `None` | raster pixels only, counts only: resample with GDAL `sum` onto this cell size in `resample_crs` first (legacy GHSCI's grid; from `aggregation.resample_m`) |
 | `resample_crs` | str \| None | `None` | resolver-injected `metric_crs`; unset → the region's local UTM CRS |
@@ -124,7 +123,7 @@ pixels, a project-local metric fishnet, and the governed canonical lattice.
 | `value_semantics` | Literal \| None | `None` | canonical Phase 2 requires explicit `"count"` |
 
 Metric and canonical modes reject raster-pixel inclusion/rounding controls. Canonical
-mode additionally rejects enabled ingestion thresholds and density semantics. It emits a
+mode additionally rejects density semantics. It emits a
 complete lattice partition, runs local-zone plus global conservation audits, and
 persists the allocation manifest on the ingestion run.
 
@@ -172,9 +171,7 @@ For each pixel that survives the filters, the loader emits:
 ### Grid completeness
 
 The grid is built **complete**: every populated pixel inside the region becomes
-a `grid_cell` feature. Dropping sub-threshold cells is opt-in via the
-`threshold` Filter knob (e.g. `{enabled:true, value:1.0}`); by default no cells
-are dropped.
+a `grid_cell` feature. No cell is dropped for having few people.
 
 ---
 
@@ -282,7 +279,7 @@ choices, and both default to the published methodology:
 
 So **out of the box the slugs already implement the published indicator
 methodology**; the loader recipes here control the *ingest* (e.g. RasterGrid
-`pixel_inclusion`, `round_value`, `threshold`; the Network knobs) independently.
+`pixel_inclusion`, `round_value`; the Network knobs) independently.
 Selecting an alternative indicator method is a per-slug override (e.g.
 `{"sp_access_fresh_food_market_score": {"threshold_m": 800}}`).
 

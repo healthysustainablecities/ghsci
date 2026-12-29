@@ -13286,7 +13286,7 @@
           "computed"
         ],
         "title": "IndicatorListItem",
-        "description": "One catalog indicator + its computed status for this project.\n\nCarries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic\nparameter model) so the web UI can render a per-indicator config form. The\ncatalog is a single unified set \u2014 the legacy/modern method choice is a\n*parameter* on each slug, not a separate ``__legacy`` twin. The current\nper-project override/disabled *values* are NOT here \u2014 the UI reads those from\nits own project draft (``config.indicators``)."
+        "description": "One catalog indicator + its computed status for this project.\n\nCarries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic\nparameter model) so the web UI can render a per-indicator config form. The\ncatalog is a single unified set \u2014 the legacy/modern method choice is a\n*parameter* on each slug, not a separate ``__legacy`` twin. The current\nper-project override and display *values* are NOT here \u2014 the UI reads those from\nits own project draft (``config.indicators``)."
       },
       "IndicatorListResponse": {
         "properties": {

@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/svelte-query';
 import { render } from 'vitest-browser-svelte';
+import { userEvent } from 'vitest/browser';
 import { beforeEach, expect, test, vi } from 'vitest';
 import baseline from '../../../../../../../tests/fixtures/project_config_schema_baseline.json';
 
@@ -75,4 +76,31 @@ test('a setting only the project file changed shows, with the way back', async (
 	await screen.getByRole('button', { name: 'Reset Simplify the street network' }).click();
 	expect(projectStore.config.street_network!.simplify).toBe(true);
 	await expect.element(screen.getByText('Simplify the street network')).not.toBeInTheDocument();
+});
+
+test.each([
+	['Greenness threshold (NDVI)', 0.2, '-0.1', -0.1],
+	['Minimum open space size', 1.05, '{End}{Backspace}8', 1.08]
+])('%s: a decimal is stored as it is typed', async (name, from, keys, stored) => {
+	projectStore.config.green_space = { ndvi_threshold: from };
+	projectStore.config.open_space = {
+		threshold: { enabled: true, value: from, on_missing: 'keep' }
+	};
+	const screen = await open();
+	const field = screen.getByRole('spinbutton', { name });
+	await expect.element(field).toHaveValue(from);
+	(field.element() as HTMLInputElement).focus();
+	if (!keys.startsWith('{End}')) (field.element() as HTMLInputElement).select();
+	await userEvent.keyboard(keys);
+	await expect.element(field).toHaveValue(stored);
+	const { green_space, open_space } = projectStore.config;
+	expect([green_space?.ndvi_threshold, open_space?.threshold?.value]).toContain(stored);
+});
+
+test('Reset hands the keyboard to its setting', async () => {
+	const screen = await open();
+	const field = screen.getByRole('spinbutton', { name: 'Greenness threshold (NDVI)' });
+	await field.fill('0.3');
+	await screen.getByRole('button', { name: 'Reset Greenness threshold (NDVI)' }).click();
+	await expect.element(field).toHaveFocus();
 });

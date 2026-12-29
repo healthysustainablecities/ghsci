@@ -8,7 +8,10 @@
 	const source = $derived(projectStore.config.sources.osm);
 	// The file, while something else is chosen: back on it, it is still there.
 	let kept: typeof source | null = null;
-	const from = $derived(source?.params.osm_extract_source ? 'download' : 'file');
+	// A file wins over a download, as in the run.
+	const from = $derived(
+		source?.params.osm_extract_source && !source.params.source_path ? 'download' : 'file'
+	);
 
 	function put(params: OsmSource['params'], names?: FileNames): void {
 		projectStore.config.sources.osm = {

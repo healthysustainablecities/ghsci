@@ -147,7 +147,7 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 
 | Code | Status | Meaning and what to do |
 | --- | --- | --- |
-| <a id="gtfs_no_study_area"></a>`gtfs_no_study_area` | 409 | Timetables are found for the study area, and the project has none yet. Set it under Region. |
+| <a id="gtfs_no_study_area"></a>`gtfs_no_study_area` | 409 | Timetables are found for the study area, and the project has none yet. Set it under Study area. |
 | <a id="gtfs_catalogue_unavailable"></a>`gtfs_catalogue_unavailable` | 503 | The timetable catalogue cannot be reached and no copy is cached. Retry after `Retry-After`. |
 | <a id="gtfs_feed_unreadable"></a>`gtfs_feed_unreadable` | 422 | The timetable's file could not be downloaded, or is not a GTFS zip. |
 | <a id="gtfs_checked_on_add"></a>`gtfs_checked_on_add` | 422 | The timetable's server sends its file whole, so it is checked once added. |

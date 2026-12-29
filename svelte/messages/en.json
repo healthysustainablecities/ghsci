@@ -569,6 +569,9 @@
 		}
 	],
 	"config_to_finish": "To finish this project:",
+	"config_unknown": "Unknown names",
+	"config_unknown_hint": "Check the spelling, or remove it if it is a setting that no longer exists.",
+	"config_unknown_title": "Not a setting, so a run ignores it: {names}",
 	"config_valid": "Valid — this config is complete and apply-ready.",
 	"config_validate": "Validate",
 	"config_validating": "Validating…",
@@ -1496,6 +1499,7 @@
 	"report_settings_hazards": "Environmental hazards",
 	"report_settings_hazards_hint": "Hazards the city is likely to face in the next 5 to 10 years. Printed only when you write it.",
 	"report_settings_introduction": "Introduction photograph",
+	"report_settings_language_removed": "{language} removed from the report, with its texts.",
 	"report_settings_layer_administrative": "Administrative boundary",
 	"report_settings_layer_citation": "Reference",
 	"report_settings_layer_filter": "Only the features matching (optional)",

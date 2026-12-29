@@ -3,11 +3,7 @@
 	import type { UploadKind, UploadResult } from '#lib/api/uploads.js';
 	import { ChoiceList, type Choice } from '#lib/components/ui/choice-list/index.js';
 	import { Field } from '#lib/components/ui/field/index.js';
-	import {
-		FileField,
-		type StoredFile,
-		type UploadedFile
-	} from '#lib/components/ui/file-dropzone/index.js';
+	import { FileField, type StoredFile, type UploadedFile } from '#lib/components/upload/index.js';
 	import type { SettingId } from '#lib/settings/registry.js';
 	import Setting from './Setting.svelte';
 

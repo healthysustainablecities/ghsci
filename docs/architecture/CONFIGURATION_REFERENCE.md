@@ -727,7 +727,6 @@ source modes".
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `"intersect"` | `"intersect"`: every pixel whose geometry touches the region (modern). `"centroid"`: only pixels whose centroid is inside (faster; legacy GHSCI 4.16 keeps every cell that intersects the region, as `"intersect"` does). |
 | `min_intersection_pct` | `float \| None` | `None` | Drop pixels whose **acquisition**-region coverage < this fraction (0–1). An acquisition-side filter — *not* a boundary-weighting rule. Analytical boundary treatment is fractional and automatic: every cell carries `attributes_json.analysis_region_overlap_fraction` and contributes its population in proportion to it. The old all-or-nothing 10 % membership test is gone. |
 | `nodata_policy` | `Literal["zero","error","missing"]` | `error` | What the source product's NoData *means*: `zero` (unpopulated — ocean/outside the modelled extent; only where the product documents it, as the shipped population presets do), `error` (safe default — refuse to guess), `missing` (unknown; the cell is emitted with a null observation and the regional aggregate refuses). |
-| `threshold` | `Threshold` | `{enabled:false}` | Drop cells whose value (after optional rounding) is below `value`, in the ingestion Filter phase. Off by default (grid built complete). Set `{enabled:true, value:1.0}` to drop sub-1-person cells. |
 | `round_value` | `bool` | `False` | Store whole people. `true` for `legacy_grid`, which alone sets it. Allocated grids reject it because rounding breaks count conservation. |
 | `resample_m` | `float \| None` | `None` | `raster_pixels` only, counts only: before its pixels become cells, the raster is clipped to the buffered region's bounds (whole source pixels, as `gdal.Translate(projWin=…)`) and resampled with GDAL's `sum` onto a lattice of this cell size in `resample_crs`, as legacy GHSCI does. Threaded from `aggregation.resample_m`, or from `legacy_grid`'s `cell_size_m`. The run's `details_json.resample` records the window, lattice and totals. |
 | `resample_crs` | `str \| None` | `None` | Resolver-injected from the project's `metric_crs`; unset, the region's local UTM CRS (the CRS the buffer is built in). |
@@ -880,7 +879,7 @@ indicators:
       accessibility_distance_m: 2000.0
     sp_local_nh_avg_pop_density:
       density_buffer_m: 1000.0
-  display:              # per published metric: shown | hidden | off (non-defaults only)
+  display:              # per published metric: shown | hidden (non-defaults only)
     all_cities_walkability: shown
 ```
 
@@ -1204,7 +1203,7 @@ indicators:
     sp_local_nh_avg_intersection_density:
       density_buffer_m: 1000.0
       intersection_count_tolerance_m: 10.0
-  # display: {}   # per published metric: shown, hidden (computed, not listed) or off (not computed)
+  # display: {}   # per published metric: shown or hidden (computed, not listed)
 
 # poi accepts taxonomy overlays; omitted = packaged defaults.
 # open_space carries only the minimum-area filter; the definition is fixed legacy.

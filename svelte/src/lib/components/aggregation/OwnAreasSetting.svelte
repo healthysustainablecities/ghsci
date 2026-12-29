@@ -7,7 +7,7 @@
 	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
 	import Setting from '#lib/components/settings/Setting.svelte';
 	import { ChoiceList } from '#lib/components/ui/choice-list/index.js';
-	import { FileField, type UploadedFile } from '#lib/components/ui/file-dropzone/index.js';
+	import { FileField, type UploadedFile } from '#lib/components/upload/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import { TextField } from '#lib/components/ui/text-field/index.js';
