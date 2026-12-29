@@ -70,11 +70,10 @@
 	 *  incident. */
 	function detailsOf(steps: FailedStep[]): string[] {
 		const [first, ...rest] = steps;
-		const said = new Set([first.technical_summary]);
 		const lines = technicalDetails(first, root);
-		for (const step of rest) {
-			if (said.has(step.technical_summary)) continue;
-			said.add(step.technical_summary);
+		for (const [index, step] of rest.entries()) {
+			// Said already by an earlier step of the block.
+			if (steps.findIndex((s) => s.technical_summary === step.technical_summary) <= index) continue;
 			lines.push(
 				...technicalDetails(step, null).filter((line) => !line.startsWith('Error code: '))
 			);
