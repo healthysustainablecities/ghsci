@@ -17,6 +17,25 @@
 	}
 }
 
+/* MapLibre's own buttons, which the phone layout keeps: the compass, and the credit's
+   "i", which a touch reaches around. */
+@media (width < 40rem), (pointer: coarse) {
+	.maplibregl-ctrl-group button.maplibregl-ctrl-compass {
+		width: 2.75rem;
+		height: 2.75rem;
+	}
+	.maplibregl-ctrl-attrib-button::after {
+		content: '';
+		position: absolute;
+		inset: -0.625rem;
+	}
+	/* In from the corner and apart, so that the reach around the "i" stays on the screen
+	   and off the compass. */
+	.maplibregl-ctrl-bottom-right > .maplibregl-ctrl {
+		margin: 0 0.75rem 0.75rem 0;
+	}
+}
+
 :root {
 	/* Steady-state fallback for the UA-painted chrome (canvas, scrollbars, native
 	   form controls). The theme store also sets `color-scheme` inline on <html>,

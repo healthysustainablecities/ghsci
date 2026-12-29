@@ -103,7 +103,7 @@
 	const bar = $derived(
 		cn(
 			'gap-2 px-3 phone:h-22 phone:rounded-2xl phone:pt-10 max-sm:text-xs lg:w-[32rem] lg:gap-3 lg:px-4',
-			'phone:[&>:last-child]:absolute phone:[&>:last-child]:top-1.5 phone:[&>:last-child]:right-3 phone:[&>:last-child]:border-l-0',
+			'phone:[&>:last-child]:absolute phone:[&>:last-child]:top-2 phone:[&>:last-child]:right-3 phone:[&>:last-child]:border-l-0',
 			className
 		)
 	);
@@ -116,7 +116,7 @@
 		onValueChange={(next) => void choose(next as AccessMode)}
 		orientation="horizontal"
 		aria-label={msg.access_view_show()}
-		class="phone:absolute phone:top-1 phone:left-3 phone:border-r-0 flex gap-2.5 border-r pr-2 lg:pr-3"
+		class="phone:absolute phone:top-1 phone:left-3 phone:gap-3 phone:border-r-0 flex gap-2.5 border-r pr-2 lg:pr-3"
 	>
 		{#each [{ value: 'within', label: msg.access_view_within() }, { value: 'distance', label: msg.access_view_distance() }] as option (option.value)}
 			<RadioGroup.Item value={option.value}>

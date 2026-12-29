@@ -61,7 +61,7 @@
 						type="button"
 						openOnHover
 						openDelay={0}
-						class="focus-visible:ring-ring rounded font-medium underline decoration-dotted underline-offset-4 outline-hidden focus-visible:ring-2"
+						class="focus-visible:ring-ring phone:relative phone:min-w-11 phone:after:absolute phone:after:inset-x-0 phone:after:-inset-y-3.5 rounded font-medium underline decoration-dotted underline-offset-4 outline-hidden focus-visible:ring-2"
 					>
 						{readout}
 					</Popover.Trigger>

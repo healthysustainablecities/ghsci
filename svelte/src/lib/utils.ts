@@ -180,3 +180,6 @@ export function compact(n: number): string {
 
 /** The phone/wide split (Tailwind's `sm`), for `new MediaQuery(WIDE_SCREEN)`. */
 export const WIDE_SCREEN = 'min-width: 40rem';
+
+/** `phone:` in app.css: a narrow screen, or a finger on any screen. */
+export const PHONE_LAYOUT = '(width < 40rem), (pointer: coarse)';

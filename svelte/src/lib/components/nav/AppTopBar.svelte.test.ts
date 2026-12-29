@@ -10,7 +10,7 @@ const { get, put, post, goto, pageState } = vi.hoisted(() => ({
 	put: vi.fn(),
 	post: vi.fn(),
 	goto: vi.fn(),
-	pageState: { url: new URL('http://localhost/projects/p1/analysis') }
+	pageState: { url: new URL('http://localhost/projects/p1/analysis'), route: { id: null } }
 }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get, PUT: put, POST: post } }));
 vi.mock('$app/navigation', () => ({ goto }));
@@ -127,6 +127,7 @@ test('project settings links to the settings workspace and highlights every sett
 });
 
 test('marks the global preferences destination current on every Preferences page', async () => {
+	await page.viewport(1280, 800);
 	pageState.url.pathname = '/preferences/language';
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect
@@ -253,7 +254,20 @@ test('"Close project" clears the open project and returns to the selector', asyn
 	expect(goto).toHaveBeenCalledWith('/');
 });
 
+test('a phone has one More menu for Preferences and Help', async () => {
+	await page.viewport(375, 812);
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	expect(screen.getByRole('link', { name: 'Preferences' }).query()).toBeNull();
+	expect(screen.getByRole('button', { name: 'Help', exact: true }).query()).toBeNull();
+	await screen.getByRole('button', { name: 'More', exact: true }).click();
+	await expect
+		.element(screen.getByRole('menuitem', { name: 'Preferences' }))
+		.toHaveAttribute('href', '/preferences');
+	await expect.element(screen.getByRole('menuitem', { name: 'Report a problem' })).toBeVisible();
+});
+
 test('no project open → the brand and Preferences, but no section nav', async () => {
+	await page.viewport(1280, 800);
 	projectStore.id = '';
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('link', { name: 'GHSCI' })).toBeInTheDocument();

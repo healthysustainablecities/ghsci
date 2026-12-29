@@ -5,7 +5,7 @@ import '../../../../app.css';
 import { Map as MlMap } from 'maplibre-gl';
 import type { ComponentProps } from 'svelte';
 import { render } from 'vitest-browser-svelte';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { onTestFinished, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 
 vi.mock('#lib/components/map/basemap.js', async (importOriginal) => {
@@ -317,6 +317,10 @@ test('a measure without a map takes the one before it away', async () => {
 });
 
 test('has the controls of every map in the app, its label, and the credits', async () => {
+	// Wide, with a mouse: a phone's map has no zoom buttons.
+	const [width, height] = [window.innerWidth, window.innerHeight];
+	onTestFinished(() => page.viewport(width, height));
+	await page.viewport(1280, 800);
 	const screen = await mount({ credits: ['© Data makers'] });
 	await expect
 		.element(screen.getByRole('button', { name: 'Fit map to content' }), { timeout: 10_000 })

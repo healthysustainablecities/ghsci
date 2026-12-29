@@ -7,6 +7,7 @@
 		StyleSpecification
 	} from 'maplibre-gl';
 	import { tick, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { AttributionControl, MapLibre, NavigationControl } from 'svelte-maplibre-gl';
 	// MapLibre 6 runs its worker from a separate module; this points it at the
 	// bundled copy, so the CSP needs no blob: worker.
@@ -19,7 +20,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { MapNotice } from '#lib/components/ui/map-notice/index.js';
-	import { cn } from '#lib/utils.js';
+	import { cn, PHONE_LAYOUT } from '#lib/utils.js';
 	import {
 		BASEMAP_CONFIG,
 		BASEMAP_ORIGIN,
@@ -109,6 +110,9 @@
 		class?: string;
 		children?: Snippet;
 	} = $props();
+
+	// Two fingers zoom a phone's map; they rotate it too, so the compass stays.
+	const phone = new MediaQuery(PHONE_LAYOUT, false);
 
 	// What the banner over the map says, and whether the next basemap load clears it.
 	let failure = $state<{ message: string; basemap?: boolean; sourceId?: string } | null>(null);
@@ -345,7 +349,10 @@
 		<AttributionControl compact position={attributionPosition} customAttribution={credits} />
 		<!-- Added after the credit, so it stacks above it, and is tabbed to first. -->
 		{#if showNavigationControl && interactive}
-			<NavigationControl position={attributionPosition} />
+			<!-- MapLibre reads its options once. -->
+			{#key phone.current}
+				<NavigationControl position={attributionPosition} showZoom={!phone.current} />
+			{/key}
 		{/if}
 		{@render children?.()}
 	</MapLibre>

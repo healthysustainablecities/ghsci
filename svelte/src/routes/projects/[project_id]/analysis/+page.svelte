@@ -435,7 +435,7 @@
 				<!-- Phone: the painted indicator, which opens the list's sheet. With no side
 					 panel and the sheet closed, it stands in for the tour's panel steps. -->
 				<div class="absolute top-3 right-14 left-3 z-20">
-					<div class="bg-card flex h-11 w-full items-center rounded-xl border shadow-md">
+					<div class="bg-card flex h-11.5 w-full items-center rounded-xl border shadow-md">
 						<div class="flex h-full min-w-0 flex-1" data-tour={TOUR_ANCHORS.rail}>
 							<button
 								type="button"
@@ -578,7 +578,7 @@
 					{@const words = access.legend ?? wordsOf(label, unitLabel)}
 					<div
 						data-testid="areas-legend"
-						class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md"
+						class="bg-card text-card-foreground phone:max-h-[calc(100%-11rem)] phone:overflow-y-auto absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md"
 					>
 						{@render headlineSentence()}
 						<GraduatedLegend
@@ -618,6 +618,8 @@
 					data-testid="results-legend"
 					class={[
 						'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity',
+						// On a phone an opened legend scrolls, and leaves the access bar free.
+						'phone:max-h-[calc(100%-11rem)] phone:overflow-y-auto',
 						squares.switching && 'dim-late'
 					]}
 				>

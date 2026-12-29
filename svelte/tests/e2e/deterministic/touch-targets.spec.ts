@@ -94,9 +94,14 @@ test("the access map's switch and its legend's buttons are big enough to touch",
 	for (const view of ['Within', 'Distance']) {
 		await show.getByRole('radio', { name: view }).tap();
 		await expect(show.getByRole('radio', { name: view })).toBeChecked();
-		// About, hide, opacity and the classes.
-		await expect(legend.getByRole('button')).toHaveCount(4);
-		expect(await tooSmall(legend.getByRole('button'))).toEqual([]);
+		// One menu for about, hide, opacity and the classes.
+		await expect(legend.getByRole('button')).toHaveCount(1);
+		await legend.getByRole('button', { name: 'Layer' }).tap();
+		const items = page.getByRole('menu').getByRole('menuitem');
+		await expect(items).toHaveCount(4);
+		expect(await tooSmall(items)).toEqual([]);
+		await page.keyboard.press('Escape');
+		await expect(items).toHaveCount(0);
 		// The two words keep their size: a touch reaches around them instead.
 		const reached = await show.getByRole('radio').evaluateAll((words) =>
 			words.map((word) => {
@@ -150,7 +155,10 @@ async function buttonsStayFree(page: Page, width: number, height: number) {
 	await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
 	const legend = page.getByTestId('results-legend');
 	await expect(legend.getByText('Walking distance (km)', { exact: true })).toBeVisible();
-	await legend.getByRole('button', { name: 'Show classes' }).click();
+	if (width < 640) {
+		await legend.getByRole('button', { name: 'Layer' }).click();
+		await page.getByRole('menuitem', { name: 'Show classes' }).click();
+	} else await legend.getByRole('button', { name: 'Show classes' }).click();
 	await expect(legend.getByRole('row')).toHaveCount(7);
 	await expect(legend.getByText(/the search limit/)).toBeVisible();
 	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
@@ -287,4 +295,82 @@ test("what the map says stands below the access map's bar", async ({ page }) => 
 	const said = (await page.getByTestId('map-blocked').boundingBox())!;
 	const bar = (await page.locator('[data-slot="map-range-control"]').boundingBox())!;
 	expect(said.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+});
+
+/** The controls a finger misses. One that is drawn 44 px each way has only to be free of
+ *  what lies over it; a smaller one has to be reached that far through its `::after`: a
+ *  touch 22 px from the centre (less the hit test's rounding), each way, lands on it. A
+ *  slider is its whole row. */
+const unreachable = (page: Page) =>
+	page.evaluate(() => {
+		const all = document.querySelectorAll(
+			'a[href], button, input, select, textarea, summary, [role="slider"], [tabindex]:not([tabindex="-1"])'
+		);
+		return [...new Set([...all].map((one) => one.closest('[data-slot="slider"]') ?? one))].flatMap(
+			(one) => {
+				const { x, y, width, height } = one.getBoundingClientRect();
+				// Not on the screen: hidden, a screen reader's alone, or the skip link before
+				// it takes the focus. The map is no button.
+				if (!one.checkVisibility({ visibilityProperty: true }) || width <= 1) return [];
+				if (y + height <= 0 || (width >= 88 && height >= 88)) return [];
+				const reach = (size: number) => (size >= 43.9 ? 20 : 21.4);
+				const [cx, cy] = [x + width / 2, y + height / 2];
+				const missed = [
+					[-reach(width), 0],
+					[reach(width), 0],
+					[0, -reach(height)],
+					[0, reach(height)]
+				].filter(([dx, dy]) => !one.contains(document.elementFromPoint(cx + dx, cy + dy)));
+				const name = one.getAttribute('aria-label') ?? one.textContent;
+				return missed.length ? [`${width} x ${height} at ${missed.join(' ')}: ${name}`] : [];
+			}
+		);
+	});
+
+test.describe('on a 375 px phone', () => {
+	test.use({ viewport: { width: 375, height: 667 } });
+
+	for (const view of ['metric=healthcare_access', 'metric=healthcare_access&view=distance', ''])
+		test(`Analysis has no control under 44 px: ${view || 'as it opens'}`, async ({ page }) => {
+			await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: !!view });
+			await page.goto(`${PROJECT}/analysis?${view}`);
+			await expect(page.getByTestId('results-legend')).toBeVisible();
+			await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+			await page.waitForLoadState('networkidle');
+			expect(await unreachable(page)).toEqual([]);
+		});
+
+	test('the legend has one Layer menu, the top bar a More menu, the map no zoom buttons', async ({
+		page
+	}) => {
+		await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+		await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
+		const legend = page.getByTestId('results-legend');
+		await legend.getByRole('button', { name: 'Layer' }).tap();
+		const menu = page.getByRole('menu');
+		for (const name of [/^About /, 'Hide indicator layer', 'Layer opacity', 'Show classes'])
+			await expect(menu.getByRole('menuitem', { name })).toBeVisible();
+		await menu.getByRole('menuitem', { name: /^About / }).tap();
+		await expect(legend.getByTestId('legend-about')).toBeVisible();
+		await legend.getByRole('button', { name: 'Layer' }).tap();
+		await menu.getByRole('menuitem', { name: 'Layer opacity' }).tap();
+		await expect(legend.getByRole('slider', { name: 'Layer opacity' })).toBeVisible();
+		await expect(menu).toHaveCount(0);
+		expect(await unreachable(page)).toEqual([]);
+
+		await expect(page.getByRole('button', { name: /^Zoom (in|out)$/ })).toHaveCount(0);
+		// Two fingers rotate the map, so the way back to north stays.
+		await expect(page.getByRole('button', { name: /reset north/ })).toBeVisible();
+		for (const name of ['Fit map to content', 'Map display', 'Input layers'])
+			await expect(page.getByRole('button', { name })).toBeVisible();
+
+		await expect(page.getByRole('link', { name: 'Preferences' })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Help' })).toHaveCount(0);
+		await page.getByRole('button', { name: 'More', exact: true }).tap();
+		const items = page.getByRole('menu').getByRole('menuitem');
+		await expect(items.filter({ hasText: 'Report a problem' })).toBeVisible();
+		expect(await tooSmall(items)).toEqual([]);
+		await items.filter({ hasText: 'Preferences' }).tap();
+		await expect(page).toHaveURL(/\/preferences\//);
+	});
 });

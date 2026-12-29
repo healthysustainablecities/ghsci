@@ -8,6 +8,7 @@
 		disabled = false,
 		onSelect,
 		title,
+		href,
 		class: className,
 		children
 	}: {
@@ -17,6 +18,8 @@
 		disabled?: boolean;
 		onSelect?: () => void;
 		title?: string;
+		/** A link, which the keyboard and the menu treat as an item. */
+		href?: string;
 		class?: string;
 		children: Snippet;
 	} = $props();
@@ -34,5 +37,9 @@
 		className
 	)}
 >
-	{@render children()}
+	{#snippet child({ props })}
+		<svelte:element this={href ? 'a' : 'div'} {...props} {href}>
+			{@render children()}
+		</svelte:element>
+	{/snippet}
 </DropdownMenuPrimitive.Item>

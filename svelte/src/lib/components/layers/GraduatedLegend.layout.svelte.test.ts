@@ -4,7 +4,7 @@ import '../../../app.css';
 import type { ComponentProps } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import { expect, onTestFinished, test } from 'vitest';
-import { cdp } from 'vitest/browser';
+import { cdp, page } from 'vitest/browser';
 import GraduatedLegend from './GraduatedLegend.svelte';
 import { kilometres, kilometresText, walkingScale } from '#lib/choropleth/index.js';
 
@@ -122,16 +122,17 @@ test('on a touch screen the two buttons of the Overview stay beside a short titl
 	}
 });
 
-test('on a touch screen its buttons are 44 px and the title keeps its room', async () => {
+test('on a touch screen a layer’s buttons are one Layer menu, and the title keeps its room', async () => {
 	await touchScreen();
 	const screen = await open('Residents within 1,500 m (%)');
 	const buttons = screen.getByRole('button').elements();
-	expect(buttons).toHaveLength(4);
-	for (const one of buttons) {
-		expect(box(one).width).toBeGreaterThanOrEqual(43.9);
-		expect(box(one).height).toBeGreaterThanOrEqual(43.9);
-		expect(box(one).right).toBeLessThanOrEqual(box(screen.container).right);
-	}
+	expect(buttons.map((one) => one.textContent!.trim())).toEqual(['Layer']);
+	expect(box(buttons[0]).width).toBeGreaterThanOrEqual(43.9);
+	expect(box(buttons[0]).height).toBeGreaterThanOrEqual(43.9);
+	expect(box(buttons[0]).right).toBeLessThanOrEqual(box(screen.container).right);
 	const title = screen.getByText('Residents within 1,500 m (%)', { exact: true }).element();
-	expect(box(title).height).toBeLessThan(24);
+	// At most two lines, which add nothing to the button's height.
+	expect(box(title).height).toBeLessThan(44);
+	await screen.getByRole('button', { name: 'Layer' }).click();
+	expect(page.getByRole('menuitem').elements()).toHaveLength(4);
 });

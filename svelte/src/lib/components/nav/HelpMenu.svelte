@@ -1,15 +1,28 @@
 <script lang="ts">
-	// Always-reachable help entry point in the top bar.
+	// Always-reachable help entry point in the top bar. On a phone it is the "More" menu,
+	// with Preferences over the same help items.
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Accessibility, Bug, CircleHelp, Compass, ExternalLink } from '@lucide/svelte';
+	import {
+		Accessibility,
+		Bug,
+		CircleHelp,
+		Compass,
+		Ellipsis,
+		ExternalLink,
+		SlidersHorizontal
+	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import * as m from '#lib/paraglide/messages.js';
 	import { onboardingStore } from '#lib/stores/onboarding.svelte.js';
 	import { startAnalysisTour } from '#lib/onboarding/analysisTour.js';
 	import { betaReportUrl, contextDetails, emailReportUrl } from '#lib/beta/report.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { cn } from '#lib/utils.js';
+
+	let { more = false }: { more?: boolean } = $props();
+	const row = $derived(more ? 'min-h-11' : '');
 
 	// Analysis is the only page with a tour.
 	const tourRoute = $derived(page.route.id === '/projects/[project_id]/analysis');
@@ -50,28 +63,40 @@
 
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger
-		aria-label={m.help_menu()}
-		title={m.help_menu()}
-		class="text-muted-foreground touch-area pointer-coarse:min-h-7 pointer-coarse:min-w-7"
+		aria-label={more ? m.topbar_more() : m.help_menu()}
+		title={more ? m.topbar_more() : m.help_menu()}
+		class={cn(
+			'text-muted-foreground sm:touch-area pointer-coarse:min-h-7 pointer-coarse:min-w-7',
+			more && 'max-sm:pointer-coarse:size-11'
+		)}
 	>
-		<CircleHelp class="size-4" />
+		{#if more}<Ellipsis class="size-4" />{:else}<CircleHelp class="size-4" />{/if}
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Content align="end">
+		{#if more}
+			<DropdownMenu.Item class={row} href="/preferences" onSelect={() => void goto('/preferences')}>
+				<SlidersHorizontal class="size-3.5" />
+				<span>{m.preferences_title()}</span>
+			</DropdownMenu.Item>
+			<DropdownMenu.Separator />
+			<!-- Names the items under it, which were behind a button of this name. -->
+			<div class="text-muted-foreground px-2 py-1.5 text-xs">{m.help_menu()}</div>
+		{/if}
 		{#if tourRoute}
-			<DropdownMenu.Item onSelect={tourThisPage}>
+			<DropdownMenu.Item class={row} onSelect={tourThisPage}>
 				<Compass class="size-3.5" />
 				<span>{onboardingStore.analysisTourSeen ? m.help_tour_replay() : m.help_tour_page()}</span>
 			</DropdownMenu.Item>
 		{/if}
-		<DropdownMenu.Item onSelect={() => report(emailReportUrl)}>
+		<DropdownMenu.Item class={row} onSelect={() => report(emailReportUrl)}>
 			<Bug class="size-3.5" />
 			<span>{m.help_report_problem()}</span>
 		</DropdownMenu.Item>
-		<DropdownMenu.Item onSelect={() => report(betaReportUrl)}>
+		<DropdownMenu.Item class={row} onSelect={() => report(betaReportUrl)}>
 			<ExternalLink class="size-3.5" />
 			<span>{m.help_report_github()}</span>
 		</DropdownMenu.Item>
-		<DropdownMenu.Item onSelect={() => void goto('/accessibility')}>
+		<DropdownMenu.Item class={row} onSelect={() => void goto('/accessibility')}>
 			<Accessibility class="size-3.5" />
 			<span>{m.a11y_title()}</span>
 		</DropdownMenu.Item>
