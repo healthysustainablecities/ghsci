@@ -147,16 +147,14 @@ test('shown but not computed: a row that says so, without a map', () => {
 	expect(measure(FOOD, over).metric).toBe('food');
 });
 
-test('a metric hidden or off has no row, and a topic left empty goes', () => {
-	for (const display of ['hidden', 'off']) {
-		const rows = rowsOf({
-			metrics: [metric('a', DENSITY, display), metric('b', CONNECTIVITY, display)]
-		});
-		expect(rows).not.toHaveProperty('walkability');
-		expect(rows.access).toEqual(ROWS.access);
-		// Nor when it was never computed.
-		expect(rowsOf({ slugs: [], metrics: [metric('a', DENSITY, display)] })).toEqual({});
-	}
+test('a hidden metric has no row, and a topic left empty goes', () => {
+	const rows = rowsOf({
+		metrics: [metric('a', DENSITY, 'hidden'), metric('b', CONNECTIVITY, 'hidden')]
+	});
+	expect(rows).not.toHaveProperty('walkability');
+	expect(rows.access).toEqual(ROWS.access);
+	// Nor when it was never computed.
+	expect(rowsOf({ slugs: [], metrics: [metric('a', DENSITY, 'hidden')] })).toEqual({});
 });
 
 test('the notes, word for word', () => {

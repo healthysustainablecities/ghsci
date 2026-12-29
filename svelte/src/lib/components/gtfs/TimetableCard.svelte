@@ -169,7 +169,7 @@
 >
 	<div class="flex min-w-0 flex-[1_1_20rem] flex-col gap-1">
 		<div class="flex flex-wrap items-center gap-2">
-			<h3 class="text-sm font-semibold">{name}</h3>
+			<h2 class="text-sm font-semibold">{name}</h2>
 			{#if stage === 'ready' && servesNone}
 				<Badge variant="attention">{m.gtfs_needs_another_day()}</Badge>
 			{:else if stage === 'ready'}

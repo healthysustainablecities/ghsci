@@ -79,7 +79,10 @@
 				<Badge variant="attention">{m.gtfs_ends_in({ days: left })}</Badge>
 			{/if}
 			{#if sameAs}
-				<Badge variant="secondary">{m.gtfs_same_network({ name: sameAs })}</Badge>
+				<!-- Two operators' names: on a phone it takes a second line. -->
+				<Badge variant="secondary" class="h-auto whitespace-normal">
+					{m.gtfs_same_network({ name: sameAs })}
+				</Badge>
 			{/if}
 		</div>
 		{#if !candidate.downloadable}

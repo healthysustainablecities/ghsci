@@ -142,12 +142,13 @@ test('settings changed just before a switch are saved to their own project', asy
 	});
 	await page.goto(`${OVERVIEW}/settings/project/file`);
 	await expect(page.getByRole('textbox', { name: /yaml/i })).toBeVisible();
-	await page.getByRole('button', { name: 'Switch project' }).click();
 	await page.locator('input[type="file"]').setInputFiles({
 		name: 'project.yaml',
 		mimeType: 'application/yaml',
 		buffer: Buffer.from('name: Renamed\ncodename: deterministic-city\n')
 	});
+	await page.getByRole('button', { name: 'Replace' }).click();
+	await page.getByRole('button', { name: 'Switch project' }).click();
 	await page.getByRole('menuitem', { name: 'Other Town' }).click();
 	await expect(page).toHaveURL(`/projects/${OTHER}/settings/project/file`);
 	await page.waitForTimeout(1500); // Past the autosave's delay.

@@ -160,7 +160,7 @@ function wireGet(
 				unit_label: string;
 				basis_note: string;
 			}[];
-			display?: 'shown' | 'hidden' | 'off';
+			display?: 'shown' | 'hidden';
 		}[];
 		// The shared validity verdict. Only current results (or the last published
 		// generation during indicator recomputation) are consumable.
@@ -1552,6 +1552,16 @@ test('a hidden first metric is not the one Analysis opens on', async () => {
 	await expect
 		.element(screen.getByTestId('results-map'))
 		.toHaveAttribute('data-raster-url', painted('walkability'));
+});
+
+test('with every metric hidden, Analysis paints none of them', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		hidden: ['population_per_sqkm']
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('No indicators are shown.').first()).toBeInTheDocument();
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 });
 
 const twoMetrics = (hidden?: string[]) =>

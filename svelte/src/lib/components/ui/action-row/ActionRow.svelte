@@ -24,7 +24,7 @@
 	<div class="space-y-1">
 		<p class="text-sm font-medium">{title}</p>
 		<p class="text-muted-foreground text-xs">{description}</p>
-		{#if note}<p class="text-muted-foreground/70 text-xs italic">{note}</p>{/if}
+		{#if note}<p class="text-muted-foreground text-xs italic">{note}</p>{/if}
 	</div>
 	{@render children()}
 </div>

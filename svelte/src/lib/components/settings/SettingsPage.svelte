@@ -14,7 +14,16 @@
 
 	// The frame of a Settings page: its name, its settings, and last those of its subject
 	// that the project file changed and no page can.
-	let { page, children }: { page: PageSlug; children: Snippet } = $props();
+	let {
+		page,
+		wide,
+		children
+	}: {
+		page: PageSlug;
+		/** Room for a list or a map. */
+		wide?: boolean;
+		children: Snippet;
+	} = $props();
 
 	const query = configSchemaQuery();
 	const schema = $derived(query.data as JsonSchema | undefined);
@@ -51,7 +60,7 @@
 	<title>{m.settings_page_title({ section: PAGES[page]() })}</title>
 </svelte:head>
 
-<SectionPage title={PAGES[page]()}>
+<SectionPage title={PAGES[page]()} {wide}>
 	<QueryState
 		loading={!schema}
 		loadingMessage={m.settings_loading()}

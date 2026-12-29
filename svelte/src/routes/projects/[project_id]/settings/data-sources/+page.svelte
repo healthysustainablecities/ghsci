@@ -6,7 +6,7 @@
 	import SettingsPage from '#lib/components/settings/SettingsPage.svelte';
 </script>
 
-<SettingsPage page="data-sources">
+<SettingsPage page="data-sources" wide>
 	<SettingsGroup><PopulationSetting /></SettingsGroup>
 	<SettingsGroup><StreetsSetting /></SettingsGroup>
 	<TimetableSettings />

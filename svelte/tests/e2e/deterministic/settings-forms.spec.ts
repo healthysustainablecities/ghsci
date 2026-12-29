@@ -25,13 +25,10 @@ function saved(page: Page, section: string): () => unknown {
 
 test('green space shows its defaults, and an edit is saved and can be reset', async ({ page }) => {
 	const last = saved(page, 'green_space');
-	const greenness = page.getByLabel('Greenness threshold (NDVI)');
+	const greenness = page.getByRole('spinbutton', { name: 'Greenness threshold (NDVI)' });
 	await expect(greenness).toHaveValue('0.2');
 	await expect(page.getByLabel('Image year')).toHaveValue('');
-	await page
-		.getByRole('region', { name: 'Green space' })
-		.getByRole('button', { name: 'More options' })
-		.click();
+	await page.getByRole('region', { name: 'Green space' }).getByText('More options').click();
 	await expect(page.getByLabel('Maximum cloud cover')).toHaveValue('90');
 	await expectNoViolations(page, 'green space, more options open');
 
@@ -58,7 +55,7 @@ test('the smallest open space is one number, and one that cannot be used is not 
 	page
 }) => {
 	const last = saved(page, 'open_space');
-	const smallest = page.getByLabel('Minimum open space size');
+	const smallest = page.getByRole('spinbutton', { name: 'Minimum open space size' });
 	await smallest.fill('2.5');
 	const threshold = { enabled: true, value: 2.5, on_missing: 'keep' };
 	await expect.poll(last).toMatchObject({ threshold });

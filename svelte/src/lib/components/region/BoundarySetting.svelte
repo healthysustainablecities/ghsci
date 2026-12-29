@@ -204,14 +204,14 @@
 	{/if}
 
 	{#if geometry || loading || from === 'drawing'}
-		<div class="h-[360px]">
+		<div class="h-[420px]">
 			<RegionMap
 				regionGeometry={geometry}
 				bufferGeometry={(preview.data?.buffer_geojson as GeoJSON.Geometry | null) ?? null}
 				bbox={(preview.data?.bbox as [number, number, number, number] | null) ?? null}
 				{loading}
 				bufferM={buffer.buffer_m}
-				ondrawn={apply}
+				ondrawn={from === 'drawing' ? apply : undefined}
 			/>
 		</div>
 	{/if}

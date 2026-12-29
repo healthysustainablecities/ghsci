@@ -115,6 +115,9 @@
 		delete layers()[kind];
 		offerUndo(m.report_settings_layer_removed(), () => (layers()[kind] = removed));
 	}
+
+	/** Fields under the name of their group. */
+	const NESTED = 'space-y-5 border-l pl-4';
 </script>
 
 <!-- A file, and what is said about it once it is there. -->
@@ -237,7 +240,7 @@
 						{/each}
 					</div>
 				{/if}
-				<div class="space-y-4">
+				<div class={NESTED}>
 					{#each TEXT as [field, label, hint, rows] (field)}
 						<TextField
 							label={label()}
@@ -257,22 +260,26 @@
 
 		<SettingsGroup>
 			<Setting id="report-photos">
-				{@render photo('cover_image', m.report_settings_cover())}
-				{@render photo('introduction_image', m.report_settings_introduction())}
+				<div class={NESTED}>
+					{@render photo('cover_image', m.report_settings_cover())}
+					{@render photo('introduction_image', m.report_settings_introduction())}
+				</div>
 			</Setting>
 		</SettingsGroup>
 
 		<SettingsGroup>
 			<Setting id="report-boundaries">
-				{@render layer('administrative', m.report_settings_layer_administrative())}
-				{@render layer('urban', m.report_settings_layer_urban())}
-				<TextField
-					label={m.report_settings_boundary_citation()}
-					hint={m.report_settings_boundary_citation_hint()}
-					value={saved?.boundary_citation}
-					onvalue={(value) => (reporting().boundary_citation = value)}
-					rows={2}
-				/>
+				<div class={NESTED}>
+					{@render layer('administrative', m.report_settings_layer_administrative())}
+					{@render layer('urban', m.report_settings_layer_urban())}
+					<TextField
+						label={m.report_settings_boundary_citation()}
+						hint={m.report_settings_boundary_citation_hint()}
+						value={saved?.boundary_citation}
+						onvalue={(value) => (reporting().boundary_citation = value)}
+						rows={2}
+					/>
+				</div>
 			</Setting>
 		</SettingsGroup>
 	</fieldset>
