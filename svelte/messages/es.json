@@ -1145,7 +1145,6 @@
 	"measure_large_open_space": "Espacio abierto grande",
 	"measure_large_open_space_note": "Al menos 1,5 hectáreas, unos dos campos de fútbol",
 	"measure_map_alt": "Mapa de {name}. {title}, en {count} clases.",
-	"measure_more": "{count} más en Análisis",
 	"measure_ndvi": "Índice de vegetación (NDVI)",
 	"measure_ndvi_note": "Índice de vegetación de diferencia normalizada: cuánto verde tiene el suelo, medido por satélite de −1 a 1. Los edificios y el suelo desnudo están cerca de 0; la vegetación densa, por encima de 0,6.",
 	"measure_ndvi_statement": "es el índice de vegetación (NDVI) medio del área de estudio durante el año",

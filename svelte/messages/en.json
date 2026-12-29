@@ -1145,7 +1145,6 @@
 	"measure_large_open_space": "Large public open space",
 	"measure_large_open_space_note": "At least 1.5 hectares, about two football pitches",
 	"measure_map_alt": "Map of {name}. {title}, in {count} classes.",
-	"measure_more": "{count} more in Analysis",
 	"measure_ndvi": "Vegetation index (NDVI)",
 	"measure_ndvi_note": "Normalised Difference Vegetation Index: how green the land is, measured by satellite from −1 to 1. Buildings and bare ground are near 0, dense vegetation above 0.6.",
 	"measure_ndvi_statement": "is the study area’s average vegetation index (NDVI) over the year",

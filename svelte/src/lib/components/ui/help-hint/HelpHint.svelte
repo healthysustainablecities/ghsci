@@ -15,7 +15,8 @@
 		class: className,
 		...rest
 	}: {
-		content: string;
+		/** The explanation; without one, `children` are all there is. */
+		content?: string;
 		title?: string;
 		/** What the button is called. */
 		label?: string;
@@ -39,11 +40,18 @@
 	>
 		<Info class="size-3.5" aria-hidden="true" />
 	</Popover.Trigger>
-	<Popover.Content align="start" sideOffset={6} class="w-72 space-y-1.5 p-3 text-sm">
+	<Popover.Content
+		align="start"
+		sideOffset={6}
+		collisionPadding={14}
+		class="w-72 space-y-1.5 p-3 text-sm"
+	>
 		{#if title}
 			<p class="font-medium">{title}</p>
 		{/if}
-		<p class="text-muted-foreground leading-relaxed">{content}</p>
+		{#if content}
+			<p class="text-muted-foreground leading-relaxed">{content}</p>
+		{/if}
 		{@render children?.()}
 	</Popover.Content>
 </Popover.Root>
