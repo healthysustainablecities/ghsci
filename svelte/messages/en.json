@@ -1738,6 +1738,7 @@
 	"run_status_failed": "The run's status could not be loaded",
 	"run_step": "{done} of {total} done",
 	"run_stopped": "The analysis stopped.",
+	"run_tab_prefix": "{phase}, {done} of {total} · ",
 	"run_tab_running": "Running",
 	"run_toast_complete": "Run complete · Results are up to date",
 	"run_took_stopped": "stopped after {time}",

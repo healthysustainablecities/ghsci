@@ -1738,6 +1738,7 @@
 	"run_status_failed": "No se pudo cargar el estado de la ejecución",
 	"run_step": "{done} de {total} listos",
 	"run_stopped": "El análisis se detuvo.",
+	"run_tab_prefix": "{phase}, {done} de {total} · ",
 	"run_tab_running": "En curso",
 	"run_toast_complete": "Ejecución completa · Los resultados están al día",
 	"run_took_stopped": "se detuvo tras {time}",

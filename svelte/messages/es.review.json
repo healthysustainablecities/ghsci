@@ -1562,6 +1562,7 @@
 	"run_status_failed": "draft",
 	"run_step": "draft",
 	"run_stopped": "draft",
+	"run_tab_prefix": "draft",
 	"run_tab_running": "draft",
 	"run_toast_complete": "draft",
 	"run_took_stopped": "draft",

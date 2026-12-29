@@ -100,10 +100,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-test('a run in flight puts its share in the tab title and draws it in the tab icon', async () => {
+test('a run in flight puts its phase and count in the tab title and draws it in the tab icon', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('Computing indicators, 29 of 58 · Settings — GHSCI');
 	expect(icon()).toMatch(/^data:image\/svg\+xml,/);
 
 	// Cancelled: someone's choice, nothing to tell. The tab returns to itself.
@@ -113,10 +113,38 @@ test('a run in flight puts its share in the tab title and draws it in the tab ic
 	expect(toast.success).not.toHaveBeenCalled();
 });
 
+test('the tab title names the phase and its count, never a percent', async () => {
+	document.title = 'Las Palmas de Gran Canaria — GHSCI';
+	render(RunSignals);
+	const report = (done: number) =>
+		run('running', [
+			phase('data_preparation', 'succeeded', -580, -137, 11, 11),
+			phase('indicator_computation', 'succeeded', -134, -1, 58, 58),
+			phase('report_generation', 'running', 0, null, done, 3)
+		]);
+	workflowActivity.state = report(0);
+	await expect
+		.poll(() => document.title)
+		.toBe('Generating report, 0 of 3 · Las Palmas de Gran Canaria — GHSCI');
+	// Every step done, results still publishing: no count left to give.
+	workflowActivity.state = report(3);
+	await expect
+		.poll(() => document.title)
+		.toBe('Generating report · Las Palmas de Gran Canaria — GHSCI');
+	workflowActivity.state = { ...report(1), status: 'cancelling' };
+	await expect
+		.poll(() => document.title)
+		.toBe('Cancelling the run · Las Palmas de Gran Canaria — GHSCI');
+	workflowActivity.state = { ...report(1), waiting_reason: 'No free slot' };
+	await expect
+		.poll(() => document.title)
+		.toBe('Waiting for a free slot · Las Palmas de Gran Canaria — GHSCI');
+});
+
 test('a run that ends in a hidden tab keeps a tick in the title and says so on return', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('Computing indicators, 29 of 58 · Settings — GHSCI');
 
 	hidden = true;
 	workflowActivity.state = DONE;
@@ -135,7 +163,7 @@ test('a run that ends in a hidden tab keeps a tick in the title and says so on r
 test('a run that left something out is not told as complete', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('Computing indicators, 29 of 58 · Settings — GHSCI');
 	const [first, ...rest] = DONE.phases!;
 	workflowActivity.state = { ...DONE, phases: [{ ...first, warning_count: 1 }, ...rest] };
 	await expect.poll(() => toast.warning.mock.calls.length).toBe(1);
@@ -146,7 +174,7 @@ test('a run that left something out is not told as complete', async () => {
 test('a watched run that ends well toasts "Run complete" with a way to its details', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('Computing indicators, 29 of 58 · Settings — GHSCI');
 	workflowActivity.state = DONE;
 	await expect.poll(() => toast.success.mock.calls.length).toBe(1);
 	const [text, options] = toast.success.mock.calls[0];
@@ -159,7 +187,7 @@ test('a watched run that ends well toasts "Run complete" with a way to its detai
 test('a run that stops says so in a toast', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('Computing indicators, 29 of 58 · Settings — GHSCI');
 	workflowActivity.state = { ...DONE, status: 'failed' };
 	await expect.poll(() => toast.error.mock.calls.length).toBe(1);
 	expect(toast.error.mock.calls[0][0]).toBe('The analysis stopped.');
@@ -173,7 +201,7 @@ test('on a project page, the toast opens the run panel there', async () => {
 	goto.mockReset();
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('Computing indicators, 29 of 58 · Settings — GHSCI');
 	workflowActivity.state = { ...DONE, status: 'failed' };
 	await expect.poll(() => toast.error.mock.calls.length).toBe(1);
 	toast.error.mock.calls[0][1].action.onClick();
@@ -186,7 +214,7 @@ test('while the run panel is open, it says how the run ended, not a toast', asyn
 	currentRun.panelOpen = true;
 	render(RunSignals);
 	workflowActivity.state = RUNNING;
-	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
+	await expect.poll(() => document.title).toBe('Computing indicators, 29 of 58 · Settings — GHSCI');
 	workflowActivity.state = DONE;
 	await expect.poll(() => document.title).toBe('Settings — GHSCI');
 	expect(toast.success).not.toHaveBeenCalled();
