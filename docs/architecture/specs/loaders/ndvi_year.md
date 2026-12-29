@@ -215,7 +215,7 @@ without a file.
 - Under the Earth Engine methods, the scene list and the raster are Earth Engine requests:
   with no credential, a key file that does not exist, Earth Engine unreachable or a
   request refused after its retries (quota, too large, timeout), the step fails with
-  `EarthEngineUnavailable` naming the cause (`ghsci.imagery.earth_engine_client`).
+  `EarthEngineUnavailable` naming the cause (`ghsci.imagery.errors`).
 - A band's file does not declare average copies or holds none at the grid's pixel size,
   or a scene carries no `proj:transform` or `proj:shape` (`ValueError` naming the file or
   the scene; not retried).

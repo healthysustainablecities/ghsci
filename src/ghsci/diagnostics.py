@@ -19,6 +19,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from ghsci.imagery.errors import EarthEngineUnavailable
 from ghsci.redaction import Redactor
 from ghsci.storage.errors import ProjectDbUnavailableError, StorageError
 from ghsci.storage.ids import new_row_id
@@ -44,6 +45,8 @@ _FETCH_MESSAGES = (
     " did not download as a GeoTIFF",
 )
 
+_EARTH_ENGINE_CODE = "earth_engine_unavailable"
+
 _BUSY_MESSAGE = "The project database is temporarily in use. Try again shortly."
 
 _USER_MESSAGES = {
@@ -68,6 +71,12 @@ _USER_MESSAGES = {
         "refused the request or sent something else, or the connection dropped. "
         "Nothing was changed. Run the analysis again; if it fails again, the source may have moved or its "
         "server may be down."
+    ),
+    _EARTH_ENGINE_CODE: (
+        "Satellite images could not be read: this server has no working Google "
+        "Earth Engine account. Green space and heat were not measured; everything "
+        "else is complete. Ask whoever runs the server to set the account, then "
+        "run again."
     ),
     "worker_process_crash": (
         "The build stopped unexpectedly before it could report a result. Contact "
@@ -181,7 +190,9 @@ class FailureEnvelopeFactory:
             return "db_invalidated", "fatal", True, False
 
         code = _UNKNOWN_CODE
-        if isinstance(exc, StorageError):
+        if self._is_earth_engine(exc):
+            code = _EARTH_ENGINE_CODE
+        elif isinstance(exc, StorageError):
             code = getattr(exc, "code", _UNKNOWN_CODE)
         elif self._is_fetch_failure(exc):
             code = _FETCH_CODE
@@ -202,6 +213,17 @@ class FailureEnvelopeFactory:
             return classify_duckdb_error(exc) == "invalidated"
         except Exception:  # noqa: BLE001
             return False
+
+    def _is_earth_engine(self, exc: BaseException) -> bool:
+        """Earth Engine could not be used, raised directly or ``from`` it."""
+        cause: BaseException | None = exc
+        seen: set[int] = set()
+        while cause is not None and id(cause) not in seen:
+            if isinstance(cause, EarthEngineUnavailable):
+                return True
+            seen.add(id(cause))
+            cause = cause.__cause__
+        return False
 
     def _is_fetch_failure(self, exc: BaseException) -> bool:
         """A download that failed in transport or was refused by its server,

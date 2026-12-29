@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from ghsci.diagnostics import FailureEnvelopeFactory
+from ghsci.imagery.errors import EarthEngineUnavailable
 from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionError
 from ghsci.redaction import Redactor
 from ghsci.storage.duckdb import connection
@@ -375,3 +376,28 @@ def test_download_guidance_uses_the_cause_not_error_text(
     assert failure.error_code == "source_fetch_failed"
     assert failure.error_subtype == reason
     assert "private.invalid" not in failure.user_message
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_an_unusable_earth_engine_has_its_own_code_and_says_so(
+    tmp_path: Path, wrapped: bool
+) -> None:
+    exc: Exception = EarthEngineUnavailable("Earth Engine is not configured")
+    if wrapped:
+        outer = ExpectationSuiteFailed("HeatLoader: no image")
+        outer.__cause__ = exc
+        exc = outer
+
+    envelope = _factory(tmp_path).from_exception(
+        exc, component="loader.urban_heat", operation="execute"
+    )
+
+    assert envelope.error_code == "earth_engine_unavailable"
+    assert envelope.user_message == (
+        "Satellite images could not be read: this server has no working Google "
+        "Earth Engine account. Green space and heat were not measured; everything "
+        "else is complete. Ask whoever runs the server to set the account, then "
+        "run again."
+    )
+    assert envelope.retryable is False

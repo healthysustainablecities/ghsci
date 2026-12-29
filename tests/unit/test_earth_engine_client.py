@@ -11,7 +11,8 @@ import ee
 import pytest
 
 from ghsci.imagery import earth_engine_client
-from ghsci.imagery.earth_engine_client import EE_RETRY, EarthEngineUnavailable
+from ghsci.imagery.earth_engine_client import EE_RETRY
+from ghsci.imagery.errors import EarthEngineUnavailable
 from ghsci.imagery.grid import Grid
 from ghsci.settings.deployment import DeploymentConfig
 
