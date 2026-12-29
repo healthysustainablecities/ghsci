@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { catalogEnumsQuery } from '#lib/api/queries.js';
 	import Setting from '#lib/components/settings/Setting.svelte';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import CountryCodeCombobox, { type CountryOption } from './CountryCodeCombobox.svelte';
@@ -27,6 +26,7 @@
 <Setting
 	id="country"
 	error={failed ? m.general_countries_failed() : unknown ? m.create_country_required() : null}
+	onretry={failed ? () => void enums.refetch() : undefined}
 >
 	{#snippet children(field)}
 		<CountryCodeCombobox
@@ -35,16 +35,7 @@
 			value={code}
 			onchange={choose}
 			{countries}
-			notice={failed
-				? m.general_countries_failed()
-				: enums.data
-					? null
-					: m.general_countries_loading()}
+			notice={enums.isPending ? m.general_countries_loading() : null}
 		/>
-		{#if failed}
-			<Button variant="link" size="xs" class="px-0" onclick={() => enums.refetch()}>
-				{m.try_again()}
-			</Button>
-		{/if}
 	{/snippet}
 </Setting>

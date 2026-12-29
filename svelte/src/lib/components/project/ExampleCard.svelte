@@ -7,7 +7,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 
-	export type ExampleTemplate = components['schemas']['TemplateSummary'];
+	type ExampleTemplate = components['schemas']['TemplateSummary'];
 
 	// The built-in example, in the three places it is offered: a compact row above
 	// the projects (dismissible), a card beside the create form when there are no

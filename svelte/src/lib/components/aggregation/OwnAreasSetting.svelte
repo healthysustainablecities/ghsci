@@ -40,7 +40,8 @@
 
 	function remove(): void {
 		const removed = $state.snapshot(areas);
-		projectStore.config.custom_areas = { report_by_areas: byAreas };
+		if (byAreas) projectStore.config.custom_areas = { report_by_areas: true };
+		else delete projectStore.config.custom_areas;
 		offerUndo(m.custom_areas_removed(), () => {
 			projectStore.config.custom_areas = removed;
 		});
@@ -210,16 +211,14 @@
 		options={columnOptions}
 	/>
 	<Disclosure title={m.settings_more()}>
-		<div class="space-y-4">
-			{#each OPTIONS as [key, label, hint] (key)}
-				<TextField
-					label={label()}
-					hint={hint()}
-					value={saved[key]}
-					when="change"
-					onvalue={(text) => setOption(key, text)}
-				/>
-			{/each}
-		</div>
+		{#each OPTIONS as [key, label, hint] (key)}
+			<TextField
+				label={label()}
+				hint={hint()}
+				value={saved[key]}
+				when="change"
+				onvalue={(text) => setOption(key, text)}
+			/>
+		{/each}
 	</Disclosure>
 {/if}

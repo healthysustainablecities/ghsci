@@ -8,7 +8,7 @@ import * as m from '#lib/paraglide/messages.js';
 /** One topic of a comparison. */
 export type TopicSection<Row> = { topic: string; label: string; rows: Row[] };
 
-export type CompareRow = {
+type CompareRow = {
 	key: string;
 	label: string;
 	unit: string;

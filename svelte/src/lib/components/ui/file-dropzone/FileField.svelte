@@ -5,7 +5,7 @@
 </script>
 
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { uploadProfilesQuery } from '#lib/api/queries.js';
 	import { uploadFile, type UploadKind, type UploadResult } from '#lib/api/uploads.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -47,11 +47,19 @@
 			: failure
 	);
 
+	const uid = $props.id();
+	/** The button that was pressed is gone: focus goes on to the one in its place. */
+	async function passFocus(id: string | undefined): Promise<void> {
+		await tick();
+		if (id && document.activeElement === document.body) document.getElementById(id)?.focus();
+	}
+
 	async function send(file: File): Promise<void> {
 		const stop = new AbortController();
 		const mine = () => sending?.stop === stop;
 		sending = { filename: file.name, share: 0, stop };
 		failure = null;
+		void passFocus(`${uid}-cancel`);
 		try {
 			const result = await uploadFile(file, kind, {
 				signal: stop.signal,
@@ -67,7 +75,10 @@
 			if (!stop.signal.aborted)
 				failure = problem instanceof Error ? problem.message : m.upload_failed();
 		} finally {
-			if (mine()) sending = null;
+			if (mine()) {
+				sending = null;
+				void passFocus(control.id);
+			}
 		}
 	}
 
@@ -88,7 +99,9 @@
 {#if sending}
 	{@const { filename, share, stop } = sending}
 	{#snippet cancel()}
-		<Button variant="ghost" size="sm" onclick={() => stop.abort()}>{m.upload_cancel()}</Button>
+		<Button id="{uid}-cancel" variant="ghost" size="sm" onclick={() => stop.abort()}>
+			{m.upload_cancel()}
+		</Button>
 	{/snippet}
 	<div class="space-y-1.5">
 		{@render row(filename, null, cancel)}
@@ -102,13 +115,25 @@
 				size="sm"
 				{disabled}
 				id={control.id}
+				aria-label={m.upload_replace_label({ filename: stored!.filename })}
 				aria-describedby={control['aria-describedby']}
 				onclick={choose}
 			>
 				{m.upload_replace()}
 			</Button>
 			{#if onremove}
-				<Button variant="ghost" size="sm" {disabled} onclick={onremove}>{m.upload_remove()}</Button>
+				<Button
+					variant="ghost"
+					size="sm"
+					{disabled}
+					aria-label={m.upload_remove_label({ filename: stored!.filename })}
+					onclick={() => {
+						onremove();
+						void passFocus(control.id);
+					}}
+				>
+					{m.upload_remove()}
+				</Button>
 			{/if}
 		{/snippet}
 		{@render row(

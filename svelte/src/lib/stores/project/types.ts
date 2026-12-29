@@ -22,15 +22,15 @@ export type ProjectOpenResult =
 //                     current project id (resume-on-open)
 // Writes ship the whole document (PUT-replace), naming the version it was made on.
 //
-// A `type` (not `interface`) so it gets TypeScript's implicit index signature
-// and stays assignable to the generated `DraftBody` request type (`{ name,
-// codename } & { [key: string]: unknown }`) without casts.
 /** What the settings keep of an uploaded file, beside its path, to show it again. */
 export interface FileNames {
 	original_filename?: string | null;
 	size_bytes?: number | null;
 }
 
+// A `type` (not `interface`) so it gets TypeScript's implicit index signature
+// and stays assignable to the generated `DraftBody` request type (`{ name,
+// codename } & { [key: string]: unknown }`) without casts.
 export type ProjectDraftConfig = {
 	name: string;
 	codename: string;
@@ -38,8 +38,8 @@ export type ProjectDraftConfig = {
 	target_year: number;
 	// Science version (backend ProjectConfig.methodology; legacy_v0 = the
 	// default, the GHSCI method; legacy_v4_16 = legacy GHSCI 4.16, for parity).
-	// No setting of its own: the Aggregation editor's grid choice writes it
-	// (legacy GHSCI's grid = legacy_v4_16) and gates plain raster pixels on it.
+	// No setting of its own: the grid's choice writes it
+	// (legacy GHSCI's grid = legacy_v4_16).
 	methodology?: 'legacy_v0' | 'legacy_v4_16';
 	country?: {
 		code: string;
@@ -87,7 +87,7 @@ export type ProjectDraftConfig = {
 		osm?: OsmSource | null;
 		// Public transport (optional). Zero or more GTFS timetables; the backend
 		// merges them and applies one shared analysis window. Absent/empty = no
-		// transit layer or transit-access indicators. See TimetablesEditor.
+		// transit layer or transit-access indicators. See TimetableSettings.
 		gtfs?: GtfsSource[];
 	};
 	// How the routable street network is built from OSM (travel-mode profile +
@@ -95,21 +95,18 @@ export type ProjectDraftConfig = {
 	// sources.network_overrides dict. Omitted = walking defaults.
 	street_network?: StreetNetwork;
 	// Accessibility-pipeline sections (typed; replace the former
-	// sources.*_overrides dicts). Omitted = backend defaults. No dedicated
-	// editor yet — advanced knobs, edited via YAML; kept here so drafts
-	// round-trip losslessly.
+	// sources.*_overrides dicts). Omitted = backend defaults.
 	sample_points?: SamplePointsCfg;
 	access_scores?: AccessScoresCfg;
 	indicators?: IndicatorsCfg;
 	poi?: PoiCfg;
 	open_space?: OpenSpaceCfg;
 	green_space?: GreenSpaceCfg;
-	// The user's own polygons (backend CustomAreasConfig). Edited by the Custom
-	// areas settings page; absent = none.
+	// The user's own polygons (backend CustomAreasConfig). Absent = none.
 	custom_areas?: CustomAreasCfg;
 	urban_heat?: Record<string, unknown>;
 	// The analysis lattice results report on (backend AggregationConfig — a
-	// discriminated union on `method`). Edited by the Aggregation settings page.
+	// discriminated union on `method`).
 	aggregation?: AggregationCfg;
 	// The PDF report (backend ReportingConfig) and who wrote the study (its
 	// authors are the report's). Edited by the Report settings page; absent =
@@ -221,7 +218,7 @@ interface DocumentationCfg {
 // Per-indicator method/parameter config (mirrors backend
 // ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:
 // value}} validated against each indicator's schema at apply.
-export interface IndicatorsCfg {
+interface IndicatorsCfg {
 	overrides: Record<string, Record<string, unknown>>;
 	/** Per published metric, whether Analysis lists it, where that differs from the
 	 *  code's default. */
@@ -244,9 +241,9 @@ export interface StreetNetwork {
 	intersection_count_tolerance_m: number | null;
 }
 
-export type OsmExtractSource = 'any' | 'Geofabrik' | 'BBBike' | 'OSMfr';
+type OsmExtractSource = 'any' | 'Geofabrik' | 'BBBike' | 'OSMfr';
 
-export interface OsmMetadata {
+interface OsmMetadata {
 	title: string;
 	attribution: string;
 	license: string;

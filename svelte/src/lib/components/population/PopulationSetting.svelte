@@ -20,6 +20,8 @@
 	];
 
 	const source = $derived(projectStore.config.sources.population);
+	// The file, while something else is chosen: back on it, it is still there.
+	let kept: typeof source | null = null;
 	const path = $derived(source.params.source_path as string | undefined);
 	const provider = $derived((source.params.fetch as { provider?: From } | undefined)?.provider);
 	// A file wins over a download, as in the run.
@@ -43,7 +45,11 @@
 	value={from}
 	choices={CHOICES}
 	onchoose={(next) => {
-		if (next !== from) put(next, next === 'file' ? {} : { fetch: { provider: next } });
+		if (next === from) return;
+		if (from === 'file') kept = $state.snapshot(source);
+		if (next !== 'file') put(next, { fetch: { provider: next } });
+		else if (kept) projectStore.config.sources.population = kept;
+		else put('file', {});
 	}}
 	file={from === 'file'
 		? {

@@ -236,8 +236,8 @@ def _resolve_schedulable_indicator_slugs(
             if not ok:
                 break
         # Only an upstream scheduled in this run (clause c — transitive
-        # feasibility) satisfies a required dependency. A prior result_set is not a satisfaction path: the worker binds
-        # consumers to this run's sets (``bound_upstream_result_set``), and
+        # feasibility) satisfies a required dependency. A prior result_set is not a satisfaction
+        # path: the worker binds consumers to this run's sets (``bound_upstream_result_set``), and
         # consuming a producer's frozen output would silently mix a live
         # composite with dead upstream data.
         if ok and required_upstreams(spec) <= schedulable:

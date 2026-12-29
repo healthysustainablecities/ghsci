@@ -224,28 +224,6 @@ def test_a_canonical_grid_stores_its_people(city: City) -> None:
     assert note["grid_method"] == "canonical" and note["allocation_id"]
 
 
-@pytest.mark.parametrize("grid", [PIXELS, METRIC], ids=str)
-def test_a_filtered_grid_holds_only_the_kept_squares(
-    city: City, tmp_path: Path, grid: dict[str, Any]
-) -> None:
-    raster = _raster(tmp_path / "pop.tif", hole=True)
-    city.run(raster, **grid)
-    refs = {s.id: s.source_record_ref for s in city.squares()}
-    every = {refs[fid]: people for fid, people in city.people().items()}
-    least = sorted(v for v in every.values() if v is not None)[len(every) // 2]
-
-    city.run(
-        raster,
-        **grid,
-        threshold={"enabled": True, "value": least, "on_missing": "drop"},
-    )
-
-    refs = {s.id: s.source_record_ref for s in city.squares()}
-    kept = {refs[fid]: people for fid, people in city.people().items()}
-    assert kept == {r: v for r, v in every.items() if v is not None and v >= least}
-    assert 0 < len(kept) < len(every)
-
-
 def test_new_population_on_the_same_grid_moves_what_it_weights(
     city: City, tmp_path: Path
 ) -> None:

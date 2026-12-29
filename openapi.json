@@ -5149,33 +5149,8 @@
           "config"
         ],
         "summary": "Config Schema",
-        "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the single UI\ncontract for the YAML editor (validation/autocomplete) and the schema-driven\nforms, whose field titles and descriptions arrive in the reader's language.\nGenerated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
+        "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the YAML editor\nvalidates and completes against it, and the Settings pages take their limits and\ndefaults from it. Generated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
         "operationId": "config_schema",
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "lang",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
-              "title": "Lang"
-            },
-            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5188,9 +5163,6 @@
           "304": {
             "description": "Unchanged since the client's ETag"
           },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -5200,7 +5172,12 @@
           "default": {
             "$ref": "#/components/responses/Problem"
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{project_id}/gtfs/candidates": {

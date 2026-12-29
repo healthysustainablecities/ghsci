@@ -1919,10 +1919,9 @@ export interface paths {
         };
         /**
          * Config Schema
-         * @description The generated JSON Schema (2020-12) for ``ProjectConfig`` — the single UI
-         *     contract for the YAML editor (validation/autocomplete) and the schema-driven
-         *     forms, whose field titles and descriptions arrive in the reader's language.
-         *     Generated from the typed model, never hand-authored
+         * @description The generated JSON Schema (2020-12) for ``ProjectConfig`` — the YAML editor
+         *     validates and completes against it, and the Settings pages take their limits and
+         *     defaults from it. Generated from the typed model, never hand-authored
          *     (per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.
          */
         get: operations["config_schema"];
@@ -9982,10 +9981,7 @@ export interface operations {
     };
     config_schema: {
         parameters: {
-            query?: {
-                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
-                lang?: string | null;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -10008,7 +10004,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];

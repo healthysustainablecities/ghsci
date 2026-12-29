@@ -1,22 +1,17 @@
 <script module lang="ts">
-	import type { BadgeVariant } from '#lib/components/ui/badge/badge.svelte';
-
 	export type Choice<V extends string> = {
 		value: V;
 		label: string;
-		badge?: string;
-		badgeVariant?: BadgeVariant;
 		description?: string;
 	};
 </script>
 
 <script lang="ts" generics="T extends string">
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import { cn } from '#lib/utils.js';
 
 	// One-of-N settings choices that need explaining: a radio group (a dropdown would
-	// hide the explanations) where each choice carries its own name, badge and
+	// hide the explanations) where each choice carries its own name and
 	// description, announced as the radio's name and description. Selected = border +
 	// dot, so it survives forced colours.
 
@@ -68,11 +63,8 @@
 						{/if}
 					</span>
 					<span class="min-w-0 space-y-1">
-						<span id="{uid}-{choice.value}-name" class="flex flex-wrap items-center gap-2">
-							<span class="text-sm font-medium">{choice.label}</span>
-							{#if choice.badge}
-								<Badge variant={choice.badgeVariant ?? 'outline'}>{choice.badge}</Badge>
-							{/if}
+						<span id="{uid}-{choice.value}-name" class="block text-sm font-medium">
+							{choice.label}
 						</span>
 						{#if choice.description}
 							<span id="{uid}-{choice.value}-desc" class="text-muted-foreground block text-sm">

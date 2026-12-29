@@ -6,7 +6,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
 
 from ghsci.api.analysis_state import compute_fingerprints
 from ghsci.settings import ProjectConfig
@@ -29,18 +28,6 @@ def test_hiding_a_metric_leaves_every_fingerprint_alone() -> None:
         {WALKABILITY: "hidden", "all_cities_walkability": "shown"}
     )
     assert compute_fingerprints(hidden) == compute_fingerprints(base)
-
-
-@pytest.mark.unit
-def test_off_is_no_longer_a_choice() -> None:
-    with pytest.raises(ValidationError):
-        IndicatorSettings.model_validate({"display": {WALKABILITY: "off"}})
-
-
-@pytest.mark.unit
-def test_old_disabled_field_is_rejected() -> None:
-    with pytest.raises(ValidationError):
-        IndicatorSettings.model_validate({"disabled": ["x"]})
 
 
 _FILE = {"path": "/uploads/f.gpkg"}

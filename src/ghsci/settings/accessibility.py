@@ -88,7 +88,6 @@ class SamplePointsConfig(BaseModel):
 
     origin_pop_threshold: Threshold = Field(
         default=Threshold(),
-        json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Drop pedestrian samples whose containing grid cell holds fewer than
     ``value`` people.
@@ -116,7 +115,7 @@ class SamplePointsConfig(BaseModel):
 
     ``on_missing`` controls origins with no population data (outside the grid,
     or a cell with no population): ``"drop"`` when enabled, set ``"keep"`` to
-    include them. Advanced setting."""
+    include them."""
 
 
 class OpenSpaceConfig(BaseModel):
@@ -129,11 +128,9 @@ class OpenSpaceConfig(BaseModel):
     model_config = _CONFIG
 
     # Applied in the ingestion Filter phase; off by default (keep every detected
-    # open space). The docstring is the Settings page's help text.
+    # open space).
     threshold: Threshold = Field(
         default=Threshold(),
-        title="Minimum public area",
-        json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Leaves out open spaces with less public area than this, in hectares."""
 
@@ -160,12 +157,10 @@ class PoiConfig(BaseModel):
 
     conflation: Literal["evidence", "none"] = Field(
         default="none",
-        json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Duplicate handling for OSM destinations. ``none`` (default, as in legacy
     GHSCI) counts every matched OSM element raw. ``evidence`` merges only provable
     same-venue twins (node-inside-polygon with compatible names, exact name +
     identity signal, PTv2 platform↔stop_position pairs) and flags unproven suspects
     — spatial proximity alone never deletes a destination. Las Palmas: 1,123
-    public transport destinations with ``evidence``, 1,170 with ``none``. Advanced
-    setting."""
+    public transport destinations with ``evidence``, 1,170 with ``none``."""

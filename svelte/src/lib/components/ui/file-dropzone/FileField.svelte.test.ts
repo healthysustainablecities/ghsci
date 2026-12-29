@@ -108,3 +108,19 @@ test('removing sends nothing', async () => {
 	expect(onremove).toHaveBeenCalledOnce();
 	expect(uploadFile).not.toHaveBeenCalled();
 });
+
+test('the keyboard stays where the button it pressed was', async () => {
+	uploadFile.mockImplementation(
+		(_file, _kind, { signal }) =>
+			new Promise((_, reject) =>
+				signal.addEventListener('abort', () => reject(new DOMException('', 'AbortError')))
+			)
+	);
+	const { screen, choose } = await open({ stored, id: 'file' });
+	(document.activeElement as HTMLElement | null)?.blur();
+	choose();
+	const cancel = screen.getByRole('button', { name: 'Cancel' });
+	await expect.element(cancel).toHaveFocus();
+	await cancel.click();
+	await expect.element(screen.getByRole('button', { name: 'Replace old.geojson' })).toHaveFocus();
+});

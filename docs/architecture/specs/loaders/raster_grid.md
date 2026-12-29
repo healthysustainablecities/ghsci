@@ -12,7 +12,7 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: RasterGridLoaderParams
 parameters_fields:
-  [active_grid_name, analysis_planar_fraction, analysis_region_record_ref, attribute_key, band, dataset_id, exact_cell_bounds, feature_type_id, fetch, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_country_alpha2, fetch_request, fetch_resolved, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, planar_cell_area, region_record_ref, resample_crs, resample_m, round_value, source_path, stac_metadata, threshold, unit, validate_as_cog, value_semantics]
+  [active_grid_name, analysis_planar_fraction, analysis_region_record_ref, attribute_key, band, dataset_id, exact_cell_bounds, feature_type_id, fetch, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_country_alpha2, fetch_request, fetch_resolved, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, planar_cell_area, region_record_ref, resample_crs, resample_m, round_value, source_path, stac_metadata, unit, validate_as_cog, value_semantics]
 expectation_set: RasterGridExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -64,7 +64,6 @@ governed denominator surface.
 | `nodata_policy` | `Literal["zero","error","missing"]` | `error` | — | What NoData **means** — a property of the source *product*, not a universal rule. It may mark ocean or outside-model-coverage (no people), or missing/corrupted data (unknown people), and those are not the same claim. `error` (default, safe): a NoData pixel contributing to a cell with positive analysis-region overlap fails ingestion. `zero`: NoData means zero population — valid **only** where the product's documentation says so (cite it in the preset; the three shipped population presets do). `missing`: the cell is emitted with a *null* value, which makes the regional aggregate raise rather than quietly understate itself. Under `zero` and `missing` the cell is still **emitted, with its containment edge** — silently dropping it is not equivalent to a zero-population cell, since a dropped cell also vanishes from the choropleth, from the region's containment descendants, and from the grid-grain density results. NoData with *no* analysis overlap (the ocean around a coastal city) is never an error and is simply skipped. |
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `intersect` | — | `intersect`: every pixel touching the region polygon. `centroid`: only pixels whose centroid is inside the region — faster, binary in/out. Legacy GHSCI 4.16 keeps every cell that intersects the region (`_04`, `ST_Intersects`), as `intersect` does. |
 | `min_intersection_pct` | `float \| None` | `None` | — | Drop pixels whose **acquisition**-region intersection covers less than this fraction (0.0–1.0) of the pixel area. Only meaningful with `pixel_inclusion="intersect"`. This is an *acquisition-side* filter — it decides which pixels are worth vectorising at all — and it is **not** a boundary-weighting rule. Analytical boundary treatment is fractional and automatic (see §4). Do not reach for this expecting the old all-or-nothing 10 % membership test; that test is gone. |
-| `threshold` | `Threshold` | `{enabled:false}` | — | Minimum-value filter on the cell's value in the `attribute_key` layer (e.g. `population_total`). Applied in the ingestion **Filter phase** (not during the pixel read), so the grid is built complete then sub-threshold cells are dropped. Off by default. |
 | `round_value` | `bool` | `False` | raster pixels only | Emit `round(raw)` as the cell's value. `true` for `aggregation.method: legacy_grid`. Allocated grids reject rounding because rounding before or after fractional allocation breaks conservation. |
 | `resample_m` | `float \| None` | `None` | raster pixels only; `value_semantics="count"` | Legacy GHSCI's population grid (`_raster_grid_resample.py`). Before its pixels become cells, the raster is clipped to the acquisition region's bounds in the raster CRS, rounded out to whole source pixels exactly as `gdal.Translate(projWin=…)` does (0.001-pixel tolerance), and resampled with `calculate_default_transform(resolution=)` + `reproject(Resampling.sum)` onto a lattice of this cell size in `resample_crs`, in memory. The total is conserved; GDAL's per-cell weights approximate coverage. The run records the window, lattice and both totals in `details_json.resample`. Threaded from `aggregation.resample_m`. |
 | `resample_crs` | `str \| None` | `None` | `resample_m` | Resolver-injected from the project's `metric_crs`. Unset → the analysis region's auto-picked UTM zone, which is the CRS the buffer is built in. |
@@ -131,9 +130,9 @@ The single `derive` step:
      lattice; perform global and deterministic 10 km-zone conservation; and
      return a run-level allocation manifest.
 5. Every mode emits its cells without their values, which go to one grid layer
-   (`attribute_key`) beside them; the threshold filter reads the layer. Only
+   (`attribute_key`) beside them. Only
    raster-pixel mode supports the explicit v0-compatible rounding option. Canonical
-   mode rejects thresholding, rounding, centroid membership, and minimum-intersection
+   mode rejects rounding, centroid membership, and minimum-intersection
    filtering.
 6. Project footprints to EPSG:4326 (densified), stamp geodesic `area_km2`, the
    acquisition overlap fraction, the analysis-region area fraction and the

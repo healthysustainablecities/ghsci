@@ -44,7 +44,7 @@ def test_a_map_projection_in_degrees_leaves_an_incident_naming_the_setting(
     root = response.json()["root_incident"]
     assert root is not None, "a refused launch recorded no incident"
     assert root["error_code"] == "unresolvable_config"
-    # What the failure screen routes on: Settings > Region.
+    # What the failure screen routes on: Settings > Study area.
     assert root["error_subtype"] == "metric_crs_invalid"
 
 

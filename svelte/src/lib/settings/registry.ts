@@ -30,7 +30,9 @@ export type Control =
 	  }
 	| { kind: 'switch' }
 	| { kind: 'choice'; options: readonly { value: string; label: () => string }[] }
-	/** Several controls under one name, which its page draws. */
+	/** One its page draws. */
+	| { kind: 'own' }
+	/** Several under one name, which its page draws. */
 	| { kind: 'group' }
 	/** No control: only the project file sets it, and its page says so once it does. */
 	| { kind: 'file' };
@@ -102,6 +104,7 @@ const projected = (typed: string): string | null =>
 	!typed.trim() || crsCode(typed) ? null : m.region_projection_invalid();
 
 const group: Control = { kind: 'group' };
+const own: Control = { kind: 'own' };
 const text = (options: Partial<Extract<Control, { kind: 'text' }>> = {}): Control => ({
 	kind: 'text',
 	...options
@@ -110,7 +113,7 @@ const text = (options: Partial<Extract<Control, { kind: 'text' }>> = {}): Contro
 export const SETTINGS = {
 	name: given('project', 'name', m.setting_name, text({ check: named }), m.setting_name_hint),
 	description: given('project', 'description', m.setting_description, text({ rows: 3 })),
-	country: given('project', 'country', m.setting_country, group, m.setting_country_hint),
+	country: given('project', 'country', m.setting_country, own, m.setting_country_hint),
 	'target-year': given(
 		'project',
 		'target_year',
@@ -127,14 +130,14 @@ export const SETTINGS = {
 		control: { kind: 'number', unit: m.setting_unit_m }
 	},
 	'results-by': given('study-area', 'custom_areas.report_by_areas', m.setting_results_by, group),
-	'own-areas': given('study-area', 'custom_areas', m.setting_own_areas, group),
+	'own-areas': given('study-area', 'custom_areas', m.setting_own_areas, own),
 	grid: {
 		page: 'study-area',
 		path: 'aggregation',
 		label: m.setting_grid,
 		hint: m.setting_grid_hint,
 		affects: m.settings_results_all,
-		control: group
+		control: own
 	},
 	projection: {
 		...given(
@@ -148,6 +151,7 @@ export const SETTINGS = {
 			write: (shown) => (shown ? { id: crsCode(shown as string) } : null)
 		}
 	},
+	methodology: inFile('study-area', 'methodology', m.setting_methodology),
 	'file-projection': inFile('study-area', 'default_source_crs', m.setting_file_projection),
 	population: given('data-sources', 'sources.population', m.setting_population, group),
 	streets: given('data-sources', 'sources.osm', m.setting_osm, group, m.setting_osm_hint),
@@ -370,12 +374,8 @@ export const settingIds = Object.keys(SETTINGS) as SettingId[];
  *  the same with dots. */
 export function settingForPath(path: string): SettingId | null {
 	const asked = path.replace(/^\//, '').replaceAll('/', '.');
-	const alias = asked === 'methodology' ? 'aggregation' : asked === 'codename' ? 'name' : asked;
-	const holding = settingIds.filter((id) =>
-		[alias, `${alias}.`].some(
-			(it) => it === SETTINGS[id].path || it.startsWith(`${SETTINGS[id].path}.`)
-		)
-	);
+	const alias = asked === 'codename' ? 'name' : asked;
+	const holding = settingIds.filter((id) => `${alias}.`.startsWith(`${SETTINGS[id].path}.`));
 	const deepest = Math.max(...holding.map((id) => SETTINGS[id].path.length));
 	return (
 		holding.find((id) => SETTINGS[id].path.length === deepest) ??

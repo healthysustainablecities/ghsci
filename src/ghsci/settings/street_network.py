@@ -100,9 +100,7 @@ class StreetNetworkConfig(BaseModel):
     (default) keeps whatever the largest-component / ``retain_all`` logic
     produced."""
 
-    intersection_count_tolerance_m: PositiveFloat | None = Field(
-        default=12.0, json_schema_extra={"x-ui": {"advanced": True}}
-    )
+    intersection_count_tolerance_m: PositiveFloat | None = Field(default=12.0)
     """Consolidation tolerance (metres) for intersection *counting*. A buffer of
     this radius is drawn round every junction node and touching buffers merge, so
     nodes up to twice this distance apart (24 m at the published 12 m) become one

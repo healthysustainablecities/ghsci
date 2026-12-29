@@ -42,16 +42,13 @@
 			: []
 	);
 
-	/** Leads to the row the address names, and to its control. */
+	/** Leads to the setting the address names. */
 	function reveal(node: HTMLElement): void {
 		const id = address.url.hash.slice(1);
 		if (!id) return;
 		requestAnimationFrame(() => {
-			const label = node.querySelector(`#${CSS.escape(id)}-label`);
-			label?.scrollIntoView({ block: 'center' });
-			(document.getElementById(id) ?? label?.parentElement?.querySelector('button, input'))?.focus({
-				preventScroll: true
-			});
+			node.querySelector(`#${CSS.escape(id)}-label`)?.scrollIntoView({ block: 'center' });
+			document.getElementById(id)?.focus({ preventScroll: true });
 		});
 	}
 </script>

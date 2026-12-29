@@ -1194,9 +1194,7 @@ class Orchestrator:
           stays on this dispatch thread.
         - **Failure cascade**: a failed/skipped slug blocks its dependents
           (required AND optional edges — scheduled-and-failed is an incident,
-          not the "absent" case optionality models). Disabled deps do NOT block
-          (the planner schedules optional consumers for the absent-fallback);
-          they are enforced by the resolver's ``unavailable_upstreams``.
+          not the "absent" case optionality models).
         - **Cancellation**: polled between scheduling steps (the per-task
           boundary, same budget as sequential dispatch). In-flight kernels
           finish and their outcomes are recorded truthfully; never-submitted

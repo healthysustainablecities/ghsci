@@ -23,18 +23,7 @@
     null,
     250.0
    ],
-   "name": "mixed",
-   "soft": [
-    0.9933071490757153,
-    0.9781187290638694,
-    0.5024999791668749,
-    0.5,
-    0.49750002083312506,
-    0.04742587317756678,
-    0.0,
-    0.0,
-    0.9241418199787566
-   ]
+   "name": "mixed"
   },
   {
    "binary": [
@@ -53,15 +42,7 @@
     null,
     null
    ],
-   "name": "none_reached",
-   "soft": [
-    null,
-    null,
-    null,
-    null,
-    null,
-    null
-   ]
+   "name": "none_reached"
   },
   {
    "binary": [
@@ -78,14 +59,7 @@
     499.0,
     500.0
    ],
-   "name": "all_reached",
-   "soft": [
-    0.9926084586557181,
-    0.9918374288468401,
-    0.990986701347152,
-    0.5024999791668749,
-    0.5
-   ]
+   "name": "all_reached"
   },
   {
    "binary": [
@@ -98,12 +72,7 @@
     600.0,
     900.0
    ],
-   "name": "all_beyond",
-   "soft": [
-    0.49750002083312506,
-    0.2689414213699951,
-    0.01798620996209156
-   ]
+   "name": "all_beyond"
   },
   {
    "binary": [
@@ -118,17 +87,11 @@
     null,
     120.0
    ],
-   "name": "one_reached",
-   "soft": [
-    0.0,
-    0.0,
-    0.0,
-    0.9781187290638694
-   ]
+   "name": "one_reached"
   }
  ],
  "provenance": {
-  "functions": "binary_access_score(df, [\"d\"], 500) and soft_access_score(df, [\"d\"], 500, 5), process/subprocesses/setup_sp.py",
+  "functions": "binary_access_score(df, [\"d\"], 500), process/subprocesses/setup_sp.py",
   "legacy_commit": "08f9614e",
   "regenerate": "harness/gen_access_score_golden.py in the legacy parity workspace"
  }

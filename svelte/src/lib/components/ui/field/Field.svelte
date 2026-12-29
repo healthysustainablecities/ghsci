@@ -42,14 +42,25 @@
 	} = $props();
 
 	const control = $derived<FieldControl>({
-		id,
+		// A group's own id is on the group.
+		id: group ? `${id}-control` : id,
 		'aria-describedby':
 			[hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(' ') || undefined,
 		'aria-invalid': error ? true : undefined
 	});
 </script>
 
-<div class={cn('space-y-2', className)}>
+<div
+	class={cn('space-y-2', className)}
+	{...group && {
+		id,
+		role: 'group',
+		// Where a link to it leads.
+		tabindex: -1,
+		'aria-labelledby': `${id}-label`,
+		'aria-describedby': control['aria-describedby']
+	}}
+>
 	<div class={inline ? 'flex min-h-8 items-center justify-between gap-3' : 'space-y-2'}>
 		{#if group}
 			<p id="{id}-label" class="text-sm leading-none font-medium">{label}</p>

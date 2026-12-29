@@ -7,6 +7,7 @@
 	import { api } from '#lib/api/client.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { settingForPath, settingLink, settingOf } from '#lib/settings/registry.js';
+	import SectionPage from '#lib/components/settings/SectionPage.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
@@ -188,17 +189,11 @@
 	<title>{m.settings_page_title({ section: m.project_file_title() })}</title>
 </svelte:head>
 
-<div class="space-y-4">
-	<div class="space-y-1">
-		<a
-			href={settingsHref(projectStore.id, 'project')}
-			class="text-muted-foreground hover:text-foreground touch-area text-sm"
-		>
-			← {m.settings_page_project()}
-		</a>
-		<h1 class="text-2xl font-semibold tracking-tight">{m.project_file_title()}</h1>
-	</div>
-
+<SectionPage
+	wide
+	title={m.project_file_title()}
+	back={{ href: settingsHref(projectStore.id, 'project'), label: m.settings_page_project() }}
+>
 	<div class="flex flex-wrap items-center gap-3">
 		<Button variant="outline" onclick={download} disabled={downloading} loading={downloading}>
 			{downloading ? m.config_preparing() : m.config_download()}
@@ -247,7 +242,7 @@
 			<FileDropzone {...field} accept=".yaml,.yml" error={uploadError} onselect={readFile} />
 		{/snippet}
 	</Field>
-</div>
+</SectionPage>
 
 <ConfirmDialog
 	bind:open={() => loaded !== null, (open) => !open && (loaded = null)}

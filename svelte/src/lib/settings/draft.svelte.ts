@@ -4,6 +4,7 @@ import {
 	applyGrid,
 	canonicalGrid,
 	gridFilters,
+	gridMethodology,
 	NEW_PROJECT_GRID
 } from '#lib/stores/project/defaults.js';
 import { populationIsUpload } from '#lib/stores/project/population.js';
@@ -34,8 +35,8 @@ function store(config: ProjectDraftConfig, path: string, value: unknown): void {
 	else node[last] = value;
 }
 
-/** What a setting is when nobody chose: the project's grid decides which points are left
- *  out, a population file which grid it stays on, the server's model everything else. */
+/** What a setting is when nobody chose: the project's grid decides which method and points are
+ *  used, a population file which grid it stays on, the server's model everything else. */
 function storedDefault(path: string, config: ProjectDraftConfig, schema: JsonSchema): unknown {
 	const grid = config.aggregation?.method ?? canonicalGrid().method!;
 	if (path === 'aggregation')
@@ -44,6 +45,7 @@ function storedDefault(path: string, config: ProjectDraftConfig, schema: JsonSch
 			: { method: NEW_PROJECT_GRID };
 	// No timetable says its own.
 	if (path === 'sources.gtfs') return undefined;
+	if (path === 'methodology') return gridMethodology(grid);
 	// The model does not list a source's own parameters.
 	if (path === 'sources.osm.params.osm_extract_source') return 'Geofabrik';
 	const byGrid: Node = Object.fromEntries(
@@ -72,13 +74,11 @@ const isEmpty = (value: unknown): boolean =>
 	(typeof value === 'object' && Object.values(value).every(isEmpty));
 
 /** The same value: a key left out is the same as an empty one. */
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
 	if (isEmpty(a) || isEmpty(b)) return isEmpty(a) && isEmpty(b);
 	if (typeof a !== 'object' || typeof b !== 'object') return a === b;
 	const [left, right] = [a as Node, b as Node];
-	return [...new Set([...Object.keys(left), ...Object.keys(right)])].every((key) =>
-		same(left[key], right[key])
-	);
+	return Object.keys({ ...left, ...right }).every((key) => same(left[key], right[key]));
 }
 
 /** Away from its default, which what the study is about does not have. */

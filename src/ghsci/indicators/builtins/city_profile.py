@@ -537,10 +537,8 @@ def _region_sample_points(
     region_feat = analysis_region(inputs["region"])
     if region_feat is None:
         return
-    grid_count = inputs.get("grid_count") or {}
-    if methodology_field(ctx, "region_sample_points", "inside") == (
-        "analysed_cells"
-    ) and len(grid_count):
+    if methodology_field(ctx, "region_sample_points", "inside") == "analysed_cells":
+        grid_count = inputs["grid_count"]
         yield IndicatorResultRow(
             feature_id=region_feat.id,
             value=int(sum(grid_count.values())),
@@ -661,11 +659,9 @@ POINT_COUNTS: tuple[PointCount, ...] = (
             ),
             "network": _NETWORK,
             # The per-cell counts, which only the cells the analysis keeps have.
-            # Optional: without it the region's polygon counts them.
             "grid_count": IndicatorResultInput(
                 dependency_indicator_slug="grid_sample_point_count",
                 projection="values",
-                required=False,
             ),
         },
         region_count=_region_sample_points,

@@ -9,7 +9,7 @@ test.each([
 	['/region/bbox', 'boundary'],
 	['/region/buffer_m', 'buffer'],
 	['/metric_crs', 'projection'],
-	['/methodology', 'grid'],
+	['/methodology', 'methodology'],
 	['/open_space/threshold/value', 'min-open-space'],
 	['/urban_heat', 'hot-season'],
 	['/custom_areas/path', 'own-areas'],

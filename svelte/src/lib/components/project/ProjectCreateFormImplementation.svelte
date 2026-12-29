@@ -15,8 +15,8 @@
 	// A new project of the caller's own. The study area is searched for here, as a
 	// city or area: picking one names the project (until the name is edited) and
 	// sets its country, and the project starts with that boundary, resolved the
-	// same way the Region settings page resolves a pick. Drawing or uploading a
-	// boundary happens in Region settings instead, so that path asks only for a
+	// same way Settings resolves a pick. Drawing or uploading a
+	// boundary happens in Settings instead, so that path asks only for a
 	// name, a country and a year, and lands there.
 	//
 	// The button is never disabled for an invalid form (only while it works): a

@@ -1,17 +1,16 @@
 <script lang="ts">
 	// What is needed less often, folded under one line. The browser's own <details>.
 	import type { Snippet } from 'svelte';
-	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 
 	let {
-		title = m.settings_advanced(),
+		title,
 		open = $bindable(false),
 		boxed = false,
 		class: className,
 		children
 	}: {
-		title?: string;
+		title: string;
 		open?: boolean;
 		/** A box of its own, whose content reaches its edges, as a list's rows do. */
 		boxed?: boolean;

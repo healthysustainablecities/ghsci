@@ -51,11 +51,9 @@ class RegularGridAggregation(BaseModel):
     method; ADR 0002 records 250–300 m as already inside the MAUP-insensitive
     regime for population-weighted access indicators."""
 
-    grid_crs: CRSCode | None = Field(
-        default=None, json_schema_extra={"x-ui": {"advanced": True}}
-    )
+    grid_crs: CRSCode | None = None
     """Metric CRS the fishnet is built in. Optional — unset falls back to the
-    region's auto-picked local UTM zone. Advanced setting."""
+    region's auto-picked local UTM zone."""
 
 
 class CanonicalGridAggregation(BaseModel):
@@ -117,7 +115,6 @@ class NativeGridAggregation(BaseModel):
         # Left out of every dump while unset, so the drafts, freshness digests and
         # loader parameters of existing raster_pixels projects stay byte-identical.
         exclude_if=lambda value: value is None,
-        json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Legacy GHSCI's population grid. When set, the population raster is first
     clipped to the buffered region's bounds (whole source pixels) and resampled

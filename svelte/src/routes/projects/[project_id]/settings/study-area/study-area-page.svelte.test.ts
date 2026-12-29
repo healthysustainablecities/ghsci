@@ -227,6 +227,46 @@ test('a drawing on the map is a boundary', async () => {
 	await screen.getByRole('radio', { name: 'A drawing on the map' }).click();
 	await screen.getByRole('button', { name: 'draw' }).click();
 	await expect.poll(() => region().kind).toBe('geojson');
+	// Still there to draw again.
+	await expect.element(screen.getByRole('radio', { name: 'A drawing on the map' })).toBeChecked();
+});
+
+test('Restore tells two boundaries of the same kind apart', async () => {
+	const before = {
+		kind: 'geojson' as const,
+		geojson: { type: 'Polygon', coordinates: [[[1, 1]]] },
+		buffer_m: 1600
+	};
+	projectStore.config.region = before;
+	const screen = await open();
+	await screen.getByRole('radio', { name: 'Coordinates or pasted text' }).click();
+	await screen
+		.getByRole('textbox', { name: 'Coordinates, WKT or GeoJSON' })
+		.fill('{ "type": "Polygon", "coordinates": [[[2, 2]]] }');
+	await screen.getByRole('button', { name: 'Use this area' }).click();
+	await screen.getByRole('button', { name: 'Restore' }).click();
+	expect(region()).toEqual(before);
+});
+
+test('a buffer changed while a boundary is read is kept, and so by Restore', async () => {
+	projectStore.config.region = asRegion(TURIN);
+	let arrive: (value: unknown) => void = () => {};
+	answer((path) => (path === RESOLVE ? new Promise((resolve) => (arrive = resolve)) : null));
+	const screen = await open();
+	await pick(screen);
+	await expect.poll(() => calls(RESOLVE).length).toBe(1);
+	await screen.getByRole('spinbutton', { name: 'Buffer around the study area' }).fill('800');
+	arrive({
+		data: summary({
+			osm_type: 'relation',
+			osm_id: LAS_PALMAS.osm_id,
+			region: asRegion(LAS_PALMAS)
+		})
+	});
+	await expect.poll(() => region().osm_id).toBe(LAS_PALMAS.osm_id);
+	expect(region().buffer_m).toBe(800);
+	await screen.getByRole('button', { name: 'Restore' }).click();
+	expect(region()).toEqual({ ...asRegion(TURIN), buffer_m: 800 });
 });
 
 test('the buffer is changed without looking the place up again', async () => {
@@ -293,4 +333,25 @@ test('the map projection takes a code, and says so when it is not one', async ()
 	expect(projectStore.config.metric_crs).toEqual({ id: 'EPSG:32632' });
 	await field.fill('');
 	expect(projectStore.config.metric_crs).toBeNull();
+});
+
+test('a list of grids that cannot be read says so, and keeps the grid of the project', async () => {
+	delete answers['/api/v1/catalog/grids'];
+	applyGrid(projectStore.config, 'canonical');
+	const screen = await open();
+	await expect
+		.element(screen.getByText('The list of worldwide grids could not be loaded.'))
+		.toBeVisible();
+	await expect
+		.element(screen.getByRole('combobox', { name: 'Grid cell size' }))
+		.toHaveValue('g1_mollweide_100m');
+	await expect.element(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+});
+
+test("a method that is not the grid's is listed, and goes back to it", async () => {
+	projectStore.config.methodology = 'legacy_v0';
+	const screen = await open();
+	await screen.getByRole('button', { name: /Reset.*Method version/ }).click();
+	expect(projectStore.config.methodology).toBe('legacy_v4_16');
+	await expect.element(screen.getByText('Method version')).not.toBeInTheDocument();
 });

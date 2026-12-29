@@ -55,7 +55,6 @@ from ghsci.loaders.builtins._raster_grid_strategies import (
 )
 from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -64,7 +63,6 @@ from ghsci.loaders.types import (
     LoaderContext,
     ResolvedSource,
 )
-from ghsci.settings.threshold import Threshold
 from ghsci.spatial.lattice import Lattice, cell_square
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 
@@ -219,13 +217,6 @@ class RasterGridLoaderParams(BaseModel):
     all-or-nothing 10% membership test. Legacy GHSCI's is the methodology's
     ``grid_cell_min_inside``, which leaves a cell ingested but drops it from the
     grid indicators."""
-
-    threshold: Threshold = Threshold()
-    """Minimum-value filter on the cell's value (its ``attribute_key`` in the grid's
-    layer, e.g. ``population_total``). Applied in
-    the ingestion Filter phase (``loaders/filters.py``), NOT during the
-    pixel read — the grid is built complete, then sub-threshold cells are
-    dropped. ``enabled=False`` (default) keeps every cell."""
 
     round_value: bool = False
     """Raster-pixel compatibility option. When ``True``, emit ``round(raw)``.
@@ -455,14 +446,6 @@ class RasterGridLoaderParams(BaseModel):
                 get_grid(self.active_grid_name)
             except KeyError as exc:
                 raise ValueError(str(exc.args[0])) from None
-            if self.threshold.enabled:
-                raise ValueError(
-                    "grid_method='canonical' does not support an ingestion threshold. "
-                    "Which cells a canonical grid has is required to be "
-                    "dataset-independent, and a threshold would drop cells by their "
-                    "values. Curated canonical grids "
-                    "are complete by contract."
-                )
             if self.dataset_id is None:
                 raise ValueError(
                     "grid_method='canonical' requires dataset_id from a certified preset "
@@ -637,21 +620,6 @@ class RasterGridExpectations(ExpectationSet):
 class RasterGridLoader:
     """Allocate a raster onto the configured analysis grid and emit cells,
     the layer of their values, and analysis-region containment edges."""
-
-    @staticmethod
-    def build_filters(params: dict[str, Any]) -> list[FeatureFilter]:
-        """Filter phase: drop cells whose value (under ``attribute_key``, e.g.
-        ``population_total``, in the batch's layer) is below the configured threshold. Off by
-        default — the grid is complete unless an operator enables it."""
-        p = RasterGridLoaderParams.model_validate(params)
-        if not p.threshold.enabled:
-            return []
-        # Raster-pixel compatibility mode compares the same rounded value that is
-        # stored. Other allocation modes reject round_value because it breaks
-        # conservation.
-        return [
-            ThresholdFilter(p.attribute_key, p.threshold, round_value=p.round_value)
-        ]
 
     @classmethod
     def downloads(cls, params: dict[str, Any], *, cached: bool) -> bool:

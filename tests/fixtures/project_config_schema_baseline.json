@@ -449,7 +449,7 @@
           "description": "Leaves out satellite images with at least this much cloud, in percent.",
           "maximum": 100,
           "minimum": 0,
-          "title": "Maximum cloud cover",
+          "title": "Max Scene Cloud Pct",
           "type": "number"
         },
         "method": {
@@ -461,22 +461,14 @@
             "legacy_ee_scl"
           ],
           "title": "Method",
-          "type": "string",
-          "x-ui": {
-            "advanced": true,
-            "enumNames": [
-              "Open data (no Google)",
-              "Legacy (Earth Engine)",
-              "Legacy, better cloud mask (Earth Engine)"
-            ]
-          }
+          "type": "string"
         },
         "ndvi_threshold": {
           "default": 0.2,
           "description": "Land counts as green at or above this vegetation index (NDVI).",
           "maximum": 1,
           "minimum": -1,
-          "title": "Greenness threshold",
+          "title": "Ndvi Threshold",
           "type": "number"
         },
         "year": {
@@ -492,7 +484,7 @@
           ],
           "default": null,
           "description": "Empty: the target year, or the year before if it has not ended yet.",
-          "title": "Imagery year"
+          "title": "Year"
         }
       },
       "title": "GreenSpaceConfig",
@@ -573,10 +565,7 @@
           ],
           "default": null,
           "description": "Legacy GHSCI's population grid. When set, the population raster is first\nclipped to the buffered region's bounds (whole source pixels) and resampled\nwith GDAL's ``sum`` onto a lattice of this cell size, in metres, in the\nproject's ``metric_crs`` (the auto-picked UTM zone when that is unset); the\nresampled pixels then become the cells. The total is conserved, but each new\ncell blends several source pixels by approximate coverage. ``legacy_grid``\nis the way to ask for legacy's grid; this knob is its loader-level form.\nRequires ``value_semantics=\"count\"`` on the population source. Unset\n(default): the source's own pixels.",
-          "title": "Resample M",
-          "x-ui": {
-            "advanced": true
-          }
+          "title": "Resample M"
         }
       },
       "required": [
@@ -596,11 +585,7 @@
             "on_missing": "keep",
             "value": null
           },
-          "description": "Leaves out open spaces with less public area than this, in hectares.",
-          "title": "Minimum public area",
-          "x-ui": {
-            "advanced": true
-          }
+          "description": "Leaves out open spaces with less public area than this, in hectares."
         }
       },
       "title": "OpenSpaceConfig",
@@ -612,16 +597,13 @@
       "properties": {
         "conflation": {
           "default": "none",
-          "description": "Duplicate handling for OSM destinations. ``none`` (default, as in legacy\nGHSCI) counts every matched OSM element raw. ``evidence`` merges only provable\nsame-venue twins (node-inside-polygon with compatible names, exact name +\nidentity signal, PTv2 platform\u2194stop_position pairs) and flags unproven suspects\n\u2014 spatial proximity alone never deletes a destination. Las Palmas: 1,123\npublic transport destinations with ``evidence``, 1,170 with ``none``. Advanced\nsetting.",
+          "description": "Duplicate handling for OSM destinations. ``none`` (default, as in legacy\nGHSCI) counts every matched OSM element raw. ``evidence`` merges only provable\nsame-venue twins (node-inside-polygon with compatible names, exact name +\nidentity signal, PTv2 platform\u2194stop_position pairs) and flags unproven suspects\n\u2014 spatial proximity alone never deletes a destination. Las Palmas: 1,123\npublic transport destinations with ``evidence``, 1,170 with ``none``.",
           "enum": [
             "evidence",
             "none"
           ],
           "title": "Conflation",
-          "type": "string",
-          "x-ui": {
-            "advanced": true
-          }
+          "type": "string"
         },
         "id_presets_dir": {
           "anyOf": [
@@ -995,11 +977,8 @@
             }
           ],
           "default": null,
-          "description": "Metric CRS the fishnet is built in. Optional \u2014 unset falls back to the\nregion's auto-picked local UTM zone. Advanced setting.",
-          "title": "Grid Crs",
-          "x-ui": {
-            "advanced": true
-          }
+          "description": "Metric CRS the fishnet is built in. Optional \u2014 unset falls back to the\nregion's auto-picked local UTM zone.",
+          "title": "Grid Crs"
         },
         "grid_size_m": {
           "default": 100.0,
@@ -1311,10 +1290,7 @@
             "on_missing": "keep",
             "value": null
           },
-          "description": "Drop pedestrian samples whose containing grid cell holds fewer than\n``value`` people.\n\n**Off by default.** Accessibility is a property of a location, not of the\npeople standing on it: whether a transit stop is within a 500 m walk of a\nstreet does not depend on how many residents that cell holds. Population\nbelongs one step later, as the weight in the population-weighted aggregates,\nwhere an empty cell already contributes nothing. Sampling only where someone\nlives was GHSCI v0 parity plus compute economy, and it cost the measurement\nits meaning in exactly the places a planner asks about \u2014 the edge of the\nbuilt-up area, a new development, a cell that is about to be housed.\nMeasured on the Las Palmas example by running it both ways: turning the gate\noff took the cells carrying sample points from 4,471 to 5,090 of the study\nregion's 6,758, so the gate had been costing 619 cells their measurement,\nleaving each with no value. (A first estimate\nput it at 1,345 by counting every cell with less than one resident; that\nover-counts, because about 726 of those contain no street to sample and no\nsetting reaches them.)\n\nThe published walkability contract needs it ON, so the packaged Las Palmas\nexample opts in explicitly alongside the other v0 parity filters\n(``clip_to_grid_cells``, ``exclude_open_space``).\nEnable it on any project reproducing published GHSCI v0 numbers.\n\n``on_missing`` controls origins with no population data (outside the grid,\nor a cell with no population): ``\"drop\"`` when enabled, set ``\"keep\"`` to\ninclude them. Advanced setting.",
-          "x-ui": {
-            "advanced": true
-          }
+          "description": "Drop pedestrian samples whose containing grid cell holds fewer than\n``value`` people.\n\n**Off by default.** Accessibility is a property of a location, not of the\npeople standing on it: whether a transit stop is within a 500 m walk of a\nstreet does not depend on how many residents that cell holds. Population\nbelongs one step later, as the weight in the population-weighted aggregates,\nwhere an empty cell already contributes nothing. Sampling only where someone\nlives was GHSCI v0 parity plus compute economy, and it cost the measurement\nits meaning in exactly the places a planner asks about \u2014 the edge of the\nbuilt-up area, a new development, a cell that is about to be housed.\nMeasured on the Las Palmas example by running it both ways: turning the gate\noff took the cells carrying sample points from 4,471 to 5,090 of the study\nregion's 6,758, so the gate had been costing 619 cells their measurement,\nleaving each with no value. (A first estimate\nput it at 1,345 by counting every cell with less than one resident; that\nover-counts, because about 726 of those contain no street to sample and no\nsetting reaches them.)\n\nThe published walkability contract needs it ON, so the packaged Las Palmas\nexample opts in explicitly alongside the other v0 parity filters\n(``clip_to_grid_cells``, ``exclude_open_space``).\nEnable it on any project reproducing published GHSCI v0 numbers.\n\n``on_missing`` controls origins with no population data (outside the grid,\nor a cell with no population): ``\"drop\"`` when enabled, set ``\"keep\"`` to\ninclude them."
         }
       },
       "title": "SamplePointsConfig",
@@ -1419,10 +1395,7 @@
           ],
           "default": 12.0,
           "description": "Consolidation tolerance (metres) for intersection *counting*. A buffer of\nthis radius is drawn round every junction node and touching buffers merge, so\nnodes up to twice this distance apart (24 m at the published 12 m) become one\nintersection, counted at the merged cluster's centroid, before the density /\ncovariate indicators count them (published GHSCI methodology: 12 m). Never\nmodifies the routing graph. ``None`` disables consolidation: every node where\n\u2265 3 street edges meet counts. Per-slug ``indicators.overrides`` still wins\nover this value.",
-          "title": "Intersection Count Tolerance M",
-          "x-ui": {
-            "advanced": true
-          }
+          "title": "Intersection Count Tolerance M"
         },
         "pedestrian_sample_model": {
           "default": "network",
@@ -1508,14 +1481,7 @@
             "legacy_open"
           ],
           "title": "Method",
-          "type": "string",
-          "x-ui": {
-            "advanced": true,
-            "enumNames": [
-              "Legacy method on Earth Engine",
-              "Legacy method on open data"
-            ]
-          }
+          "type": "string"
         },
         "year": {
           "anyOf": [
@@ -1530,10 +1496,7 @@
           ],
           "default": null,
           "description": "Empty: the latest hot season that has ended, up to the target year.",
-          "title": "Season year",
-          "x-ui": {
-            "advanced": true
-          }
+          "title": "Year"
         }
       },
       "title": "UrbanHeatConfig",

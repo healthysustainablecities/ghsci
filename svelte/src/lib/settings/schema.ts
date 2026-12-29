@@ -29,7 +29,7 @@ export function ruleAt(schema: JsonSchema, path: string): JsonSchema {
 export const defaultAt = (schema: JsonSchema, path: string): unknown =>
 	ruleAt(schema, path).default;
 
-export type NumberRule = {
+type NumberRule = {
 	min?: number;
 	/** The number itself is not taken. */
 	above?: number;

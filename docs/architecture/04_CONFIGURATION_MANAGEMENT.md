@@ -191,7 +191,6 @@ Notably **absent** from `ProjectConfig` (because they're A2 app-catalog, not B p
 - Reference benchmark values (25-city mean/sd, p25/p50/p75).
 - Default OSM destination tag rules / open-space SQL fragments.
 - Supported-language list, font requirements.
-- Soft-threshold slope default value.
 - Standard accessibility / neighbourhood distance defaults.
 - The mode-to-route-type mapping for GTFS (Bus=3, Metro=1, etc.).
 
@@ -595,29 +594,6 @@ CountryReference
     code                              str  # ISO 3166-1 alpha-2 (e.g. "ES")
                                       # validated against /catalog/countries
 ```
-
-## UI presentation hints (`x-ui` vendor extension)
-
-The web form is generated from `ProjectConfig.model_json_schema()`
-(`GET /api/v1/config/schema`). Presentation hints that the data schema can't express
-ride along as a single **co-located vendor extension** per field —
-`Field(json_schema_extra={"x-ui": {...}})` — keeping one source of truth (the model)
-rather than a parallel uiSchema that drifts. The extension is **purely presentational**:
-Pydantic ignores it for validation, the permissive draft save is unaffected, and the
-YAML editor's AJV (`strict:false`) ignores unknown keywords. All UI hints live under the
-one `x-ui` object (extensible: `advanced` now, `order`/`widget`/`group` later); when the
-schema-driven form engine lands it derives its uiSchema from `x-ui`.
-
-**`advanced`** — render the field inside a collapsed "Advanced settings" disclosure
-(`AdvancedSection.svelte`), hidden until explicitly requested. A field is **advanced** iff
-**all three**: (1) optional with a safe default (required/core inputs — region, country,
-year, sources — are never advanced); (2) rarely changed (typical users reach correct
-results without touching it); (3) expertise- or risk-gated (needs domain knowledge, and/or
-a wrong value silently degrades quality). Quick test: *"a typical user never touches it and
-gets correct results; touching it wrongly quietly harms results."* Examples: the ingestion
-thresholds, `intersection_tolerance`, `connection_threshold`, overpass/edge-filter
-overrides. Guardrail: keep the **basic** set minimal-but-complete — if most fields end up
-advanced, the disclosure has failed.
 
 ## Naming conventions (canonical reference for all schemas)
 

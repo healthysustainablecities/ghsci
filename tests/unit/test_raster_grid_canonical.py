@@ -48,7 +48,6 @@ from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.settings.aggregation import CanonicalGridAggregation
-from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -220,12 +219,6 @@ def test_aggregation_config_transports_active_grid_name() -> None:
         ({"active_grid_name": "not_a_grid"}, "Unknown grid 'not_a_grid'"),
         # A silently ignored grid id is how a project comes to believe it is canonical.
         ({"grid_method": "raster_pixels"}, "is set but grid_method"),
-        # Canonical features carry no value attribute, so the Filter phase would find
-        # nothing to compare and degrade to ``on_missing`` instead of thresholding.
-        (
-            {"threshold": Threshold(enabled=True, value=1.0)},
-            "does not support an ingestion threshold",
-        ),
         ({"dataset_id": None}, "requires dataset_id"),
         ({"value_semantics": "density"}, "requires value_semantics='count'"),
         (

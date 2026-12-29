@@ -41,7 +41,7 @@
 		(Object.keys(PAGES) as PageSlug[]).map((page) => ({
 			href: settingsHref(projectStore.id, page),
 			label: PAGES[page](),
-			status: missing.has(page) ? { label: m.settings_status_required() } : undefined
+			status: missing.has(page) ? m.settings_status_required() : undefined
 		}))
 	);
 

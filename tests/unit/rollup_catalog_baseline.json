@@ -12034,7 +12034,7 @@
         "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,
-        "required": false
+        "required": true
       },
       {
         "asset_role": null,

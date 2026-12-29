@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { FieldControl } from '#lib/components/ui/field/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Field, type FieldControl } from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { NumberField } from '#lib/components/ui/number-field/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
@@ -21,20 +22,23 @@
 	import { numberRuleAt } from '#lib/settings/schema.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { formatNumber } from '#lib/utils.js';
-	import SettingRow from './SettingRow.svelte';
 
 	// A setting by its name in the registry, which says what control it gets: it reads and
 	// writes the open project's draft. A page gives the control of one that is its own.
+	// Under it, once it is changed: the default, what the change means and the way back.
 	let {
 		id,
 		hint,
 		error,
+		onretry,
 		children: own
 	}: {
 		id: SettingId;
 		/** In place of the registry's, where it follows what is chosen. */
 		hint?: string;
 		error?: string | null;
+		/** Reads again what the error is about. */
+		onretry?: () => void;
 		children?: Snippet<[FieldControl]>;
 	} = $props();
 
@@ -62,6 +66,9 @@
 	const set = (next: unknown) => setValue(id, projectStore.config, next);
 	const say = (said: string | null) => (said ? problems.set(id, said) : problems.delete(id));
 	const problem = $derived(problems.get(id));
+	const shownError = $derived(
+		problem ? m.setting_not_saved({ problem, value: inWords(value) }) : error
+	);
 
 	// A text as it is typed, which may be stored in another form, until the field is left.
 	let typed = $state<string | null>(null);
@@ -75,17 +82,44 @@
 	$effect(() => () => void problems.delete(id));
 </script>
 
-<SettingRow
+{#snippet notes()}
+	{#if onretry}
+		<Button variant="link" size="xs" class="px-0" onclick={onretry}>{m.try_again()}</Button>
+	{/if}
+	{#if !shownError && needs(projectStore.config).includes(id)}
+		<p class="text-attention-foreground text-xs font-medium">{m.setting_needed()}</p>
+	{/if}
+	{#if changed}
+		{@const before = inWords(defaultOf(id, projectStore.config, schema))}
+		<div class="text-muted-foreground text-xs">
+			<p class="flex flex-wrap items-center gap-x-2">
+				{#if before}{m.setting_default({ value: before })}{/if}
+				<Button
+					variant="link"
+					size="xs"
+					class="touch-area h-auto px-0"
+					aria-label={m.setting_reset_label({ setting: setting.label() })}
+					onclick={() => resetValue(id, projectStore.config, schema)}
+				>
+					{m.setting_reset()}
+				</Button>
+			</p>
+			{#if setting.affects}
+				<p>{m.setting_not_comparable({ results: setting.affects() })}</p>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+<Field
 	{id}
+	{notes}
+	class="scroll-mt-20"
 	label={setting.label()}
 	hint={control.kind === 'file' ? m.setting_from_file() : (hint ?? setting.hint?.())}
-	error={problem ? m.setting_not_saved({ problem, value: inWords(value) }) : error}
+	error={shownError}
 	inline={control.kind === 'switch'}
 	group={control.kind === 'file' || control.kind === 'group'}
-	needed={needs(projectStore.config).includes(id)}
-	changedFrom={changed ? inWords(defaultOf(id, projectStore.config, schema)) : null}
-	affects={setting.affects?.()}
-	onreset={() => resetValue(id, projectStore.config, schema)}
 >
 	{#snippet children(field)}
 		{#if own}
@@ -129,4 +163,4 @@
 			/>
 		{/if}
 	{/snippet}
-</SettingRow>
+</Field>

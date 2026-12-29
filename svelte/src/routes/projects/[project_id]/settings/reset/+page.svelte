@@ -10,10 +10,10 @@
 	import { configSchemaQuery } from '#lib/api/queries.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	import { problemMessage } from '#lib/api/submit.js';
+	import SettingsGroup from '#lib/components/settings/SettingsGroup.svelte';
 	import SettingsPage from '#lib/components/settings/SettingsPage.svelte';
 	import { ActionRow } from '#lib/components/ui/action-row/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Card } from '#lib/components/ui/card/index.js';
 	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
 	import {
 		ConfirmedAction,
@@ -131,7 +131,7 @@
 <SettingsPage page="reset">
 	{#if action.error}<InlineMessage variant="error" title={action.error} />{/if}
 	{#if action.notice}<InlineMessage variant="success" title={action.notice} />{/if}
-	<Card as="div">
+	<SettingsGroup>
 		{@render row(
 			m.reset_defaults(),
 			m.reset_defaults_hint(),
@@ -139,8 +139,8 @@
 			changed.length ? null : m.reset_defaults_none(),
 			'outline'
 		)}
-	</Card>
-	<Card as="div" class="space-y-6">
+	</SettingsGroup>
+	<SettingsGroup>
 		{@render row(
 			m.reset_results(),
 			m.reset_results_hint(),
@@ -154,7 +154,7 @@
 			hasData ? null : m.reset_data_none()
 		)}
 		{@render row(m.maintenance_delete_confirm(), m.reset_project_hint(), deleteProject)}
-	</Card>
+	</SettingsGroup>
 </SettingsPage>
 
 <ConfirmedActionDialog {action} />

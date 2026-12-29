@@ -333,7 +333,6 @@ def _validate(
     # The grid is the ``aggregation`` section's: a lattice or value knob here would win
     # over it in the resolver's last-wins spread.
     for lattice_key in (
-        "threshold",
         "round_value",
         "grid_method",
         "grid_size_m",

@@ -19,9 +19,6 @@ export const SAVE_DEBOUNCE_MS = 1000;
  *  analysis grid (ProjectConfig.aggregation; ADR 0021). */
 export const canonicalGrid = (): AggregationCfg => ({ method: 'canonical' });
 
-/** The backend's default method (ProjectConfig.methodology): the GHSCI method. */
-export const DEFAULT_METHODOLOGY = 'legacy_v0' as const;
-
 /** The backend's default acquisition buffer around the study area, in metres
  *  (legacy GHSCI's `study_buffer`; `Region.buffer_m`). */
 export const DEFAULT_REGION_BUFFER_M = 1600;
@@ -29,12 +26,9 @@ export const DEFAULT_REGION_BUFFER_M = 1600;
 /** The backend's default grid for `aggregation.method: canonical`. */
 export const DEFAULT_CANONICAL_GRID = 'g1_mollweide_100m';
 
-/** The backend's default cell size in metres for `aggregation.method: metric_regular`. */
-export const DEFAULT_FISHNET_SIZE_M = 100;
-
 /** A disabled filter threshold (off; keeps everything) — matches the backend
  *  `Threshold()` default. */
-export const disabledThreshold = (): ThresholdCfg => ({
+const disabledThreshold = (): ThresholdCfg => ({
 	enabled: false,
 	value: null,
 	on_missing: 'keep'
@@ -120,10 +114,6 @@ export function newProjectPopulation(): ProjectDraftConfig['sources']['populatio
 	};
 }
 
-/** Backend defaults mirrored once — the editor's toggle-restore and seed
- *  logic reuse these instead of re-stating the literals. */
-export const DEFAULT_INTERSECTION_TOLERANCE_M = 12.0;
-
 /** Default street-network settings (GHSCI pedestrian, published methodology;
  *  standard simplified routable graph). */
 export function defaultStreetNetwork(): StreetNetwork {
@@ -133,12 +123,12 @@ export function defaultStreetNetwork(): StreetNetwork {
 		simplify: true,
 		retain_all: false,
 		connection_threshold: null,
-		intersection_count_tolerance_m: DEFAULT_INTERSECTION_TOLERANCE_M
+		intersection_count_tolerance_m: 12
 	};
 }
 
 /** Backend-matching sample-point settings. */
-export function defaultSamplePoints(): NonNullable<ProjectDraftConfig['sample_points']> {
+function defaultSamplePoints(): NonNullable<ProjectDraftConfig['sample_points']> {
 	return {
 		interval_m: 30.0,
 		clip_to_grid_cells: false,
@@ -191,8 +181,6 @@ function defaultAccessPipeline(): Pick<ProjectDraftConfig, 'sample_points' | 'in
 		sample_points: defaultSamplePoints(),
 		// Empty per-indicator config = every indicator on its published defaults.
 		indicators: { overrides: {}, display: {} },
-		// open_space is omitted here: the Open space settings page seeds its
-		// threshold on visit (off by default), matching the backend default.
 		poi: { who_destinations_path: null, layer2_overlay_path: null, id_presets_dir: null }
 	};
 }

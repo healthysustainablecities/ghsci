@@ -35,6 +35,8 @@
 			value: name,
 			label: m.grid_worldwide({ size: size(cell_size_m) })
 		})),
+		// The project's own, when the list of them could not be read.
+		...(grid.method === 'canonical' && grids.isError ? [{ value: chosen, label: chosen }] : []),
 		// Only a project file can choose these two.
 		...(grid.method === 'metric_regular'
 			? [{ value: 'metric_regular', label: m.aggregation_fishnet() }]
@@ -53,27 +55,19 @@
 	}
 
 	const estimate = regionGridEstimateQuery(() =>
-		gridEstimateInput(
-			projectStore.config.region as RegionInput,
-			grid,
-			grid.grid_size_m ?? null,
-			lattice
-		)
+		gridEstimateInput(projectStore.config.region as RegionInput, grid, lattice)
 	);
 	const warning = $derived(estimate.data?.grid_cell_warning);
 	const cells = $derived(estimate.data?.estimated_grid_cells);
 </script>
 
-<Setting id="grid">
+<Setting
+	id="grid"
+	error={grids.isError ? m.grid_list_failed() : null}
+	onretry={grids.isError ? () => void grids.refetch() : undefined}
+>
 	{#snippet children(field)}
-		<Select
-			{...field}
-			aria-labelledby="grid-label"
-			value={chosen}
-			onvalue={choose}
-			{options}
-			class="max-w-sm"
-		/>
+		<Select {...field} value={chosen} onvalue={choose} {options} class="max-w-sm" />
 		{#if warning}
 			<InlineMessage variant="warning" title={m.aggregation_too_fine()} description={warning} />
 		{:else if estimate.isError}

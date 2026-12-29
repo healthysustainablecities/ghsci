@@ -178,12 +178,5 @@ export function compact(n: number): string {
 	return formatNumber(Math.round(n));
 }
 
-/** Parse a number input's string value: blank ⇄ `null`, else `Number()`. The single
- *  copy — used by the nullable numeric fields across the settings editors. */
-export function numberOrNull(value: string): number | null {
-	const trimmed = value.trim();
-	return trimmed === '' ? null : Number(trimmed);
-}
-
 /** The phone/wide split (Tailwind's `sm`), for `new MediaQuery(WIDE_SCREEN)`. */
 export const WIDE_SCREEN = 'min-width: 40rem';

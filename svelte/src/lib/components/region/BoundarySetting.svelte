@@ -20,6 +20,7 @@
 		regionKindLabel,
 		regionPreviewable
 	} from '#lib/region/previewable.js';
+	import { same } from '#lib/settings/draft.svelte.js';
 	import { regionComplete } from '#lib/settings/readiness.js';
 	import { namesOf, storedFile } from '#lib/settings/files.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
@@ -110,12 +111,15 @@
 			if (over()) return;
 			const moved = !!country && country !== before.country;
 			if (moved) config.country = { code: country };
-			config.region = found as typeof config.region;
+			// The buffer can have changed since.
+			config.region = { ...found, ...buffer } as typeof config.region;
 			previous =
-				regionPreviewable(before.region) && describe(before.region) !== describe(found)
+				regionPreviewable(before.region) &&
+				!same({ ...before.region, buffer_m: null }, { ...found, buffer_m: null })
 					? before
 					: null;
-			chosen = null;
+			// A drawing is stored as coordinates, and can be drawn again.
+			if (chosen !== 'drawing') chosen = null;
 			search = placeQuery(found);
 			const name = describe(found);
 			toast.success(
@@ -138,14 +142,15 @@
 		if (!previous) return;
 		const { region: back, country } = previous;
 		// It was read when it was stored.
-		projectStore.config.region = back as typeof projectStore.config.region;
+		projectStore.config.region = { ...back, ...buffer } as typeof projectStore.config.region;
 		projectStore.config.country = country ? { code: country } : null;
 		search = placeQuery(back);
 		previous = chosen = failure = null;
 	}
 
 	// As typed in the buffer's field, settled.
-	const drawn = debounced(() => (regionPreviewable(region) ? region : null), 300, null);
+	const drawable = () => (regionPreviewable(region) ? region : null);
+	const drawn = debounced(drawable, 300, drawable());
 	const preview = regionPreviewQuery(() => drawn.current);
 	const geometry = $derived((preview.data?.geometry_geojson as GeoJSON.Geometry | null) ?? null);
 	const loading = $derived(applying || preview.isFetching);

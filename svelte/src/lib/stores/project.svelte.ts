@@ -27,23 +27,12 @@ import type { ProjectCreateInput, ProjectDraftConfig, ProjectOpenResult } from '
 // Config types live in ./project/types; pure helpers in ./project/defaults.
 export type {
 	GtfsSource,
-	IndicatorsCfg,
-	OsmExtractSource,
-	OsmMetadata,
 	OsmSource,
 	ProjectCreateInput,
-	ProjectDraftConfig,
-	StreetNetwork
+	ProjectDraftConfig
 } from './project/types';
 export { OSM_METADATA } from './project/types';
-export {
-	applyGrid,
-	canonicalGrid,
-	DEFAULT_INTERSECTION_TOLERANCE_M,
-	DEFAULT_METHODOLOGY,
-	defaultStreetNetwork,
-	disabledThreshold
-} from './project/defaults';
+export { applyGrid, canonicalGrid } from './project/defaults';
 
 // Autosave retry: a transient failure (network blip / backend restart / 5xx)
 // retries with capped exponential backoff so the red "Sync error" clears itself
@@ -61,16 +50,8 @@ interface StoredDraft {
 	version: string | null;
 }
 
-// Editor → draft write contract. The settings editors use one of two patterns:
-//   1. Synchronous editors (General, OSM, Network, Population) mutate
-//      `projectStore.config.<path>` DIRECTLY. There is nothing to validate
-//      before apply, so the edit is final the moment it's made; the autosave
-//      $effect below persists it, and its cross-project `pending.id === this.id`
-//      guard prevents a debounced save from landing under a switched project.
-//   2. The Region editor assembles a region and commits it through an ASYNC
-//      preview/validate round-trip with a monotonic `applySeq` + `stillCurrent`
-//      staleness guard — needed ONLY because its validation is async, so a slow
-//      result must not clobber a newer edit (or a switched project).
+// The settings write `projectStore.config` directly, and the autosave below persists it. A
+// boundary is written once the server has read it, unless another choice or project came first.
 export class ProjectStore {
 	/** Current project id (uuid). Persisted to localStorage so the app
 	 *  resumes the same project on reload. */

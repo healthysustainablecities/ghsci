@@ -69,8 +69,8 @@ def make_project_sources(
     **overrides: Any,
 ) -> ProjectSources:
     """``ProjectSources`` with all mandatory sources filled. Pass a source to
-    override its default; ``**overrides`` covers any other field. (Processing config — ``street_network`` and the
-    accessibility-pipeline sections ``sample_points`` / ``accessibility`` /
+    override its default; ``**overrides`` covers any other field. (Processing
+    config — ``street_network`` and the accessibility-pipeline sections ``sample_points`` / ``accessibility`` /
     ``poi`` — lives on ``ProjectConfig``, not here; pass it to
     ``make_project_config``.)"""
     defaults: dict[str, Any] = {

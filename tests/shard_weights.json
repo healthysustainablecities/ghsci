@@ -550,7 +550,6 @@
  "tests/unit/test_raster_audit.py": 0.0,
  "tests/unit/test_raster_grid_canonical.py": 25.6,
  "tests/unit/test_raster_grid_loader.py": 14.3,
- "tests/unit/test_raster_pre_emit_threshold.py": 0.3,
  "tests/unit/test_raster_preflight.py": 0.0,
  "tests/unit/test_raster_spatial_metadata.py": 0.0,
  "tests/unit/test_reached_cell_means.py": 2.3,

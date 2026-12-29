@@ -126,4 +126,25 @@ test('OpenStreetMap is downloaded, or an extract of its own', async () => {
 		});
 	await screen.getByRole('radio', { name: 'Download from Geofabrik' }).click();
 	expect(projectStore.config.sources.osm?.params).toEqual({ osm_extract_source: 'Geofabrik' });
+	// The file is still there to go back to.
+	await screen.getByRole('radio', { name: 'Your own file' }).nth(1).click();
+	await expect.element(screen.getByText('turin.osm.pbf')).toBeVisible();
+	expect(projectStore.config.sources.osm?.params).toEqual({
+		source_path: '/uploads/u1/turin.osm.pbf'
+	});
+});
+
+test('a population file is still there after a look at a download', async () => {
+	const file = {
+		loader: 'raster_grid_loader',
+		preset: 'ghs_pop_2023a',
+		params: { source_path: '/uploads/u0/mine.tif' },
+		original_filename: 'mine.tif'
+	};
+	projectStore.config.sources.population = file;
+	const screen = await open();
+	await screen.getByRole('radio', { name: 'WorldPop' }).click();
+	expect(population().params).not.toHaveProperty('source_path');
+	await screen.getByRole('radio', { name: 'Your own file' }).first().click();
+	expect(population()).toEqual(file);
 });

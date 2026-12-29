@@ -6,6 +6,8 @@
 	import { OSM_METADATA, projectStore, type OsmSource } from '#lib/stores/project.svelte.js';
 
 	const source = $derived(projectStore.config.sources.osm);
+	// The file, while something else is chosen: back on it, it is still there.
+	let kept: typeof source | null = null;
 	const from = $derived(source?.params.osm_extract_source ? 'download' : 'file');
 
 	function put(params: OsmSource['params'], names?: FileNames): void {
@@ -27,7 +29,11 @@
 		{ value: 'file', label: m.source_own_file() }
 	]}
 	onchoose={(next) => {
-		if (next !== from) put(next === 'download' ? { osm_extract_source: 'Geofabrik' } : {});
+		if (next === from) return;
+		if (from === 'file') kept = $state.snapshot(source);
+		if (next === 'download') put({ osm_extract_source: 'Geofabrik' });
+		else if (kept) projectStore.config.sources.osm = kept;
+		else put({});
 	}}
 	file={from === 'file'
 		? {

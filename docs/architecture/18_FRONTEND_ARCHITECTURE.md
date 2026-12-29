@@ -228,7 +228,7 @@ src/lib/components/
   ui/                     # primitives (button, input, dialog, legend, dropzone, ...)
   map/ layers/ results/   # MapLibre shell, layer catalog + paint, results map + chart
   analysis/               # analysis side panel, indicator list, areas, downloads
-  config/ settings/       # schema-driven config forms and settings surfaces
+  config/ settings/       # the settings pages' parts
   region/ population/ osm/ gtfs/ network/ country/  # per-source editors
   indicators/ preferences/ project/ workflow/ onboarding/ nav/ auth/ admin/ widgets/
 ```
@@ -243,22 +243,15 @@ Conventions:
 **Reusable file upload (`lib/components/ui/file-dropzone/`).** A container/presentational pair,
 both region-agnostic so any feature reuses them: **`FileDropzone`** — a presentational primitive
 (native `<input type=file>` + HTML5 drag-drop, client-side type/size validation, a11y) that emits a
-`File`; **`FileUploadField`** — composes it with the upload call (`lib/api/uploads.ts`), owns the
-`idle → uploading → uploaded → error` state, and emits the stored server `path`. Its constraints
-come from the backend profile (`uploadProfilesQuery`), so client limits can't drift from what the
-server enforces. The **region "file" kind** is the first consumer
-(`<FileUploadField kind="region_boundary" …/>`); population raster / GTFS zip / config import reuse
-it unchanged.
+`File`; **`FileField`** — composes it with the upload call (`lib/api/uploads.ts`), shows the file
+the settings hold until another has arrived, and emits the stored server `path` with the file's name
+and size. Its limits come from the backend profile (`uploadProfilesQuery`), so the client's can't
+drift from the server's.
 
-**The study-area picker (`lib/components/region/`).** The second worked example of the same
-split, and the one that shows where the seam falls when a surface is bigger than one component.
-`PlaceSearch` owns a debounced query and a candidate list; `RegionMethods` owns the disclosure
-row and the upload / coordinate / paste panels; `RegionMap` mounts the shared `MapPreview` with
-the terra-draw toolbar (`RegionDrawControl`) switched on; `RegionFacts` is pure presentation
-over a region summary. `RegionEditor`
-is layout — it holds no draft state, and every child hands a finished region up to the page,
-which owns the single function that applies one. Two rules came out of building it, both worth
-copying:
+**The study area (`lib/components/region/`).** `BoundarySetting` owns the choice of where the
+boundary comes from and the single function that applies one; `PlaceSearch`, `CoordinatesForm`, the
+file field and the drawing on `RegionMap` each hand it a finished region. `RegionFacts` is pure
+presentation over a region summary. Rules worth copying:
 
 - **One map for the project pages.** The Overview and Analysis share one live map: `MapStage`,
   mounted by the root layout, moves it into the open page's `StagedMap` and keeps it, unseen,
@@ -292,12 +285,12 @@ Every setting is one entry of the registry (`src/lib/settings/registry.ts`): its
 The pages are built from the same parts, each made of the ones below it:
 
 - `ui/`: `Field` (label, hint, error), `NumberField`, `TextField`, `Select`, `Switch`, `ChoiceList`, `FileField`, `Disclosure`, `ConfirmDialog`. They know nothing of a project.
-- `components/settings/`: `SettingRow` (a field with its default, **Reset** and what a change affects), `Setting` (a registry entry by its id, read from and written to the draft), `SourceSetting` (one of a few places, or a file of one's own), `SettingsGroup` (a card, with the rarer settings under **More options**) and `SettingsPage`.
+- `components/settings/`: `Setting` (a registry entry by its id, read from and written to the draft: a field with its default, **Reset** and what a change affects), `SourceSetting` (one of a few places, or a file of one's own), `SettingsGroup` (a card, with the rarer settings under **More options**) and `SettingsPage`.
 - An editor of its own only where a setting needs one: the boundary, the grid, the population, the streets, the timetables, the user's own areas, the indicators shown.
 
 Defaults and limits are read from the served schema (`GET /config/schema`), never repeated in the web app. A value that cannot be used is held in its field and not saved; the bar at the bottom of every page (`SettingsStatusBar`) names it, or else what is missing before a run. A setting no page can change (`kind: 'file'`) is listed on its page once the project file changes it. Edits ride the store's autosave: there is no save button.
 
-A link to a setting is `settingLink(projectId, id)`, the page with the setting's id as its hash; the page scrolls to it and focuses its control. Problems of a run and of the project file lead there.
+A link to a setting is `settingLink(projectId, id)`, the page with the setting's id as its hash; the page scrolls to it and focuses it. Problems of a run and of the project file lead there.
 
 ## Map and charts
 

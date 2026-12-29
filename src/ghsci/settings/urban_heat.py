@@ -23,16 +23,6 @@ class UrbanHeatConfig(BaseModel):
     # data; ``legacy_open`` formula for formula on open copies of it.
     method: Literal["legacy_ee", "legacy_open"] = Field(
         default="legacy_ee",
-        title="Method",
-        json_schema_extra={
-            "x-ui": {
-                "advanced": True,
-                "enumNames": [
-                    "Legacy method on Earth Engine",
-                    "Legacy method on open data",
-                ],
-            }
-        },
     )
     """The Earth Engine method needs the server's Earth Engine credential."""
 
@@ -40,7 +30,5 @@ class UrbanHeatConfig(BaseModel):
         default=None,
         ge=2017,
         le=2100,
-        title="Season year",
-        json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Empty: the latest hot season that has ended, up to the target year."""

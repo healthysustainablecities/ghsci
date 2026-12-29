@@ -8,6 +8,7 @@
 		kind: string;
 		area_sqkm: number;
 		boundary_area_sqkm?: number | null;
+		utm_crs?: string | null;
 		bbox: number[];
 		centroid: number[];
 		provenance?: Record<string, unknown>;
@@ -72,6 +73,10 @@
 			{/if}
 			<dt class="text-muted-foreground">{m.region_facts_kind()}</dt>
 			<dd>{regionKindLabel(summary.kind)}</dd>
+			{#if summary.utm_crs}
+				<dt class="text-muted-foreground">{m.region_facts_utm()}</dt>
+				<dd>{summary.utm_crs}</dd>
+			{/if}
 			<dt class="text-muted-foreground">{m.region_facts_centroid()}</dt>
 			<dd class="tabular-nums">{fmt(summary.centroid[0], 4)}, {fmt(summary.centroid[1], 4)}</dd>
 			<dt class="text-muted-foreground">{m.region_facts_bbox()}</dt>

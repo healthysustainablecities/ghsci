@@ -128,7 +128,7 @@ def test_a_directed_profile_leaves_an_incident_naming_the_street_network(
 ) -> None:
     """Cycling and driving networks can be prepared but not used for indicators:
     the phase is refused at launch, and the failure screen sends the user to
-    Settings > Street network on this subtype."""
+    the project file on this subtype."""
     pid = str(uuid4())
     seed_draft(
         workflow_client,

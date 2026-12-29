@@ -55,7 +55,7 @@ pytestmark = pytest.mark.unit
 _BASE = make_project_config()
 
 # Each section's alternatives, some feeding a loader or an indicator and some
-# (a display threshold, a citation, the report) feeding none.
+# (a citation, the report) feeding none.
 _SECTIONS: dict[str, st.SearchStrategy[Any]] = {
     "region": st.sampled_from(
         [_BASE.region, RegionFromBounds(bbox=(0.0, 0.0, 0.4, 0.3))]
