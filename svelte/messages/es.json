@@ -1012,6 +1012,8 @@
 	"legend_load_failed": "No se pudo mostrar la leyenda",
 	"legend_opacity": "Opacidad de la capa",
 	"legend_range": "{low} a {high}",
+	"legend_rule_equal_counts": "Clases: el mismo número de cuadrados en cada una.",
+	"legend_rule_equal_steps": "Clases: intervalos iguales de {step}.",
 	"legend_share_over": ">{share}",
 	"legend_share_under": "<{share}",
 	"legend_show": "Mostrar la capa del indicador",

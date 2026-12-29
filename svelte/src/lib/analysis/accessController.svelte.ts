@@ -38,7 +38,8 @@ const SHARE_SCALE: ChoroplethScale = {
 	breaks: [...PERCENT_BREAKS],
 	colors: scaleColours('access', CLASSES),
 	min: 0,
-	max: 100
+	max: 100,
+	method: 'equal'
 };
 
 /** What the legend says of the squares: the short title with its unit, what a value is,

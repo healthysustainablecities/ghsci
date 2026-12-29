@@ -56,6 +56,22 @@ export function legendClasses(scale: ChoroplethScale, tally: ClassTally | null):
 	}));
 }
 
+/** What the legend can say of how its classes were cut, or null where neither holds. */
+export function legendRule({
+	breaks,
+	min,
+	max,
+	method,
+	uneven
+}: ChoroplethScale): { method: 'quantile' } | { method: 'equal'; step: number } | null {
+	if (!method || breaks.length === 0) return null;
+	if (method === 'quantile') return uneven ? null : { method };
+	const edges = [min, ...breaks, max];
+	const step = edges[1] - min;
+	const even = edges.slice(1).every((edge, i) => Math.abs(edge - edges[i] - step) < step / 1e6);
+	return even ? { method, step } : null;
+}
+
 /** What is written under the legend's bar; `at` is counted in classes along it. */
 interface LegendLimit {
 	at: number;
@@ -76,6 +92,7 @@ export function legendLimits(
 	scale: ChoroplethScale,
 	format: (value: number) => string
 ): LegendLimit[] {
+	if (scale.method === 'quantile') format = twoDecimals(scale, format);
 	const rows = legendClasses(scale, null);
 	const count = rows.length;
 	const [first, last] = [rows[0], rows[count - 1]];
@@ -97,6 +114,16 @@ export function legendLimits(
 		],
 		count
 	);
+}
+
+/** `format` with two decimals at most, unless that writes two class edges alike. */
+function twoDecimals(
+	{ min, breaks, max }: ChoroplethScale,
+	format: (value: number) => string
+): (value: number) => string {
+	const short = (value: number) => format(Math.round(value * 100) / 100);
+	const edges = [...new Set([min, ...breaks, max])];
+	return new Set(edges.map(short)).size === edges.length ? short : format;
 }
 
 /** Both ends, and from left to right each limit that touches neither the last one kept

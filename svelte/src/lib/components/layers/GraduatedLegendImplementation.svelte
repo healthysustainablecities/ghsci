@@ -20,6 +20,7 @@
 	import {
 		legendClasses,
 		legendLimits,
+		legendRule,
 		type ChoroplethScale,
 		type ClassTally
 	} from '#lib/choropleth/index.js';
@@ -89,6 +90,7 @@
 	const counted = $derived(counting || rows.some((row) => row.cells !== null));
 	const shared = $derived(counting || rows.some((row) => row.share !== null));
 	const limits = $derived(legendLimits(scale, formatBar));
+	const rule = $derived(legendRule(scale));
 	const mark = $derived(benchmark === null ? null : benchmarkMark(benchmark, scale));
 	const along = (at: number) => `${(at / rows.length) * 100}%`;
 	let expanded = $state(false);
@@ -212,6 +214,13 @@
 			{/each}
 		</div>
 	</div>
+	{#if rule}
+		<p class="text-muted-foreground text-2xs">
+			{rule.method === 'equal'
+				? m.legend_rule_equal_steps({ step: formatHeadline(rule.step) })
+				: m.legend_rule_equal_counts()}
+		</p>
+	{/if}
 	{#if expanded && !title.startsWith(fullName)}
 		<p class="text-muted-foreground text-2xs">{fullName}</p>
 	{/if}

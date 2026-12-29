@@ -247,3 +247,30 @@ test('marks a benchmark where it falls among the classes, and names it', async (
 	const mark = screen.getByTestId('legend-benchmark').element() as HTMLElement;
 	expect(parseFloat(mark.style.left)).toBeCloseTo(50, 0);
 });
+
+const RULE = /^\s*Classes:/;
+
+test('says how the classes were cut: equal steps, or equal counts', async () => {
+	const pct = fixedScaleFor('percent')!;
+	const equal = await render(GraduatedLegend, {
+		scale: choroplethScale([], pct.classification, RAMP, pct.domain),
+		...NAMED
+	});
+	await expect.element(equal.getByText('Classes: equal steps of 20.')).toBeVisible();
+	await equal.unmount();
+
+	const values = Array.from({ length: 100 }, (_, i) => i + 1);
+	const counts = await render(GraduatedLegend, {
+		scale: choroplethScale(values, { method: 'quantile', classes: 5 }, RAMP),
+		...NAMED
+	});
+	await expect
+		.element(counts.getByText('Classes: the same number of squares in each.'))
+		.toBeVisible();
+});
+
+test('says nothing of a walk, whose classes are set distances', async () => {
+	const screen = await render(GraduatedLegend, WALK);
+	await expect.element(screen.getByTestId('legend-bar')).toBeInTheDocument();
+	await expect.element(screen.getByText(RULE)).not.toBeInTheDocument();
+});

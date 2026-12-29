@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { legendClasses, legendLimits } from './legend';
+import { legendClasses, legendLimits, legendRule } from './legend';
 import { fixedScaleFor } from './fixedScales';
 import { choroplethScale, type ChoroplethScale } from './scale';
 
 const SCALE: ChoroplethScale = { breaks: [20, 40], colors: ['a', 'b', 'c'], min: 0, max: 100 };
+const RAMP = ['#440154', '#3b518b', '#21918c', '#5ec962', '#fde725'];
 
 describe('legendClasses', () => {
 	it('is one row per class, low to high, each spanning its breaks', () => {
@@ -150,5 +151,48 @@ describe('legendLimits', () => {
 			{ at: 2.5, text: '3–4' }
 		]);
 		expect(limits({ breaks: [], colors: ['z'], min: 5, max: 5 })).toEqual([{ at: 0.5, text: '5' }]);
+	});
+});
+
+describe('legendRule', () => {
+	const five = (method: 'equal' | 'quantile', values: number[], whole = false) =>
+		legendRule(choroplethScale(values, { method, classes: 5 }, RAMP, undefined, whole));
+	const spread = Array.from({ length: 100 }, (_, i) => i + 1);
+
+	it('gives the step of equal classes, and none where the steps differ', () => {
+		expect(five('equal', [0, 1])).toEqual({ method: 'equal', step: 0.2 });
+		// Whole numbers move each break up to the next one: 2, 3, 5, 6 of 0 to 7.
+		expect(five('equal', [0, 7], true)).toBeNull();
+		expect(five('equal', [3, 3])).toBeNull();
+	});
+
+	it('claims equal counts only where the classes hold them', () => {
+		expect(five('quantile', spread)).toEqual({ method: 'quantile' });
+		// The zeros get a class of their own, larger than the others.
+		expect(five('quantile', [...Array(50).fill(0), ...spread])).toBeNull();
+		// Ties leave fewer classes.
+		expect(five('quantile', [...spread, ...Array(100).fill(100)])).toBeNull();
+		expect(five('quantile', spread, true)).toBeNull();
+	});
+});
+
+describe('the limits of a quantile scale', () => {
+	const scale = (values: number[]) =>
+		choroplethScale(values, { method: 'quantile', classes: 2 }, RAMP);
+
+	it('are written with two decimals at most', () => {
+		expect(legendLimits(scale([0, 0.0988, 1]), String).map((one) => one.text)).toEqual([
+			'0',
+			'0.1',
+			'1'
+		]);
+	});
+
+	it('keep their decimals where two would write two of them alike', () => {
+		expect(legendLimits(scale([0.101, 0.104, 0.5]), String).map((one) => one.text)).toEqual([
+			'0.101',
+			'0.104',
+			'0.5'
+		]);
 	});
 });

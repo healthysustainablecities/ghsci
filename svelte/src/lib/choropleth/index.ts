@@ -13,7 +13,7 @@ export {
 	PERCENT_BREAKS,
 	percentText
 } from './fixedScales';
-export { legendClasses, legendLimits, type ClassTally } from './legend';
+export { legendClasses, legendLimits, legendRule, type ClassTally } from './legend';
 export { distributionBars, distributionLimits, type DistributionBar } from './distribution';
 export {
 	exactDistance,

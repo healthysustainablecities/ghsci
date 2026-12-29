@@ -15,6 +15,11 @@ export interface ChoroplethScale {
 	max: number;
 	whole?: boolean;
 	open?: 'above' | 'both';
+	/** How the breaks were cut; none for set limits, such as walking distances. */
+	method?: Classification['method'];
+	/** Quantile classes that do not hold equal counts: too few, whole numbers, or a
+	 *  floor in a class of its own. */
+	uneven?: boolean;
 }
 
 /** Pick `n` evenly-spaced colours from a ramp (n ≤ ramp.length keeps the ends). */
@@ -58,5 +63,16 @@ export function choroplethScale(
 	// Undivided values are one value and its float noise: named once.
 	if (!domain && breaks.length === 0) max = min;
 	const colors = sampleRamp(ramp, breaks.length + 1);
-	return { breaks, colors, min, max, whole };
+	const { method, classes } = classification;
+	const uneven =
+		method === 'quantile' &&
+		(whole || breaks.length < classes - 1 || floorShare(values) >= 1 / classes);
+	return { breaks, colors, min, max, whole, method, ...(uneven && { uneven }) };
+}
+
+/** The share of the values that are the lowest one. */
+function floorShare(values: ArrayLike<number>): number {
+	const finite = Array.from(values).filter(Number.isFinite);
+	const floor = finite.reduce((low, value) => Math.min(low, value), Infinity);
+	return finite.filter((value) => value === floor).length / finite.length;
 }
