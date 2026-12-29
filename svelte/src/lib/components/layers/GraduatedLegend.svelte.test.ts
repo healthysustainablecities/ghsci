@@ -255,4 +255,8 @@ test('marks a benchmark where it falls among the classes, and names it', async (
 	// Halfway into the third of five classes.
 	const mark = screen.getByTestId('legend-benchmark').element() as HTMLElement;
 	expect(parseFloat(mark.style.left)).toBeCloseTo(50, 0);
+	// Named next to the bar: Classes then sits on the table it opens.
+	const named = screen.getByText('Benchmark 50').element();
+	const classes = screen.getByRole('button', { name: 'Classes' }).element();
+	expect(named.compareDocumentPosition(classes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

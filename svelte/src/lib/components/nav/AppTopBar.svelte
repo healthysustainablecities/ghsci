@@ -77,6 +77,7 @@
 	const shownTabs = $derived(projectTabs.filter(({ id }) => id !== 'data' || hasData !== false));
 
 	const activeSection = $derived(activeProjectSection(page.url.pathname, route.projectId));
+	const inPreferences = $derived(page.url.pathname.startsWith('/preferences'));
 	const tabsBeside = new MediaQuery('min-width: 64rem', true);
 	// The run's signals load the first time a run is seen, and they stay: they
 	// have to see the run end. Every page's first download carries this bar, and
@@ -209,8 +210,8 @@
 				href="/preferences"
 				aria-label={m.preferences_title()}
 				title={m.preferences_title()}
-				aria-current={page.url.pathname.startsWith('/preferences') ? 'page' : undefined}
-				class={[UTILITY, 'text-muted-foreground']}
+				aria-current={inPreferences ? 'page' : undefined}
+				class={[UTILITY, inPreferences ? 'bg-accent text-foreground' : 'text-muted-foreground']}
 			>
 				<SlidersHorizontal />
 			</Button>

@@ -215,6 +215,12 @@
 			{/each}
 		</div>
 	</div>
+	{#if mark}
+		<p class="text-muted-foreground text-2xs tabular-nums">{mark.label}</p>
+	{/if}
+	{#if reference}
+		<p class="text-muted-foreground text-2xs tabular-nums">{reference}</p>
+	{/if}
 	{@render classesToggle()}
 	{#if expanded && !title.startsWith(fullName)}
 		<p class="text-muted-foreground text-2xs">{fullName}</p>
@@ -290,11 +296,5 @@
 		{#each notes as note (note)}
 			<p class="text-muted-foreground text-2xs">{note}</p>
 		{/each}
-	{/if}
-	{#if mark}
-		<p class="text-muted-foreground text-2xs tabular-nums">{mark.label}</p>
-	{/if}
-	{#if reference}
-		<p class="text-muted-foreground text-2xs tabular-nums">{reference}</p>
 	{/if}
 </div>
