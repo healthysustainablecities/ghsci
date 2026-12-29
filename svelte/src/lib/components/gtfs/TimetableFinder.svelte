@@ -16,6 +16,7 @@
 	import { FileField, type UploadedFile } from '#lib/components/ui/file-dropzone/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Card } from '#lib/components/ui/card/index.js';
+	import { Disclosure } from '#lib/components/ui/disclosure/index.js';
 	import { Field } from '#lib/components/ui/field/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -192,14 +193,15 @@
 	</ul>
 {/snippet}
 
-{#snippet unchecked(candidates: Candidate[], className: string)}
+{#snippet unchecked(candidates: Candidate[], className?: string)}
 	{#if candidates.length}
-		<details class={className}>
-			<summary class="text-muted-foreground cursor-pointer px-4 py-3 text-sm">
-				{m.gtfs_unchecked_group({ count: candidates.length })}
-			</summary>
+		<Disclosure
+			boxed
+			class={className}
+			title={m.gtfs_unchecked_group({ count: candidates.length })}
+		>
 			{@render rowList(m.gtfs_unchecked_timetables(), candidates)}
-		</details>
+		</Disclosure>
 	{/if}
 {/snippet}
 
@@ -287,12 +289,9 @@
 			{:else if !searching && !listedCurrent.length && !listedExpired.length && !unknownRows.length}
 				<p class="text-muted-foreground text-sm">{m.gtfs_none_listed()}</p>
 			{/if}
-			{@render unchecked(unknownRows, 'rounded-lg border')}
+			{@render unchecked(unknownRows)}
 			{#if wide.length}
-				<details class="rounded-lg border" bind:open={wideOpen}>
-					<summary class="text-muted-foreground cursor-pointer px-4 py-3 text-sm">
-						{m.gtfs_wide_timetables()}
-					</summary>
+				<Disclosure boxed bind:open={wideOpen} title={m.gtfs_wide_timetables()}>
 					{#if listedWide.length}
 						{@render rowList(m.gtfs_wide_timetables(), listedWide)}
 					{/if}
@@ -303,8 +302,8 @@
 					{:else if !listedWide.length && !unknownWide.length}
 						<p class="text-muted-foreground border-t px-4 py-3 text-sm">{m.gtfs_wide_none()}</p>
 					{/if}
-					{@render unchecked(unknownWide, 'border-t')}
-				</details>
+					{@render unchecked(unknownWide, 'rounded-none border-0 border-t')}
+				</Disclosure>
 			{/if}
 		{/if}
 	{/if}
