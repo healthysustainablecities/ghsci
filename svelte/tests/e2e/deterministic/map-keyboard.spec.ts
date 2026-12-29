@@ -88,11 +88,11 @@ test('the keyboard reads a cell and the legend classes', async ({ page }) => {
 	// of the residents, counted from the whole result set. The fixture's percentiles run
 	// 0 to 100, so five quantile classes break at every 20; its 63 cells with a
 	// value run from 0 to 100, with more people in each the later it is.
-	const show = legend.getByRole('button', { name: 'Show classes' });
+	const show = legend.getByRole('button', { name: 'Classes' });
 	await expect(show).toHaveAttribute('aria-expanded', 'false');
 	await tabTo(page, show);
 	await page.keyboard.press('Enter');
-	await expect(legend.getByRole('button', { name: 'Hide classes' })).toHaveAttribute(
+	await expect(legend.getByRole('button', { name: 'Classes' })).toHaveAttribute(
 		'aria-expanded',
 		'true'
 	);
@@ -166,7 +166,7 @@ test('the legend keeps its contrast in the dark theme', async ({ page }) => {
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	await expect(page.locator('html')).toHaveClass(/\bdark\b/);
 	const legend = page.getByTestId('results-legend');
-	await legend.getByRole('button', { name: 'Show classes' }).click();
+	await legend.getByRole('button', { name: 'Classes' }).click();
 	const classes = legend.getByRole('table', { name: 'Access to fresh food by class' });
 	await expect(classes.getByRole('row', { name: '0 to 20 19% 7%', exact: true })).toBeVisible();
 	for (const text of [

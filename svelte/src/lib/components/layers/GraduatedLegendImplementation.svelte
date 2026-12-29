@@ -12,7 +12,7 @@
 	// It is also where the painted layer is explained and switched off, as in Felt
 	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
 	// hides the surface while the legend stays, so it can be shown again.
-	import { Blend, Eye, EyeOff, List } from '@lucide/svelte';
+	import { Blend, ChevronDown, ChevronUp, Eye, EyeOff } from '@lucide/svelte';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
@@ -94,6 +94,20 @@
 	let expanded = $state(false);
 </script>
 
+{#snippet classesToggle()}
+	<!-- Pulled left by its padding, so the word lines up with the title and the bar. -->
+	<Button
+		variant="ghost"
+		size="xs"
+		class="-ml-2"
+		aria-expanded={expanded}
+		onclick={() => (expanded = !expanded)}
+	>
+		{m.legend_classes()}
+		{#if expanded}<ChevronUp />{:else}<ChevronDown />{/if}
+	</Button>
+{/snippet}
+
 <div class="space-y-1">
 	<!-- On a touch screen the buttons take a line of their own where the title needs the room. -->
 	<div class="flex items-start gap-0.5 pointer-coarse:flex-wrap pointer-coarse:items-center">
@@ -160,17 +174,6 @@
 					</Popover.Content>
 				</Popover.Root>
 			{/if}
-			<Button
-				variant="ghost"
-				size="icon-xs"
-				class="text-muted-foreground"
-				aria-expanded={expanded}
-				aria-label={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
-				title={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
-				onclick={() => (expanded = !expanded)}
-			>
-				<List class="size-3.5" />
-			</Button>
 		</div>
 	</div>
 	<!-- Class colours, in order — identical to the map's `step` ramp. Faded while
@@ -212,6 +215,7 @@
 			{/each}
 		</div>
 	</div>
+	{@render classesToggle()}
 	{#if expanded && !title.startsWith(fullName)}
 		<p class="text-muted-foreground text-2xs">{fullName}</p>
 	{/if}

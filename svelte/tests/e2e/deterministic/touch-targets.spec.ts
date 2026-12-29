@@ -134,7 +134,7 @@ async function buttonsStayFree(page: Page, width: number, height: number) {
 	await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
 	const legend = page.getByTestId('results-legend');
 	await expect(legend.getByText('Walking distance (km)', { exact: true })).toBeVisible();
-	await legend.getByRole('button', { name: 'Show classes' }).click();
+	await legend.getByRole('button', { name: 'Classes' }).click();
 	await expect(legend.getByRole('row')).toHaveCount(7);
 	await expect(legend.getByText(/the search limit/)).toBeVisible();
 	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
