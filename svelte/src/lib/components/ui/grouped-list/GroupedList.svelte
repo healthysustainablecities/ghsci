@@ -77,6 +77,16 @@
 	);
 	let root: HTMLElement;
 
+	// The chip row fades at the right only while it goes on that way.
+	let more = $state(false);
+	const measure = (row: Element) => (more = row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+	function watchChips(row: HTMLElement) {
+		void groups; // other groups, other chips to watch
+		const observer = new ResizeObserver(() => measure(row));
+		for (const el of [row, ...row.children]) observer.observe(el);
+		return () => observer.disconnect();
+	}
+
 	function onKey(event: KeyboardEvent) {
 		if (event.key !== '/') return;
 		if ((event.target as HTMLElement).closest('input, textarea, [contenteditable]')) return;
@@ -119,17 +129,23 @@
 	/>
 
 	{#if groups.length > 1}
-		<!-- One row that scrolls sideways: the groups never push the list down. -->
-		<div class="flex shrink-0 gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
+		<!-- One row that scrolls sideways: the groups never push the list down.
+			 On touch its padding holds the chips' 44 px touch area, which it would clip. -->
+		<div
+			class="flex shrink-0 gap-1 overflow-x-auto pb-1 [scrollbar-width:thin] data-more:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] pointer-coarse:-my-2 pointer-coarse:py-2"
+			data-more={more || undefined}
+			onscroll={(e) => measure(e.currentTarget)}
+			{@attach watchChips}
+		>
 			{#each [{ key: null, label: m.grouped_list_all(), chip: m.grouped_list_all() }, ...groups] as g (g.key ?? 'all')}
 				<button
 					type="button"
 					aria-pressed={only === g.key}
 					onclick={() => (only = g.key)}
 					class={cn(
-						'shrink-0 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap transition-colors',
+						'touch-area pointer-coarse:after:-inset-x-px pointer-coarse:after:-inset-y-2.25 h-7 shrink-0 rounded-full border px-3 text-xs whitespace-nowrap transition-colors pointer-coarse:min-w-11',
 						only === g.key
-							? 'bg-primary text-primary-foreground border-primary'
+							? 'bg-accent text-foreground border-accent font-medium'
 							: 'text-muted-foreground hover:text-foreground'
 					)}
 				>

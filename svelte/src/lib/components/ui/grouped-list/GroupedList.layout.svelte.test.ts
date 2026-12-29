@@ -25,4 +25,8 @@ test('the chips stay one row and scroll sideways when they do not fit', async ()
 	// The row scrolls instead of growing.
 	expect(row.scrollWidth).toBeGreaterThan(row.clientWidth);
 	expect(getComputedStyle(row).overflowX).toBe('auto');
+	// It fades where it goes on, and not once the last chip is reached.
+	await expect.poll(() => getComputedStyle(row).maskImage).toContain('linear-gradient');
+	row.scrollLeft = row.scrollWidth;
+	await expect.poll(() => getComputedStyle(row).maskImage).toBe('none');
 });
