@@ -48,8 +48,11 @@
 	/** A known cause has a title; of any other, only the steps are known. */
 	function title(steps: FailedStep[], shown: FailurePresentation): string {
 		const [step] = steps;
-		if (step.error_code === 'earth_engine_unavailable') return m.run_problem_satellite_title();
-		if (step.from_run_root || (shown.action !== 'retry' && step.incident_id !== null))
+		if (
+			step.from_run_root ||
+			step.error_code === 'earth_engine_unavailable' ||
+			(shown.action !== 'retry' && step.incident_id !== null)
+		)
 			return shown.title;
 		return steps.length > 1
 			? m.problem_steps_failed({ count: steps.length })
@@ -63,11 +66,20 @@
 		});
 	}
 
-	/** The first step's lines, then whatever the others of its block said differently. */
+	/** The first step's lines, then each other error of its block under its own step and
+	 *  incident. */
 	function detailsOf(steps: FailedStep[]): string[] {
-		const [first, ...rest] = steps.map((step) => technicalDetails(step, root));
-		const said = rest.flat().filter((line) => line.startsWith('Detail: '));
-		return [...new Set([...first, ...said])];
+		const [first, ...rest] = steps;
+		const said = new Set([first.technical_summary]);
+		const lines = technicalDetails(first, root);
+		for (const step of rest) {
+			if (said.has(step.technical_summary)) continue;
+			said.add(step.technical_summary);
+			lines.push(
+				...technicalDetails(step, null).filter((line) => !line.startsWith('Error code: '))
+			);
+		}
+		return lines;
 	}
 
 	let confirming = $state(false);

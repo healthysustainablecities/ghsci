@@ -248,6 +248,9 @@ test('steps stopped by Earth Engine are one block under its own title, each erro
 	await page.getByText('Technical details').click();
 	await expect.element(page.getByText('Detail: EarthEngineError: a')).toBeVisible();
 	await expect.element(page.getByText('Detail: EarthEngineError: b')).toBeVisible();
+	await expect.element(page.getByText('Step: b', { exact: true })).toBeVisible();
+	await expect.element(page.getByText('Incident: t1', { exact: true })).toBeVisible();
+	await expect.element(page.getByText('Incident: t2', { exact: true })).toBeVisible();
 });
 
 test('one step stopped by Earth Engine has the same title and is still named', async () => {

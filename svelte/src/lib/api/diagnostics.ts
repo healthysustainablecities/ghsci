@@ -281,6 +281,15 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		};
 	}
 
+	if (step.error_code === 'earth_engine_unavailable') {
+		return {
+			title: m.run_problem_satellite_title(),
+			message,
+			action: 'retry',
+			showRetry: true
+		};
+	}
+
 	// No incident: a pre-incidents run. The flags above are defaults, not
 	// findings, so nothing here is known about the database.
 	if (step.incident_id === null) {
