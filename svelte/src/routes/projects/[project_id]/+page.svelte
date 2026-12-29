@@ -169,10 +169,7 @@
 	});
 	const lastTopics = lastSeen(() => readTopics);
 	const below = $derived(lastTopics.current);
-	const hasProfile = $derived(
-		cityLine.length > 0 ||
-			!!readTopics?.topics.some(({ measures }) => measures.some(({ text }) => text !== null))
-	);
+	const hasProfile = $derived(cityLine.length > 0 || !!readTopics?.topics.length);
 	// What the project card states about the city itself.
 	const facts = $derived(cityFacts(catalog.data?.items ?? [], citySummary.data?.figures ?? []));
 
@@ -328,7 +325,7 @@
 			all.find(({ slug }) => slug === chosen) ?? all.find(({ text }) => text !== null) ?? all[0]
 		);
 	});
-	const source = $derived(measure?.map?.source ?? null);
+	const source = $derived(measure?.map.source ?? null);
 	const accessView = accessViewQuery(
 		projectId,
 		() => (source && 'access' in source ? source.access : null),

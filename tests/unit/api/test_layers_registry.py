@@ -27,7 +27,7 @@ _KNOWN_SLUGS = {
     "landsat_hot_season",
     "s2_hot_season",
 }
-_BANDS = {"ndvi_year", "heat_lst", "heat_albedo", "heat_ndvi", "heat_ndbi"}
+_BANDS = {"ndvi_year", "heat_albedo", "heat_ndvi", "heat_ndbi"}
 _HEAT = {i for i, style in LAYER_REGISTRY.items() if style.theme == "urban_heat"}
 
 

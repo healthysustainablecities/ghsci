@@ -411,7 +411,7 @@ def test_each_band_the_map_shows_of_one_composite_is_a_link(
     city: dict[str, Any],
 ) -> None:
     """Two layers of one feature type are two bands of one file."""
-    loader_file = _seed_composite(city, "landsat_hot_season", bands=["lst", "albedo"])
+    loader_file = _seed_composite(city, "s2_hot_season", bands=["ndvi", "ndbi"])
 
     keys = publish_rasters(city["pb"], city["root"]).keys
 

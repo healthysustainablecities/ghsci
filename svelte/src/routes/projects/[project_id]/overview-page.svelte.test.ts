@@ -1,6 +1,6 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import { page as screenPage } from 'vitest/browser';
+import { page as screenPage, userEvent } from 'vitest/browser';
 import '../../../app.css';
 import { QueryClient } from '@tanstack/svelte-query';
 
@@ -233,6 +233,8 @@ type Published = {
 	/** Whole-city figures besides the standard two. */
 	figures?: Record<string, number>;
 	heatWindow?: [string, string];
+	/** The raster of the temperature layer; empty when these results wrote none. */
+	temperature?: string;
 };
 
 /** A project with published whole-city results. */
@@ -293,7 +295,11 @@ function wirePublished(overall: string, options: Published = {}) {
 				data_state: 'current',
 				layers: [
 					{ type_slug: 'region' },
-					{ id: 'heat_lst', type_slug: 'landsat_hot_season', raster_url: '/lst.json' }
+					{
+						id: 'heat_lst',
+						type_slug: 'grid_cell',
+						raster_url: (options.temperature ?? '/lst.json') || null
+					}
 				]
 			});
 		if (path === '/api/v1/projects/{project_id}/indicators') {
@@ -864,7 +870,7 @@ test('the notes carry no sources while a run refuses them, and read them when it
 	phase = 'indicator_computation';
 	client.removeQueries({ queryKey: ['project-attribution'] });
 	await refresh(client, 'project-workflow-state', 'analysis-state');
-	await screen.getByRole('button', { name: 'About these figures' }).click();
+	await openNotes(screen);
 	await expect.element(screen.getByText(/Analysis run of Oct 11, 2026/)).toBeVisible();
 	phase = null;
 	await refresh(client, 'project-workflow-state', 'analysis-state');
@@ -924,10 +930,43 @@ test('each measure chosen draws its own raster, on the one map', async () => {
 	expectOneWayForward();
 });
 
+/** The page's notes are behind the information button. */
+async function openNotes(screen: Awaited<ReturnType<typeof render>>) {
+	await screen.getByRole('button', { name: 'More information' }).click();
+	await screen.getByRole('button', { name: 'About these figures' }).click();
+}
+
+test('Escape closes the notes, then the hint they opened from', async () => {
+	wirePublished('current', { results: 'current' });
+	const screen = await render(Harness, { client: new QueryClient() });
+	await openNotes(screen);
+	const notes = screen.getByRole('dialog', { name: 'About these figures' });
+	await expect.element(notes).toBeVisible();
+	await userEvent.keyboard('{Escape}');
+	await expect.element(notes).not.toBeInTheDocument();
+	const about = screen.getByRole('button', { name: 'About these figures' });
+	await expect.element(about).toHaveFocus();
+	await userEvent.keyboard('{Escape}');
+	await expect.element(about).not.toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: 'More information' })).toHaveFocus();
+});
+
+test('results from before the daily needs figure: the rest shows, and the temperature has no map', async () => {
+	wirePublished('stale', { figures: { [SURFACE]: 39.9 }, temperature: '' });
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByRole('button', { name: 'Access', exact: true })).toBeVisible();
+	expect(screen.getByRole('button', { name: 'Walkability' }).query()).toBeNull();
+	await screen.getByRole('button', { name: 'Green and heat' }).click();
+	await expect.element(screen.getByTestId('statement')).toMatchTextContent(/39\.9/);
+	// The map says that it is not available (`ProfileMap`).
+	expect(mapSources()).toEqual([null]);
+	expect(document.body.textContent).not.toContain('Not measured');
+});
+
 test('the notes: how it is measured, the run and the credits', async () => {
 	wirePublished('current', { results: 'current', figures: { [DENSITY]: 88 } });
 	const screen = await render(Harness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: 'About these figures' }).click();
+	await openNotes(screen);
 	const notes = screen.getByRole('dialog', { name: 'About these figures' });
 	await expect.element(notes.getByText(/Density: 5,700\+/)).toBeVisible();
 	await expect

@@ -1073,6 +1073,7 @@ test.describe('the app language', () => {
 		// The Overview: the city profile and its actions.
 		await spanish(ARTIFACT_SCENARIOS.current_without_map_results);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
+		await page.getByRole('button', { name: 'Más información' }).click();
 		await expect(page.getByRole('button', { name: 'Sobre estas cifras' })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Explorar los resultados' }).first()).toBeVisible();
 

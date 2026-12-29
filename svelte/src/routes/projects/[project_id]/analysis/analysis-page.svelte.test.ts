@@ -1597,7 +1597,6 @@ test('?layer= opens Analysis on that input layer, and a pick brings the indicato
 	const lst = {
 		...gridLayer,
 		id: 'heat_lst',
-		type_slug: 'landsat_hot_season',
 		name: 'Land surface temperature',
 		theme: 'urban_heat',
 		surface: true

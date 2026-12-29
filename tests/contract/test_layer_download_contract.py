@@ -51,8 +51,9 @@ def city(backend_kind: str, tmp_path: Path) -> Iterator[tuple[TestClient, Any, P
 
 
 def _store_image(root: Path) -> None:
-    """The file the map draws, its bands unnamed as the loaders write them."""
-    path = rasters_dir(root) / f"{composite_raster_key('ab' * 32, 1)}.tif"
+    """The file the map draws, its bands unnamed as the loaders write them. It is kept
+    under the band a layer draws: reflectivity, the third."""
+    path = rasters_dir(root) / f"{composite_raster_key('ab' * 32, 3)}.tif"
     path.parent.mkdir(parents=True, exist_ok=True)
     with rasterio.open(
         path,

@@ -103,7 +103,7 @@ test('two layers of one feature type both render', async () => {
 	const band = (id: string) => ({
 		...population(`/api/v1/projects/p/rasters/${id}.json`),
 		id,
-		type_slug: 'landsat_hot_season',
+		type_slug: 's2_hot_season',
 		surface: false,
 		choropleth_attribute: null
 	});
@@ -112,11 +112,11 @@ test('two layers of one feature type both render', async () => {
 		props: {
 			client: new QueryClient(),
 			editor: ManifestLayers as never,
-			props: { projectId: 'p', layers: [band('heat_lst'), band('heat_albedo')] as never, hover }
+			props: { projectId: 'p', layers: [band('heat_ndvi'), band('heat_ndbi')] as never, hover }
 		}
 	});
 	await vi.waitFor(() =>
 		expect(document.querySelectorAll('[data-layer$=":relief"]')).toHaveLength(2)
 	);
-	expect([...hover.values()].map((layer) => layer.slot)).toEqual(['heat_lst', 'heat_albedo']);
+	expect([...hover.values()].map((layer) => layer.slot)).toEqual(['heat_ndvi', 'heat_ndbi']);
 });

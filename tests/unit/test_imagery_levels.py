@@ -1,4 +1,4 @@
-"""Sentinel-2 read at a stored level, on each tile's own pixels (green index at 40 m)."""
+"""Sentinel-2 read at a stored level, on each tile's own pixels (the vegetation index at 40 m)."""
 
 from __future__ import annotations
 

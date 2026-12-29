@@ -150,7 +150,7 @@
 	"large_public_green_space": "Large public green space",
 	"access_within_500m": "Access within 500m",
 	"land_surface_temperature": "Land Surface Temperature ({units})",
-	"green_space_header": "Vegetation cover",
+	"green_space_header": "Green cover",
 	"green_space_description": "Large public green spaces can provide multiple health and environmental co-benefits by mitigating urban heat, improving air quality and biodiversity, and promoting physical activity, social interactions, and mental wellbeing. ",
 	"overall_greenery_label": "{percent} of study region land area meets the vegetation threshold of annual average NDVI ≥ 0.2",
 	"lpugs_header": "Large public green space access",

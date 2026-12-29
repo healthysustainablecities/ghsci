@@ -237,12 +237,14 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # -34 (ADR 0028): the population-weighted ones, one average in Python whatever
         # the run; their people are a layer on the grid, not rows to join.
         # -4 (ADR 0028): the regional means of grid results, which are no rows either.
-        "rollup_pushdown": 5,
+        # +1 (all daily needs): its points' mean in each cell.
+        "rollup_pushdown": 6,
         "rollup_values": 4,
         # +6 (food & drink): the regional share of each routed category.
         # -9 (heat inputs as layers): the regional figures of the nine inputs that are
         # map layers now; the temperature's stays.
-        "rollup_weighted": 31,
+        # +1 (all daily needs): its regional share.
+        "rollup_weighted": 32,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
         # +2 (S4.4): the cells the two regional intersection indicators count in.
@@ -270,12 +272,14 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # the representative-point origins read.
         # -27 (heat inputs as layers): the cells of the nine grid inputs and the areas,
         # cells and sentinel of their 9 regional and 9 area figures.
-        "feature_spatial_pushdown": 175,
+        # +5 (all daily needs): the areas, cells and sentinel of its area twins.
+        "feature_spatial_pushdown": 180,
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
         # +15 (custom areas): the sample points of the 14 means and the point count.
         # -16 (district access share): the points of the 16 ``area_pct_access_500m_*``.
         # +18 (food & drink): 3 per category, the sample points of its producers.
-        "feature_points_pushdown": 38,
+        # +1 (all daily needs): the sample points of its area mean.
+        "feature_points_pushdown": 39,
         # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
         # read, flat like the regional intersection indicators'.
         # -4 (ratios): the region row of ``pop_per_sqkm``, the network sentinel of
@@ -308,7 +312,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # -2 (squares are sample-point means): ``pct_access_500m_pt_any_score`` no
         # longer reads the OSM and GTFS grid scores, only its points' grouped mean.
         # -9 (heat inputs as layers): each of the nine area twins read its grid base.
-        "result_values_pushdown": 88,
+        # +5 (all daily needs): its three scores, and the base of its two area twins.
+        "result_values_pushdown": 93,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and
@@ -346,7 +351,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +6 (food & drink): the people of each category's area share.
         # -18 (heat inputs as layers): the nine inputs' own layer and the people of
         # their nine area twins.
-        "observation_values_pushdown": 53,
+        # +1 (all daily needs): the people of its area share.
+        "observation_values_pushdown": 54,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
         # The grid access scores group their sample points by the stored

@@ -1,4 +1,4 @@
-"""Family 3 — composite walkability scores (3 sample-point indicators, 8 grid).
+"""Family 3 — composite walkability scores (4 sample-point indicators, 8 grid).
 
 Per ``docs/architecture/11_INDICATOR_CATALOG.md`` Family 3 each
 indicator reads upstream ``IndicatorResultInput`` rows (no
@@ -10,6 +10,8 @@ and combines them via the kernel pattern that matches its formula:
 - 3.2 ``sp_daily_living_score`` — published default ``sum`` of three binary
   components (fresh_food_market + convenience + pt_any, range 0–3);
   ``weighted_mean`` of four components is opt-in.
+- 3.2b ``sp_all_daily_needs`` — 100 where all three of those scores are met,
+  else 0; its regional mean is the share of residents with all three nearby.
 - 3.3 ``sp_walkability_index`` — published default ``within_city`` z-score sum
   (vs this city's own mean/sd); ``benchmark`` (vs the bundled 25-city
   reference) is opt-in.
@@ -192,6 +194,51 @@ def sp_daily_living_score(
             "public_open_space_any": inputs["public_open_space_any"],
         },
         weights=dict(params.weights),
+    )
+
+
+#: The three daily needs, by the key of their access score.
+_DAILY_NEEDS = ("fresh_food_market", "convenience", "pt_any")
+
+
+@indicator(
+    slug="sp_all_daily_needs",
+    name="Sample point with all daily needs",
+    description=(
+        "100 where a food market, a convenience store and a public transport stop "
+        "are each within the walk of its own access score, else 0. A need met "
+        "nowhere in the city counts as not met. Read from the three scores and not "
+        "from the daily living score, whose optional weighted mean has another range."
+    ),
+    category=Topic.ACCESS,
+    version="1",
+    computation_kind="composite",
+    result_grain="sample_point",
+    result_storage="intermediate",
+    value_type="numeric",
+    unit="score_0_100",
+    valid_min=0.0,
+    valid_max=100.0,
+    aggregation_method="mean",
+    inputs={
+        key: IndicatorResultInput(
+            dependency_indicator_slug=score_slug(key), projection="values"
+        )
+        for key in _DAILY_NEEDS
+    },
+)
+def sp_all_daily_needs(
+    ctx: IndicatorContext, inputs: dict[str, Any], params: Any
+) -> IndicatorResultBatch:
+    # Under ``absent_category_score="nan"`` a need nobody can reach has no rows.
+    rows = [inputs[key] for key in _DAILY_NEEDS]
+    points = sorted(set().union(*rows))
+    return IndicatorResultBatch(
+        feature_ids=points,
+        values=[
+            100.0 if all(r.get(p, 0.0) >= 1.0 for r in rows) else 0.0 for p in points
+        ],
+        lineage_json={},
     )
 
 

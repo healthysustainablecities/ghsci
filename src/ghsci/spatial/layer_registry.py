@@ -211,20 +211,21 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         raster_band="ndvi",
         value_unit="ndvi",
     ),
-    # The ten inputs of the heat vulnerability index: four composite bands at their own
-    # resolution, then six grid layers. All cover the whole city and are off at first,
+    # The ten inputs of the heat vulnerability index: three are composite bands at their
+    # own resolution, seven are grid layers. The temperature is one of those, so that its
+    # map ends at the study area as its city figure does. All cover the whole city and are off at first,
     # under every other layer; the panel lists them in this order.
     "heat_lst": LayerStyle(
         name="Land surface temperature",
-        feature_type="landsat_hot_season",
+        feature_type=GRID,
         theme="urban_heat",
         surface=True,
-        render_as="raster",
+        render_as="fill",
         color="#dc2626",
         z_index=0,
         transport_hint="raster",
         scenario_aware=False,
-        raster_band="lst",
+        choropleth_attribute=INPUT_COLUMNS["lst"][0],
         value_unit="celsius",
         unit_label="°C",
     ),

@@ -145,30 +145,43 @@ def _build(pb: Any) -> tuple[MaterializedLayersManifest, dict[str, LayerManifest
     return manifest, by_id
 
 
-def _landsat(pb: Any, *bands: str) -> None:
-    facts = {"path": "/l/lst.tif", "layer_key": "ab" * 32, "bands": list(bands)}
-    seed_raster_layer(pb, slug="landsat_hot_season", facts=facts)
+def _composite(pb: Any, slug: str, *bands: str) -> None:
+    facts = {"path": "/l/cells.tif", "layer_key": "ab" * 32, "bands": list(bands)}
+    seed_raster_layer(pb, slug=slug, facts=facts)
 
 
 @pytest.mark.contract
 def test_two_layers_one_composite(city: Any) -> None:
-    _landsat(city, "lst", "albedo")
+    _composite(city, "s2_hot_season", "ndvi", "ndbi")
 
     manifest, by_id = _build(city)
 
-    for band, layer_id in enumerate(("heat_lst", "heat_albedo"), start=1):
-        assert by_id[layer_id].type_slug == "landsat_hot_season"
+    for band, layer_id in enumerate(("heat_ndvi", "heat_ndbi"), start=1):
+        assert by_id[layer_id].type_slug == "s2_hot_season"
         assert manifest.raster_keys[layer_id] == composite_raster_key("ab" * 32, band)
 
 
 @pytest.mark.contract
 def test_composite_layer_without_its_band_is_left_out(city: Any) -> None:
-    _landsat(city, "lst")
+    _composite(city, "s2_hot_season", "ndvi")
 
     manifest, by_id = _build(city)
 
-    assert set(by_id) == {"region", "population", "heat_lst"}
-    assert set(manifest.raster_keys) == {"population", "heat_lst"}
+    assert set(by_id) == {"region", "population", "heat_ndvi"}
+    assert set(manifest.raster_keys) == {"population", "heat_ndvi"}
+
+
+@pytest.mark.contract
+def test_temperature_is_drawn_from_the_squares(city: Any) -> None:
+    _composite(city, "landsat_hot_season", "lst", "albedo")
+    _, before = _build(city)
+    assert "heat_lst" not in before  # the image alone draws no temperature
+
+    _store(city, "lst_c")
+    manifest, by_id = _build(city)
+
+    assert by_id["heat_lst"].type_slug == "grid_cell"
+    assert manifest.raster_keys["heat_lst"] in current_raster_keys(city).keys
 
 
 @pytest.mark.contract

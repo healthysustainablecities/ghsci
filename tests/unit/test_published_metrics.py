@@ -350,8 +350,8 @@ def test_the_overview_topics_name_published_metrics() -> None:
     walks = re.findall(r"walkTo\(\s*'(\w+)'", source)
     figures = {f"pop_pct_access_500m_{key}_score" for key in walks}
     figures |= set(re.findall(r"^const [A-Z_]+ = '(\w+)';", source, re.MULTILINE))
-    maps = set(re.findall(r"gridMap\(\s*'(\w+)'", source))
+    maps = set(re.findall(r"(?:gridMap\(\s*|grid: )'(\w+)'", source))
 
-    assert len(walks) == 13
-    assert len(figures) == 18 and {("region", slug) for slug in figures} <= slugs
-    assert len(maps) == 4 and {("grid_cell", slug) for slug in maps} <= slugs
+    assert len(walks) == 12
+    assert len(figures) == 20 and {("region", slug) for slug in figures} <= slugs
+    assert len(maps) == 8 and {("grid_cell", slug) for slug in maps} <= slugs

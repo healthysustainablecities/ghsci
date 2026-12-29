@@ -240,6 +240,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "area_pct_all_daily_needs": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Plain mean of upstream 'sp_all_daily_needs' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point share with all daily needs, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "score_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "area_pop_all_cities_walkability": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -680,6 +700,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "area_pop_pct_all_daily_needs": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-area population-weighted mean of upstream 'pct_all_daily_needs': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_daily_needs'.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population share with all daily needs, per custom area",
+      "parameters_json": {},
+      "result_grain": "custom_area",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "area_pop_pct_nh_intersection_density_meets_threshold": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -1050,7 +1090,7 @@
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Regional vegetation greenness (NDVI)",
+      "name": "Regional vegetation index (NDVI)",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -1110,7 +1150,7 @@
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Grid cell vegetation greenness (NDVI)",
+      "name": "Grid cell vegetation index (NDVI)",
       "parameters_json": {},
       "result_grain": "grid_cell",
       "status": "active",
@@ -2098,6 +2138,26 @@
       "value_type": "numeric",
       "version": "2"
     },
+    "pct_all_daily_needs": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_all_daily_needs' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell share with all daily needs",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "score_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "pct_urban_heat_guhvi_class_5_most_vulnerable": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -2549,6 +2609,26 @@
       },
       "metadata_json": {},
       "name": "Population share with walkability below the 25-city median",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_all_daily_needs": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_all_daily_needs', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population share with all daily needs",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -3334,6 +3414,26 @@
       "status": "active",
       "unit": "score_0_1",
       "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_all_daily_needs": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "100 where a food market, a convenience store and a public transport stop are each within the walk of its own access score, else 0. A need met nowhere in the city counts as not met. Read from the three scores and not from the daily living score, whose optional weighted mean has another range.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample point with all daily needs",
+      "parameters_json": {},
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_100",
+      "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
       "version": "1"
@@ -4448,6 +4548,14 @@
         "weight": null
       }
     ],
+    "area_pct_all_daily_needs": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "sp_all_daily_needs",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "area_pop_all_cities_walkability": [
       {
         "dependency_role": "value",
@@ -4620,6 +4728,14 @@
       {
         "dependency_role": "value",
         "depends_on_slug": "all_cities_walkability_below_median",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "area_pop_pct_all_daily_needs": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "pct_all_daily_needs",
         "metadata_json": {},
         "weight": null
       }
@@ -4858,6 +4974,14 @@
         "weight": null
       }
     ],
+    "pct_all_daily_needs": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_all_daily_needs",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "pct_urban_heat_guhvi_class_5_most_vulnerable": [
       {
         "dependency_role": "class",
@@ -5038,6 +5162,14 @@
       {
         "dependency_role": "cell_value",
         "depends_on_slug": "all_cities_walkability_below_median",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_all_daily_needs": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_all_daily_needs",
         "metadata_json": {},
         "weight": null
       }
@@ -5280,6 +5412,26 @@
       {
         "dependency_role": "distance_m",
         "depends_on_slug": "sp_distance_restaurant_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_all_daily_needs": [
+      {
+        "dependency_role": "convenience",
+        "depends_on_slug": "sp_access_convenience_score",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "fresh_food_market",
+        "depends_on_slug": "sp_access_fresh_food_market_score",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "pt_any",
+        "depends_on_slug": "sp_access_pt_any_score",
         "metadata_json": {},
         "weight": null
       }
@@ -5749,6 +5901,56 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "sp_walkability_index",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pct_all_daily_needs": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_all_daily_needs",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "value",
@@ -7113,6 +7315,68 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "all_cities_walkability_below_median",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "area_pop_pct_all_daily_needs": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "custom_area",
+        "filters_json": {},
+        "input_alias": "areas",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "people",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_all_daily_needs",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "value",
@@ -9442,6 +9706,22 @@
         "required": false
       }
     ],
+    "pct_all_daily_needs": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_all_daily_needs",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "pct_urban_heat_guhvi_class_5_most_vulnerable": [
       {
         "asset_role": null,
@@ -10385,6 +10665,49 @@
         "required": true
       }
     ],
+    "pop_pct_all_daily_needs": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_all_daily_needs",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "pop_pct_nh_intersection_density_meets_threshold": [
       {
         "asset_role": null,
@@ -11151,6 +11474,44 @@
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_all_daily_needs": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_convenience_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "convenience",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_fresh_food_market_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "fresh_food_market",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "pt_any",
         "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,

@@ -7,6 +7,7 @@
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
 	import { exactDistance } from '#lib/choropleth/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import HelpHint from '#lib/components/ui/help-hint/HelpHint.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
@@ -44,26 +45,16 @@
 		about?: Snippet;
 	} = $props();
 
-	/** The rows a topic can have; one with more ends in a link to the rest. */
-	const ROWS = 6;
-
 	const topic = $derived(
 		topics.find(({ measures }) => measures.some(({ slug }) => slug === selected))
 	);
 	const measure = $derived(topic?.measures.find(({ slug }) => slug === selected));
-	const rows = $derived(
-		!topic || topic.measures.length <= ROWS
-			? (topic?.measures ?? [])
-			: topic.measures.slice(0, ROWS - 1)
-	);
-	/** The same number of rows in every topic, so that the card keeps its size. */
-	const held = $derived(Math.min(ROWS, Math.max(0, ...topics.map((one) => one.measures.length))));
+	const rows = $derived(topic?.measures ?? []);
 	/** Analysis, opened on what the map shows: a metric, or the input layer it draws. */
 	const exploreHref = $derived.by(() => {
-		if (!measure?.text) return analysisHref;
-		const source = measure.map?.source;
-		if (source && 'layer' in source)
-			return `${analysisHref}?layer=${encodeURIComponent(source.layer)}`;
+		if (!measure) return analysisHref;
+		const { source } = measure.map;
+		if ('layer' in source) return `${analysisHref}?layer=${encodeURIComponent(source.layer)}`;
 		return measure.metric
 			? `${analysisHref}?metric=${encodeURIComponent(measure.metric)}`
 			: analysisHref;
@@ -73,8 +64,8 @@
 
 	/** The walk from the address to what `of` measures; none for any other figure. */
 	function walkOf(of: Measure): string | null {
-		const source = of.map?.source;
-		if (!walks || !source || !('access' in source)) return null;
+		const { source } = of.map;
+		if (!walks || !('access' in source)) return null;
 		const row = walks.find(({ key }) => key === source.access);
 		if (!row) return null;
 		return row.distance_m == null
@@ -88,7 +79,7 @@
 
 <section
 	aria-labelledby="city-profile-title"
-	class="bg-card text-card-foreground flex min-w-0 flex-col border-t px-4 pb-3 md:absolute md:top-3.5 md:right-3.5 md:z-10 md:max-h-[calc(100%-1.75rem)] md:w-86 md:overflow-y-auto md:rounded-xl md:border md:pt-4 md:shadow-lg lg:w-102 lg:px-5"
+	class="bg-card text-card-foreground flex min-w-0 flex-col border-t px-4 pb-3 md:absolute md:top-3.5 md:right-3.5 md:z-10 md:h-[min(37rem,calc(100%-1.75rem))] md:w-86 md:overflow-y-auto md:rounded-xl md:border md:pt-4 md:shadow-lg lg:w-102 lg:px-5"
 >
 	<h1
 		id="city-profile-title"
@@ -102,7 +93,7 @@
 			<Skeleton class="mt-3 h-4 w-3/5" />
 			<Skeleton class="mt-4 h-10" />
 			<Skeleton class="mt-4 h-14" />
-			{#each { length: ROWS }, index (index)}
+			{#each { length: 6 }, index (index)}
 				<Skeleton class="mt-4 h-6" />
 			{/each}
 		</div>
@@ -136,8 +127,8 @@
 			</div>
 		{/if}
 		{#if measure}
-			<div class="min-h-24 py-2.5 md:max-lg:min-h-28" data-testid="statement">
-				<p class="text-sm leading-snug lg:text-[0.9375rem]" aria-live="polite">
+			<div class="flex min-h-16 items-start gap-2 py-2.5" data-testid="statement">
+				<p class="flex-1 text-sm leading-snug lg:text-[0.9375rem]" aria-live="polite">
 					{#if measure.text}
 						<span class={cn('text-xl leading-none font-semibold tracking-[-0.02em]', ACCENT)}>
 							{measure.text}
@@ -145,10 +136,9 @@
 					{/if}
 					{measure.statement}
 				</p>
-				<p class="text-muted-foreground mt-0.5 flex flex-wrap gap-x-3 text-xs">
-					{#if measure.note}<span>{measure.note}</span>{/if}
+				<HelpHint title={measure.name} content={measure.note} class="-mr-1.5 pointer-coarse:-my-2">
 					{@render about?.()}
-				</p>
+				</HelpHint>
 			</div>
 			<div
 				class="text-muted-foreground flex justify-between gap-3 border-b pb-1 text-xs"
@@ -159,65 +149,72 @@
 				<!-- Named only where every figure is one. -->
 				<span class="min-w-15 text-right">{shares && only ? m.measure_residents() : ''}</span>
 			</div>
-			<div role="group" aria-label={topic?.title} class="rows -mx-4 lg:-mx-5" style:--rows={held}>
-				{#each rows as row (row.slug)}
-					{@const chosen = row === measure}
-					{@const walk = walkOf(row)}
-					<button
-						type="button"
-						aria-pressed={chosen}
-						class={cn(
-							'row hover:bg-accent focus-visible:ring-ring w-full px-4 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-inset lg:px-5',
-							chosen && 'bg-sky-50 font-medium hover:bg-sky-50 dark:bg-sky-950/60'
-						)}
-						onclick={() => (selected = row.slug)}
-					>
-						<row.icon
-							class={cn('size-4.5', chosen ? ACCENT : 'text-muted-foreground')}
-							aria-hidden="true"
-						/>
-						<span class="truncate">{row.name}</span>
-						{#if row.text === null}
-							<span class="text-muted-foreground col-span-2 text-right text-xs">
-								{m.measure_none()}
-							</span>
-						{:else}
-							<span class="justify-self-end">
-								{#if walk}
-									<span class="sr-only">{m.address_your_walk()}</span>
-									<span class={cn('text-xs font-medium whitespace-nowrap tabular-nums', ACCENT)}>
-										{walk}
-									</span>
-								{:else if row.residents !== null && !walked}
-									<span
-										class={['dots', chosen && 'chosen']}
-										style:--share="{row.residents}%"
-										aria-hidden="true"
-									></span>
-								{/if}
-							</span>
-							<span class="text-right text-base font-semibold whitespace-nowrap tabular-nums">
-								{row.text}
-							</span>
+			<!-- Made anew for each topic, so that each starts at its top. -->
+			{#key topic?.id}
+				<div role="group" aria-label={topic?.title} class="rows -mx-4 lg:-mx-5">
+					{#each rows as row, index (row.slug)}
+						{@const chosen = row === measure}
+						{@const walk = walkOf(row)}
+						{#if row.heading && row.heading !== rows[index - 1]?.heading}
+							<h2
+								class="heading bg-muted text-foreground px-4 text-[0.8125rem] font-semibold lg:px-5"
+							>
+								{row.heading}
+							</h2>
 						{/if}
-					</button>
-				{/each}
-				{#if topic && topic.measures.length > ROWS}
-					<a
-						href={analysisHref}
-						class="row px-4 text-sm text-sky-700 hover:underline lg:px-5 dark:text-sky-400"
-					>
-						<ArrowRight class="size-4.5" aria-hidden="true" />
-						<span>{m.measure_more({ count: topic.measures.length - rows.length })}</span>
-					</a>
-				{/if}
-			</div>
+						<button
+							type="button"
+							aria-pressed={chosen}
+							class={cn(
+								'row hover:bg-accent focus-visible:ring-ring w-full px-4 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-inset lg:px-5',
+								chosen && 'bg-sky-50 font-medium hover:bg-sky-50 dark:bg-sky-950/60'
+							)}
+							onclick={() => (selected = row.slug)}
+						>
+							<row.icon
+								class={cn('size-4.5', chosen ? ACCENT : 'text-muted-foreground')}
+								aria-hidden="true"
+							/>
+							<!-- Over the columns this row leaves empty. -->
+							<span
+								class={cn(
+									'leading-tight',
+									row.text === null ? 'col-span-3' : row.residents === null && 'col-span-2'
+								)}
+							>
+								{row.name}
+							</span>
+							{#if row.residents !== null}
+								<span class="justify-self-end">
+									{#if walk}
+										<span class="sr-only">{m.address_your_walk()}</span>
+										<span class={cn('text-xs font-medium whitespace-nowrap tabular-nums', ACCENT)}>
+											{walk}
+										</span>
+									{:else if !walked}
+										<span
+											class={['dots', chosen && 'chosen']}
+											style:--share="{row.residents}%"
+											aria-hidden="true"
+										></span>
+									{/if}
+								</span>
+							{/if}
+							{#if row.text !== null}
+								<span class="text-right text-base font-semibold whitespace-nowrap tabular-nums">
+									{row.text}
+								</span>
+							{/if}
+						</button>
+					{/each}
+				</div>
+			{/key}
 		{:else}
 			<p class="py-2 text-xs">{@render about?.()}</p>
 		{/if}
 	{/if}
 
-	<div class="flex flex-wrap items-center gap-2 border-t pt-3">
+	<div class="mt-auto flex flex-wrap items-center gap-2 border-t pt-3">
 		<Button
 			href={exploreHref}
 			class="flex-auto px-2.5"
@@ -237,7 +234,6 @@
 <style>
 	.rows {
 		--row: 2.625rem;
-		min-height: calc(var(--rows) * var(--row));
 	}
 
 	.row {
@@ -245,7 +241,35 @@
 		grid-template-columns: 1.25rem minmax(0, 1fr) auto 3.75rem;
 		gap: 0.75rem;
 		align-items: center;
-		height: var(--row);
+		min-height: var(--row);
+		padding-block: 0.25rem;
+	}
+
+	.heading {
+		display: flex;
+		align-items: center;
+		height: 1.875rem;
+	}
+
+	/* Over the map the card has one size and its list alone scrolls, under the heading of
+	   what is in view; its foot fades for as long as there is more. */
+	@media (min-width: 48rem) {
+		.rows {
+			flex: 1 1 0;
+			min-height: calc(2 * var(--row));
+			overflow-y: auto;
+			overscroll-behavior: contain;
+			scrollbar-width: thin;
+			padding-bottom: 1.25rem;
+			scroll-padding: 1.875rem 0 1.25rem;
+			mask: linear-gradient(to top, transparent, #000 1.5rem);
+		}
+
+		.heading {
+			position: sticky;
+			top: 0;
+			z-index: 1;
+		}
 	}
 
 	/* Ten dots, filled for as many residents of ten: the last one in part. */

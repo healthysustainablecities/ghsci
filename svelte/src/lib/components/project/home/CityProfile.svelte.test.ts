@@ -1,6 +1,7 @@
 import '../../../../app.css';
 import { render } from 'vitest-browser-svelte';
-import { beforeAll, expect, test } from 'vitest';
+import { createRawSnippet } from 'svelte';
+import { beforeEach, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import type { CityFigure } from '#lib/api/citySummary.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
@@ -15,6 +16,7 @@ const FOOD = 'pop_pct_access_500m_fresh_food_market_score';
 const STOP = 'pop_pct_access_500m_pt_any_score';
 const PARK = 'pop_pct_access_500m_public_open_space_large_score';
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
+const INDEX = 'pop_walkability';
 const HEAT = 'pop_pct_urban_heat_guhvi_class_5_most_vulnerable';
 const SURFACE = 'pop_urban_heat_land_surface_temp_c';
 const FIGURES: CityFigure[] = [
@@ -23,13 +25,39 @@ const FIGURES: CityFigure[] = [
 	{ slug: STOP, value: 77.12, reference: { p25: 63.15, p50: 86.45, p75: 91.4 } },
 	{ slug: FOOD, value: 56.35 },
 	{ slug: PARK, value: 41.88 },
-	{ slug: DENSITY, value: 65.16 }
+	{ slug: DENSITY, value: 65.16 },
+	{ slug: HEAT, value: 12.4 }
 ];
 const metric = (slug: string, display: ProjectMetric['display'] = 'shown') =>
 	({ key: `key-${slug}`, display, grains: [{ grain: 'region', slug }] }) as ProjectMetric;
 const topics = topicViews({
-	metrics: [metric(FOOD), metric(HEAT)],
+	metrics: [metric(FOOD), metric(INDEX)],
 	figures: FIGURES,
+	heatWindow: null,
+	config: defaultProjectDraft(),
+	outdated: false
+});
+/** Every entry of Access, of four headings. */
+const twelve = topicViews({
+	metrics: [],
+	figures: [
+		...[
+			'fresh_food_market',
+			'convenience',
+			'pt_any',
+			'pt_gtfs_freq_20',
+			'public_open_space_any',
+			'public_open_space_large',
+			'restaurant',
+			'cafe',
+			'fast_food',
+			'bar',
+			'pub',
+			'food_court'
+		].map((key) => ({ slug: `pop_pct_access_500m_${key}_score`, value: 50 })),
+		{ slug: DENSITY, value: 65.16 },
+		{ slug: INDEX, value: 0.02 }
+	],
 	heatWindow: null,
 	config: defaultProjectDraft(),
 	outdated: false
@@ -57,7 +85,7 @@ const props = {
 	analysisHref: '/projects/p1/analysis'
 };
 // The card over the map, not under it.
-beforeAll(() => page.viewport(1280, 800));
+beforeEach(() => page.viewport(1280, 800));
 
 const rows = () =>
 	[...document.querySelectorAll('.rows button')].map((row) =>
@@ -104,18 +132,117 @@ test('nothing below the choice moves with it', async () => {
 	}
 });
 
-test('a measure without a figure says so, and opens Analysis on nothing', async () => {
+const list = () => document.querySelector<HTMLElement>('.rows')!;
+const card = () => list().closest('section')!;
+const headings = () => [...list().querySelectorAll('h2')].map((one) => one.textContent?.trim());
+
+test('Access names its groups; the other topics have no headings', async () => {
 	const screen = await render(CityProfile, props);
-	const analysis = screen.getByRole('link', { name: 'Explore results' });
-	await expect
-		.element(analysis)
-		.toHaveAttribute('href', `/projects/p1/analysis?metric=key-${FOOD}`);
-	await screen.getByRole('button', { name: 'Green and heat' }).click();
-	expect(rows()).toEqual(['Heat vulnerability Not measured']);
+	expect(headings()).toEqual(['Daily needs', 'Public transport', 'Open space']);
+	await screen.getByRole('button', { name: 'Walkability' }).click();
+	expect(headings()).toEqual([]);
+});
+
+test('what explains a figure is shown on demand', async () => {
+	const about = createRawSnippet(() => ({ render: () => '<button>About the page</button>' }));
+	const screen = await render(CityProfile, { ...props, about });
+	const note = screen.getByText('Supermarket, grocer, bakery, butcher or market');
+	expect(note.query()).toBeNull();
+	expect(screen.getByRole('button', { name: 'About the page' }).query()).toBeNull();
+	await screen.getByRole('button', { name: 'More information' }).click();
+	await expect.element(note).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'About the page' })).toBeVisible();
+});
+
+test('the card has one size, and only its list scrolls', async () => {
+	const screen = await render(CityProfile, { ...props, topics: twelve });
+	const size = () => {
+		const { top, height, width } = card().getBoundingClientRect();
+		return { top, height, width };
+	};
+	const before = size();
+	expect(before.height).toBe(592);
+	expect(rows()).toHaveLength(12);
+	expect(list().scrollHeight).toBeGreaterThan(list().clientHeight);
+	expect(card().scrollHeight).toBe(card().clientHeight);
+	await screen.getByRole('button', { name: 'Walkability' }).click();
+	expect(rows()).toHaveLength(2);
+	expect(size()).toEqual(before);
+});
+
+test('the heading of what is in view stays at the top of the list', async () => {
+	await page.viewport(1280, 420);
+	await render(CityProfile, { ...props, topics: twelve });
+	list().scrollTop = list().scrollHeight;
+	const last = [...list().querySelectorAll('h2')].at(-1)!;
+	expect(last.textContent).toMatch('Eating out');
+	const offset = last.getBoundingClientRect().top - list().getBoundingClientRect().top;
+	expect(Math.abs(offset)).toBeLessThanOrEqual(1);
+});
+
+test('a new topic starts at its top', async () => {
+	const screen = await render(CityProfile, { ...props, topics: twelve });
+	list().scrollTop = 200;
+	await screen.getByRole('button', { name: 'Walkability' }).click();
+	await screen.getByRole('button', { name: 'Access', exact: true }).click();
+	expect(list().scrollTop).toBe(0);
+});
+
+test('a map without a figure: its name alone, and Analysis opens on it', async () => {
+	const screen = await render(CityProfile, {
+		...props,
+		topics: topicViews({
+			metrics: [metric(INDEX)],
+			figures: [{ slug: INDEX, value: 0.02 }],
+			heatWindow: null,
+			config: defaultProjectDraft(),
+			outdated: false
+		}),
+		selected: INDEX
+	});
+	expect(rows()).toEqual(['Walkability index']);
 	await expect
 		.element(screen.getByTestId('statement'))
-		.toMatchTextContent(/Heat vulnerability has not been measured in this project\./);
-	await expect.element(analysis).toHaveAttribute('href', '/projects/p1/analysis');
+		.toMatchTextContent(/^Blue areas are more walkable/);
+	await expect
+		.element(screen.getByRole('link', { name: 'Explore results' }))
+		.toHaveAttribute('href', `/projects/p1/analysis?metric=key-${INDEX}`);
+});
+
+test('a low window: two rows still show, and the card scrolls to its foot', async () => {
+	await page.viewport(1280, 420);
+	const screen = await render(CityProfile, { ...props, topics: twelve });
+	const [row] = list().querySelectorAll('button');
+	expect(list().clientHeight).toBeGreaterThanOrEqual(2 * row.offsetHeight);
+	card().scrollTop = card().scrollHeight;
+	const link = screen.getByRole('link', { name: 'Explore results' }).element();
+	expect(link.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+		card().getBoundingClientRect().bottom
+	);
+});
+
+test('on a phone the page scrolls, not the list', async () => {
+	await page.viewport(375, 812);
+	await render(CityProfile, { ...props, topics: twelve });
+	expect(getComputedStyle(list()).overflowY).toBe('visible');
+	expect(list().clientHeight).toBe(list().scrollHeight);
+	expect(card().clientHeight).toBe(card().scrollHeight);
+});
+
+test('a long name wraps', async () => {
+	const [access] = twelve;
+	const [first, ...rest] = access.measures;
+	const name = 'Regular public transport with a rather long name';
+	await render(CityProfile, {
+		...props,
+		topics: [{ ...access, measures: [{ ...first, name }, ...rest] }]
+	});
+	const [row, next] = list().querySelectorAll('button');
+	const words = [...row.querySelectorAll('span')].find((one) => one.textContent === name)!;
+	expect(words.scrollWidth).toBeLessThanOrEqual(words.clientWidth);
+	expect(words.offsetHeight).toBeGreaterThan(20);
+	expect(row.offsetHeight).toBeGreaterThanOrEqual(words.offsetHeight);
+	expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(next.getBoundingClientRect().top);
 });
 
 test('dots draw the shares, and give way to the walks from an address', async () => {
@@ -134,21 +261,6 @@ test('dots draw the shares, and give way to the walks from an address', async ()
 	// Another topic's figures are no walks: they keep their dots.
 	await screen.getByRole('button', { name: 'Walkability' }).click();
 	expect(document.querySelectorAll('.dots')).toHaveLength(1);
-});
-
-test('a topic of more than six measures ends in a link to the rest', async () => {
-	const [access] = topics;
-	const many = Array.from({ length: 8 }, (_, index) => ({
-		...access.measures[0],
-		slug: `m${index}`
-	}));
-	const screen = await render(CityProfile, {
-		...props,
-		topics: [{ ...access, measures: many }],
-		selected: 'm0'
-	});
-	expect(rows()).toHaveLength(5);
-	await expect.element(screen.getByRole('link', { name: '3 more in Analysis' })).toBeVisible();
 });
 
 test('report and Analysis; Analysis is the next action unless a banner has one', async () => {
@@ -204,5 +316,5 @@ test('a hidden metric leaves the figures but not the facts', () => {
 		[metric(STOP, 'hidden'), metric(DENSITY, 'hidden'), metric('region_population', 'hidden')],
 		FIGURES
 	).map((figure) => figure.slug);
-	expect(shown).toEqual(['region_population', 'region_area_sqkm', FOOD, PARK]);
+	expect(shown).toEqual(['region_population', 'region_area_sqkm', FOOD, PARK, HEAT]);
 });

@@ -89,13 +89,14 @@ test('one row, and one file, for each feature type', async () => {
 		withLayers([
 			population,
 			entry('heat_pop_density', 'grid_cell', 'Population density around each square'),
-			entry('heat_lst', 'landsat_hot_season', 'Land surface temperature', 'raster'),
+			entry('heat_lst', 'grid_cell', 'Land surface temperature'),
 			entry('heat_albedo', 'landsat_hot_season', 'Surface reflectivity', 'raster')
 		])
 	);
 	const grid = screen.getByRole('checkbox', { name: 'Population and heat index inputs' });
 	const landsat = screen.getByRole('checkbox', {
-		name: 'Land surface temperature, Surface reflectivity'
+		// The image holds the temperature too, though only its reflectivity is drawn.
+		name: 'Land surface temperature and reflectivity'
 	});
 	await expect.element(landsat).toBeVisible();
 	// The satellite image says what it is; the grid's row keeps its count.

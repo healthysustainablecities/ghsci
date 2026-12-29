@@ -1330,6 +1330,25 @@ misread. A reviewed method should keep 0; legacy does not, and the parity versio
 cannot show a missing score where the category is really absent would argue for keeping 0 in a reviewed method and for a flag on
 the null (the lineage reason is already there), never in `legacy_v4_16`.
 
+## All daily needs nearby counts the people who have all three, not the average number of needs
+
+**What we do.** `sp_all_daily_needs` is 100 at a sample point where a food market, a convenience store and a public
+transport stop are each within the walk of its own access score, else 0. A grid cell's figure is the mean over its
+sample points, so the share of its street points with all three. The city's is the population-weighted mean of the
+cells, `pop_pct_all_daily_needs`. Each need follows its own walking distance, whatever the project set. A need nobody
+in the city can reach counts as not met, so the share is 0.
+
+**Why.** The daily living score averages how many of the three are near. Its city figure, a number between 0 and 3,
+does not say how many people have what they need: 2 is everyone with two, or two thirds with all three and the rest
+with none. A share of residents reads without explanation and compares with the access shares beside it.
+
+**The alternative.** Read it off `sp_daily_living_score` as "equal to 3". That score has an optional weighted mean of
+four components, with another range. Under `absent_category_score="nan"` it also skips a category that is missing
+everywhere, so its highest value there is 2 and nobody would ever have all three. Reading the three scores directly
+gives the same answer in every setting.
+
+**What would change our mind.** A published definition of daily needs with other or more places.
+
 ## Large open space and frequent service have sample-point distances and scores again
 
 **What we do.** Under every methodology, the sample-point distance and score for three destination categories run
@@ -2368,7 +2387,7 @@ that readers take the finer input maps for the scale of the index.
 
 ## Heat reads the 40 m averages each file keeps, and each sensor on its own pixels
 
-**What we do.** The default heat method reads Sentinel-2 as the green index does (`sentinel2.index_pass_on_tiles`): red,
+**What we do.** The default heat method reads Sentinel-2 as the vegetation index does (`sentinel2.index_pass_on_tiles`): red,
 near infrared and short-wave infrared from the 40 m average each band's file keeps on Earth Search, the scene
 classification at its own 20 m, every tile on its own pixels. A 40 m pixel counts in a pass only when all four
 classification pixels under it are clear and not water. Landsat is read on each scene's own 30 m pixels. Both go block by
@@ -2395,7 +2414,7 @@ tile's corner, so the replica of legacy (`legacy_ee`, still to come) builds Eart
 pixels, and from Landsat's own pixels.
 
 **The alternative.** 20 m, the classification's own pixel, which loses no shoreline pixel (below). It costs two and a
-half times the download (London: 4.5 GB against 1.8 GB), and its red and near-infrared blocks are not the green index's,
+half times the download (London: 4.5 GB against 1.8 GB), and its red and near-infrared blocks are not the vegetation index's,
 so one band would be downloaded at two levels. 10 m is the earlier read. For Landsat, the earlier read warped every file
 remotely onto a grid on multiples of 30 m and kept nothing; Landsat's pixel corners sit on odd multiples of 15 m, so
 that grid resampled every scene by half a pixel.
@@ -2449,8 +2468,8 @@ on the scenes' own grid), so a read that gets worse is seen. They are not the ma
 
 Speed and reuse, same day, empty block store, imagery only: Greater London's real boundary
 (1,595 km², 324 Sentinel-2 and 24 Landsat scenes) in 265 s (Sentinel-2 192 s, Landsat 71 s), 1.8 GB downloaded, where a
-London-size area took 69 minutes; Las Palmas in 22 s. After the green index, heat's only Sentinel-2 download is
-short-wave infrared (65 blocks for Las Palmas); after heat, the green index downloads 242 of its 382 blocks, the ones
+London-size area took 69 minutes; Las Palmas in 22 s. After the vegetation index, heat's only Sentinel-2 download is
+short-wave infrared (65 blocks for Las Palmas); after heat, the vegetation index downloads 242 of its 382 blocks, the ones
 heat had not fetched.
 
 **What would change our mind.** A use of the index at the shoreline, where the pixels 40 m leaves out matter: then 20 m
