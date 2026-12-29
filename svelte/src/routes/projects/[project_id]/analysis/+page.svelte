@@ -35,7 +35,10 @@
 	import AnalysisSidePanel, {
 		type SideView
 	} from '#lib/components/analysis/AnalysisSidePanel.svelte';
-	import AccessDistanceControl from '#lib/components/analysis/AccessDistanceControl.svelte';
+	import AccessDistanceControl, {
+		accessSentence
+	} from '#lib/components/analysis/AccessDistanceControl.svelte';
+	import { headlinePercent } from '#lib/components/layers/shareText.js';
 	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 	import * as msg from '#lib/paraglide/messages.js';
 	import GraduatedLegend from '#lib/components/layers/GraduatedLegend.svelte';
@@ -298,6 +301,21 @@
 		results.selectedFamilyKey ? marks.get(results.selectedFamilyKey) : undefined
 	);
 	const selectedFailed = $derived(selectedMark === 'failed');
+	/** On a phone the legend says the share within the chosen distance, and the control no
+	 *  longer does. Null without a legend card to say it in: the control keeps it. */
+	const headline = $derived.by(() => {
+		const legend = areaFrame ? !areaFrame.summary.file_overlaps : !!picture && !selectedFailed;
+		const answer = access.answer;
+		if (!legend || !showAccessControl || accessMode !== 'within' || answer?.mode !== 'within')
+			return null;
+		const share = answer.view.groups[0]?.value;
+		if (typeof share !== 'number') return null;
+		return {
+			text: accessSentence(headlinePercent(share), answer.threshold, answer.view.destination),
+			// The last one stays, dimmed, while the next is read.
+			reading: access.current === null
+		};
+	});
 	/** The painted metric's distribution is on the map, where the access control
 	 *  goes: the server gives an access metric none, so they never meet. */
 	const distribution = $derived(
@@ -348,6 +366,17 @@
 		{marks}
 		muted={incomplete}
 	/>
+{/snippet}
+
+{#snippet headlineSentence()}
+	{#if headline}
+		<p
+			data-testid="legend-headline"
+			class={['phone:block mb-1.5 hidden text-xs', headline.reading && 'dim-late']}
+		>
+			{headline.text}
+		</p>
+	{/if}
 {/snippet}
 
 {#snippet layersControl()}
@@ -471,6 +500,7 @@
 					}}
 					view={(accessMode === 'within' && access.answer?.view) || controlled.view}
 					tally={controlled.mode === 'distance' ? controlled.view.classes : null}
+					figureInLegend={!!headline}
 					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
 				/>
 			{/if}
@@ -550,6 +580,7 @@
 						data-testid="areas-legend"
 						class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md"
 					>
+						{@render headlineSentence()}
 						<GraduatedLegend
 							scale={areaFrame.scale}
 							classes={areaTally(areas.rows, areaFrame.scale)}
@@ -590,6 +621,7 @@
 						squares.switching && 'dim-late'
 					]}
 				>
+					{@render headlineSentence()}
 					<GraduatedLegend
 						{...picture.legend}
 						scale={picture.paint.scale}

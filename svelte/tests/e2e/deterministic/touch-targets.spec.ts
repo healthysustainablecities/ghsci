@@ -247,6 +247,27 @@ test('a touch screen wider than a phone has the step buttons too', async ({ page
 	expect((await bar.getByRole('slider').boundingBox())!.width).toBeGreaterThanOrEqual(28);
 });
 
+for (const [width, height, touch, inLegend] of [
+	[375, 667, true, true],
+	[768, 700, true, true],
+	[375, 667, false, true],
+	[1280, 720, false, false]
+] as const)
+	test.describe(`${width} px, ${touch ? 'touch' : 'mouse'}`, () => {
+		test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+		test('says the headline figure once', async ({ page }) => {
+			await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+			await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
+			const sentence = page.getByTestId('results-legend').getByTestId('legend-headline');
+			await expect(sentence).toHaveText(/% of residents live within/);
+			const figure = page
+				.locator('[data-slot="map-range-control"]')
+				.getByRole('button', { name: /^[\d.]+%$/ });
+			await expect(sentence).toBeVisible({ visible: inLegend });
+			await expect(figure).toBeVisible({ visible: !inLegend });
+		});
+	});
+
 test("what the map says stands below the access map's bar", async ({ page }) => {
 	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
 	await page.setViewportSize({ width: 375, height: 667 });

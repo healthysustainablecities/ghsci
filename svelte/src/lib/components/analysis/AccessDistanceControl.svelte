@@ -1,4 +1,23 @@
 <script module lang="ts">
+	import * as msg from '#lib/paraglide/messages.js';
+	import { formatNumber } from '#lib/utils.js';
+
+	/** The headline figure as a sentence: in the control's details, and on a phone in the
+	 *  legend. `mark` wraps the two figures. */
+	export const accessSentence = (
+		share: string,
+		distance: number,
+		destination: string,
+		mark = (figure: string) => figure
+	) =>
+		msg.access_threshold_explanation({
+			share: mark(share),
+			distance: mark(`${formatNumber(distance)} m`),
+			minutes: walkMinutes(distance),
+			destination
+		});
+	const walkMinutes = (distance: number) => Math.round(distance / 80);
+
 	// Declared once, so that the chart is in place at once the next time.
 	const loadChart = () => import('#lib/components/results/DistributionChart.svelte');
 </script>
@@ -28,8 +47,7 @@
 	import MapControlBar from '#lib/components/map/MapControlBar.svelte';
 	import MapRangeControl from '#lib/components/map/MapRangeControl.svelte';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
-	import * as msg from '#lib/paraglide/messages.js';
-	import { cn, formatNumber } from '#lib/utils.js';
+	import { cn } from '#lib/utils.js';
 
 	let {
 		access,
@@ -37,6 +55,7 @@
 		onMode,
 		view,
 		tally,
+		figureInLegend = false,
 		class: className
 	}: {
 		access: AccessController;
@@ -48,6 +67,8 @@
 		view: AccessAnswer['view'];
 		/** The residents per bar of the walking map on screen; null while it is another. */
 		tally: ClassTally | null;
+		/** The legend says the figure wherever the phone layout applies. */
+		figureInLegend?: boolean;
 		class?: string;
 	} = $props();
 
@@ -58,7 +79,6 @@
 
 	const share = $derived(access.current?.view.groups[0]?.value);
 	const metres = (distance: number) => `${formatNumber(distance)} m`;
-	const minutes = (distance: number) => Math.round(distance / 80);
 
 	const title = $derived(msg.access_chart_title({ destination: view.destination }));
 	/** Undefined while it is read, null when there are no residents to count. */
@@ -145,19 +165,23 @@
 		max={view.horizon_m}
 		step={ACCESS_STEP_M}
 		stops={[400, 800, 1200, 1600, 2000]}
-		format={(v) => (roomy.current ? `${metres(v)} · ${minutes(v)} min` : metres(v))}
+		format={(v) => (roomy.current ? `${metres(v)} · ${walkMinutes(v)} min` : metres(v))}
 		readout={share === undefined ? null : share === null ? '—' : headlinePercent(share)}
 		widestReadout={headlinePercent(100)}
 		explanation={share == null
 			? null
-			: msg.access_threshold_explanation({
-					share: `<b>${headlinePercent(share)}</b>`,
-					distance: `<b>${metres(value)}</b>`,
-					minutes: minutes(value),
-					destination: view.destination
-				})}
+			: accessSentence(
+					headlinePercent(share),
+					value,
+					view.destination,
+					(figure) => `<b>${figure}</b>`
+				)}
 		onCommit={(v) => access.set(v)}
-		class={cn(bar, 'phone:gap-0.5 phone:pr-2 phone:pl-1')}
+		class={cn(
+			bar,
+			'phone:gap-0.5 phone:pr-2 phone:pl-1',
+			figureInLegend && 'phone:[&>:last-child]:hidden'
+		)}
 		ariaLabel={msg.access_view_threshold({ distance: formatNumber(value) })}
 		lessLabel={msg.access_step_less({ metres: formatNumber(ACCESS_STEP_M) })}
 		moreLabel={msg.access_step_more({ metres: formatNumber(ACCESS_STEP_M) })}
