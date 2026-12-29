@@ -44,7 +44,8 @@ def _transport(bodies: dict[str, bytes], seen: list[str]) -> httpx.MockTransport
         seen.append(url)
         if url == _MOBILITYDB_FEEDS_CSV:
             return httpx.Response(200, text=_CSV)
-        return httpx.Response(200, content=bodies[url.split("/")[3]])
+        body = bodies[url.split("/")[3]]
+        return httpx.Response(200, content=body) if body else httpx.Response(403)
 
     return httpx.MockTransport(handler)
 
@@ -373,3 +374,20 @@ def test_one_owner_reads_the_shared_copy_of_a_link(tmp_path: Path) -> None:
     assert _resolve(params)["link-1"].identity_sha256 == pinned.identity_sha256
     assert seen == []
     catalog.close()
+
+
+def test_retry_after_refusal_cannot_replace_the_pinned_timetable(
+    tmp_path: Path,
+) -> None:
+    cache = tmp_path / "cache"
+    params = _params(cache, _mdb("a"))
+    original = {"a": b"PK-original"}
+    pinned = _resolve(_download_all(params, original))
+    shutil.rmtree(cache)
+    with pytest.raises(_download.DownloadHTTPError) as denied:
+        _download_all(params, {"a": b""}, pinned=pinned)
+    assert denied.value.status_code == 403
+    with pytest.raises(SourcePinUnavailable):
+        _download_all(params, {"a": b"PK-new"}, pinned=pinned)
+    assert not list(cache.rglob("*.zip"))
+    assert _resolve(_download_all(params, original, pinned=pinned), pinned) == pinned

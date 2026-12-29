@@ -35,7 +35,7 @@ test('a source the project was prepared from that is gone asks for a source upda
 	});
 	expect(gone.title).toBe('A source this project was prepared from is gone');
 	expect(gone.message).toBe(
-		"The OpenStreetMap extract this project was prepared from is no longer available. Choose Check for source updates in the run button's menu to move to the current one; results will change."
+		'The OpenStreetMap extract this project was prepared from is no longer available. Choose Get newer data and update only if you want to use the current version. Results may change.'
 	);
 	expect(gone.action).toBe('update');
 	expect(gone.showRetry).toBe(false);
@@ -66,4 +66,26 @@ test('a run-scoped failure keeps the source its incident names', () => {
 		diagnostic_context: { dataset: 'Population' }
 	} as unknown as Incident;
 	expect(runScopedStep(incident).dataset).toBe('Population');
+});
+
+test('a refused timetable points to its settings, while an interruption keeps retry', () => {
+	const source = {
+		...step,
+		node_ref: 'derived.gtfs.download',
+		error_code: 'source_fetch_failed',
+		error_subtype: 'source_access_denied'
+	};
+	const refused = failurePresentation(source);
+	expect(refused.settings?.id).toBe('timetables');
+	expect(refused.message).toContain('refused');
+	expect(
+		failurePresentation({ ...source, node_ref: 'OpenStreetMap.osm.download' }).settings
+	).toBeUndefined();
+	const interrupted = failurePresentation({ ...source, error_subtype: 'source_interrupted' });
+	expect(interrupted.showRetry).toBe(true);
+	expect(interrupted.message).toContain('Run again');
+	expect(failurePresentation({ ...source, error_subtype: 'source_unavailable' }).message).toContain(
+		'later'
+	);
+	expect(failurePresentation({ ...source, error_subtype: null }).message).toBe(source.user_message);
 });

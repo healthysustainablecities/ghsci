@@ -87,14 +87,15 @@ export function createProjectRun(projectId: string) {
 	const allowed = $derived(workspace.data?.actions ?? []);
 	const canLaunch = $derived(LAUNCHES.some((action) => allowed.includes(action)));
 
-	// The step rows of a run going are read while someone looks at them; those of a run
-	// that ended are read once, as they say what it left out.
+	// A required download can fail while preparation continues. The header needs
+	// those steps even with Details closed. Later phases poll details only when watched.
 	const watching = $derived(
 		currentRun.panelOpen || activeProjectSection(page.url.pathname, projectId) === 'analysis'
 	);
 	const detail = workflowRunDetailQuery(
 		() => observed?.workflow_run_id ?? null,
-		() => watching || !running
+		() =>
+			watching || !running || activePhase(active?.phases ?? [])?.phase_key === 'data_preparation'
 	);
 	const history = runHistoryQuery(id, () => observed?.workflow_run_id ?? null);
 	// Where the failed dots come from: the latest run that computed indicators, so a later

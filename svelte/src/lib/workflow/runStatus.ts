@@ -186,6 +186,15 @@ export function runStatus({
 		});
 	// A run already going keeps its status: a required field cleared mid-run (the
 	// draft autosaves) must not take away Cancel and the progress.
+	const download = phases
+		.find(
+			(p) =>
+				p.key === 'data_preparation' &&
+				p.inRun !== false &&
+				p.status === (running ? 'running' : 'failed')
+		)
+		?.tasks?.find((t) => t.requiredDownload && t.status === 'failed');
+	const warning = download ? m.run_download_failed({ source: download.label }) : null;
 	if (running) {
 		const cancel = action?.kind === 'cancel' ? action : null;
 		const cancelling = !!cancel?.disabled || phases.some((phase) => phase.status === 'cancelling');
@@ -195,6 +204,15 @@ export function runStatus({
 				announce: m.run_bar_queued()
 			});
 		const view = runView(runProgress(phases), phases, { cancelling });
+		if (warning && !cancelling) {
+			const answer = m.run_download_continuing({ failure: warning });
+			return state('attention', warning, cancel, {
+				answer,
+				announce: answer,
+				percent: view.percent,
+				detail: view.stepShort
+			});
+		}
 		return state('busy', view.headline, cancel, {
 			icon: 'spinner',
 			detail: cancelling ? null : view.stepShort,
@@ -233,7 +251,10 @@ export function runStatus({
 		(lastStatus === 'failed' && !reportFailed)
 	)
 		all.push(
-			state('error', m.run_bar_stopped(), repair, { ...rest, answer: stoppedAnswer(phases) })
+			state('error', warning ?? m.run_bar_stopped(), repair, {
+				...rest,
+				answer: stoppedAnswer(phases)
+			})
 		);
 	else if (lastStatus === 'cancelled')
 		all.push(
