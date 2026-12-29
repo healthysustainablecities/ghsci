@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The project card that floats over the study-area map: identity, where
 	// the project stands (the state block, passed as children), the facts of the
-	// city itself, the ONE next action, and — once there are results — compare,
+	// city itself, the next action (none during a run), and — once there are results — compare,
 	// report and share. Current results have the city profile instead.
 	import type { Snippet } from 'svelte';
 	import { ArrowRight, Columns3 } from '@lucide/svelte';
@@ -27,7 +27,7 @@
 		name: string;
 		meta?: string[];
 		description?: string;
-		action: { label: string; href?: string; onclick?: () => void };
+		action?: { label: string; href?: string; onclick?: () => void };
 		editHref: string;
 		facts?: CityFact[];
 		/** What the project holds, as links, when the outputs need no other word. */
@@ -89,16 +89,18 @@
 		</dl>
 	{/if}
 
-	<Button
-		href={action.href}
-		onclick={action.onclick}
-		data-role="next-action"
-		size="lg"
-		class="mt-4 h-11 w-full text-sm"
-	>
-		{action.label}
-		<ArrowRight class="size-4" aria-hidden="true" />
-	</Button>
+	{#if action}
+		<Button
+			href={action.href}
+			onclick={action.onclick}
+			data-role="next-action"
+			size="lg"
+			class="mt-4 h-11 w-full text-sm"
+		>
+			{action.label}
+			<ArrowRight class="size-4" aria-hidden="true" />
+		</Button>
+	{/if}
 
 	{#if compareId}
 		<div class="mt-3 flex flex-wrap gap-2">

@@ -176,6 +176,7 @@ test('while it runs: what is running now, Cancel, and no other command', async (
 	});
 	await expect.element(heading()).toHaveTextContent('Computing indicators');
 	await expect.element(page.getByText('Population density')).toBeVisible();
+	await expect.element(page.getByText(/It goes on if you close this page\./)).toBeVisible();
 	expect(page.getByText('Street density').query()).toBeNull();
 	expect(page.getByRole('button', { name: 'Run Prepare data' }).query()).toBeNull();
 	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();

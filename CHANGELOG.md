@@ -10,7 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
-- The run status in the top bar is no longer cut short, and offers **Cancel** on every page, the Overview included. A long project name gives way instead. On narrow screens it drops the step count; on a phone it shows its icon and the count.
+- The run status in the top bar is no longer cut short, and offers **Cancel** on every page, the Overview included. A long project name gives way instead. On narrow screens it drops the step count; on a phone it shows its icon and the count. The Overview no longer repeats a run in a banner of its own: it only says when the figures are withheld or are the previous ones, and "It goes on if you close this page" is in the run details.
 - **The Overview has three topics**: Access, Walkability, and Green and heat. Access holds every walk to a place, under the headings Daily needs, Public transport, Open space and Eating out. Walkability opens with the residents who have all three daily needs nearby, and gains the walkability index as a map. Green and heat gains the vegetation index (NDVI). What has no result is left out instead of saying "Not measured", and large public green space is now in Analysis and the report only.
 - Overview: the card keeps one size and its list scrolls inside it; on a phone the page scrolls. What explains a figure, and "About these figures", are behind the information button beside it. Long names wrap instead of being cut.
 - New indicator, **All daily needs nearby**: the share of residents with a food market, a convenience store and a public transport stop, each within its walk. Every project shows its results as out of date once, though no setting changed, and needs one update to get it; no data is downloaded again.
