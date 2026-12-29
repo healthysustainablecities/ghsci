@@ -1087,7 +1087,7 @@
 	"map_poi_category_show": "Show {label}",
 	"map_read_nothing": "Nothing to read at the centre of the map.",
 	"map_read_unavailable": "The value here could not be loaded. Try again.",
-	"map_reset_north": "Reset north",
+	"map_reset_north": "Drag to rotate map, click to reset north",
 	"map_title": "Map",
 	"map_toggle_attribution": "Toggle attribution",
 	"map_tooltip_access": "Access",
