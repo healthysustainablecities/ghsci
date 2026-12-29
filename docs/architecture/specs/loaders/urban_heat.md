@@ -139,10 +139,13 @@ The single `derive` step:
 2. The four satellite layers from the composites' `cells.tif` and `lattice.tif`. A
    composite built under another method, for another season or on other grids is refused
    (`ValueError` naming it), never resampled.
-3. Population density by legacy's recipe (`legacy:1491`) on the raster `raster_grid` read
-   in this apply (its resolved `source_path`; `ValueError` without one): read at each cell
-   as Earth Engine reads a raster (`ee_emulation.file_at`), each pixel's people over its
-   area in km².
+3. Population density from the raster `raster_grid` read in this apply (its resolved
+   `source_path`; `ValueError` without one): the people inside each of legacy's squares, a
+   pixel it cuts giving its share, over the square's geodesic area, so the raster's
+   resolution does not decide it. It stands for legacy's 1 km `POPD` (`legacy:1491`).
+   NoData means what the grid's `nodata_policy` says: nobody under `zero`; otherwise
+   unknown, and left out of both the people and the area. It is scored on its smallest
+   and largest value over the squares whose centre is in the region (`legacy:1892`).
 4. The climate zone rank, the vulnerable share, the child dependency ratio, SHDI, IMR and
    each cell's land share from `ghsci.imagery.heat_inputs`:
    - `legacy_open`: Zenodo's zone map, WorldPop R2025A, the operator's GRDI copy

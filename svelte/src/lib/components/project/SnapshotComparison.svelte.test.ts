@@ -5,7 +5,7 @@ import { QueryClient } from '@tanstack/svelte-query';
 const { GET, POST, DELETE } = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), DELETE: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET, POST, DELETE } }));
 
-import { TOPIC_KEYS } from '#lib/test/topics.js';
+import { servedIn } from '#lib/test/topics.js';
 import Harness from './CitySnapshotsTestHarness.svelte';
 
 const LIST = '/api/v1/projects/{project_id}/city-snapshots';
@@ -25,8 +25,8 @@ const SNAPSHOTS = [
 const metric = (label: string, slug: string, unit_label: string) => ({
 	key: slug,
 	label,
-	topic: TOPIC_KEYS['City profile'],
-	topic_label: 'City profile',
+	short_label: label,
+	...servedIn(slug === 'food' ? 'access' : 'city_profile', slug === 'food' ? 'food_shops' : null),
 	default_display: 'shown',
 	grains: [{ grain: 'region', slug, unit_label }]
 });
@@ -143,6 +143,10 @@ test('tells revision from change, and says what the figures rest on', async () =
 	])
 		await expect.element(screen.getByText(note)).toBeVisible();
 	await expect.element(screen.getByLabelText('Area')).not.toBeInTheDocument();
+	// A group is a heading over its measures.
+	const heads = [...document.querySelectorAll('tbody th')].map((th) => th.textContent?.trim());
+	expect(heads.indexOf('Food shops')).toBeGreaterThan(-1);
+	expect(heads[heads.indexOf('Food shops') + 1]).toMatch(/^Food market/);
 });
 
 const mapped = (layer: string, unit: string, figures: number[], over: object = {}) => {

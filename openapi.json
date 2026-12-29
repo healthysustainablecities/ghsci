@@ -15794,6 +15794,10 @@
             "type": "string",
             "title": "Label"
           },
+          "short_label": {
+            "type": "string",
+            "title": "Short Label"
+          },
           "summary": {
             "type": "string",
             "title": "Summary"
@@ -15809,6 +15813,28 @@
           "topic_label": {
             "type": "string",
             "title": "Topic Label"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
           },
           "grains": {
             "items": {
@@ -15843,10 +15869,13 @@
         "required": [
           "key",
           "label",
+          "short_label",
           "summary",
           "unit_label",
           "topic",
           "topic_label",
+          "group",
+          "group_label",
           "grains",
           "display",
           "needs_timetables"
@@ -16202,6 +16231,10 @@
             "type": "string",
             "title": "Label"
           },
+          "short_label": {
+            "type": "string",
+            "title": "Short Label"
+          },
           "summary": {
             "type": "string",
             "title": "Summary"
@@ -16217,6 +16250,28 @@
           "topic_label": {
             "type": "string",
             "title": "Topic Label"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
           },
           "grains": {
             "items": {
@@ -16239,10 +16294,13 @@
         "required": [
           "key",
           "label",
+          "short_label",
           "summary",
           "unit_label",
           "topic",
           "topic_label",
+          "group",
+          "group_label",
           "grains"
         ],
         "title": "PublishedMetric",

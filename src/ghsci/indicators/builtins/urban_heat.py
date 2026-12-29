@@ -86,6 +86,7 @@ HEAT_SUB_INDICES = (
         name="Grid cell heat exposure index",
         publication=MetricLabel(
             label="Heat exposure",
+            order=5,
             summary="How hot an area gets compared with the rest of the city.",
             unit_label=_SCORE,
         ),
@@ -96,6 +97,7 @@ HEAT_SUB_INDICES = (
         name="Grid cell heat sensitivity index",
         publication=MetricLabel(
             label="Heat sensitivity",
+            order=6,
             summary="How much an area's ground and residents add to the harm of heat.",
             unit_label=_SCORE,
         ),
@@ -106,6 +108,7 @@ HEAT_SUB_INDICES = (
         name="Grid cell limited adaptive capability index",
         publication=MetricLabel(
             label="Limited capacity to adapt",
+            order=7,
             summary="How hard it is for an area's residents to cope with heat.",
             unit_label=_SCORE,
         ),
@@ -124,6 +127,7 @@ _INDEX = (
         name="Grid cell urban heat vulnerability index",
         publication=MetricLabel(
             label="Urban heat vulnerability",
+            order=2,
             summary="How vulnerable an area is to heat compared with the rest of the city.",
             unit_label=_SCORE,
         ),
@@ -134,6 +138,7 @@ _INDEX = (
         name="Grid cell urban heat vulnerability class",
         publication=MetricLabel(
             label="Heat vulnerability class",
+            order=3,
             summary="The city's areas in five equal groups, 5 being the most vulnerable.",
             unit_label="class (1 to 5)",
         ),
@@ -199,6 +204,7 @@ _REGISTERED = register_from_table(
     slug=MOST_VULNERABLE_SLUG,
     publication=MetricLabel(
         label="People most vulnerable to heat",
+        order=4,
         summary="People living in the city's most vulnerable fifth of areas.",
         unit_label="% of people",
         grid_unit_label="most vulnerable (0 or 100)",
@@ -237,6 +243,7 @@ def pct_urban_heat_guhvi_class_5_most_vulnerable(
     slug=MEASURED_SLUG,
     publication=MetricLabel(
         label="People with a heat index",
+        order=8,
         summary="People living where the heat index could be measured.",
         unit_label="% of people",
         grid_unit_label="measured (0 or 100)",

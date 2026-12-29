@@ -5502,6 +5502,8 @@ export interface components {
             key: string;
             /** Label */
             label: string;
+            /** Short Label */
+            short_label: string;
             /** Summary */
             summary: string;
             /** Unit Label */
@@ -5510,6 +5512,10 @@ export interface components {
             topic: string;
             /** Topic Label */
             topic_label: string;
+            /** Group */
+            group: string | null;
+            /** Group Label */
+            group_label: string | null;
             /** Grains */
             grains: components["schemas"]["PublishedGrain"][];
             /**
@@ -5666,6 +5672,8 @@ export interface components {
             key: string;
             /** Label */
             label: string;
+            /** Short Label */
+            short_label: string;
             /** Summary */
             summary: string;
             /** Unit Label */
@@ -5674,6 +5682,10 @@ export interface components {
             topic: string;
             /** Topic Label */
             topic_label: string;
+            /** Group */
+            group: string | null;
+            /** Group Label */
+            group_label: string | null;
             /** Grains */
             grains: components["schemas"]["PublishedGrain"][];
             /**

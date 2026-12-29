@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { TOPIC_KEYS } from '#lib/test/topics.js';
+import { servedIn } from '#lib/test/topics.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
 import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
-import {
-	buildPickableMetrics,
-	metricsByTopic,
-	upcomingTopics,
-	type PickableMetric
-} from './indicatorModel';
+import { buildPickableMetrics, upcomingTopics } from './indicatorModel';
 
 function item(
 	partial: Partial<WorkspaceIndicatorDescriptor> & { slug: string }
@@ -34,8 +29,8 @@ function metric(partial: Partial<ProjectMetric> & { key: string }): ProjectMetri
 		label: partial.key,
 		summary: 'A sentence about it.',
 		unit_label: '% with access',
-		topic: 'access',
-		topic_label: 'Access to destinations',
+		short_label: partial.key,
+		...servedIn('access'),
 		grains: [],
 		display: 'shown',
 		default_display: 'shown',
@@ -140,14 +135,14 @@ describe('buildPickableMetrics', () => {
 });
 
 describe('the indicator panel', () => {
-	const published = (key: string, topic: string, slugs: string[]) =>
+	const published = (key: string, topic: 'access' | 'walkability', slugs: string[]) =>
 		({
 			key,
 			label: key,
 			summary: `${key} summary`,
 			unit_label: 'u',
-			topic: TOPIC_KEYS[topic],
-			topic_label: topic,
+			short_label: key,
+			...servedIn(topic, topic === 'access' ? 'food_shops' : null),
 			grains: slugs.map((slug) => ({
 				grain: 'grid_cell',
 				slug,
@@ -159,13 +154,18 @@ describe('the indicator panel', () => {
 
 	it('previews only the metrics this run schedules, by topic, in catalog order', () => {
 		const catalog = [
-			published('Access to food', 'Access to destinations', ['food']),
-			published('Transit access', 'Access to destinations', ['gtfs']),
-			published('Walkability index', 'Walkability', ['walk'])
+			published('Access to food', 'access', ['food']),
+			published('Transit access', 'access', ['gtfs']),
+			published('Walkability index', 'walkability', ['walk'])
 		];
-		expect(upcomingTopics(catalog, new Set(['food', 'walk']))).toEqual([
-			{ topic: 'access', label: 'Access to destinations', count: 1 },
-			{ topic: 'walkability', label: 'Walkability', count: 1 }
+		expect(
+			upcomingTopics(catalog, new Set(['food', 'walk'])).map(({ label, groups }) => [
+				label,
+				groups.map((group) => [group.label, group.items.map((item) => item.shortLabel)])
+			])
+		).toEqual([
+			['Access', [['Food shops', ['Access to food']]]],
+			['Walkability', [[null, ['Walkability index']]]]
 		]);
 		expect(upcomingTopics(catalog, new Set())).toEqual([]);
 		// A whole-city figure is not on the map, so scheduling one promises nothing.
@@ -174,27 +174,7 @@ describe('the indicator panel', () => {
 	});
 
 	it('previews only the metrics the list will show', () => {
-		const hidden = { ...published('Hidden one', 'Walkability', ['walk']), display: 'hidden' };
+		const hidden = { ...published('Hidden one', 'walkability', ['walk']), display: 'hidden' };
 		expect(upcomingTopics([hidden as ProjectMetric], null)).toEqual([]);
-	});
-
-	it('groups the metrics by topic, in the order given', () => {
-		const pickable = [
-			{
-				key: 'a',
-				label: 'Access to food',
-				summary: 'supermarket within 500 m',
-				topic: 'access',
-				topicLabel: 'Access'
-			},
-			{
-				key: 'b',
-				label: 'Walkability index',
-				summary: 'z-score sum',
-				topic: 'walkability',
-				topicLabel: 'Walkability'
-			}
-		] as unknown as PickableMetric[];
-		expect(metricsByTopic(pickable).map((group) => group.label)).toEqual(['Access', 'Walkability']);
 	});
 });

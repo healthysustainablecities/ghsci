@@ -21,6 +21,7 @@ vi.mock('#lib/components/project/home/ProfileMap.svelte', async () => ({
 	default: (await import('#lib/test/ProfileMapStub.svelte')).default
 }));
 
+import { metricsOf } from '#lib/test/topics.js';
 import Harness from './ProjectOverviewTestHarness.svelte';
 import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
@@ -332,6 +333,8 @@ function wirePublished(overall: string, options: Published = {}) {
 					...Object.entries(options.figures ?? {}).map(([slug, value]) => ({ slug, value }))
 				]
 			});
+		if (path.endsWith('/metrics'))
+			return ok({ items: metricsOf([TRANSIT, ...Object.keys(options.figures ?? {})]) });
 		if (path.endsWith('/attribution')) return ok({ credits: CREDITS });
 		if (path.endsWith('/access/{key}/view'))
 			return view === 'conflict'
@@ -381,10 +384,7 @@ function wireMetrics(reply: () => Promise<unknown>) {
 	const answer = get.getMockImplementation()!;
 	get.mockImplementation((path: string) => (path.endsWith('/metrics') ? reply() : answer(path)));
 }
-const TRANSIT_HIDDEN = {
-	data: { items: [{ key: 'pt', display: 'hidden', grains: [{ grain: 'region', slug: TRANSIT }] }] },
-	error: undefined
-};
+const TRANSIT_HIDDEN = { data: { items: metricsOf([TRANSIT], 'hidden') }, error: undefined };
 
 /** Every text the page has shown, however briefly. */
 function watchText() {
@@ -435,7 +435,7 @@ test('results up to date: the city profile over its one map', async () => {
 	await expect.element(map).toHaveAttribute('data-credits', String(CREDITS.length));
 
 	expect(cta()?.textContent?.trim()).toBe('Explore results');
-	expect(cta()?.getAttribute('href')).toBe('/projects/p1/analysis');
+	expect(cta()?.getAttribute('href')).toBe('/projects/p1/analysis?metric=sp_access_pt_any_score');
 	expect(screen.getByTestId('project-state').query()).toBeNull();
 	expectOneWayForward();
 	// The profile replaced the city summary and the project card.
@@ -921,7 +921,7 @@ test('each measure chosen draws its own raster, on the one map', async () => {
 		tally: null,
 		resultSetId: 'local_nh_population_density-rs-1'
 	});
-	await screen.getByRole('button', { name: 'Green and heat' }).click();
+	await screen.getByRole('button', { name: 'Heat', exact: true }).click();
 	await expect.poll(mapSources).toEqual(['/lst.json']);
 	// An input layer has no counts to ask for.
 	expect(counted()).toEqual({ legend: null, tally: null, resultSetId: null });
@@ -956,7 +956,7 @@ test('results from before the daily needs figure: the rest shows, and the temper
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('button', { name: 'Access', exact: true })).toBeVisible();
 	expect(screen.getByRole('button', { name: 'Walkability' }).query()).toBeNull();
-	await screen.getByRole('button', { name: 'Green and heat' }).click();
+	await screen.getByRole('button', { name: 'Heat', exact: true }).click();
 	await expect.element(screen.getByTestId('statement')).toMatchTextContent(/39\.9/);
 	// The map says that it is not available (`ProfileMap`).
 	expect(mapSources()).toEqual([null]);

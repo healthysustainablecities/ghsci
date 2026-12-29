@@ -89,7 +89,7 @@ def test_metrics_endpoint_publishes_portal_grains_with_copy(
     assert access["label"] == "Access to a fresh food market"
     assert "500 m" in access["summary"]
     assert access["unit_label"] == "% with access"
-    assert access["topic_label"] == "Access to destinations"
+    assert access["topic_label"] == "Access"
     # The city figure states how it was formed — the panel renders this instead of a
     # row count, so it has to travel with the grain.
     grid = next(g for g in access["grains"] if g["grain"] == "grid_cell")
@@ -180,11 +180,10 @@ def test_catalogues_answer_in_the_request_language(
         "ghsci.api.vocabulary._translations",
         lambda tag: (
             {
-                # Reverses the English order of two access metrics.
                 "metric.sp_access_fresh_food_market_score.label": "Acceso a un mercado",
                 "metric.sp_access_convenience_score.label": "Tienda de conveniencia",
                 "metric.sp_access_fresh_food_market_score.grid_unit_label": "puntuación",
-                "topic.access": "Acceso a destinos",
+                "topic.access": "Acceso",
                 "grain.region": "Toda la ciudad",
             }
             if tag == "es"
@@ -217,16 +216,12 @@ def test_catalogues_answer_in_the_request_language(
 
     keys = [item["key"] for item in spanish.json()["items"]]
     english_keys = [item["key"] for item in english.json()["items"]]
-    fresh, convenience = (
-        "sp_access_fresh_food_market_score",
-        "sp_access_convenience_score",
-    )
-    assert english_keys.index(convenience) < english_keys.index(fresh)
-    assert keys.index(fresh) < keys.index(convenience)
+    assert keys == english_keys, "one order in every language"
+    fresh = "sp_access_fresh_food_market_score"
 
     access = next(i for i in spanish.json()["items"] if i["key"] == fresh)
     assert access["label"] == "Acceso a un mercado"
-    assert access["topic_label"] == "Acceso a destinos"
+    assert access["topic_label"] == "Acceso"
     assert access["topic"] == "access"
     assert (
         access["summary"]

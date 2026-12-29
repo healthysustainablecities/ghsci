@@ -58,11 +58,12 @@
 
 <div class="contents" bind:this={element}>
 	{#if view === 'indicators'}
-		<div class="min-h-0 flex-1 overflow-y-auto p-3">
+		<div class="flex min-h-0 flex-1 flex-col">
 			<DeferredComponent
 				load={loadIndicators}
 				props={{ workspace, marks, muted }}
 				failureTitle={msg.indicator_list_load_failed()}
+				failureClass="p-3"
 				loadingMessage={msg.indicators_loading()}
 			/>
 		</div>

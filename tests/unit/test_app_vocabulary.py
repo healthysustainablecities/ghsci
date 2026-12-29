@@ -318,3 +318,23 @@ def test_a_yes_no_grid_grain_is_marked_and_may_name_its_two_answers(
     # No words of its own: the client says Yes and No.
     threshold = "local_nh_population_density_meets_threshold"
     assert served[threshold, "grid_cell"] == (True, None, None)
+
+
+def test_the_catalogue_keeps_its_order_in_every_language(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ghsci.indicators.metrics import published_metrics
+
+    english = published_metrics()
+    spanish = vocabulary.localized_metrics(english, "es")
+    assert [m.key for m in spanish] == [m.key for m in english]
+    assert (spanish[0].short_label, spanish[0].group_label) == (
+        "Mercado de alimentos",
+        "Tiendas de alimentación",
+    )
+    _translating(monkeypatch, es={})
+    untranslated = vocabulary.localized_metrics(english, "es")[0]
+    assert (untranslated.short_label, untranslated.group_label) == (
+        "Food market",
+        "Food shops",
+    )
