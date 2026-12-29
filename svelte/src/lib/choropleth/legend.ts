@@ -37,7 +37,8 @@ export function legendClasses(scale: ChoroplethScale, tally: ClassTally | null):
 	const cells = counted?.cells.reduce((sum, n) => sum + n, 0) ?? 0;
 	const people = counted?.population?.reduce((sum, n) => sum + n, 0) ?? 0;
 	const last = scale.colors.length - 1;
-	const lowest = (value: number) => (scale.whole ? Math.ceil(value) : value);
+	// Adding zero turns minus zero, which would be written "-0", into zero.
+	const lowest = (value: number) => (scale.whole ? Math.ceil(value) + 0 : value);
 	return scale.colors.map((color, index) => ({
 		color,
 		low: lowest(index === 0 ? scale.min : scale.breaks[index - 1]),

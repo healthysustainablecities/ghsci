@@ -27,6 +27,11 @@ describe('legendClasses', () => {
 		]);
 	});
 
+	it('starts a whole scale from just under zero at 0, not at minus zero', () => {
+		const whole = { breaks: [0.5], colors: ['a', 'b'], min: -0.5, max: 1.5, whole: true };
+		expect(Object.is(legendClasses(whole, null)[0].low, 0)).toBe(true);
+	});
+
 	it('has no shares without people to share', () => {
 		const counted = { breaks: [20, 40], cells: [1, 0, 3] };
 		expect(legendClasses(SCALE, { ...counted, population: null }).map((r) => r.share)).toEqual([
