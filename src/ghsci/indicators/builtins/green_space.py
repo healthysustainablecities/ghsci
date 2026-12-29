@@ -72,6 +72,7 @@ def compute_grid_green_cover(
 @indicator(
     publication=MetricLabel(
         label="Green cover",
+        order=1,
         summary="The share of the study area whose vegetation is green in the year's imagery.",
         unit_label="%",
     ),
@@ -149,6 +150,7 @@ def compute_grid_green_index(
 @indicator(
     publication=MetricLabel(
         label="Vegetation index (NDVI)",
+        order=2,
         summary="How green the land is over the year, from the year's satellite imagery.",
         unit_label="NDVI (-1 to 1)",
     ),

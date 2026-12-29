@@ -215,7 +215,7 @@ def test_population_density_from_the_projects_layer_is_reported(
     city: str, preset: str, setup: Setup, tmp_path: Path
 ) -> None:
     """Legacy read GHS-POP 2025's 1 km people-per-km² raster at each cell. Here the
-    project's own raster is read the same way, from either preset."""
+    project's own raster is averaged over each cell, from either preset."""
     from ghsci.imagery import legacy_heat_inputs
 
     found = setup(city)
@@ -223,7 +223,9 @@ def test_population_density_from_the_projects_layer_is_reported(
     west, south, east, north = _buffer_in_degrees(found).buffer(0.02).bounds
     raster = live.project_raster(tmp_path, preset, (west, south, east, north))
     grid = found["grids"]["cells"]
-    density = legacy_heat_inputs.density(raster, {"cells": grid})["cells"][0]
+    density = legacy_heat_inputs.density(
+        raster, {"cells": grid}, nodata_is_nobody=True
+    )["cells"][0]
     gap = _distance(_on(density, grid, cells), cells["popd_raw"].to_numpy(float))
     print(f"\nGAP density {city} {preset} {json.dumps(gap)}")
     assert gap["cells"] > 0

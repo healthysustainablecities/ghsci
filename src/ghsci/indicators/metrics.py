@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.indicators._metric_labels import (
     BASIS_NOTES,
     GRAIN_LABELS,
+    Group,
     MetricLabel,
     Topic,
 )
@@ -200,14 +201,20 @@ class PublishedMetric(BaseModel):
 
     key: str
     label: str
+    """Its full name, for where it stands alone."""
+    short_label: str
+    """Its name in a list, under the headings of its topic and group."""
     summary: str
     unit_label: str
     topic: str
-    """The reading group's stable key (``access``, ``city_profile``): what a
-    client groups, orders and draws an icon by, whatever language the heading
-    is in. The backend has already sorted by it."""
+    """The topic's stable key (``access``, ``city_profile``): what a client groups
+    and draws an icon by, whatever language the heading is in."""
     topic_label: str
-    """The reading group's heading, in the reader's language."""
+    """The topic's heading, in the reader's language."""
+    group: str | None
+    """The stable key of its group inside the topic; null for one directly under it.
+    The backend has already sorted by topic, group and place."""
+    group_label: str | None
     grains: list[PublishedGrain]
     """``grid_cell`` before ``region``; at least one is always present."""
     default_display: Literal["shown", "hidden"] = "shown"
@@ -290,9 +297,10 @@ def published_metrics() -> list[PublishedMetric]:
     definitions remain computable without breaking the catalog endpoint."""
     specs = {s.slug: s for s in indicator_registry.all_specs()}
     owners = _publication_owners()
-    topic_rank = {topic.value: rank for rank, topic in enumerate(Topic)}
+    topic_rank = {topic: rank for rank, topic in enumerate(Topic)}
+    group_rank = {group: rank for rank, group in enumerate((None, *Group))}
 
-    published: list[PublishedMetric] = []
+    published: list[tuple[tuple[int, int, int], PublishedMetric]] = []
     for family in metric_families():
         if family.key not in owners:
             continue
@@ -320,33 +328,39 @@ def published_metrics() -> list[PublishedMetric]:
         # A publication needs a category (``IndicatorSpec``): the metric's topic.
         topic = cast(Topic, owner.category)
         published.append(
-            PublishedMetric(
-                key=family.key,
-                label=copy.label,
-                summary=copy.summary,
-                unit_label=copy.unit_label,
-                topic=topic.value,
-                topic_label=topic.label,
-                default_display=owner.default_display,
-                grains=[
-                    PublishedGrain(
-                        grain=g.grain,
-                        slug=g.slug,
-                        label=GRAIN_LABELS[g.grain],
-                        unit_label=(
-                            copy.grid_unit_label or copy.unit_label
-                            if g.grain == "grid_cell"
-                            else copy.unit_label
-                        ),
-                        basis_note=BASIS_NOTES[_basis(specs[g.slug])],
-                    )
-                    for g in grains
-                ],
+            (
+                (topic_rank[topic], group_rank[copy.group], copy.order),
+                PublishedMetric(
+                    key=family.key,
+                    label=copy.label,
+                    short_label=copy.short_label or copy.label,
+                    summary=copy.summary,
+                    unit_label=copy.unit_label,
+                    topic=topic.value,
+                    topic_label=topic.label,
+                    group=copy.group.value if copy.group else None,
+                    group_label=copy.group.label if copy.group else None,
+                    default_display=owner.default_display,
+                    grains=[
+                        PublishedGrain(
+                            grain=g.grain,
+                            slug=g.slug,
+                            label=GRAIN_LABELS[g.grain],
+                            unit_label=(
+                                copy.grid_unit_label or copy.unit_label
+                                if g.grain == "grid_cell"
+                                else copy.unit_label
+                            ),
+                            basis_note=BASIS_NOTES[_basis(specs[g.slug])],
+                        )
+                        for g in grains
+                    ],
+                ),
             )
         )
-    # Display order is the backend's to own (``Topic``'s member order), so no client
-    # ranking table has to agree with it.
-    return sorted(published, key=lambda m: (topic_rank[m.topic], m.label))
+    # Display order is the backend's to own (the member order of ``Topic`` and
+    # ``Group``), so no client ranking table has to agree with it.
+    return [metric for _, metric in sorted(published, key=lambda placed: placed[0])]
 
 
 def metrics_needing_timetables() -> frozenset[str]:

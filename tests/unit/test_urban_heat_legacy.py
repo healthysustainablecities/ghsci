@@ -156,6 +156,7 @@ def _cells(tmp_path: Path) -> tuple[Any, list[Any]]:
             "params": {
                 "feature_type_id": "g",
                 "source_path": str(_population_raster(tmp_path)),
+                "nodata_policy": "zero",
             },
             "source_content_sha256": "raster-bytes",
         }
@@ -444,11 +445,28 @@ def test_a_buffer_other_than_1600_m_is_named() -> None:
 
 @pytest.mark.usefixtures("stub_inputs")
 def test_population_density_is_read_from_the_grids_raster(tmp_path: Path) -> None:
-    """Legacy reads a people-per-km² raster at each cell (``legacy:1491``): the
-    project's own raster stands for it, read the same way, whatever people the grid's
-    cells hold (800 and 400 here)."""
+    """The people of the project's own raster in each of legacy's cells, per km²,
+    whatever people the grid's cells hold (800 and 400 here)."""
     written = _written(_derive(tmp_path, _upstreams(tmp_path)))
-    assert written["pop_density"] == [pytest.approx(500.0), pytest.approx(500.0)]
+    assert written["pop_density"] == [pytest.approx(500.0, rel=2e-3)] * 2
+
+
+@pytest.mark.usefixtures("stub_inputs")
+def test_density_is_scored_on_the_range_of_the_cells_not_of_pixels(
+    tmp_path: Path,
+) -> None:
+    """One 100 m pixel of 500 people is 50,000 per km² of its own, but its cell's
+    density is 995: the scale ends there."""
+    import rasterio
+
+    upstreams = _upstreams(tmp_path)
+    with rasterio.open(tmp_path / "population.tif", "r+") as raster:
+        people = raster.read(1)
+        people[20, 20] = 500.0
+        raster.write(people, 1)
+    low, high = _derive(tmp_path, upstreams).details_json["ranges"]["popd"]
+    assert low == pytest.approx(500.0, rel=2e-3)
+    assert high == pytest.approx(995.0, rel=2e-3)
 
 
 def test_the_rasters_bytes_key_the_run(tmp_path: Path) -> None:

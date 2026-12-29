@@ -26,9 +26,11 @@ extensibility is worth it).
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
+
+from ghsci.indicators._metric_labels import Group
 
 
 class Access(BaseModel):
@@ -45,6 +47,11 @@ class Access(BaseModel):
     """The same with its article, after "within 500 m of" ("a bar")."""
     label: str
     """The portal label of the access metric."""
+    short_label: str | None = None
+    group: Group | None = None
+    order: int = 0
+    """Its short name and place in the lists (``MetricLabel``); a published one has all
+    three."""
     summary: str
     """The portal summary of the access metric, one short sentence."""
 
@@ -105,7 +112,7 @@ def access_share_slug(key: str) -> str:
 
 
 def _poi(
-    key: str, criterion: str | None = None, published: bool = True, **access: str
+    key: str, criterion: str | None = None, published: bool = True, **access: Any
 ) -> Destination:
     return Destination(
         key=key,
@@ -122,6 +129,9 @@ DESTINATIONS: tuple[Destination, ...] = (
         noun="fresh food market",
         indefinite="a fresh food market",
         label="Access to a fresh food market",
+        short_label="Food market",
+        group=Group.FOOD_SHOPS,
+        order=1,
         summary="A fresh food market or supermarket within a 500 m walk.",
     ),
     _poi(
@@ -130,6 +140,9 @@ DESTINATIONS: tuple[Destination, ...] = (
         noun="convenience store",
         indefinite="a convenience store",
         label="Access to a convenience store",
+        short_label="Convenience store",
+        group=Group.FOOD_SHOPS,
+        order=2,
         summary="A convenience store within a 500 m walk.",
     ),
     # The taxonomy's ``pt_any`` holds the OpenStreetMap stops only; ``pt_any`` in the
@@ -154,6 +167,9 @@ DESTINATIONS: tuple[Destination, ...] = (
             noun="public open space",
             indefinite="a public open space",
             label="Access to public open space",
+            short_label="Any size",
+            group=Group.OPEN_SPACE,
+            order=1,
             summary="A public open space of any size within a 500 m walk.",
         ),
     ),
@@ -167,6 +183,9 @@ DESTINATIONS: tuple[Destination, ...] = (
             noun="large public open space",
             indefinite="a large public open space",
             label="Access to a large public open space",
+            short_label="Large",
+            group=Group.OPEN_SPACE,
+            order=2,
             summary="A public open space larger than 1.5 hectares within a 500 m walk.",
         ),
     ),
@@ -183,6 +202,9 @@ DESTINATIONS: tuple[Destination, ...] = (
             noun="large public green space",
             indefinite="a large public green space",
             label="Access to a large public green space",
+            short_label="Large and green",
+            group=Group.OPEN_SPACE,
+            order=3,
             summary="A green public open space of at least 1 hectare within a 500 m walk.",
         ),
     ),
@@ -209,6 +231,9 @@ DESTINATIONS: tuple[Destination, ...] = (
             noun="stop with public transport every 30 minutes or better",
             indefinite="a stop with public transport every 30 minutes or better",
             label="Public transport every 30 minutes or better",
+            short_label="Every 30 minutes or better",
+            group=Group.PUBLIC_TRANSPORT,
+            order=3,
             summary="A stop with service every 30 minutes or better, within a 500 m walk.",
         ),
     ),
@@ -222,6 +247,9 @@ DESTINATIONS: tuple[Destination, ...] = (
             noun="stop with public transport every 20 minutes or better",
             indefinite="a stop with public transport every 20 minutes or better",
             label="Public transport every 20 minutes or better",
+            short_label="Every 20 minutes or better",
+            group=Group.PUBLIC_TRANSPORT,
+            order=2,
             summary="A stop with service every 20 minutes or better, within a 500 m walk.",
         ),
     ),
@@ -231,6 +259,9 @@ DESTINATIONS: tuple[Destination, ...] = (
         noun="restaurant",
         indefinite="a restaurant",
         label="Access to a restaurant",
+        short_label="Restaurant",
+        group=Group.EATING_OUT,
+        order=1,
         summary="A restaurant within a 500 m walk.",
     ),
     _poi(
@@ -239,6 +270,9 @@ DESTINATIONS: tuple[Destination, ...] = (
         noun="cafe",
         indefinite="a cafe",
         label="Access to a cafe",
+        short_label="Cafe",
+        group=Group.EATING_OUT,
+        order=2,
         summary="A cafe within a 500 m walk.",
     ),
     _poi(
@@ -247,6 +281,9 @@ DESTINATIONS: tuple[Destination, ...] = (
         noun="food court",
         indefinite="a food court",
         label="Access to a food court",
+        short_label="Food court",
+        group=Group.EATING_OUT,
+        order=6,
         summary="A food court within a 500 m walk.",
     ),
     _poi(
@@ -255,6 +292,9 @@ DESTINATIONS: tuple[Destination, ...] = (
         noun="fast food outlet",
         indefinite="a fast food outlet",
         label="Access to a fast food outlet",
+        short_label="Fast food",
+        group=Group.EATING_OUT,
+        order=3,
         summary="A fast food outlet within a 500 m walk.",
     ),
     _poi(
@@ -263,6 +303,9 @@ DESTINATIONS: tuple[Destination, ...] = (
         noun="pub",
         indefinite="a pub",
         label="Access to a pub",
+        short_label="Pub",
+        group=Group.EATING_OUT,
+        order=5,
         summary="A pub within a 500 m walk.",
     ),
     _poi(
@@ -271,6 +314,9 @@ DESTINATIONS: tuple[Destination, ...] = (
         noun="bar",
         indefinite="a bar",
         label="Access to a bar",
+        short_label="Bar",
+        group=Group.EATING_OUT,
+        order=4,
         summary="A bar within a 500 m walk.",
     ),
 )

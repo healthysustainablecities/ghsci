@@ -56,4 +56,4 @@ def test_its_grains_and_its_topic() -> None:
         "pct_all_daily_needs",
         "pop_pct_all_daily_needs",
     ]
-    assert (metric.label, metric.topic) == ("All daily needs nearby", "access")
+    assert (metric.label, metric.topic) == ("All daily needs nearby", "walkability")

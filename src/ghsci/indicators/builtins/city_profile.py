@@ -42,7 +42,7 @@ from typing import Any, Literal, NamedTuple
 from pydantic import BaseModel, ConfigDict, PositiveFloat
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
-from ghsci.indicators._metric_labels import MetricLabel, Topic
+from ghsci.indicators._metric_labels import Group, MetricLabel, Topic
 from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     effective_population_weight,
@@ -141,6 +141,7 @@ def compute_grid_area_sqkm(
 @indicator(
     publication=MetricLabel(
         label="City area",
+        order=2,
         summary="Area of the study-area polygon, including any water inside it.",
         unit_label="km²",
     ),
@@ -279,6 +280,7 @@ def _region_population_total(
 @indicator(
     publication=MetricLabel(
         label="City population",
+        order=1,
         summary="People living inside the study area.",
         unit_label="people",
     ),
@@ -583,6 +585,7 @@ POINT_COUNTS: tuple[PointCount, ...] = (
         category=Topic.CITY_PROFILE,
         publication=MetricLabel(
             label="Street intersections",
+            order=3,
             summary="Street intersections in the study area.",
             unit_label="intersections",
         ),
@@ -621,6 +624,7 @@ POINT_COUNTS: tuple[PointCount, ...] = (
         category=Topic.CITY_PROFILE,
         publication=MetricLabel(
             label="Analysis sample points",
+            order=5,
             summary="Points the analysis measures from.",
             unit_label="sample points",
         ),
@@ -796,7 +800,7 @@ RATIOS: tuple[Ratio, ...] = (
         unit="people_per_km2",
         numerator=("population", "grid_population"),
         denominator=("area", "grid_area_sqkm"),
-        category=Topic.DENSITY,
+        category=Topic.WALKABILITY,
         # A block of cells (a zoomed-out map tile) has the density of the block: its
         # people per km². The cells are equal-area (geodesic areas within 1e-5 inside a
         # city), so that is the plain mean of their densities.
@@ -804,6 +808,8 @@ RATIOS: tuple[Ratio, ...] = (
         family="population_density",
         publication=MetricLabel(
             label="Population density",
+            group=Group.DENSITY,
+            order=3,
             summary="People per km² in each place itself, not its surroundings.",
             unit_label="people per km²",
         ),
@@ -822,7 +828,7 @@ RATIOS: tuple[Ratio, ...] = (
         unit="people_per_km2",
         numerator=("population", "region_population"),
         denominator=("area", "region_area_sqkm"),
-        category=Topic.DENSITY,
+        category=Topic.WALKABILITY,
         aggregation_method="weighted_mean",
         whole_number_rule="population_density_integer",
         family="population_density",
@@ -861,6 +867,7 @@ RATIOS: tuple[Ratio, ...] = (
         aggregation_method="weighted_mean",
         publication=MetricLabel(
             label="Street intersection density",
+            order=4,
             summary="Street intersections per km² citywide.",
             unit_label="intersections per km²",
         ),

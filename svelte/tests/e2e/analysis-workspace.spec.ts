@@ -148,15 +148,18 @@ test.describe('Analysis workspace', () => {
 		await waitForMapReady(page);
 
 		const list = page.getByTestId('indicators-panel');
-		await list.getByRole('combobox', { name: 'Indicators' }).fill('density');
+		await list.getByRole('searchbox', { name: 'Search indicators' }).fill('population density');
 		// Not the one already mapped: picking it must change the map.
-		const row = list.getByRole('option', { checked: false }).first();
+		const row = list.getByRole('button', { pressed: false }).first();
 		await expect(row).toBeVisible();
 		const label = ((await row.textContent()) ?? '').trim();
 		expect(label).not.toBe('');
 		await row.click();
 
-		await expect(list.getByRole('option', { name: label })).toHaveAttribute('aria-checked', 'true');
+		await expect(list.getByRole('button', { name: label, exact: true })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
 		// Wait on the legend, which names the PAINTED frame, not on a fixed timeout: it
 		// flips to the new metric only once its values have arrived and painted, and
 		// how long that takes depends on the fixture project.
