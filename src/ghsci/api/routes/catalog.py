@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from ghsci.api.dependencies import get_deployment
 from ghsci.api.etag import NOT_MODIFIED, PUBLIC_SHORT, etagged_json
+from ghsci.api.metric_models import PublishedMetricsResponse
 from ghsci.api.vocabulary import (
     LocaleDep,
     deployment_languages,
@@ -33,7 +34,6 @@ from ghsci.i18n.languages import Status
 # Module level, unlike the registry reads below: the response model is referenced in
 # a route decorator, which evaluates at import time. Cheap — ``metrics`` imports the
 # registry object, not the builtins that populate it.
-from ghsci.indicators.metrics import PublishedMetricsResponse
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 

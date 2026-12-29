@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { legendClasses, legendLimits, legendRule } from './legend';
-import { fixedScaleFor } from './fixedScales';
+import { fixedScaleFor, yesNoScale } from './fixedScales';
 import { choroplethScale, type ChoroplethScale } from './scale';
 import { formatHeadline, formatNumber } from '#lib/utils.js';
 
@@ -222,5 +222,23 @@ describe('limits that would read alike', () => {
 		const coarse = (value: number) => formatNumber(value, { maximumFractionDigits: 1 });
 		expect(texts(scale(0.004, 0.5, 1), coarse)).toEqual(['0.004', '0.5', '1']);
 		expect(texts(scale(-0.004, 0.5, 1), coarse)).toEqual(['-0.004', '0.5', '1']);
+	});
+});
+
+describe('yesNoScale', () => {
+	const scale = yesNoScale(() => RAMP, {});
+
+	it('is two classes in the first and last colour of the ramp, with no rule line', () => {
+		expect(scale.colors).toEqual([RAMP[0], RAMP[4]]);
+		expect(scale.breaks).toEqual([50]);
+		expect(legendRule(scale)).toBeNull();
+	});
+
+	it('keeps both classes of a map where every square is no', () => {
+		const rows = legendClasses(scale, { breaks: [50], cells: [7, 0], population: [90, 0] });
+		expect(rows.map((row) => [row.color, row.cells, row.share])).toEqual([
+			[RAMP[0], 7, 1],
+			[RAMP[4], 0, 0]
+		]);
 	});
 });

@@ -151,15 +151,19 @@ def test_languages_offer_previews_only_where_the_deployment_lists_them(
 @pytest.mark.e2e
 def test_english_catalogues_are_unchanged_byte_for_byte(client: TestClient) -> None:
     from ghsci._hashing import canonical_blob
+    from ghsci.api.metric_models import PublishedMetricsResponse
+    from ghsci.api.vocabulary import localized_metrics
     from ghsci.catalog import enums_payload
-    from ghsci.indicators.metrics import PublishedMetricsResponse, published_metrics
+    from ghsci.indicators.metrics import published_metrics
 
     # Spanish is a preview language this deployment does not offer.
     metrics = client.get("/api/v1/catalog/metrics", headers={"Accept-Language": "es"})
     enums = client.get("/api/v1/catalog/enums?lang=es")
 
     assert metrics.content == canonical_blob(
-        PublishedMetricsResponse(items=published_metrics()).model_dump(mode="json")
+        PublishedMetricsResponse(
+            items=localized_metrics(published_metrics(), "en")
+        ).model_dump(mode="json")
     )
     assert enums.content == canonical_blob(enums_payload().model_dump(mode="json"))
     assert metrics.headers["content-language"] == "en"

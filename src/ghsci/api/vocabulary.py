@@ -32,9 +32,19 @@ from ghsci.i18n import BASE_LOCALE, fallback_chain
 from ghsci.i18n.languages import UiLanguage, negotiate, offered
 
 if TYPE_CHECKING:
-    from ghsci.indicators.metrics import PublishedGrain, PublishedMetric
+    from ghsci.api.metric_models import PublishedGrain, PublishedMetric
+    from ghsci.indicators import metrics
 
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
+
+# What the two answers of a yes/no map are called, where "Yes" and "No" would not
+# say enough. Here and not in the indicator's copy: see ``api.metric_models``.
+_YES_NO_WORDS = {
+    "pct_urban_heat_guhvi_class_5_most_vulnerable": (
+        "Most vulnerable",
+        "Other areas",
+    ),
+}
 
 
 def deployment_languages(deployment: Any | None) -> list[UiLanguage]:
@@ -171,6 +181,9 @@ def english() -> dict[str, str]:
         words[f"metric.{key}.unit_label"] = copy.unit_label
         if copy.grid_unit_label:
             words[f"metric.{key}.grid_unit_label"] = copy.grid_unit_label
+    for key, (yes, no) in _YES_NO_WORDS.items():
+        words[f"metric.{key}.binary_yes"] = yes
+        words[f"metric.{key}.binary_no"] = no
     for key in (*(d.key for d in DESTINATIONS), "pt_any", "daily_needs"):
         noun, indefinite = destination_names(key)
         words[f"destination.{key}.noun"] = noun
@@ -222,12 +235,12 @@ def english() -> dict[str, str]:
 
 
 def localized_metrics(
-    items: list[PublishedMetric], locale: str
+    items: list[metrics.PublishedMetric], locale: str
 ) -> list[PublishedMetric]:
-    """The portal metric catalogue in ``locale``, re-sorted by the translated
-    labels within each topic, as English is."""
-    if locale == BASE_LOCALE:
-        return items
+    """The portal metric catalogue in ``locale`` with its yes/no grains marked,
+    re-sorted by the translated labels within each topic, as English is."""
+    from ghsci.api.metric_distribution import yes_no_slugs
+    from ghsci.api.metric_models import PublishedGrain, PublishedMetric
     from ghsci.indicators._metric_labels import BASIS_NOTES, Topic
     from ghsci.indicators.metrics import metric_publications
 
@@ -238,30 +251,42 @@ def localized_metrics(
     def say(key: str, english_text: str) -> str:
         return translate(locale, key, english_text)
 
-    def grain(metric: str, g: PublishedGrain) -> PublishedGrain:
+    def grain(metric: str, g: metrics.PublishedGrain) -> PublishedGrain:
         unit = "unit_label"
         if g.grain == "grid_cell" and publications[metric].grid_unit_label:
             unit = "grid_unit_label"
-        return g.model_copy(
-            update={
-                "label": say(f"grain.{g.grain}", g.label),
-                "unit_label": say(f"metric.{metric}.{unit}", g.unit_label),
-                "basis_note": say(f"basis.{basis_of[g.basis_note]}", g.basis_note),
-            }
-        )
+        binary = g.slug in yes_no_slugs()
+        yes = no = None
+        if binary and metric in _YES_NO_WORDS:
+            yes, no = (
+                say(f"metric.{metric}.{key}", word)
+                for key, word in zip(
+                    ("binary_yes", "binary_no"), _YES_NO_WORDS[metric], strict=True
+                )
+            )
+        words = {
+            "label": say(f"grain.{g.grain}", g.label),
+            "unit_label": say(f"metric.{metric}.{unit}", g.unit_label),
+            "basis_note": say(f"basis.{basis_of[g.basis_note]}", g.basis_note),
+            "binary": binary,
+            "binary_yes": yes,
+            "binary_no": no,
+        }
+        return PublishedGrain.model_validate(dict(g) | words)
 
-    translated = [
-        m.model_copy(
-            update={
-                "label": say(f"metric.{m.key}.label", m.label),
-                "summary": say(f"metric.{m.key}.summary", m.summary),
-                "unit_label": say(f"metric.{m.key}.unit_label", m.unit_label),
-                "topic_label": say(f"topic.{m.topic}", m.topic_label),
-                "grains": [grain(m.key, g) for g in m.grains],
-            }
-        )
-        for m in items
-    ]
+    def named(m: metrics.PublishedMetric) -> PublishedMetric:
+        words = {
+            "label": say(f"metric.{m.key}.label", m.label),
+            "summary": say(f"metric.{m.key}.summary", m.summary),
+            "unit_label": say(f"metric.{m.key}.unit_label", m.unit_label),
+            "topic_label": say(f"topic.{m.topic}", m.topic_label),
+            "grains": [grain(m.key, g) for g in m.grains],
+        }
+        return PublishedMetric.model_validate(dict(m) | words)
+
+    translated = [named(m) for m in items]
+    if locale == BASE_LOCALE:
+        return translated
     return sorted(
         translated,
         key=lambda m: (topic_rank[m.topic], _collation_key(m.label)),

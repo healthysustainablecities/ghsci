@@ -5650,6 +5650,12 @@ export interface components {
             unit_label: string;
             /** Basis Note */
             basis_note: string;
+            /** Binary */
+            binary: boolean;
+            /** Binary Yes */
+            binary_yes: string | null;
+            /** Binary No */
+            binary_no: string | null;
         };
         /**
          * PublishedMetric

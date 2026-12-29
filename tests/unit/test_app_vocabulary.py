@@ -27,6 +27,7 @@ from ghsci.api.region_service import grid_cell_warning
 from ghsci.i18n import BASE_LOCALE
 from ghsci.i18n.languages import ui_languages
 from ghsci.indicators._metric_labels import BASIS_NOTES
+from ghsci.indicators.metrics import published_metrics
 from ghsci.settings.deployment import DeploymentConfig, I18nSettings
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
 
@@ -294,3 +295,26 @@ def test_every_access_destination_is_named_in_every_language(tag: str) -> None:
     for key in (*(d.key for d in ROUTED), "pt_any"):
         for form in ("noun", "indefinite"):
             assert words.get(f"destination.{key}.{form}"), (tag, key, form)
+
+
+@pytest.mark.parametrize(
+    ("locale", "words"),
+    [
+        (BASE_LOCALE, ("Most vulnerable", "Other areas")),
+        ("es", ("Más vulnerables", "Otras zonas")),
+    ],
+)
+def test_a_yes_no_grid_grain_is_marked_and_may_name_its_two_answers(
+    locale: str, words: tuple[str, str]
+) -> None:
+    served = {
+        (m.key, g.grain): (g.binary, g.binary_yes, g.binary_no)
+        for m in vocabulary.localized_metrics(published_metrics(), locale)
+        for g in m.grains
+    }
+    heat = "pct_urban_heat_guhvi_class_5_most_vulnerable"
+    assert served[heat, "grid_cell"] == (True, *words)
+    assert served[heat, "region"] == (False, None, None)
+    # No words of its own: the client says Yes and No.
+    threshold = "local_nh_population_density_meets_threshold"
+    assert served[threshold, "grid_cell"] == (True, None, None)

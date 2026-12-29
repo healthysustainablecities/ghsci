@@ -11,7 +11,8 @@ export {
 	fixedScaleFor,
 	isCount,
 	PERCENT_BREAKS,
-	percentText
+	percentText,
+	yesNoScale
 } from './fixedScales';
 export { legendClasses, legendLimits, legendRule, type ClassTally } from './legend';
 export { distributionBars, distributionLimits, type DistributionBar } from './distribution';

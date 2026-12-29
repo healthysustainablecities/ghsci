@@ -13,6 +13,7 @@ import {
 	emptyBelowFor,
 	fixedScaleFor,
 	isCount,
+	yesNoScale,
 	type ChoroplethScale
 } from '#lib/choropleth/index.js';
 import {
@@ -196,11 +197,13 @@ export function createAnalysisResultsController(
 	function scaleOf(frame: ResultFrame | null): ChoroplethScale {
 		const unit = frame?.item.unit;
 		// The frame's own metric: the next frame is painted while another is on screen.
-		const { key = '', topic = '' } = metricOf(frame) ?? {};
+		const { key = '', topic = '', paint } = metricOf(frame) ?? {};
+		const ramp = (classes: number) => scaleColours(scaleOfMetric(key, topic), classes);
+		if (paint?.answers) return yesNoScale(ramp, paint.answers);
 		return classedScale(
 			frame?.summary.values ?? new Float64Array(),
 			fixedScaleFor(unit, rangeOfMetric(key)),
-			(classes) => scaleColours(scaleOfMetric(key, topic), classes),
+			ramp,
 			{ whole: isCount(unit) }
 		);
 	}

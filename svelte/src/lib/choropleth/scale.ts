@@ -20,6 +20,9 @@ export interface ChoroplethScale {
 	method?: Classification['method'];
 	/** Quantile classes that do not hold equal counts, as ties leave them. */
 	uneven?: boolean;
+	/** A map of squares that are yes or no: two classes, read by name and not by
+	 *  their limits, so no bar. Null or absent words read "Yes" and "No". */
+	answers?: { yes?: string | null; no?: string | null };
 }
 
 /** Pick `n` evenly-spaced colours from a ramp (n ≤ ramp.length keeps the ends). */

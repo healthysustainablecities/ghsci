@@ -48,14 +48,20 @@ const gridGrain = (slug: string) => ({
 	slug,
 	label: 'Map grid',
 	unit_label: 'access score (0–100)',
-	basis_note: 'Averaged across the sample points inside each map square.'
+	basis_note: 'Averaged across the sample points inside each map square.',
+	binary: false,
+	binary_yes: null,
+	binary_no: null
 });
 const regionGrain = (slug: string) => ({
 	grain: 'region',
 	slug,
 	label: 'Whole city',
 	unit_label: '% with access',
-	basis_note: 'Averaged across the whole city, weighted by where people live.'
+	basis_note: 'Averaged across the whole city, weighted by where people live.',
+	binary: false,
+	binary_yes: null,
+	binary_no: null
 });
 
 describe('buildPickableMetrics', () => {
@@ -68,6 +74,23 @@ describe('buildPickableMetrics', () => {
 		expect(resolved.paint.grainLabel).toBe('Map grid');
 		expect(resolved.paint.unitLabel).toBe('access score (0–100)');
 		expect(resolved.paint.basisNote).toMatch(/inside each map square/);
+	});
+
+	it('gives a yes/no grid grain its two answers, and any other none', () => {
+		const built = buildPickableMetrics(
+			[
+				metric({
+					key: 'heat',
+					grains: [{ ...gridGrain('h'), binary: true, binary_yes: 'Most vulnerable' }]
+				}),
+				metric({ key: 'access', grains: [gridGrain('a')] })
+			],
+			[item({ slug: 'h' }), item({ slug: 'a' })]
+		);
+		expect(built.map((m) => m.paint.answers)).toEqual([
+			{ yes: 'Most vulnerable', no: null },
+			undefined
+		]);
 	});
 
 	it('drops a whole-city-only metric: there is nothing to paint', () => {

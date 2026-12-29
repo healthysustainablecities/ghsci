@@ -129,6 +129,8 @@
 	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.summary": "Personas que viven en la quinta parte más vulnerable de la ciudad.",
 	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.unit_label": "% de personas",
 	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.grid_unit_label": "más vulnerable (0 o 100)",
+	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.binary_yes": "Más vulnerables",
+	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.binary_no": "Otras zonas",
 	"topic.access": "Acceso a destinos",
 	"topic.walkability": "Caminabilidad",
 	"topic.density": "Densidad y conectividad de las calles",

@@ -7,7 +7,8 @@ import {
 	fixedScaleFor,
 	kilometres,
 	kilometresText,
-	walkingScale
+	walkingScale,
+	yesNoScale
 } from '#lib/choropleth/index.js';
 
 const RAMP = ['#440154', '#3b518b', '#21918c', '#5ec962', '#fde725'];
@@ -273,4 +274,25 @@ test('says nothing of a walk, whose classes are set distances', async () => {
 	const screen = await render(GraduatedLegend, WALK);
 	await expect.element(screen.getByTestId('legend-bar')).toBeInTheDocument();
 	await expect.element(screen.getByText(RULE)).not.toBeInTheDocument();
+});
+
+test('a map of yes and no has its two rows, both where none is yes, and no bar', async () => {
+	const screen = await render(GraduatedLegend, {
+		scale: yesNoScale(() => RAMP, { yes: 'Most vulnerable', no: 'Other areas' }),
+		...NAMED,
+		classes: { breaks: [50], cells: [8, 0], population: [90, 0] }
+	});
+	const rows = screen.getByRole('table', { name: 'Walkability by class' }).getByRole('row');
+	expect(texts(screen, 'thead th')).toEqual(['Area', 'Squares', 'Residents']);
+	await expect.element(rows.nth(1)).toHaveAccessibleName('Most vulnerable 0% 0%');
+	await expect.element(rows.nth(2)).toHaveAccessibleName('Other areas 100% 100%');
+	expect(screen.container.querySelector('[data-testid="legend-bar"]')).toBeNull();
+	expect(screen.container.querySelector('.sr-only table')).toBeNull();
+	expect(screen.container.textContent).not.toContain('Classes:');
+	expect(screen.getByRole('button', { name: 'Show classes' }).query()).toBeNull();
+});
+
+test('a map of yes and no without words of its own says Yes and No', async () => {
+	const screen = await render(GraduatedLegend, { scale: yesNoScale(() => RAMP, {}), ...NAMED });
+	expect(texts(screen, 'tbody th')).toEqual(['Yes', 'No']);
 });

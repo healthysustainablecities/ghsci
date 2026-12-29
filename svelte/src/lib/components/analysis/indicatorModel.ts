@@ -17,6 +17,8 @@ type MetricSurface = {
 	unitLabel: string;
 	/** How this figure was formed, in words. */
 	basisNote: string;
+	/** The squares are yes or no: what the two are called, where the metric says. */
+	answers?: { yes?: string | null; no?: string | null };
 };
 
 export type PickableMetric = {
@@ -58,7 +60,8 @@ export function buildPickableMetrics(
 				item,
 				grainLabel: grain.label,
 				unitLabel: grain.unit_label,
-				basisNote: grain.basis_note
+				basisNote: grain.basis_note,
+				...(grain.binary && { answers: { yes: grain.binary_yes, no: grain.binary_no } })
 			},
 			regionSlug: metric.grains.find((g) => g.grain === 'region')?.slug ?? null,
 			display: metric.display

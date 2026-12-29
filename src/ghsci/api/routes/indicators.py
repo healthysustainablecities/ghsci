@@ -23,6 +23,7 @@ from ghsci.api.city_summary import (
 )
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_control_plane, get_db_gate
 from ghsci.api.indicator_service import IndicatorListResponse, build_indicator_list
+from ghsci.api.metric_models import ProjectMetric, ProjectMetricsResponse
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import (
     ensure_project_readable,
@@ -34,8 +35,6 @@ from ghsci.i18n import BASE_LOCALE
 from ghsci.indicators.access_views import published_walk_rules
 from ghsci.indicators.methodology import result_set_methodology
 from ghsci.indicators.metrics import (
-    ProjectMetric,
-    ProjectMetricsResponse,
     metrics_needing_timetables,
     published_metrics,
 )

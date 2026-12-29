@@ -16150,6 +16150,32 @@
           "basis_note": {
             "type": "string",
             "title": "Basis Note"
+          },
+          "binary": {
+            "type": "boolean",
+            "title": "Binary"
+          },
+          "binary_yes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binary Yes"
+          },
+          "binary_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binary No"
           }
         },
         "type": "object",
@@ -16158,7 +16184,10 @@
           "slug",
           "label",
           "unit_label",
-          "basis_note"
+          "basis_note",
+          "binary",
+          "binary_yes",
+          "binary_no"
         ],
         "title": "PublishedGrain",
         "description": "One grain of a published metric, named for a reader."

@@ -129,6 +129,8 @@
 	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.summary": "draft",
 	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.unit_label": "draft",
 	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.grid_unit_label": "draft",
+	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.binary_yes": "draft",
+	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.binary_no": "draft",
 	"topic.access": "draft",
 	"topic.walkability": "draft",
 	"topic.density": "draft",
