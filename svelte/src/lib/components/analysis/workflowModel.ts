@@ -96,6 +96,7 @@ function taskViews(
 				: loaderStepName(task.node_ref),
 			status: task.status,
 			kind: task.task_kind,
+			requiredDownload: task.required && isDownloadStep(task.node_ref),
 			attempt: task.current_attempt_number,
 			startedAt: task.started_at,
 			completedAt: task.completed_at,

@@ -51,6 +51,7 @@ export type WorkflowTaskView = {
 	label: string;
 	status: string;
 	kind?: string;
+	requiredDownload?: boolean;
 	attempt?: number;
 	startedAt?: string | null;
 	completedAt?: string | null;

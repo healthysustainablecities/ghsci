@@ -174,7 +174,7 @@ test('a pinned copy that is gone asks for a source update check', async () => {
 	await expect
 		.element(
 			screen.getByText(
-				"The timetable ATM this project was prepared from is no longer available. Choose Check for source updates in the run button's menu to move to the current one; results will change."
+				'The timetable ATM this project was prepared from is no longer available. Choose Get newer data and update only if you want to use the current version. Results may change.'
 			)
 		)
 		.toBeVisible();

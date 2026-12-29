@@ -7,7 +7,7 @@ import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 import * as m from '#lib/paraglide/messages.js';
-import { loaderStepName } from '#lib/workflow/vocabulary.js';
+import { loaderRole, loaderStepName } from '#lib/workflow/vocabulary.js';
 
 export type Incident = components['schemas']['IncidentResponse'];
 export type FailedStep = components['schemas']['FailedStep'];
@@ -230,6 +230,31 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		};
 	}
 
+	if (step.error_code === 'source_fetch_failed') {
+		const title = m.run_download_failed({ source: loaderStepName(step.node_ref) });
+		if (step.error_subtype === 'source_access_denied') {
+			const timetable = loaderRole(step.node_ref) === 'gtfs';
+			return {
+				title,
+				message: m.problem_source_denied(),
+				action: 'settings',
+				showRetry: true,
+				...(timetable
+					? { settings: { section: 'gtfs', label: m.problem_timetable_settings() } }
+					: {})
+			};
+		}
+		if (step.error_subtype === 'source_interrupted' || step.error_subtype === 'source_unavailable')
+			return {
+				title,
+				message:
+					step.error_subtype === 'source_interrupted'
+						? m.problem_source_interrupted()
+						: m.problem_source_unavailable(),
+				action: 'retry',
+				showRetry: true
+			};
+	}
 	const fix = settingsFailure(step.error_subtype);
 	if (fix) {
 		return {

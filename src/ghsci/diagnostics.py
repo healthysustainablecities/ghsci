@@ -149,7 +149,7 @@ class FailureEnvelopeFactory:
         return FailureEnvelope(
             incident_id=incident_id,
             error_code=code,
-            error_subtype=self._subtype(exc),
+            error_subtype=self._subtype(exc, code),
             severity=severity,
             retryable=retryable,
             database_invalidated=invalidated,
@@ -223,7 +223,7 @@ class FailureEnvelopeFactory:
         except Exception:  # noqa: BLE001
             return False
 
-    def _subtype(self, exc: BaseException) -> str | None:
+    def _subtype(self, exc: BaseException, code: str) -> str | None:
         try:
             # A loader names its own failure in the context of the expectation
             # failure it raises (``osm_network_graph_empty``, ``value_out_of_range``):
@@ -237,6 +237,30 @@ class FailureEnvelopeFactory:
             own = getattr(exc, "error_code", None)
             if isinstance(own, str):
                 return own
+            if code == _FETCH_CODE:
+                import httpx  # noqa: PLC0415
+
+                from ghsci.loaders._download import DownloadHTTPError  # noqa: PLC0415
+
+                if isinstance(
+                    exc,
+                    (
+                        httpx.NetworkError,
+                        httpx.TimeoutException,
+                        httpx.RemoteProtocolError,
+                    ),
+                ):
+                    return "source_interrupted"
+                if isinstance(exc, (DownloadHTTPError, httpx.HTTPStatusError)):
+                    status = (
+                        exc.status_code
+                        if isinstance(exc, DownloadHTTPError)
+                        else exc.response.status_code
+                    )
+                    if status in (401, 403):
+                        return "source_access_denied"
+                    if status == 429 or 500 <= status < 600:
+                        return "source_unavailable"
             text = str(exc)
             for prefix, subtype in _MESSAGE_SUBTYPES:
                 if text.startswith(prefix):
