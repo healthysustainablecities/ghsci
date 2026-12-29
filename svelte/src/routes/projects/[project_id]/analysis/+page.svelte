@@ -318,7 +318,7 @@
 	});
 	// On a phone an opened legend scrolls, and leaves free the access bar (11rem with
 	// the card's own margin) and the notices under it. A short screen has no such room:
-	// there it keeps 9.5rem, enough for its colour key, as far as that stays under the
+	// there it keeps 9.5rem, enough for its colour key from about 375 px of height (not at 330 px, where the card scrolls to it), as far as that stays under the
 	// bar (7.5rem).
 	const phoneLegend =
 		'phone:max-h-[max(100%-11rem-var(--notices),min(9.5rem,100%-7.5rem))] phone:overflow-y-auto';
