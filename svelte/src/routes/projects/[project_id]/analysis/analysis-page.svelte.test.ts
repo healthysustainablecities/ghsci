@@ -160,6 +160,7 @@ function wireGet(
 				label: string;
 				unit_label: string;
 				basis_note: string;
+				shared_squares?: boolean;
 			}[];
 			display?: 'shown' | 'hidden';
 		}[];
@@ -3880,4 +3881,93 @@ test('a run is not started while the draft cannot be saved', async () => {
 
 	await expect.poll(() => error.mock.calls.length).toBeGreaterThan(0);
 	expect(runCalls().length).toBe(0);
+});
+
+// A published grid metric with a city figure and no distribution, as a heat or green one.
+function wireHeadline(
+	ids: { grid: string; city: string; written?: boolean },
+	opts: { status?: string; slugs?: [string, string]; shared?: boolean } = {}
+) {
+	const [gridSlug, citySlug] = opts.slugs ?? ['grid_green_cover_pct', 'green_cover_pct'];
+	const grid: ListItem = {
+		...densityItem,
+		slug: gridSlug,
+		name: 'Green cover',
+		unit: '%',
+		result_set_id: ids.grid,
+		...(ids.written === false && { raster_url: null })
+	};
+	const city: ListItem = {
+		...cityMean,
+		slug: citySlug,
+		unit: '%',
+		result_set_id: ids.city
+	};
+	const grain = (item: ListItem, label: string) => ({
+		grain: item.result_grain as string,
+		slug: item.slug as string,
+		label,
+		unit_label: '%',
+		basis_note: 'Measured on 1 km squares.',
+		shared_squares: !!opts.shared
+	});
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [grid, city],
+		families: [
+			{
+				key: citySlug,
+				label: 'Green cover',
+				summary: 'Green cover.',
+				unit_label: '%',
+				topic: 'green_space',
+				topic_label: 'Vegetation',
+				grains: [grain(grid, 'Map grid'), grain(city, 'Whole city')]
+			}
+		],
+		values: { c0: 10, c1: 30 },
+		cityFigures: [{ slug: citySlug, value: 42 }],
+		resultsStatus: opts.status,
+		mapLayersStatus: 'current'
+	});
+}
+
+test('the sentence goes while the map still shows the previous results', async () => {
+	// The run has published its figures and not yet its rasters.
+	const client = new QueryClient();
+	wireHeadline({ grid: 'rs-1', city: 'rs-city' });
+	const screen = await render(Harness, { client });
+	await expect.poll(headline).not.toBeNull();
+
+	wireHeadline({ grid: 'rs-2', city: 'rs-city-2', written: false }, { status: 'running' });
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect.element(screen.getByText(/Showing previous results/)).toBeVisible();
+	await expect.poll(headline).toBeNull();
+});
+
+test('the sentence reads results out of date as the Overview does', async () => {
+	// Out of date as a project, with no mark on this metric.
+	wireHeadline(
+		{ grid: 'rs-1', city: 'rs-city' },
+		{
+			status: 'incomplete',
+			slugs: [
+				'local_nh_population_density_meets_threshold',
+				'pop_pct_nh_population_density_meets_threshold'
+			]
+		}
+	);
+	await render(Harness, { client: new QueryClient() });
+	await expect
+		.poll(() => headline()?.textContent)
+		.toContain('meet the density threshold set for the project');
+});
+
+test('a map on a coarser grid says it in the legend, and not again under About', async () => {
+	wireHeadline({ grid: 'rs-1', city: 'rs-city' }, { shared: true });
+	const screen = await render(Harness, { client: new QueryClient() });
+	const legend = screen.getByTestId('results-legend');
+	await expect.element(legend.getByText('Measured on 1 km squares.')).toBeVisible();
+	await legend.getByRole('button', { name: /^About/ }).click();
+	await expect.element(screen.getByText('% \u00b7 Map grid')).toBeVisible();
+	expect(document.body.textContent!.split('Measured on 1 km squares.')).toHaveLength(2);
 });

@@ -270,6 +270,12 @@ test('says how the classes were cut: equal steps, or equal counts', async () => 
 		.toBeVisible();
 });
 
+test('writes a long step in full', async () => {
+	const scale = choroplethScale([0, 6250], { method: 'equal', classes: 5 }, RAMP);
+	const screen = await render(GraduatedLegend, { ...NAMED, scale });
+	await expect.element(screen.getByText('Classes: equal steps of 1,250.')).toBeVisible();
+});
+
 test('says nothing of a walk, whose classes are set distances', async () => {
 	const screen = await render(GraduatedLegend, WALK);
 	await expect.element(screen.getByTestId('legend-bar')).toBeInTheDocument();

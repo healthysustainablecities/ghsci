@@ -46,7 +46,8 @@
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import type { AccessMode } from '#lib/api/access.js';
-	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
+	import { projectWorkspaceQuery, resultVersion } from '#lib/api/workspace.js';
+	import { figuresOutdated } from '#lib/workflow/runStatus.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import { areaTally } from '#lib/components/analysis/areaModel.js';
 	import { nextShown } from '#lib/components/layers/surfaces.js';
@@ -313,13 +314,14 @@
 	const headline = $derived.by(() => {
 		if (!picture?.metric?.regionSlug || areas.published || selectedFailed) return null;
 		if (!results.indicatorVisible) return null;
-		const { distribution, access_key } = picture.frame.item;
-		const city = projectWorkspace.data?.city_indicators.items ?? [];
-		if (distribution || access_key || !city.length) return null;
-		return {
-			metricKey: picture.metric.key,
-			version: city.map((item) => item.result_set_id).join()
-		};
+		const { distribution, access_key, result_set_id } = picture.frame.item;
+		// Squares of replaced results stay up while a run writes the new ones; the
+		// figures published by then are not theirs.
+		const published = projectWorkspace.data?.map_indicators.items;
+		if (!published?.some((item) => item.result_set_id === result_set_id)) return null;
+		const version = resultVersion(projectWorkspace.data?.city_indicators.items);
+		if (distribution || access_key || !version) return null;
+		return { metricKey: picture.metric.key, version };
 	});
 </script>
 
@@ -527,7 +529,7 @@
 							projectId: projectStore.id,
 							...headline,
 							config: projectStore.config ?? {},
-							outdated: selectedMark === 'stale' || !!run?.running
+							outdated: figuresOutdated(analysisState.data, !!run?.running)
 						}}
 						failureTitle={msg.distribution_load_failed()}
 						failureClass="bg-card pointer-events-auto rounded-lg shadow-md"

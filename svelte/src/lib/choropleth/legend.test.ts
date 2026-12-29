@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { legendClasses, legendLimits, legendRule } from './legend';
-import { fixedScaleFor, yesNoScale } from './fixedScales';
+import { classedScale, fixedScaleFor, yesNoScale } from './fixedScales';
 import { choroplethScale, type ChoroplethScale } from './scale';
 import { formatHeadline, formatNumber } from '#lib/utils.js';
 
@@ -165,6 +165,23 @@ describe('legendRule', () => {
 		// Whole numbers move each break up to the next one: 2, 3, 5, 6 of 0 to 7.
 		expect(five('equal', [0, 7], true)).toBeNull();
 		expect(five('equal', [3, 3])).toBeNull();
+	});
+
+	it('says nothing of classes that are one whole value each', () => {
+		// The heat classes, 1 to 5, and the Overview's count of daily needs, 0 to 3.
+		const heat = classedScale([], fixedScaleFor(null, [0.5, 5.5]), () => RAMP);
+		const needs = classedScale(
+			[],
+			{
+				domain: [-0.5, 3.5],
+				classification: { method: 'equal', classes: 4 },
+				ends: { whole: true }
+			},
+			() => RAMP.slice(1)
+		);
+		expect([legendRule(heat), legendRule(needs)]).toEqual([null, null]);
+		// A step of 1 between values that are not whole numbers is still said.
+		expect(five('equal', [0, 5])).toEqual({ method: 'equal', step: 1 });
 	});
 
 	it('claims equal counts only where the classes hold them', () => {

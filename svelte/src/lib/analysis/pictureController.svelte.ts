@@ -71,7 +71,8 @@ export function createPictureController(
 				about: paintedMetric && {
 					summary: paintedMetric.summary,
 					detail: `${paintedUnit} · ${paintedMetric.paint.grainLabel}`,
-					basis: paintedMetric.paint.basisNote
+					// Said once: a shared grid's note is on the legend itself.
+					basis: paintedMetric.paint.sharedSquares ? undefined : paintedMetric.paint.basisNote
 				}
 			},
 			classes: of ? of.view.classes && foldClasses(of.view.classes, painted.scale.breaks) : classes,

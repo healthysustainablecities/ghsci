@@ -31,10 +31,6 @@ from ghsci.api.vocabulary import (
 from ghsci.catalog import DatasetPreset, enums_payload, preset_registry
 from ghsci.i18n.languages import Status
 
-# Module level, unlike the registry reads below: the response model is referenced in
-# a route decorator, which evaluates at import time. Cheap — ``metrics`` imports the
-# registry object, not the builtins that populate it.
-
 router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 
 

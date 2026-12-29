@@ -57,20 +57,22 @@ export function legendClasses(scale: ChoroplethScale, tally: ClassTally | null):
 	}));
 }
 
-/** What the legend can say of how its classes were cut, or null where neither holds. */
+/** What the legend can say of how its classes were cut, or null where neither holds, or
+ *  where each class is one whole value and there is nothing to explain. */
 export function legendRule({
 	breaks,
 	min,
 	max,
 	method,
-	uneven
+	uneven,
+	whole
 }: ChoroplethScale): { method: 'quantile' } | { method: 'equal'; step: number } | null {
 	if (!method || breaks.length === 0) return null;
 	if (method === 'quantile') return uneven ? null : { method };
 	const edges = [min, ...breaks, max];
 	const step = edges[1] - min;
 	const even = edges.slice(1).every((edge, i) => Math.abs(edge - edges[i] - step) < step / 1e6);
-	return even ? { method, step } : null;
+	return even && !(whole && step === 1) ? { method, step } : null;
 }
 
 /** What is written under the legend's bar; `at` is counted in classes along it. */

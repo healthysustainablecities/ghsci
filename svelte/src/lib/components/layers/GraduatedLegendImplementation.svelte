@@ -26,7 +26,7 @@
 	} from '#lib/choropleth/index.js';
 	import { HelpHint } from '#lib/components/ui/help-hint/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { cn, compact, formatHeadline } from '#lib/utils.js';
+	import { cn, compact, formatHeadline, formatNumber } from '#lib/utils.js';
 	import { benchmarkMark } from './benchmark.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 	import { shareText, wholePercent } from './shareText.js';
@@ -229,7 +229,9 @@
 	{#if rule}
 		<p class="text-muted-foreground text-2xs">
 			{rule.method === 'equal'
-				? m.legend_rule_equal_steps({ step: formatHeadline(rule.step) })
+				? m.legend_rule_equal_steps({
+						step: formatNumber(rule.step, { maximumSignificantDigits: 3 })
+					})
 				: m.legend_rule_equal_counts()}
 		</p>
 	{/if}
@@ -276,7 +278,7 @@
 									aria-hidden="true"
 								></span>
 								{#if answers}
-									{row.color === scale.colors[0]
+									{row.low === 0
 										? (answers.no ?? m.legend_binary_no())
 										: (answers.yes ?? m.legend_binary_yes())}
 								{:else if row.open === 'below'}
