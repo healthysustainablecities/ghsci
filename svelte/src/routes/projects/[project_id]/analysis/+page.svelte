@@ -316,6 +316,14 @@
 			reading: access.current === null
 		};
 	});
+	// On a phone an opened legend scrolls, and leaves free the access bar (11rem with
+	// the card's own margin) and the notices under it. A short screen has no such room:
+	// there it keeps 9.5rem, enough for its colour key, as far as that stays under the
+	// bar (7.5rem).
+	const phoneLegend =
+		'phone:max-h-[max(100%-11rem-var(--notices),min(9.5rem,100%-7.5rem))] phone:overflow-y-auto';
+	let noticesHeight = $state(0);
+	const noticesRoom = $derived(noticesHeight ? `${noticesHeight + 8}px` : '0px');
 	/** The painted metric's distribution is on the map, where the access control
 	 *  goes: the server gives an access metric none, so they never meet. */
 	const distribution = $derived(
@@ -373,6 +381,7 @@
 		<p
 			data-testid="legend-headline"
 			class={['phone:block mb-1.5 hidden text-xs', headline.reading && 'dim-late']}
+			aria-busy={headline.reading}
 		>
 			{headline.text}
 		</p>
@@ -529,6 +538,7 @@
 				 and below the bar at the top while one is shown, so it never covers
 				 them and they never cover each other. -->
 			<div
+				bind:clientHeight={noticesHeight}
 				class={[
 					'pointer-events-none absolute inset-x-3 z-10 flex flex-col items-center gap-2',
 					showAccessControl || distribution ? 'top-16' : 'top-4',
@@ -578,7 +588,11 @@
 					{@const words = access.legend ?? wordsOf(label, unitLabel)}
 					<div
 						data-testid="areas-legend"
-						class="bg-card text-card-foreground phone:max-h-[calc(100%-11rem)] phone:overflow-y-auto absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md"
+						class={[
+							'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md',
+							phoneLegend
+						]}
+						style:--notices={noticesRoom}
 					>
 						{@render headlineSentence()}
 						<GraduatedLegend
@@ -618,10 +632,10 @@
 					data-testid="results-legend"
 					class={[
 						'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity',
-						// On a phone an opened legend scrolls, and leaves the access bar free.
-						'phone:max-h-[calc(100%-11rem)] phone:overflow-y-auto',
+						phoneLegend,
 						squares.switching && 'dim-late'
 					]}
+					style:--notices={noticesRoom}
 				>
 					{@render headlineSentence()}
 					<GraduatedLegend

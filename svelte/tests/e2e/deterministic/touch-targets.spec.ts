@@ -348,15 +348,21 @@ test.describe('on a 375 px phone', () => {
 		const legend = page.getByTestId('results-legend');
 		await legend.getByRole('button', { name: 'Layer' }).tap();
 		const menu = page.getByRole('menu');
-		for (const name of [/^About /, 'Hide indicator layer', 'Layer opacity', 'Show classes'])
+		for (const name of [
+			'Show explanation',
+			'Hide indicator layer',
+			'Show layer opacity',
+			'Show classes'
+		])
 			await expect(menu.getByRole('menuitem', { name })).toBeVisible();
-		await menu.getByRole('menuitem', { name: /^About / }).tap();
+		await menu.getByRole('menuitem', { name: 'Show explanation' }).tap();
 		await expect(legend.getByTestId('legend-about')).toBeVisible();
 		await legend.getByRole('button', { name: 'Layer' }).tap();
-		await menu.getByRole('menuitem', { name: 'Layer opacity' }).tap();
+		await menu.getByRole('menuitem', { name: 'Show layer opacity' }).tap();
 		await expect(legend.getByRole('slider', { name: 'Layer opacity' })).toBeVisible();
 		await expect(menu).toHaveCount(0);
-		expect(await unreachable(page)).toEqual([]);
+		// The closing menu gives the page its pointer back a moment later.
+		await expect.poll(() => unreachable(page)).toEqual([]);
 
 		await expect(page.getByRole('button', { name: /^Zoom (in|out)$/ })).toHaveCount(0);
 		// Two fingers rotate the map, so the way back to north stays.
@@ -373,4 +379,136 @@ test.describe('on a 375 px phone', () => {
 		await items.filter({ hasText: 'Preferences' }).tap();
 		await expect(page).toHaveURL(/\/preferences\//);
 	});
+
+	test('the map display menu zooms, and stays open for another step', async ({ page }) => {
+		await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+		await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
+		await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'Map display' }).tap();
+		const menu = page.getByRole('menu');
+		const items = menu.locator('[role^="menuitem"]');
+		await expect(items.first()).toBeVisible();
+		expect(await tooSmall(items)).toEqual([]);
+		const map = page.locator('.maplibregl-map');
+		for (const name of ['Zoom in', 'Zoom out']) {
+			const before = Number(await map.getAttribute('data-idle-count'));
+			await menu.getByRole('menuitem', { name }).tap();
+			// The map moved and settled again.
+			await expect
+				.poll(async () => Number(await map.getAttribute('data-idle-count')))
+				.toBeGreaterThan(before);
+			await expect(menu).toBeVisible();
+		}
+	});
+
+	test('More says Preferences is the page on screen', async ({ page }) => {
+		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+		await page.goto('/preferences');
+		await page.getByRole('button', { name: 'More', exact: true }).tap();
+		await expect(page.getByRole('menuitem', { name: 'Preferences' })).toHaveAttribute(
+			'aria-current',
+			'page'
+		);
+		await expect(page.getByRole('menu').getByRole('group', { name: 'Help' })).toBeVisible();
+	});
+
+	test('the Preferences item opens with Enter', async ({ page }) => {
+		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+		await page.goto(`${PROJECT}/analysis`);
+		await page.getByRole('button', { name: 'More', exact: true }).press('Enter');
+		await expect(page.getByRole('menuitem', { name: 'Preferences' })).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(page).toHaveURL(/\/preferences\//);
+		await expect(page.getByRole('menu')).toHaveCount(0);
+	});
+
+	test('a modified click on Preferences leaves this page where it is', async ({ page }) => {
+		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+		await page.goto(`${PROJECT}/analysis`);
+		await page.getByRole('button', { name: 'More', exact: true }).tap();
+		await page
+			.getByRole('menuitem', { name: 'Preferences' })
+			.click({ modifiers: ['ControlOrMeta'] });
+		await page.waitForTimeout(500);
+		await expect(page).toHaveURL(/\/analysis/);
+	});
 });
+
+/** The legend's colour bar lies in the part of the card that shows, and nothing lies
+ *  over it. Also where the card and the access bar stand. */
+const keyInView = (page: Page) =>
+	page.evaluate(() => {
+		const card = document.querySelector('[data-testid="results-legend"]')!;
+		const bar = card.querySelector('[data-testid="legend-bar"]')!;
+		const access = document.querySelector('[data-slot="map-range-control"]')!;
+		const [c, b, a] = [card, bar, access].map((one) => one.getBoundingClientRect());
+		return {
+			card: [c.top, c.bottom, c.left, c.right],
+			bar: [b.top, b.bottom],
+			access: [a.top, a.bottom, a.left, a.right],
+			inside: b.top >= c.top && b.bottom <= c.bottom,
+			free: card.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2))
+		};
+	});
+
+// At 667 x 330 the room under the access bar is 116 px, and the key ends 127 px down.
+test.describe('landscape 812 x 375', () => {
+	test.use({ viewport: { width: 812, height: 375 } });
+	test('the legend keeps its colour key in view, under the access bar', async ({ page }) => {
+		await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+		await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
+		await expect(page.getByTestId('legend-headline')).toBeVisible();
+		await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+		await page.waitForLoadState('networkidle');
+		const seen = await keyInView(page);
+		expect(seen.inside).toBe(true);
+		expect(seen.free).toBe(true);
+		expect(seen.card[0]).toBeGreaterThanOrEqual(seen.access[1]);
+	});
+});
+
+for (const [width, height] of [
+	[375, 667],
+	[320, 568]
+])
+	test.describe(`${width} x ${height}`, () => {
+		test.use({ viewport: { width, height } });
+		test('an opened legend leaves the notices clear, and says when it reads', async ({ page }) => {
+			await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+			await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
+			const legend = page.getByTestId('results-legend');
+			const sentence = legend.getByTestId('legend-headline');
+			await expect(sentence).toHaveAttribute('aria-busy', 'false');
+			await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+			await page.waitForLoadState('networkidle');
+			for (const name of ['Show explanation', 'Show layer opacity', 'Show classes']) {
+				await legend.getByRole('button', { name: 'Layer' }).tap();
+				await page.getByRole('menuitem', { name }).tap();
+				await expect(page.getByRole('menu')).toHaveCount(0);
+			}
+			// The next distance is held, then refused.
+			let refuse = () => {};
+			const held = new Promise<void>((done) => (refuse = done));
+			await page.route(/\/access\/healthcare\/view/, async (route) => {
+				await held;
+				// Unreadable rather than refused: the browser writes nothing about it.
+				await route.fulfill({ contentType: 'application/json', body: '<' });
+			});
+			await page.getByRole('slider', { name: /^Walking distance/ }).press('ArrowRight');
+			await expect(sentence).toHaveAttribute('aria-busy', 'true');
+			refuse();
+			const notice = page.getByTestId('access-failed');
+			await expect(notice).toBeVisible();
+			await expect
+				.poll(async () => {
+					const said = (await notice.boundingBox())!;
+					return (await legend.boundingBox())!.y - (said.y + said.height);
+				})
+				.toBeGreaterThanOrEqual(0);
+			// Read again: the notice goes (at 320 px it lies over the map's buttons).
+			await page.unroute(/\/access\/healthcare\/view/);
+			await notice.getByRole('button', { name: 'Try again' }).tap();
+			await expect(notice).toHaveCount(0);
+		});
+	});

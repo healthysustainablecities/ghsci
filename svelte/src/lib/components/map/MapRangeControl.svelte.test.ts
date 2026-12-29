@@ -43,6 +43,18 @@ const release = (root: HTMLElement, at: number) => pointer('pointerup', document
 afterEach(() => vi.useRealTimers());
 
 describe('MapRangeControl', () => {
+	it('keeps focus on a step button at the end, and sends nothing from there', async () => {
+		const { onCommit } = await setup({ value: 150 });
+		const less = document.querySelector<HTMLButtonElement>('[aria-label="Less"]')!;
+		less.focus();
+		less.click();
+		await expect.poll(() => less.getAttribute('aria-disabled')).toBe('true');
+		expect(less.disabled).toBe(false);
+		expect(document.activeElement).toBe(less);
+		less.click();
+		expect(onCommit.mock.calls).toEqual([[100]]);
+	});
+
 	it('snaps to a stop released within 80 m', async () => {
 		const { onCommit, root, thumb } = await setup({ step: 10 });
 		drag(root, [830]);

@@ -10,7 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
-- On phones and touch screens, the Analysis page's controls are easier to hit: the walking distance slider has a larger handle and a button on each side that moves it 50 m. The share of residents within that distance is said as a sentence in the map's legend. The legend's buttons are one "Layer" menu, on a narrow screen Preferences and Help are behind "More", and the maps have no zoom buttons: pinch to zoom.
+- On phones and touch screens, the Analysis page's controls are easier to hit: the walking distance slider has a larger handle and a button on each side that moves it 50 m. The share of residents within that distance is said as a sentence in the map's legend. The legend's buttons are one "Layer" menu, on a narrow screen Preferences and Help are behind "More", and the maps have no zoom buttons: pinch to zoom, or use Zoom in and Zoom out in the Map display menu.
 - **The indicator list in Analysis folds by topic** and names its groups: Food shops, Public transport, Open space, Eating out, Density, Streets. Names are short and no longer cut; the search also finds groups and topics. The browser remembers which topics are open. The downloads, Settings, the comparison and the preview of a run show the same groups.
 - Topics are now Access, Walkability, Vegetation, Heat and City profile; density and street connectivity are part of Walkability. "Daily living amenities nearby" is now "Number of daily needs nearby".
 - No project needs an update for this: the new names show at once. The next run of a project computes its indicators again, because their code changed; no method changed and no data is downloaded again.

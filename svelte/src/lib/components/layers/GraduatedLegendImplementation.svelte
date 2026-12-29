@@ -13,7 +13,7 @@
 	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
 	// hides the surface while the legend stays, so it can be shown again. On a phone
 	// those buttons are one "Layer" menu, and what they open is in the card.
-	import { Blend, Check, Eye, EyeOff, List } from '@lucide/svelte';
+	import { Blend, Eye, EyeOff, List } from '@lucide/svelte';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
@@ -140,23 +140,21 @@
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content side="top" align="end">
 					{#if about}
-						<DropdownMenu.Item class="min-h-11" onSelect={() => (aboutShown = !aboutShown)}>
-							<span class="max-w-56 flex-1">{m.legend_about({ label: fullName })}</span>
-							{#if aboutShown}<Check />{/if}
+						<DropdownMenu.Item onSelect={() => (aboutShown = !aboutShown)}>
+							{aboutShown ? m.legend_about_hide() : m.legend_about_show()}
 						</DropdownMenu.Item>
 					{/if}
 					{#if onToggleVisible}
-						<DropdownMenu.Item class="min-h-11" onSelect={onToggleVisible}>
+						<DropdownMenu.Item onSelect={onToggleVisible}>
 							{visible ? m.legend_hide() : m.legend_show()}
 						</DropdownMenu.Item>
 					{/if}
 					{#if adjustable}
-						<DropdownMenu.Item class="min-h-11" onSelect={() => (opacityShown = !opacityShown)}>
-							<span class="flex-1">{m.legend_opacity()}</span>
-							{#if opacityShown}<Check />{/if}
+						<DropdownMenu.Item onSelect={() => (opacityShown = !opacityShown)}>
+							{opacityShown ? m.legend_opacity_hide() : m.legend_opacity_show()}
 						</DropdownMenu.Item>
 					{/if}
-					<DropdownMenu.Item class="min-h-11" onSelect={() => (expanded = !expanded)}>
+					<DropdownMenu.Item onSelect={() => (expanded = !expanded)}>
 						{expanded ? m.legend_classes_hide() : m.legend_classes_show()}
 					</DropdownMenu.Item>
 				</DropdownMenu.Content>

@@ -22,7 +22,6 @@
 	import { cn } from '#lib/utils.js';
 
 	let { more = false }: { more?: boolean } = $props();
-	const row = $derived(more ? 'min-h-11' : '');
 
 	// Analysis is the only page with a tour.
 	const tourRoute = $derived(page.route.id === '/projects/[project_id]/analysis');
@@ -61,6 +60,29 @@
 	}
 </script>
 
+{#snippet help()}
+	{#if tourRoute}
+		<DropdownMenu.Item onSelect={tourThisPage}>
+			<Compass class="size-3.5" />
+			<span>
+				{onboardingStore.analysisTourSeen ? m.help_tour_replay() : m.help_tour_page()}
+			</span>
+		</DropdownMenu.Item>
+	{/if}
+	<DropdownMenu.Item onSelect={() => report(emailReportUrl)}>
+		<Bug class="size-3.5" />
+		<span>{m.help_report_problem()}</span>
+	</DropdownMenu.Item>
+	<DropdownMenu.Item onSelect={() => report(betaReportUrl)}>
+		<ExternalLink class="size-3.5" />
+		<span>{m.help_report_github()}</span>
+	</DropdownMenu.Item>
+	<DropdownMenu.Item onSelect={() => void goto('/accessibility')}>
+		<Accessibility class="size-3.5" />
+		<span>{m.a11y_title()}</span>
+	</DropdownMenu.Item>
+{/snippet}
+
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger
 		aria-label={more ? m.topbar_more() : m.help_menu()}
@@ -74,31 +96,23 @@
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Content align="end">
 		{#if more}
-			<DropdownMenu.Item class={row} href="/preferences" onSelect={() => void goto('/preferences')}>
+			<DropdownMenu.Item
+				href="/preferences"
+				aria-current={page.url.pathname.startsWith('/preferences') ? 'page' : undefined}
+			>
 				<SlidersHorizontal class="size-3.5" />
 				<span>{m.preferences_title()}</span>
 			</DropdownMenu.Item>
 			<DropdownMenu.Separator />
-			<!-- Names the items under it, which were behind a button of this name. -->
-			<div class="text-muted-foreground px-2 py-1.5 text-xs">{m.help_menu()}</div>
+			<DropdownMenu.Group>
+				<!-- Names the items, which were behind a button of this name. -->
+				<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1.5 text-xs">
+					{m.help_menu()}
+				</DropdownMenu.GroupHeading>
+				{@render help()}
+			</DropdownMenu.Group>
+		{:else}
+			{@render help()}
 		{/if}
-		{#if tourRoute}
-			<DropdownMenu.Item class={row} onSelect={tourThisPage}>
-				<Compass class="size-3.5" />
-				<span>{onboardingStore.analysisTourSeen ? m.help_tour_replay() : m.help_tour_page()}</span>
-			</DropdownMenu.Item>
-		{/if}
-		<DropdownMenu.Item class={row} onSelect={() => report(emailReportUrl)}>
-			<Bug class="size-3.5" />
-			<span>{m.help_report_problem()}</span>
-		</DropdownMenu.Item>
-		<DropdownMenu.Item class={row} onSelect={() => report(betaReportUrl)}>
-			<ExternalLink class="size-3.5" />
-			<span>{m.help_report_github()}</span>
-		</DropdownMenu.Item>
-		<DropdownMenu.Item class={row} onSelect={() => void goto('/accessibility')}>
-			<Accessibility class="size-3.5" />
-			<span>{m.a11y_title()}</span>
-		</DropdownMenu.Item>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>

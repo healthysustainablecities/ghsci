@@ -118,7 +118,10 @@
 	}
 
 	function nudge(by: number) {
-		value = Math.min(max, Math.max(min, value + by));
+		const next = Math.min(max, Math.max(min, value + by));
+		// At an end: the button stays focusable (`aria-disabled`), so it is heard here.
+		if (next === value) return;
+		value = next;
 		commit(value);
 	}
 
@@ -140,9 +143,9 @@
 	<Button
 		variant="ghost"
 		size="icon"
-		class="phone:inline-flex hidden size-11"
+		class="phone:inline-flex hidden size-11 aria-disabled:opacity-50"
 		aria-label={label}
-		disabled={by < 0 ? value <= min : value >= max}
+		aria-disabled={by < 0 ? value <= min : value >= max}
 		onclick={() => nudge(by)}
 	>
 		<Icon aria-hidden="true" />
