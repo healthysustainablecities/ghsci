@@ -78,9 +78,9 @@ test('a refused timetable points to its settings, while an interruption keeps re
 	const refused = failurePresentation(source);
 	expect(refused.settings?.section).toBe('gtfs');
 	expect(refused.message).toContain('refused');
-	expect(
-		failurePresentation({ ...source, node_ref: 'OpenStreetMap.osm.download' }).settings
-	).toBeUndefined();
+	const map = failurePresentation({ ...source, node_ref: 'OpenStreetMap.osm.download' });
+	expect(map.settings).toBeUndefined();
+	expect(map.action).toBe('retry');
 	const interrupted = failurePresentation({ ...source, error_subtype: 'source_interrupted' });
 	expect(interrupted.showRetry).toBe(true);
 	expect(interrupted.message).toContain('Run again');
