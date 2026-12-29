@@ -308,6 +308,19 @@
 			? picture
 			: null
 	);
+	/** A painted metric with a whole-city figure and no distribution to chart says it
+	 *  in a sentence. An access metric has its own control instead. */
+	const headline = $derived.by(() => {
+		if (!picture?.metric?.regionSlug || areas.published || selectedFailed) return null;
+		if (!results.indicatorVisible) return null;
+		const { distribution, access_key } = picture.frame.item;
+		const city = projectWorkspace.data?.city_indicators.items ?? [];
+		if (distribution || access_key || !city.length) return null;
+		return {
+			metricKey: picture.metric.key,
+			version: city.map((item) => item.result_set_id).join()
+		};
+	});
 </script>
 
 <svelte:head><title>{msg.analysis_page_title()}</title></svelte:head>
@@ -506,6 +519,22 @@
 					showAccessControl ? 'max-sm:top-36' : distribution ? 'max-sm:top-28' : 'max-sm:top-16'
 				]}
 			>
+				<!-- First in the stack, where the distribution's chart goes otherwise. -->
+				{#if headline}
+					<DeferredComponent
+						load={() => import('#lib/components/results/MetricHeadline.svelte')}
+						props={{
+							projectId: projectStore.id,
+							...headline,
+							config: projectStore.config ?? {},
+							outdated: selectedMark === 'stale' || !!run?.running
+						}}
+						failureTitle={msg.distribution_load_failed()}
+						failureClass="bg-card pointer-events-auto rounded-lg shadow-md"
+					>
+						{#snippet pending()}{/snippet}
+					</DeferredComponent>
+				{/if}
 				{#if results.refreshing && !areaFrame && results.indicatorVisible}
 					<MapNotice message={msg.analysis_previous_results()} />
 				{/if}

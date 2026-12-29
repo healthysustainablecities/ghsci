@@ -3648,12 +3648,55 @@ test('a metric with a distribution shows it with its city figure, until the surf
 	const screen = await render(Harness, { client: new QueryClient() });
 	// This project has no custom areas: the city figures are read all the same.
 	await expect.element(screen.getByRole('button', { name: 'Average 2.3k' })).toBeVisible();
+	expect(document.querySelector('[data-slot="metric-headline"]')).toBeNull();
 
 	const legend = screen.getByTestId('results-legend');
 	await legend.getByRole('button', { name: 'Hide indicator layer' }).click();
 	await expect.poll(distribution).toBeNull();
 	await legend.getByRole('button', { name: 'Show indicator layer' }).click();
 	await expect.poll(distribution).not.toBeNull();
+});
+
+const headline = () => document.querySelector('[data-slot="metric-headline"]');
+
+test('a metric without a distribution says its city figure in a sentence, not a chart', async () => {
+	withPeople();
+	const grid: ListItem = {
+		...densityItem,
+		slug: 'grid_green_cover_pct',
+		name: 'Green cover',
+		unit: '%'
+	};
+	const city: ListItem = { ...cityMean, slug: 'green_cover_pct', unit: '%' };
+	const grain = (item: ListItem, label: string) => ({
+		grain: item.result_grain as string,
+		slug: item.slug as string,
+		label,
+		unit_label: '%',
+		basis_note: 'Measured directly for this area, not averaged from smaller ones.'
+	});
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [grid, city],
+		families: [
+			{
+				key: 'green_cover_pct',
+				label: 'Green cover',
+				summary: 'Green cover.',
+				unit_label: '%',
+				topic: 'green_space',
+				topic_label: 'Vegetation',
+				grains: [grain(grid, 'Map grid'), grain(city, 'Whole city')]
+			}
+		],
+		values: { c0: 10, c1: 30 },
+		cityFigures: [{ slug: 'green_cover_pct', value: 42 }]
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByText('of the study area is green in satellite images'))
+		.toBeVisible();
+	expect(headline()?.textContent).toContain('42%');
+	expect(distribution()).toBeNull();
 });
 
 test('a metric without a distribution shows none, and reads no city figure', async () => {
@@ -3728,11 +3771,13 @@ test('another metric brings its own distribution with it', async () => {
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('button', { name: 'Average 2.3k' })).toBeVisible();
+	expect(document.querySelector('[data-slot="metric-headline"]')).toBeNull();
 
 	await screen.getByRole('button', { name: 'Walkability', exact: true }).click();
 	await expect.element(screen.getByRole('button', { name: 'Average 678' })).toBeVisible();
 	await screen.getByRole('button', { name: 'Population density', exact: true }).click();
 	await expect.element(screen.getByRole('button', { name: 'Average 2.3k' })).toBeVisible();
+	expect(document.querySelector('[data-slot="metric-headline"]')).toBeNull();
 
 	// Back to a metric already read: every answer is there at once.
 	await screen.getByRole('button', { name: 'Walkability', exact: true }).click();
