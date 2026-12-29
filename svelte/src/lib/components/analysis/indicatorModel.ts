@@ -23,6 +23,8 @@ type MetricSurface = {
 	unitLabel: string;
 	/** How this figure was formed, in words. */
 	basisNote: string;
+	/** Neighbouring squares can share a value, as `basisNote` says. */
+	sharedSquares?: boolean;
 	/** The squares are yes or no: what the two are called, where the metric says. */
 	answers?: { yes?: string | null; no?: string | null };
 };
@@ -64,6 +66,7 @@ export function buildPickableMetrics(
 				grainLabel: grain.label,
 				unitLabel: grain.unit_label,
 				basisNote: grain.basis_note,
+				...(grain.shared_squares && { sharedSquares: true }),
 				...(grain.binary && { answers: { yes: grain.binary_yes, no: grain.binary_no } })
 			},
 			regionSlug: metric.grains.find((g) => g.grain === 'region')?.slug ?? null,

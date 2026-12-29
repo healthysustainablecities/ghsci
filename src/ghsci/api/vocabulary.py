@@ -242,7 +242,7 @@ def localized_metrics(
     items: list[metrics.PublishedMetric], locale: str
 ) -> list[PublishedMetric]:
     """The portal metric catalogue in ``locale``, in the order given, with its
-    yes/no grains marked."""
+    yes/no grains and those whose squares can share a value marked."""
     from ghsci.api.metric_distribution import yes_no_slugs
     from ghsci.api.metric_models import PublishedGrain, PublishedMetric
     from ghsci.indicators._metric_labels import BASIS_NOTES
@@ -271,6 +271,7 @@ def localized_metrics(
             "label": say(f"grain.{g.grain}", g.label),
             "unit_label": say(f"metric.{metric}.{unit}", g.unit_label),
             "basis_note": say(f"basis.{basis_of[g.basis_note]}", g.basis_note),
+            "shared_squares": basis_of[g.basis_note] == "per_km_square",
             "binary": binary,
             "binary_yes": yes,
             "binary_no": no,

@@ -16205,6 +16205,10 @@
               }
             ],
             "title": "Binary No"
+          },
+          "shared_squares": {
+            "type": "boolean",
+            "title": "Shared Squares"
           }
         },
         "type": "object",
@@ -16216,7 +16220,8 @@
           "basis_note",
           "binary",
           "binary_yes",
-          "binary_no"
+          "binary_no",
+          "shared_squares"
         ],
         "title": "PublishedGrain",
         "description": "One grain of a published metric, named for a reader."

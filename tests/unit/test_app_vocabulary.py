@@ -320,6 +320,20 @@ def test_a_yes_no_grid_grain_is_marked_and_may_name_its_two_answers(
     assert served[threshold, "grid_cell"] == (True, None, None)
 
 
+def test_only_the_heat_maps_share_values_between_squares() -> None:
+    from ghsci.indicators.metrics import published_metrics
+
+    shared = {
+        g.slug
+        for m in vocabulary.localized_metrics(published_metrics(), "es")
+        for g in m.grains
+        if g.shared_squares
+    }
+    assert "urban_heat_guhvi" in shared
+    assert "pct_urban_heat_guhvi_class_5_most_vulnerable" in shared
+    assert all("urban_heat" in slug and not slug.startswith("pop_") for slug in shared)
+
+
 def test_the_catalogue_keeps_its_order_in_every_language(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

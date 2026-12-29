@@ -45,6 +45,7 @@ const gridGrain = (slug: string) => ({
 	unit_label: 'access score (0–100)',
 	basis_note: 'Averaged across the sample points inside each map square.',
 	binary: false,
+	shared_squares: false,
 	binary_yes: null,
 	binary_no: null
 });
@@ -55,6 +56,7 @@ const regionGrain = (slug: string) => ({
 	unit_label: '% with access',
 	basis_note: 'Averaged across the whole city, weighted by where people live.',
 	binary: false,
+	shared_squares: false,
 	binary_yes: null,
 	binary_no: null
 });
@@ -86,6 +88,17 @@ describe('buildPickableMetrics', () => {
 			{ yes: 'Most vulnerable', no: null },
 			undefined
 		]);
+	});
+
+	it('marks a grain whose squares can share a value', () => {
+		const built = buildPickableMetrics(
+			[
+				metric({ key: 'heat', grains: [{ ...gridGrain('h'), shared_squares: true }] }),
+				metric({ key: 'access', grains: [gridGrain('a')] })
+			],
+			[item({ slug: 'h' }), item({ slug: 'a' })]
+		);
+		expect(built.map((m) => !!m.paint.sharedSquares)).toEqual([true, false]);
 	});
 
 	it('drops a whole-city-only metric: there is nothing to paint', () => {

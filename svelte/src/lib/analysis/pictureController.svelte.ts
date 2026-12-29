@@ -67,6 +67,7 @@ export function createPictureController(
 			paint: painted,
 			legend: (of && legend) || {
 				...wordsOf(paintedLabel, paintedUnit),
+				...(paintedMetric?.paint.sharedSquares && { gridNote: paintedMetric.paint.basisNote }),
 				about: paintedMetric && {
 					summary: paintedMetric.summary,
 					detail: `${paintedUnit} · ${paintedMetric.paint.grainLabel}`,

@@ -39,6 +39,7 @@
 		formatUnit = format,
 		formatBar = format,
 		notes = [],
+		gridNote = null,
 		classes = null,
 		counting = false,
 		about = null,
@@ -64,6 +65,8 @@
 		formatBar?: (value: number) => string;
 		/** What the colours leave unsaid; shown with the classes. */
 		notes?: string[];
+		/** The grid the values were measured on, where it is not the map's; always shown. */
+		gridNote?: string | null;
 		/** Each class's cells and people; null until counted, or if they cannot be. */
 		classes?: ClassTally | null;
 		/** The counts are on their way: the table is busy until they land. */
@@ -229,6 +232,9 @@
 				? m.legend_rule_equal_steps({ step: formatHeadline(rule.step) })
 				: m.legend_rule_equal_counts()}
 		</p>
+	{/if}
+	{#if gridNote}
+		<p class="text-muted-foreground text-2xs">{gridNote}</p>
 	{/if}
 	{#if open && !title.startsWith(fullName)}
 		<p class="text-muted-foreground text-2xs">{fullName}</p>

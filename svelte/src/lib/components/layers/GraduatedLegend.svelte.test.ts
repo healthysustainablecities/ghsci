@@ -296,3 +296,11 @@ test('a map of yes and no without words of its own says Yes and No', async () =>
 	const screen = await render(GraduatedLegend, { scale: yesNoScale(() => RAMP, {}), ...NAMED });
 	expect(texts(screen, 'tbody th')).toEqual(['Yes', 'No']);
 });
+
+test('names the grid a map is measured on, without being opened', async () => {
+	const gridNote =
+		'Measured on the grid of the method: neighbouring map squares can share a value.';
+	const scale = walkingScale(2000);
+	const screen = await render(GraduatedLegend, { ...NAMED, scale, gridNote });
+	await expect.element(screen.getByText(gridNote)).toBeVisible();
+});

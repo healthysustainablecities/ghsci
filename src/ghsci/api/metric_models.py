@@ -22,6 +22,9 @@ class PublishedGrain(metrics.PublishedGrain):
     binary_no: str | None
     """What the two answers are called, in the reader's language; null where the
     metric has no words of its own."""
+    shared_squares: bool
+    """Measured on a grid coarser than the map's (the heat method's), so neighbouring
+    map squares can share a value; ``basis_note`` says which grid."""
 
 
 class PublishedMetric(metrics.PublishedMetric):

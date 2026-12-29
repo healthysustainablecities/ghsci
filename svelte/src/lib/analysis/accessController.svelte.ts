@@ -46,7 +46,7 @@ const SHARE_SCALE: ChoroplethScale = {
  *  and what the colours, or their absence, leave unsaid. */
 export type LegendWords = Pick<
 	ComponentProps<typeof GraduatedLegend>,
-	'title' | 'fullName' | 'about' | 'notes' | 'format' | 'formatUnit'
+	'title' | 'fullName' | 'about' | 'notes' | 'format' | 'formatUnit' | 'gridNote'
 >;
 
 export interface AccessController {
