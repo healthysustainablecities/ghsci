@@ -14,7 +14,7 @@
 		takeFragmentToken,
 		unansweredMessage
 	} from '#lib/auth/credentials.js';
-	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import { Field } from '#lib/components/ui/field/index.js';
 	import AuthFrame from '#lib/components/auth/AuthFrame.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
@@ -121,7 +121,7 @@
 	{:else}
 		<form class="space-y-4" onsubmit={token ? choose : request} novalidate>
 			{#if token}
-				<AuthField
+				<Field
 					id="new-password"
 					label={m.reset_new_password()}
 					hint={m.signup_password_hint()}
@@ -130,9 +130,9 @@
 					{#snippet children(field)}
 						<PasswordInput {...field} bind:value={password} autocomplete="new-password" required />
 					{/snippet}
-				</AuthField>
+				</Field>
 			{:else}
-				<AuthField id="reset-email" label={m.signup_email()} error={fieldError}>
+				<Field id="reset-email" label={m.signup_email()} error={fieldError}>
 					{#snippet children(field)}
 						<Input
 							{...field}
@@ -143,7 +143,7 @@
 							required
 						/>
 					{/snippet}
-				</AuthField>
+				</Field>
 			{/if}
 			{#if error}
 				<InlineMessage variant="error" title={error} />

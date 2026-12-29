@@ -34,7 +34,7 @@ from ghsci.bundled_data import (
     LAS_PALMAS_POP_TIF,
     LAS_PALMAS_REGION_GEOJSON,
 )
-from ghsci.settings.draft import project_config_from_stored_json
+from ghsci.settings.draft import stored_project_config
 from ghsci.settings.examples import (
     BUILTIN_EXAMPLES,
     is_builtin_fixture,
@@ -195,7 +195,7 @@ def _built_config_hash(plane: SqliteControlPlane, project_id: Any) -> str | None
     except Exception:
         return None
     try:
-        built_config = project_config_from_stored_json(snapshot.config_json)
+        built_config = stored_project_config(snapshot.config_json)
     except Exception:
         # A malformed historical snapshot is genuine drift; retain the stored
         # hash so it cannot accidentally compare equal to the desired fixture.

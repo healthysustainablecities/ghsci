@@ -18,10 +18,8 @@ import pytest
 
 import ghsci.indicators.builtins._kernels as kernels
 from ghsci.indicators.builtins._kernels import (
-    binary_access_score,
     element_wise_max,
     element_wise_weighted_mean,
-    soft_threshold_score,
     sum_components,
     within_city_z_sum,
     z_score_sum_against_benchmark,
@@ -694,12 +692,8 @@ def _score_rows(
     """The loop ``_score_kernel`` ran before it returned a batch."""
     out = []
     for feature_id, distance_m in distances.items():
-        if params.scoring == "binary":
-            score = binary_access_score(distance_m, threshold_m=params.threshold_m)
-        else:
-            score = soft_threshold_score(
-                distance_m, threshold_m=params.threshold_m, slope=params.slope
-            )
+        within = distance_m is not None and 0 <= distance_m <= params.threshold_m
+        score = 1.0 if within else 0.0
         out.append((feature_id, _exact(score)))
     return out
 
@@ -709,10 +703,8 @@ def _score_rows(
     [
         AccessScoreParams(),
         AccessScoreParams(threshold_m=350),
-        AccessScoreParams(scoring="soft_threshold"),
-        AccessScoreParams(scoring="soft_threshold", threshold_m=800, slope=2.5),
     ],
-    ids=["binary", "binary-350", "soft", "soft-800-2.5"],
+    ids=["500", "350"],
 )
 def test_scores(params: AccessScoreParams) -> None:
     rng = random.Random(5)

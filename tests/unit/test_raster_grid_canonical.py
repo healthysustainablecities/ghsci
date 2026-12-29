@@ -48,8 +48,6 @@ from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.settings.aggregation import CanonicalGridAggregation
-from ghsci.settings.population import PopulationConfig
-from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -188,8 +186,8 @@ def _run(
 
 @pytest.mark.unit
 def test_aggregation_config_transports_active_grid_name() -> None:
-    """The resolver threads the typed sections by ``model_dump()`` spreads into an
-    ``extra="forbid"`` model — so the fields must exist on BOTH sides (with one
+    """The resolver threads the typed section by a ``model_dump()`` spread into an
+    ``extra="forbid"`` model — so its fields must exist on BOTH sides (with one
     ``method`` → ``grid_method`` rename) or apply fails. Mirrors the exact
     spread in ``apply_resolution.raster_grid_params``."""
     aggregation = CanonicalGridAggregation(
@@ -198,7 +196,6 @@ def test_aggregation_config_transports_active_grid_name() -> None:
     dumped = {
         "grid_method": aggregation.method,
         **aggregation.model_dump(mode="json", exclude={"method"}),
-        **PopulationConfig().model_dump(mode="json", exclude={"threshold"}),
     }
     assert dumped["active_grid_name"] == GRID_NAME
     params = RasterGridLoaderParams(
@@ -222,12 +219,6 @@ def test_aggregation_config_transports_active_grid_name() -> None:
         ({"active_grid_name": "not_a_grid"}, "Unknown grid 'not_a_grid'"),
         # A silently ignored grid id is how a project comes to believe it is canonical.
         ({"grid_method": "raster_pixels"}, "is set but grid_method"),
-        # Canonical features carry no value attribute, so the Filter phase would find
-        # nothing to compare and degrade to ``on_missing`` instead of thresholding.
-        (
-            {"threshold": Threshold(enabled=True, value=1.0)},
-            "does not support an ingestion threshold",
-        ),
         ({"dataset_id": None}, "requires dataset_id"),
         ({"value_semantics": "density"}, "requires value_semantics='count'"),
         (
@@ -1100,7 +1091,7 @@ def test_builtin_certification_rejects_unexpected_resolution(tmp_path: Path) -> 
     wrong = tmp_path / "wrong-resolution-rewritten.tif"
     with rasterio.open(wrong, "w", **profile) as dst:
         dst.write(data, 1)
-    with pytest.raises(ValueError, match="certified for resolution.*Standard grid"):
+    with pytest.raises(ValueError, match="certified for resolution.*standard grid"):
         _run(
             tmp_path,
             _off_phase_aoi(transform),
@@ -1122,7 +1113,7 @@ def test_builtin_certification_rejects_unexpected_crs_and_says_what_to_do(
     wrong = tmp_path / "wrong-crs-rewritten.tif"
     with rasterio.open(wrong, "w", **profile) as dst:
         dst.write(data, 1)
-    with pytest.raises(ValueError, match="certified for CRS.*Standard grid"):
+    with pytest.raises(ValueError, match="certified for CRS.*standard grid"):
         _run(tmp_path, _off_phase_aoi(transform), source_path=wrong)
 
 
@@ -1607,7 +1598,7 @@ def test_an_uploaded_raster_claims_no_vintage_and_no_fetch(tmp_path: Path) -> No
     batch = RasterGridLoader().derive(ctx, {"region": _region_upstream(_aoi_4326())})
 
     assert batch.details_json["allocation_manifest"]["vintage"] is None
-    # The Standard grid refused anything that was not that dataset, so it is proven.
+    # The standard grid refused anything that was not that dataset, so it is proven.
     assert batch.details_json["population_source"] == {
         "dataset_id": "ghs_pop_2023a",
         "certified": True,

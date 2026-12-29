@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response, status
@@ -20,8 +19,6 @@ from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.etag import NOT_MODIFIED, PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.map_generation import published_snapshot
 from ghsci.catalog.data_sources import DataSource, data_sources
-from ghsci.indicators.display import resolve_display
-from ghsci.indicators.metrics import published_metrics
 from ghsci.storage.ids import ProjectId
 from ghsci.workflow.publication import data_reset
 
@@ -35,13 +32,6 @@ class DataSourcesResponse(BaseModel):
     """When the data were last prepared; null before they ever were."""
     sources: list[DataSource] | None = None
     """Null when the data were prepared before runs recorded what they read."""
-
-
-def _computed_topics(config: dict[str, Any]) -> set[str]:
-    """The topics with a figure the settings leave on."""
-    choices = (config.get("indicators") or {}).get("display") or {}
-    display = resolve_display(choices, strict=False)
-    return {m.topic for m in published_metrics() if display[m.key].display != "off"}
 
 
 @router.get(
@@ -70,7 +60,6 @@ async def list_sources(project_id: UUID, request: Request) -> Response:
             sources=data_sources(
                 record,
                 json.loads(snapshot.resolved_sources_json),
-                _computed_topics(json.loads(snapshot.config_json)),
             )
             if record
             else None,

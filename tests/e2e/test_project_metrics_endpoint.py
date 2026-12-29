@@ -1,5 +1,5 @@
 """``GET /api/v1/projects/{id}/metrics``: the published metrics with this
-project's shown / hidden / off choice resolved from its draft."""
+project's shown / hidden choice resolved from its draft."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.indicators.metrics import metrics_needing_timetables
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import make_control_plane
 from tests.unit.test_published_metrics import HIDDEN_BY_DEFAULT
@@ -48,9 +49,8 @@ def test_defaults_hide_the_reviewed_set(client: TestClient) -> None:
         k for k, v in items.items() if v["display"] == "hidden"
     } == HIDDEN_BY_DEFAULT
     assert all(v["display"] == v["default_display"] for v in items.values())
-    assert (
-        DAILY_LIVING in items
-        and "sp_walkability_index" in items[DAILY_LIVING]["needed_by"]
+    assert {k for k, v in items.items() if v["needs_timetables"]} == set(
+        metrics_needing_timetables()
     )
 
 
@@ -60,17 +60,16 @@ def test_order_matches_the_catalog(client: TestClient) -> None:
     assert list(_items(client, pid)) == catalog
 
 
-def test_off_cascades_with_reason(client: TestClient) -> None:
-    pid = _project(client, {"indicators": {"display": {DAILY_LIVING: "off"}}})
+def test_the_projects_choice_beats_the_default(client: TestClient) -> None:
+    pid = _project(client, {"indicators": {"display": {DAILY_LIVING: "hidden"}}})
     items = _items(client, pid)
-    assert items[DAILY_LIVING]["display"] == "off"
-    assert items[DAILY_LIVING]["off_reason"] == []
-    assert items["sp_walkability_index"]["display"] == "off"
-    assert items["sp_walkability_index"]["off_reason"] == [DAILY_LIVING]
+    assert items[DAILY_LIVING]["display"] == "hidden"
+    assert items[DAILY_LIVING]["default_display"] == "shown"
+    assert items["sp_walkability_index"]["display"] == "shown"
 
 
 def test_unknown_key_in_the_draft_is_ignored(client: TestClient) -> None:
-    pid = _project(client, {"indicators": {"display": {"gone_metric": "off"}}})
+    pid = _project(client, {"indicators": {"display": {"gone_metric": "hidden"}}})
     items = _items(client, pid)
     assert "gone_metric" not in items
     assert items[DAILY_LIVING]["display"] == "shown"

@@ -90,17 +90,36 @@ function show(steps: FailedStep[], root: Incident | null = null, over = {}, act 
 // plain error (refused inside a loader or the indicator planner), or a
 // configuration the resolver refused.
 test.each([
-	['metric_crs_invalid', 'unknown_error', 'Edit map projection', 'region'],
-	['no_schedulable_indicators', 'unknown_error', 'Edit indicators', 'indicators'],
-	['directed_network_profile', 'unknown_error', 'Edit street network', 'network'],
-	['osm_source_coverage_insufficient', 'expectation_failure', 'Edit OSM data', 'osm'],
-	['osm_network_graph_empty', 'expectation_failure', 'Edit study area', 'region'],
-	['region_source_invalid', 'unresolvable_config', 'Edit study area', 'region'],
-	['population_source_invalid', 'unresolvable_config', 'Edit population', 'population'],
-	['gtfs_service_day_invalid', 'unresolvable_config', 'Edit public transport', 'gtfs'],
-	['indicator_settings_invalid', 'unresolvable_config', 'Edit indicators', 'indicators'],
-	['project_identity_changed', 'unresolvable_config', 'Edit project name', 'general'],
-	['custom_data_unsupported', 'unresolvable_config', 'Edit configuration', 'config']
+	['metric_crs_invalid', 'unknown_error', 'Edit map projection', 'study-area#projection'],
+	['no_schedulable_indicators', 'unknown_error', 'Edit data sources', 'data-sources#population'],
+	['directed_network_profile', 'unknown_error', 'Edit street network', 'pipeline#travel-mode'],
+	[
+		'osm_source_coverage_insufficient',
+		'expectation_failure',
+		'Edit OSM data',
+		'data-sources#streets'
+	],
+	['osm_network_graph_empty', 'expectation_failure', 'Edit study area', 'study-area#boundary'],
+	['region_source_invalid', 'unresolvable_config', 'Edit study area', 'study-area#boundary'],
+	[
+		'population_source_invalid',
+		'unresolvable_config',
+		'Edit population',
+		'data-sources#population'
+	],
+	[
+		'gtfs_service_day_invalid',
+		'unresolvable_config',
+		'Edit public transport',
+		'data-sources#timetable-days'
+	],
+	[
+		'indicator_settings_invalid',
+		'unresolvable_config',
+		'Edit indicators',
+		'pipeline#indicator-parameters'
+	],
+	['project_identity_changed', 'unresolvable_config', 'Edit project name', 'project#name']
 ])('%s (%s) sends the user to %s', async (subtype, code, label, section) => {
 	await show([step(subtype, code)]);
 
@@ -140,7 +159,7 @@ test('a run refused before any step ran is explained by its run incident', async
 		.toBeVisible();
 	await expect
 		.element(page.getByRole('link', { name: 'Edit map projection' }))
-		.toHaveAttribute('href', '/projects/p1/settings/region');
+		.toHaveAttribute('href', '/projects/p1/settings/study-area#projection');
 });
 
 test('a failed step outranks the run incident', async () => {
@@ -165,22 +184,22 @@ test('storage lost before any step ran offers a rebuild, once confirmed', async 
 	expect(rebuild).toHaveBeenCalledOnce();
 });
 
-test('a subtype the screen does not know opens General', async () => {
+test('a subtype the screen does not know opens the Project page', async () => {
 	// Not an inherited property either: the table is looked up by own key.
 	await show([step('toString', 'unresolvable_config')]);
 
 	await expect.element(page.getByText('Configuration incomplete')).toBeVisible();
 	await expect
 		.element(page.getByRole('link', { name: 'Edit configuration' }))
-		.toHaveAttribute('href', '/projects/p1/settings/general');
+		.toHaveAttribute('href', '/projects/p1/settings/project#name');
 });
 
-test('any other data check still opens General', async () => {
+test('any other data check still opens the Project page', async () => {
 	await show([step('value_out_of_range')]);
 
 	await expect
 		.element(page.getByRole('link', { name: 'Edit configuration' }))
-		.toHaveAttribute('href', '/projects/p1/settings/general');
+		.toHaveAttribute('href', '/projects/p1/settings/project#name');
 });
 
 test('steps that failed for one reason are one block, named as the phase’s rows are', async () => {

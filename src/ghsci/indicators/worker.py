@@ -284,7 +284,7 @@ class IndicatorWorker:
         compare with the deployed code). No key or fingerprint reads them.
 
         ``unavailable_upstreams``: slugs whose result_sets must not be consumed
-        this run (project-disabled + failed earlier in the run) — enforced by
+        this run (failed earlier in the run) — enforced by
         ``InputResolver`` (see its docstring for the stale-epoch rationale).
 
         ``upstream_result_sets``: the sets that succeeded in this run, by slug.

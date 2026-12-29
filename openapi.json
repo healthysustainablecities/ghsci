@@ -4393,6 +4393,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
           },
@@ -5146,33 +5149,8 @@
           "config"
         ],
         "summary": "Config Schema",
-        "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the single UI\ncontract for the YAML editor (validation/autocomplete) and the schema-driven\nforms, whose field titles and descriptions arrive in the reader's language.\nGenerated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
+        "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the YAML editor\nvalidates and completes against it, and the Settings pages take their limits and\ndefaults from it. Generated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
         "operationId": "config_schema",
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "lang",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
-              "title": "Lang"
-            },
-            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5185,9 +5163,6 @@
           "304": {
             "description": "Unchanged since the client's ETag"
           },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -5197,7 +5172,12 @@
           "default": {
             "$ref": "#/components/responses/Problem"
           }
-        }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{project_id}/gtfs/candidates": {
@@ -5779,7 +5759,7 @@
           "indicators"
         ],
         "summary": "List Project Metrics",
-        "description": "The portal metric catalog (``GET /api/v1/catalog/metrics``, same order and\ncopy) with this project's choice for each resolved from its **draft**:\n``display`` (``shown`` / ``hidden`` / ``off``), the code ``default_display``,\n``needed_by`` and ``off_reason``. Showing or hiding takes effect at once;\nswitching off stops the computation at the next run. A key the draft names\nthat no metric has is ignored here (the run rejects it). Reads the global\ndatabase and the registry only, never the project's own.",
+        "description": "The portal metric catalog (``GET /api/v1/catalog/metrics``, same order and\ncopy) with this project's choice for each resolved from its **draft**:\n``display`` (``shown`` / ``hidden``), the code ``default_display`` where the draft\nsays nothing valid; every metric is computed either way. Reads the global\ndatabase and the registry only, never the project's own.",
         "operationId": "list_project_metrics",
         "security": [
           {
@@ -6081,7 +6061,7 @@
           "indicator-results"
         ],
         "summary": "Delete Indicator Results",
-        "description": "Delete ALL computed indicator results for one project, keeping its\ningested features/observations and config. Lets you recompute indicators\nwithout a full re-ingest (Settings \u2192 Maintenance).\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running. No-op (still ``204``) when the project has no results.",
+        "description": "Delete ALL computed indicator results for one project, keeping its\ningested features/observations and config. Lets you recompute indicators\nwithout a full re-ingest (Settings \u203a Reset and delete).\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running. No-op (still ``204``) when the project has no results.",
         "operationId": "delete_indicator_results",
         "security": [
           {
@@ -6536,7 +6516,7 @@
           "access"
         ],
         "summary": "Get Access View",
-        "description": "The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or\nper custom area of one file, under the threshold, scoring and statistic asked\nfor: the share of people within reach, or the population-weighted median\nwalking distance. A parameter left out is the published method's, read from the\npublished result sets. ``exploratory`` is false only for the published view,\nwhose figures are the stored ones.\n\n- 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.\n- 404 ``not_found`` for an unknown project, destination or area file.\n- 409 ``precondition_failed`` before the analysis has published ``key``'s access,\n  or when the published snapshot holds no per-point distances.\n- 422 for a threshold that is not a multiple of 50 m, or beyond the search\n  horizon (named in the detail); for ``breaks`` that are not finite, strictly\n  increasing and few, or given with an area file.",
+        "description": "The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or\nper custom area of one file, under the threshold and statistic asked\nfor: the share of people within reach, or the population-weighted median\nwalking distance. A parameter left out is the published method's, read from the\npublished result sets. ``exploratory`` is false only for the published view,\nwhose figures are the stored ones.\n\n- 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.\n- 404 ``not_found`` for an unknown project, destination or area file.\n- 409 ``precondition_failed`` before the analysis has published ``key``'s access,\n  or when the published snapshot holds no per-point distances.\n- 422 for a threshold that is not a multiple of 50 m, or beyond the search\n  horizon (named in the detail); for ``breaks`` that are not finite, strictly\n  increasing and few, or given with an area file.",
         "operationId": "get_access_view",
         "security": [
           {
@@ -6595,42 +6575,6 @@
                 }
               ],
               "title": "Threshold M"
-            }
-          },
-          {
-            "name": "scoring",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "binary",
-                    "soft_threshold"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Scoring"
-            }
-          },
-          {
-            "name": "slope",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Slope"
             }
           },
           {
@@ -9284,25 +9228,6 @@
             "minimum": 50.0,
             "title": "Threshold M"
           },
-          "scoring": {
-            "type": "string",
-            "enum": [
-              "binary",
-              "soft_threshold"
-            ],
-            "title": "Scoring"
-          },
-          "slope": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Slope"
-          },
           "statistic": {
             "type": "string",
             "enum": [
@@ -9316,11 +9241,10 @@
         "type": "object",
         "required": [
           "threshold_m",
-          "scoring",
           "statistic"
         ],
         "title": "AccessView",
-        "description": "One reading of the walking distance: threshold, scoring and statistic."
+        "description": "One reading of the walking distance: threshold and statistic."
       },
       "AccessViewClasses": {
         "properties": {
@@ -11310,11 +11234,6 @@
       },
       "CustomAreasConfig": {
         "properties": {
-          "path": {
-            "type": "string",
-            "title": "Path",
-            "description": "Server-side path of the uploaded file. Named ``path`` so ownership transfers\nand the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``)."
-          },
           "original_filename": {
             "anyOf": [
               {
@@ -11325,7 +11244,31 @@
               }
             ],
             "title": "Original Filename",
-            "description": "Provenance/UI only: the name of the file as uploaded (``path`` is opaque), so\nthe settings page can show it. Never a loader input."
+            "description": "The name of the file as uploaded: the stored path is an opaque one."
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes",
+            "description": "The uploaded file's size in bytes."
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path",
+            "description": "Server-side path of the uploaded file. Unset while the user has chosen own areas\nbut not yet a file: such a project reads as one without them\n(``ProjectConfig.own_areas``) and its run is refused. Named ``path`` so ownership\ntransfers and the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``)."
           },
           "name_column": {
             "anyOf": [
@@ -11384,9 +11327,6 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "path"
-        ],
         "title": "CustomAreasConfig",
         "description": "One uploaded file of polygons."
       },
@@ -15890,24 +15830,13 @@
             "type": "string",
             "enum": [
               "shown",
-              "hidden",
-              "off"
+              "hidden"
             ],
             "title": "Display"
           },
-          "needed_by": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Needed By"
-          },
-          "off_reason": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Off Reason"
+          "needs_timetables": {
+            "type": "boolean",
+            "title": "Needs Timetables"
           }
         },
         "type": "object",
@@ -15920,8 +15849,7 @@
           "topic_label",
           "grains",
           "display",
-          "needed_by",
-          "off_reason"
+          "needs_timetables"
         ],
         "title": "ProjectMetric",
         "description": "A published metric with one project's choice for it resolved\n(``indicators.display`` over the code default)."
@@ -16587,6 +16515,30 @@
       },
       "RegionFromFile": {
         "properties": {
+          "original_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Filename",
+            "description": "The name of the file as uploaded: the stored path is an opaque one."
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes",
+            "description": "The uploaded file's size in bytes."
+          },
           "buffer_m": {
             "type": "number",
             "minimum": 0.0,
@@ -16638,30 +16590,6 @@
             ],
             "title": "Source Crs",
             "description": "CRS used only when the file carries no embedded CRS metadata. Embedded\nfile metadata wins; the project-level default_source_crs fills this when\nomitted."
-          },
-          "original_filename": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Original Filename",
-            "description": "Provenance/UI only: the human filename the user uploaded (``path`` is an\nopaque server path). Recorded in the snapshot so lineage shows which file\nbacks the region, and re-shown by the web editor after a tab switch. The\nresolver excludes it from the RegionLoader file spec \u2014 it never influences\ngeometry resolution."
-          },
-          "size_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Size Bytes",
-            "description": "Provenance/UI only: the uploaded file's size in bytes. Same exclusion\nas ``original_filename`` \u2014 display/lineage, not a loader input."
           }
         },
         "additionalProperties": false,
@@ -18570,6 +18498,17 @@
           "kind": {
             "type": "string",
             "title": "Kind"
+          },
+          "fits_worldwide_grid": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fits Worldwide Grid"
           }
         },
         "additionalProperties": false,
@@ -19017,16 +18956,11 @@
             },
             "type": "array",
             "title": "Distances M"
-          },
-          "gradual": {
-            "type": "boolean",
-            "title": "Gradual"
           }
         },
         "type": "object",
         "required": [
-          "distances_m",
-          "gradual"
+          "distances_m"
         ],
         "title": "WalkRule",
         "description": "What a published access share counts as access."

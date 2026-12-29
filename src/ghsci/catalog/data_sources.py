@@ -359,19 +359,15 @@ def _merged(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return first
 
 
-def data_sources(
-    record: dict[str, Any], settings: dict[str, Any], computed: Collection[str]
-) -> list[DataSource]:
+def data_sources(record: dict[str, Any], settings: dict[str, Any]) -> list[DataSource]:
     """The sources in the ``record`` of a data preparation, whose resolved
-    ``settings`` name the uploads. ``computed`` are the keys of the topics the project
-    computes figures of; a source none of them uses is not listed."""
+    ``settings`` name the uploads."""
     feeds = timetables(settings)
     present = {entry["role"] for entry in record["inputs"]}
     topics = {
         topic
         for topic in Topic
-        if topic.value in computed
-        and (topic not in _TOPIC_NEEDS or _TOPIC_NEEDS[topic] in present)
+        if topic not in _TOPIC_NEEDS or _TOPIC_NEEDS[topic] in present
     }
     rows: dict[object, list[dict[str, Any]]] = {}
     order = list(ROLE_TOPICS)
@@ -415,18 +411,17 @@ def data_sources(
             | said
         )
     listed = [_merged(group) for group in rows.values()]
-    if Topic.WALKABILITY in topics:
-        listed.append(
-            {
-                "name": "25-city walkability reference",
-                "topics": ROLE_TOPICS["reference"] & topics,
-                "licences": _licences("CC-BY-4.0"),
-                "citations": [WALKABILITY_CITATION, THRESHOLDS_CITATION],
-                "page_url": f"https://doi.org/{_WALKABILITY_DOI}",
-                "paper": True,
-                "publisher": "Boeing et al.; Cerin et al.",
-            }
-        )
+    listed.append(
+        {
+            "name": "25-city walkability reference",
+            "topics": ROLE_TOPICS["reference"] & topics,
+            "licences": _licences("CC-BY-4.0"),
+            "citations": [WALKABILITY_CITATION, THRESHOLDS_CITATION],
+            "page_url": f"https://doi.org/{_WALKABILITY_DOI}",
+            "paper": True,
+            "publisher": "Boeing et al.; Cerin et al.",
+        }
+    )
     return [
         DataSource.model_validate(
             row

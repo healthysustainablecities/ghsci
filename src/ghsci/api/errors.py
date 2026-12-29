@@ -464,7 +464,7 @@ class GtfsNoStudyArea(ProblemError):
     http_status = 409
     problem_code = "gtfs_no_study_area"
     problem_title = "Set the study area first"
-    problem_detail = "Timetables are found for the study area. Set it under Region."
+    problem_detail = "Timetables are found for the study area. Set it under Study area."
 
 
 class GtfsCatalogueUnavailable(ProblemError):

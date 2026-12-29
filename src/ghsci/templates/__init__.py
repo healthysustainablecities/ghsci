@@ -190,7 +190,8 @@ LAS_PALMAS = ProjectTemplate(
     # extract, so the figures move with it. Same bump rule.
     # v8: the GHSCI method on the canonical grid, the project defaults again
     # (ADR 0021). Same bump rule.
-    version="8",
+    # v9: the settings nothing read left the project settings. Same bump rule.
+    version="9",
     name="Las Palmas de Gran Canaria",
     description="A finished setup, ready to run. Good for a first try.",
     config=las_palmas_template(),

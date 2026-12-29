@@ -134,7 +134,7 @@ or raises.
 ## 6. Error conditions
 
 Each message starts `CustomAreasLoader: `, which `diagnostics.py` maps to
-`custom_areas_source_invalid`, so the failure links to Settings › Aggregation, where the file and its options (layer, filter, coordinate system) are set.
+`custom_areas_source_invalid`, so the failure links to Settings › Study area, where the file and its options (layer, filter, coordinate system) are set.
 
 - The file cannot be read as a file of areas (GDAL cannot open it). Any other failure to read it says "The file could not be read" with the cause, and is logged.
 - The file has several layers with shapes and `layer` is unset, `layer` is not one of the file's layers, or the file has none. The message names the layers with shapes (or "none").

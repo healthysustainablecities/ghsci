@@ -3,18 +3,11 @@
 ``AnalysisStateService.compute_fingerprints`` is what decides whether map
 layers and indicator results are reported ``current`` or ``stale``. The map's
 digest is over the loaders' params as ``apply_resolution`` shapes them; the
-``aggregation`` union (the lattice) and, on a grid that is not legacy's,
-``population.round_value`` both feed ``raster_grid_params``, so every one of
-those changes the built grid — a project switched onto a different lattice must
+``aggregation`` union (the lattice) feeds ``raster_grid_params``, so every change of
+it changes the built grid — a project switched onto a different lattice must
 not keep reporting ``current`` on cells built from the previous one. The
 indicators' digest is over their own params: a lattice change reaches them as
 the map's new output, not as a settings change of theirs.
-
-The payload's rule is *what ingestion consumes*, which cuts both ways:
-``population.threshold`` must stay out. It is a client-side map filter that
-``apply_resolution`` explicitly excludes from the loader params, so the grid is
-built complete regardless — hashing it would make a display toggle force a full
-re-apply. Both directions are pinned below.
 
 The companion check covers the allocation manifest's citation block: it is
 keyed off ``dataset_id`` alone, and only a certification declaring
@@ -37,11 +30,9 @@ from ghsci.loaders.builtins._raster_grid_canonical import (
 from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
 from ghsci.settings.aggregation import (
     CanonicalGridAggregation,
-    LegacyGridAggregation,
     NativeGridAggregation,
     RegularGridAggregation,
 )
-from ghsci.settings.population import PopulationConfig
 from ghsci.settings.sources import SourceSelection
 from ghsci.settings.threshold import Threshold
 from ghsci.testing import make_population_source, make_project_config
@@ -87,19 +78,12 @@ _FISHNET = {"aggregation": RegularGridAggregation()}
             _FISHNET,
             {"aggregation": RegularGridAggregation(grid_crs="EPSG:32628")},
         ),
-        # Rounding changes the stamped value, so it changes the data. (Legacy's
-        # grid always rounds, so there the knob feeds nothing.)
-        (
-            "population.round_value=True",
-            _FISHNET,
-            {"population": PopulationConfig(round_value=True)},
-        ),
     ],
 )
-def test_aggregation_or_value_change_invalidates_the_map(
+def test_aggregation_change_invalidates_the_map(
     label: str, base: dict[str, Any], sections: dict[str, Any]
 ) -> None:
-    """Any lattice or value-knob change must move the map_layers digest."""
+    """Any lattice change must move the map_layers digest."""
     baseline_map, baseline_indicators = _digests(**base)
     changed_map, changed_indicators = _digests(**base | sections)
 
@@ -110,40 +94,6 @@ def test_aggregation_or_value_change_invalidates_the_map(
     # Not the indicators' own settings: they see the change as the map's new
     # output (``upstream_generation_changed``), so their digest stays.
     assert changed_indicators == baseline_indicators
-
-
-@pytest.mark.unit
-def test_rounding_on_legacys_grid_feeds_no_loader() -> None:
-    """Legacy's grid stores whole people whatever ``round_value`` says, so the
-    knob is in no loader's params and must not mark the map out of date."""
-    legacy = LegacyGridAggregation(method="legacy_grid")
-    rounded = PopulationConfig(round_value=True)
-    assert _digests(aggregation=legacy, population=rounded) == _digests(
-        aggregation=legacy
-    )
-
-
-@pytest.mark.unit
-def test_display_threshold_does_not_invalidate_the_map() -> None:
-    """``threshold`` is display-only, so it must NOT move either digest.
-
-    ``apply_resolution.raster_grid_params`` spreads the population section with
-    ``exclude={"threshold"}`` and the resolver strips a stale ``threshold`` out
-    of ``sources.population.params`` as well, so no value of it can reach the
-    loader — the grid is always built complete and the filter is applied
-    client-side on ``population_total``. Hashing it would invalidate a correct,
-    complete build every time an operator moved a display slider, forcing a full
-    re-ingest for a change that cannot alter a single stored cell.
-    """
-    off = _digests(population=PopulationConfig(threshold=Threshold()))
-    on = _digests(
-        population=PopulationConfig(threshold=Threshold(enabled=True, value=25.0))
-    )
-
-    assert on == off, (
-        "a display-only threshold moved the fingerprint — a map filter toggle "
-        "would now force a full re-apply"
-    )
 
 
 @pytest.mark.unit
@@ -168,13 +118,13 @@ def test_science_version_and_open_space_invalidate_what_they_change() -> None:
 
 
 @pytest.mark.unit
-def test_access_scoring_invalidates_indicators_but_not_the_map() -> None:
-    """The scoring method is seeded into the indicator parameters only: the grid
+def test_the_search_limit_invalidates_indicators_but_not_the_map() -> None:
+    """The search limit is seeded into the indicator parameters only: the grid
     and the network do not change, so data preparation stays current."""
     base_map, base_indicators = _digests()
 
     scored_map, scored_indicators = _digests(
-        access_scores=AccessScoresConfig(scoring="soft_threshold")
+        access_scores=AccessScoresConfig(search_limit_m=2500)
     )
 
     assert scored_map == base_map

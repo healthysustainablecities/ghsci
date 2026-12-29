@@ -6,7 +6,7 @@ import type { ExpressionSpecification, FilterSpecification } from 'maplibre-gl';
 import { schemeDark2, schemeTableau10 } from 'd3-scale-chromatic';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 
-export type PoiCategory = NonNullable<LayerManifestEntry['categories']>[number];
+type PoiCategory = NonNullable<LayerManifestEntry['categories']>[number];
 
 /** Colour for a category not in the list (a tile without the attribute). */
 const POI_FALLBACK_COLOR = '#9ca3af';

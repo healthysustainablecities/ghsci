@@ -36,7 +36,7 @@ _SYNC_DB_NAMES = {
     "published_snapshot",
     "published_generation",
     # Not a database read, but as slow: it validates a whole project.
-    "project_config_from_stored_json",
+    "stored_project_config",
 }
 # Attribute-call roots that are DB-backed repos/services.
 _DB_ATTR_ROOTS = {

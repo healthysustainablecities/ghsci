@@ -41,7 +41,8 @@ from ghsci.indicators._metric_labels import (
     Topic,
 )
 from ghsci.indicators.decorator import IndicatorDefinitionError, IndicatorSpec
-from ghsci.indicators.idl import IndicatorResultInput
+from ghsci.indicators.idl import FeatureInput, IndicatorResultInput
+from ghsci.indicators.planner import catalog_execution_order, required_upstreams
 from ghsci.indicators.registry import IndicatorRegistry, indicator_registry
 
 # Finest → coarsest. ``sample_point`` ⊂ ``grid_cell`` ⊂ ``region``.
@@ -226,14 +227,11 @@ class ProjectMetric(PublishedMetric):
     """A published metric with one project's choice for it resolved
     (``indicators.display`` over the code default)."""
 
-    display: Literal["shown", "hidden", "off"]
+    display: Literal["shown", "hidden"]
     """``shown``: Analysis lists it. ``hidden``: computed and downloadable, not
-    listed. ``off``: not computed (by the project, or because a metric it needs
-    is off: see ``off_reason``)."""
-    needed_by: list[str]
-    """Keys of the published metrics that cannot be computed without this one."""
-    off_reason: list[str]
-    """When off because other metrics are: their keys. Empty otherwise."""
+    listed."""
+    needs_timetables: bool
+    """A project without public transport timetables has no figure of it."""
 
 
 class ProjectMetricsResponse(BaseModel):
@@ -351,6 +349,28 @@ def published_metrics() -> list[PublishedMetric]:
     return sorted(published, key=lambda m: (topic_rank[m.topic], m.label))
 
 
+def metrics_needing_timetables() -> frozenset[str]:
+    """The keys of the published metrics a project without public transport timetables
+    has no figure of: every slug of theirs requires transit stops, itself or through
+    an indicator it requires, so the planner leaves them all out."""
+    specs = {s.slug: s for s in indicator_registry.all_specs()}
+    needing: set[str] = set()
+    for slug in catalog_execution_order():
+        reads_stops = any(
+            isinstance(given, FeatureInput)
+            and given.required
+            and given.feature_type_slug == "pt_stop"
+            for given in specs[slug].inputs.values()
+        )
+        if reads_stops or required_upstreams(specs[slug]) & needing:
+            needing.add(slug)
+    return frozenset(
+        metric.key
+        for metric in published_metrics()
+        if {grain.slug for grain in metric.grains} <= needing
+    )
+
+
 def indicator_outputs(slugs: Iterable[str]) -> dict[str, list[str]]:
     """The indicators a reader counts among ``slugs``, each with its outputs among
     them. A slug with no published indicator is a working step (a distance a score
@@ -389,5 +409,6 @@ __all__ = [
     "indicator_progress",
     "metric_families",
     "metric_publications",
+    "metrics_needing_timetables",
     "published_metrics",
 ]

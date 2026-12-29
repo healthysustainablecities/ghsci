@@ -86,7 +86,7 @@ GET    /api/v1/projects/{project_id}/rasters/{key}/{z}/{x}/{y}.png  # its value 
 GET    /api/v1/projects/{project_id}/attribution      # the published figures' data credits (the map's attribution)
 POST   /api/v1/projects/{project_id}/workflow-runs    # the one analysis command → 202
 GET    /api/v1/projects/{project_id}/workflow-state   # per-phase progress poll
-GET    /api/v1/config/schema                          # ProjectConfig JSON Schema (drives SJSF forms)
+GET    /api/v1/config/schema                          # ProjectConfig JSON Schema (the web app's defaults and limits)
 POST   /api/v1/config/validate
 POST   /api/v1/config/annotate
 # Templates — PUBLIC catalog (packaged code, never project rows). §6.4
@@ -816,7 +816,7 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `GET` | `/api/v1/projects/{id}/attribution` | `13_REPORTS.md` (the credits of the data the published figures were computed from, from the one attribution registry the report and the downloads print too: OpenStreetMap with the ODbL notice, the population dataset with its DOI, each timetable with its licence or `licence not stated`; the results map's attribution control reads it; 409 while a run holds the project DB) |
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
 | `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |
-| `GET` | `/api/v1/config/schema` | `04_CONFIGURATION_MANAGEMENT.md` (live `ProjectConfig` JSON Schema; drives the SJSF forms) |
+| `GET` | `/api/v1/config/schema` | `04_CONFIGURATION_MANAGEMENT.md` (live `ProjectConfig` JSON Schema; the web app's defaults and limits) |
 | `POST` | `/api/v1/projects/{id}/workflow-runs` | `adr/0003-server-owned-project-workflow.md` (the one analysis command; the server derives which phases the request implies). **Replaced** the removed `POST …/data-preparation/run` and `POST …/indicators/run`. |
 | `GET` | `/api/v1/projects/{id}/workflow-state` | `adr/0003-…` (per-phase status + task counts; the always-on progress poll) |
 | `GET` | `/api/v1/projects/{id}/snapshots` | `04_CONFIGURATION_MANAGEMENT.md` |

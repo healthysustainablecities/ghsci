@@ -72,14 +72,12 @@ export interface AccessController {
 	readonly paint: PaintFrame | null;
 }
 
-/** Null for a gradual score: it is no share of anything within the distance. */
-function legendOf({ mode, threshold, view }: AccessAnswer): LegendWords | null {
+function legendOf({ mode, threshold, view }: AccessAnswer): LegendWords {
 	const blank = msg.about_blank_squares();
 	if (mode === 'distance') {
 		const words = walkingLegend(view);
 		return { ...words, notes: [blank, ...words.notes] };
 	}
-	if (view.published.scoring !== 'binary') return null;
 	const distance = `${formatNumber(threshold)} m`;
 	const destination = view.destination_indefinite;
 	return {

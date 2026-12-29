@@ -12,8 +12,8 @@
 	import { api } from '#lib/api/client.js';
 	import type { components } from '#lib/api/schema.js';
 	import RecentMfaDialog from '#lib/components/admin/RecentMfaDialog.svelte';
-	import AuthField from '#lib/components/auth/AuthField.svelte';
-	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import { Field } from '#lib/components/ui/field/index.js';
+	import SectionPage from '#lib/components/settings/SectionPage.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -165,7 +165,7 @@
 	<RecentMfaDialog />
 {/if}
 
-<ConfigSection title={m.tokens_title()} description={m.tokens_description()}>
+<SectionPage wide title={m.tokens_title()} description={m.tokens_description()}>
 	{#if !authStore.user}
 		<!-- A `disabled` deployment has no accounts and the section is hidden
 			 there; this answers someone who typed its address. -->
@@ -255,7 +255,7 @@
 				</PreferenceRow>
 
 				{#if list.reauthentication === 'password'}
-					<AuthField
+					<Field
 						id="token-password"
 						label={m.tokens_password_label()}
 						hint={m.tokens_password_description()}
@@ -264,7 +264,7 @@
 						{#snippet children(field)}
 							<PasswordInput {...field} bind:value={password} autocomplete="current-password" />
 						{/snippet}
-					</AuthField>
+					</Field>
 				{:else if list.reauthentication === 'authenticator'}
 					<p class="text-muted-foreground text-xs">{m.tokens_authenticator_note()}</p>
 				{:else}
@@ -328,7 +328,7 @@
 			{/if}
 		</PreferenceSection>
 	{/if}
-</ConfigSection>
+</SectionPage>
 
 <ConfirmDialog
 	bind:open={confirmOpen}

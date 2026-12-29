@@ -27,17 +27,6 @@ class GreenSpaceConfig(BaseModel):
     # ``legacy_ee`` is the default: ghsci gives legacy's figures (ADR 0023).
     method: Literal["reviewed", "legacy_ee", "legacy_ee_scl"] = Field(
         default="legacy_ee",
-        title="Method",
-        json_schema_extra={
-            "x-ui": {
-                "advanced": True,
-                "enumNames": [
-                    "Open data (no Google)",
-                    "Legacy (Earth Engine)",
-                    "Legacy, better cloud mask (Earth Engine)",
-                ],
-            }
-        },
     )
     """The two Earth Engine choices need the server's Earth Engine credential. Legacy
     (Earth Engine) reproduces legacy's known defects, including no cloud masking for
@@ -47,7 +36,6 @@ class GreenSpaceConfig(BaseModel):
         default=None,
         ge=2017,
         le=2100,
-        title="Imagery year",
     )
     """Empty: the target year, or the year before if it has not ended yet."""
 
@@ -56,7 +44,6 @@ class GreenSpaceConfig(BaseModel):
         default=0.2,
         ge=-1,
         le=1,
-        title="Greenness threshold",
     )
     """Land counts as green at or above this vegetation index (NDVI)."""
 
@@ -65,6 +52,5 @@ class GreenSpaceConfig(BaseModel):
         default=90.0,
         ge=0,
         le=100,
-        title="Maximum cloud cover",
     )
     """Leaves out satellite images with at least this much cloud, in percent."""

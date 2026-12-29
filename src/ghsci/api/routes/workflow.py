@@ -52,7 +52,7 @@ from ghsci.assets.impact import INDICATOR_COMPUTATION
 from ghsci.domain import RecomputePolicy, SourceUpdateMode
 from ghsci.indicators.metrics import indicator_progress
 from ghsci.performance import TaskPerformanceMetrics
-from ghsci.settings import ProjectConfig
+from ghsci.settings.draft import stored_project_config
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.workflow import (
@@ -231,7 +231,7 @@ def _project_freshness(
     if draft is None:
         return {}
     try:
-        config = ProjectConfig.model_validate(draft)
+        config = stored_project_config(draft)
     except ValidationError:
         # Partial drafts are first-class (PUT /draft accepts them and
         # completeness is validated only at apply). Freshness is simply

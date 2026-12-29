@@ -1,5 +1,5 @@
 """``GET /api/v1/projects/{project_id}/access/{key}/view`` — an access view: the
-walking distance to ``key`` read at the reader's threshold, scoring and statistic,
+walking distance to ``key`` read at the reader's threshold and statistic,
 per region or per custom area of one file (``ghsci.indicators.access_views``).
 
 Computed per request and never stored as an indicator; the squares' share at the
@@ -43,7 +43,6 @@ from ghsci.indicators.access_views import (
     search_horizon,
     square_values,
 )
-from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.custom_areas import area_slug
 from ghsci.indicators.builtins.destinations import (
     access_share_slug,
@@ -58,7 +57,6 @@ from ghsci.storage.ids import FeatureId, ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["access"])
 
-Scoring = Literal["binary", "soft_threshold"]
 Statistic = Literal["share_within", "median_distance"]
 
 
@@ -116,7 +114,7 @@ class AccessViewResponse(BaseModel):
     """The custom-area files a unit can name."""
     groups: list[AccessViewGroup]
     raster_key: str | None
-    """The key of the squares' share at the view's threshold and scoring, served by
+    """The key of the squares' share at the view's threshold, served by
     the raster routes (``/rasters/{key}.json``); ``None`` for an area file's view."""
     distance_raster_key: str | None
     """The key of the squares' median walking distance, in metres, over all their
@@ -145,29 +143,6 @@ def _inputs(
     return RunScopedInputCache()
 
 
-def _request_view(
-    published: AccessView,
-    threshold_m: int | None,
-    scoring: Scoring | None,
-    slope: float | None,
-    statistic: Statistic | None,
-) -> AccessView:
-    """The view the query asks for, each parameter left out the published one's. A
-    binary view has no slope; a soft one without a slope takes the published one's,
-    or the scoring's default."""
-    scoring = scoring or published.scoring
-    if scoring == "binary":
-        slope = None
-    elif slope is None:
-        slope = published.slope or AccessScoreParams().slope
-    return AccessView(
-        threshold_m=published.threshold_m if threshold_m is None else threshold_m,
-        scoring=scoring,
-        slope=slope,
-        statistic=statistic or published.statistic,
-    )
-
-
 @router.get(
     "/{project_id}/access/{key}/view",
     status_code=status.HTTP_200_OK,
@@ -187,8 +162,6 @@ async def get_access_view(
         ),
     ] = "region",
     threshold_m: Annotated[int | None, Query()] = None,
-    scoring: Annotated[Scoring | None, Query()] = None,
-    slope: Annotated[float | None, Query()] = None,
     statistic: Annotated[Statistic | None, Query()] = None,
     breaks: Annotated[
         list[float] | None,
@@ -200,7 +173,7 @@ async def get_access_view(
     ] = None,
 ) -> AccessViewResponse:
     """The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or
-    per custom area of one file, under the threshold, scoring and statistic asked
+    per custom area of one file, under the threshold and statistic asked
     for: the share of people within reach, or the population-weighted median
     walking distance. A parameter left out is the published method's, read from the
     published result sets. ``exploratory`` is false only for the published view,
@@ -232,9 +205,7 @@ async def get_access_view(
         # The points, squares, people and shares change only with a data preparation.
         generation, config = built
         network_mode = config.street_network.profile
-        area_name = (
-            config.custom_areas.original_filename if config.custom_areas else None
-        )
+        area_name = config.own_areas.original_filename if config.own_areas else None
         results = get_control_plane(request).phase_output.get_current(
             str(project_id), "", "indicator_computation"
         )
@@ -269,7 +240,10 @@ async def get_access_view(
                 }
             )
         ]
-        view = _request_view(published, threshold_m, scoring, slope, statistic)
+        view = AccessView(
+            threshold_m=published.threshold_m if threshold_m is None else threshold_m,
+            statistic=statistic or published.statistic,
+        )
         # A client's threshold only: the published one is any per-slug override.
         if threshold_m is not None and (threshold_m % 50 or threshold_m > horizon):
             raise unprocessable(

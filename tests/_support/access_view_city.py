@@ -295,7 +295,7 @@ def seed_access_city(
                 distance_set.id, status="succeeded", completed_at=datetime.now(UTC)
             )
         )
-    params = {"scoring": "binary", "threshold_m": threshold_m, "slope": 5.0}
+    params = {"threshold_m": threshold_m}
     for slug, parameters in (
         (grid_access_slug(KEY), params),
         (access_share_slug(KEY), {}),

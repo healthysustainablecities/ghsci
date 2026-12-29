@@ -1516,8 +1516,7 @@ def test_density_mean_is_fsum_end_to_end(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_access_scores_unset_seeds_only_defaults() -> None:
-    """``access_scores.scoring=None`` means "no preference": no scoring entry.
-    The search limit is always seeded, at its default, so every seeded param set
+    """The search limit is always seeded, at its default, so every seeded param set
     equals the model defaults and fingerprints as an unseeded one would."""
     from ghsci.indicators import indicator_registry
     from ghsci.indicators.config import indicator_params_by_slug
@@ -1535,61 +1534,6 @@ def test_access_scores_unset_seeds_only_defaults() -> None:
     assert by_slug["pct_access_500m_convenience_score"] == model().model_dump(
         mode="json"
     )
-
-
-@pytest.mark.unit
-def test_access_scores_scoring_seeds_both_families() -> None:
-    """One project-level decision lands on the sample-point AND grid access
-    params (the two surfaces that could silently diverge), and only there."""
-    from ghsci.indicators.config import indicator_params_by_slug
-    from ghsci.settings.accessibility import AccessScoresConfig
-    from ghsci.testing import make_project_config
-
-    cfg = make_project_config(
-        access_scores=AccessScoresConfig(scoring="soft_threshold", slope=3.0)
-    )
-    slugs = [
-        "sp_access_convenience_score",
-        "pct_access_500m_convenience_score",
-        "sp_distance_convenience_m",  # no scoring field → horizon only
-        "population_per_sqkm",  # no parameters model → not seeded
-    ]
-    by_slug = indicator_params_by_slug(cfg, slugs)
-    assert set(by_slug) == {
-        "sp_access_convenience_score",
-        "pct_access_500m_convenience_score",
-        "sp_distance_convenience_m",
-    }
-    for slug in ("sp_access_convenience_score", "pct_access_500m_convenience_score"):
-        assert by_slug[slug]["scoring"] == "soft_threshold", slug
-        assert by_slug[slug]["slope"] == 3.0, slug
-    assert "scoring" not in by_slug["sp_distance_convenience_m"]
-    # Grid params get the search limit alongside the scoring seed.
-    assert (
-        by_slug["pct_access_500m_convenience_score"]["accessibility_distance_m"]
-        == 2000.0
-    )
-
-
-@pytest.mark.unit
-def test_indicator_override_wins_over_access_scores_seed() -> None:
-    from ghsci.indicators.config import indicator_params_by_slug
-    from ghsci.settings import IndicatorSettings
-    from ghsci.settings.accessibility import AccessScoresConfig
-    from ghsci.testing import make_project_config
-
-    cfg = make_project_config(
-        access_scores=AccessScoresConfig(scoring="soft_threshold"),
-        indicators=IndicatorSettings(
-            overrides={"sp_access_convenience_score": {"scoring": "binary"}}
-        ),
-    )
-    by_slug = indicator_params_by_slug(
-        cfg,
-        ["sp_access_convenience_score", "pct_access_500m_convenience_score"],
-    )
-    assert by_slug["sp_access_convenience_score"]["scoring"] == "binary"
-    assert by_slug["pct_access_500m_convenience_score"]["scoring"] == "soft_threshold"
 
 
 # ---- directed-profile guard at both routing-prep chokepoints ----

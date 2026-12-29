@@ -1,4 +1,4 @@
-"""Access views: a threshold, a scoring and a statistic chosen when the reader asks.
+"""Access views: a threshold and a statistic chosen when the reader asks.
 
 The measurement is stored per sample point (``sp_distance_<key>_m``, in the published
 generation snapshot's per-point file, where the run writes its sample-grain values);
@@ -29,10 +29,10 @@ from dataclasses import dataclass, replace
 from functools import partial
 from itertools import accumulate
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, Self
+from typing import Any, Literal, NamedTuple
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.indicators._analysed_cells import analysed_cell_ids
 from ghsci.indicators._input_cache import RunScopedInputCache
@@ -40,7 +40,6 @@ from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._result_writer import snap_to_bounds
 from ghsci.indicators._weights import validated_multiplier, validated_population_weight
 from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
-from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.access_scores import score_array
 from ghsci.indicators.builtins.custom_areas import (
     area_slug,
@@ -86,7 +85,7 @@ DAILY_NEEDS = "daily_needs"
 DAILY_NEEDS_KEYS = ("fresh_food_market", "convenience")
 """The virtual key ``daily_needs``: per sample point the longest of the walks to
 these two and to the nearest transport stop (``_PT_SOURCES``). It has no result sets
-of its own; its methodology and scoring are the first's (``fresh_food_market``)."""
+of its own; its methodology and threshold are the first's (``fresh_food_market``)."""
 
 
 def daily_needs_distances(food: Any, convenience: Any, stops: Sequence[Any]) -> Any:
@@ -102,38 +101,21 @@ def daily_needs_distances(food: Any, convenience: Any, stops: Sequence[Any]) -> 
 
 
 class AccessView(BaseModel):
-    """One reading of the walking distance: threshold, scoring and statistic."""
+    """One reading of the walking distance: threshold and statistic."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     threshold_m: int = Field(ge=50)
     """At most the search horizon, checked against the project's."""
-    scoring: Literal["binary", "soft_threshold"]
-    slope: float | None = None
-    """The sigmoid's steepness: required by ``soft_threshold``, unused by ``binary``."""
     statistic: Literal["share_within", "median_distance"]
-
-    @model_validator(mode="after")
-    def _soft_needs_a_slope(self) -> Self:
-        if self.scoring == "soft_threshold" and self.slope is None:
-            raise ValueError("a soft_threshold view needs a slope")
-        return self
-
-    def score_params(self) -> AccessScoreParams:
-        """The scoring parameters ``score_array`` takes."""
-        if self.slope is None:
-            return AccessScoreParams(scoring=self.scoring, threshold_m=self.threshold_m)
-        return AccessScoreParams(
-            scoring=self.scoring, threshold_m=self.threshold_m, slope=self.slope
-        )
 
 
 @dataclass(frozen=True)
 class Source:
-    """One destination's scoring, as published."""
+    """One destination's threshold and search, as published."""
 
-    params: AccessScoreParams
-    """The stored scoring parameters its published figure was made with."""
+    threshold_m: int
+    """The stored threshold its published figure was made with."""
     horizon: float
 
 
@@ -166,7 +148,7 @@ def cell_values(
     no point reaches is left out, as its all-null score column is; with none left,
     one source's squares have no value (``None``), and ``pt_any``'s no entry.
 
-    ``published``: each source at its own stored parameters, the published method
+    ``published``: each source at its own stored threshold, the published method
     (differs from ``view`` only for ``pt_any`` whose GTFS score has its own). Else all
     at the view's. Never the client's to set: the caller decides it
     (``published_view``)."""
@@ -188,7 +170,7 @@ def cell_values(
         support = d[inside] if len(sources) == 1 else d
         if absent_category_score == "nan" and not np.isfinite(support).any():
             continue
-        scores = score_array(d, source.params if published else view.score_params())
+        scores = score_array(d, source.threshold_m if published else view.threshold_m)
         best = scores if best is None else np.where(scores > best, scores, best)
     if best is None and len(sources) > 1:
         return {}
@@ -224,29 +206,6 @@ def _medians(values: Any, group: Any, n: int) -> dict[int, float]:
     first = np.cumsum(size) - size
     middle = (ordered[first + (size - 1) // 2] + ordered[first + size // 2]) / 2
     return dict(zip(held.tolist(), middle.tolist(), strict=True))
-
-
-def raster_cell_values(
-    kind: Literal["distance", "no_result"],
-    point_distances: Sequence[Any],
-    point_cells: PointCells,
-) -> dict[FeatureId, float | None]:
-    """The squares' values for the Overview's rasters, over the squares holding a
-    sample point. ``distance``: the median of the points' nearest distances that
-    reached one (a square with none has no value). ``no_result``: ``1.0`` where no
-    point reached one. NaN is the only "no result": the search horizon leaves a
-    point's distance NaN, as ``cell_values`` reads it."""
-    import numpy as np
-
-    covering, cells = point_cells.covering, point_cells.cells
-    nearest = _nearest(point_distances, len(covering))
-    inside = covering >= 0
-    found = inside & np.isfinite(nearest)
-    if kind == "no_result":
-        lacking = np.setdiff1d(covering[inside], covering[found])
-        return {cells[p]: 1.0 for p in lacking.tolist()}
-    medians = _medians(nearest[found], covering[found], len(cells))
-    return {cells[p]: m for p, m in medians.items()}
 
 
 def _array(values: Sequence[float | None]) -> Any:
@@ -404,7 +363,7 @@ def _source_keys(key: str, sets: Mapping[str, IndicatorResultSetRow]) -> list[st
 
 
 def scored_key(key: str) -> str:
-    """The key whose published scoring and methodology ``key`` borrows."""
+    """The key whose published threshold and methodology ``key`` borrows."""
     return DAILY_NEEDS_KEYS[0] if key == DAILY_NEEDS else key
 
 
@@ -445,8 +404,8 @@ def _measure(
     input_cache: RunScopedInputCache | None,
 ) -> tuple[list[Source], list[Any], PointCells, float]:
     """``key``'s sources, their per-point distances, the points' squares and its
-    search horizon (``_combined_horizon``). A source's parameters are the
-    ones its published figure scored with: the grid score's, or for ``pt_any``
+    search horizon (``_combined_horizon``). A source's threshold is the
+    one its published figure scored with: the grid score's, or for ``pt_any``
     each source's sample-point score's."""
     sources = []
     distance_sets = {}
@@ -466,11 +425,7 @@ def _measure(
         distance_sets[slug] = _published(sets, slug)
         sources.append(
             Source(
-                params=AccessScoreParams(
-                    scoring=params["scoring"],
-                    threshold_m=params["threshold_m"],
-                    slope=params["slope"],
-                ),
+                threshold_m=params["threshold_m"],
                 horizon=horizon_of(distance_sets[slug]),
             )
         )
@@ -527,7 +482,6 @@ def _cell_values(
     per_point: Path,
     published: bool,
     input_cache: RunScopedInputCache | None,
-    raster: Literal["distance", "no_result"] | None = None,
 ) -> tuple[dict[FeatureId, float | None], float]:
     """``cell_values`` of ``key`` under ``view`` over the squares the methodology
     analyses (the worker's ``grid_cell_min_inside`` rule, by its own helper), and
@@ -535,17 +489,13 @@ def _cell_values(
     sources, distances, point_cells, horizon = _measure(
         sets, key, per_point, input_cache
     )
-    values = (
-        raster_cell_values(raster, distances, point_cells)
-        if raster
-        else cell_values(
-            view,
-            sources,
-            distances,
-            point_cells,
-            published=published,
-            absent_category_score=policy.absent_category_score,
-        )
+    values = cell_values(
+        view,
+        sources,
+        distances,
+        point_cells,
+        published=published,
+        absent_category_score=policy.absent_category_score,
     )
     min_inside = policy.grid_cell_min_inside
     if min_inside is not None:
@@ -586,11 +536,9 @@ def square_values(
     per_point: Path,
     published: bool = False,
     input_cache: RunScopedInputCache | None = None,
-    raster: Literal["distance", "no_result"] | None = None,
 ) -> dict[FeatureId, float | None]:
     """``view`` of ``key`` per square the methodology analyses (``cell_values``),
-    as ``region_view`` reads them before aggregating; ``raster`` instead the
-    Overview's distance or no-result squares (``raster_cell_values``)."""
+    as ``region_view`` reads them before aggregating."""
     sets = _current(project_backend, network_mode)
     policy = methodology_of(_published(sets, access_share_slug(scored_key(key))))
     values, _ = _cell_values(
@@ -602,7 +550,6 @@ def square_values(
         per_point,
         published,
         input_cache,
-        raster,
     )
     return values
 
@@ -611,19 +558,13 @@ def published_view(
     project_backend: Any, key: str, *, network_mode: str | None
 ) -> AccessView:
     """The view the published ``pop_pct_access_500m_<key>_score`` is: its grid score's
-    stored parameters, whatever the project overrode (for ``pt_any``,
+    stored threshold, whatever the project overrode (for ``pt_any``,
     OpenStreetMap's). Read it with ``published=True``, so each source keeps its own."""
     sets = _current(project_backend, network_mode)
     params = _published(
         sets, grid_access_slug(_source_keys(key, sets)[0])
     ).parameters_json
-    soft = params["scoring"] == "soft_threshold"
-    return AccessView(
-        threshold_m=params["threshold_m"],
-        scoring=params["scoring"],
-        slope=params["slope"] if soft else None,
-        statistic="share_within",
-    )
+    return AccessView(threshold_m=params["threshold_m"], statistic="share_within")
 
 
 class WalkRule(BaseModel):
@@ -634,9 +575,6 @@ class WalkRule(BaseModel):
     distances_m: list[int]
     """The walking distances scored at, shortest first: more than one where the
     metric's sources were given different ones."""
-    gradual: bool
-    """The share averages a gradual score (one half at that distance), not a count
-    of residents."""
 
 
 def published_walk_rules(
@@ -662,8 +600,7 @@ def published_walk_rules(
         if any("threshold_m" not in given for given in params):
             continue
         rules[slug] = WalkRule(
-            distances_m=sorted({given["threshold_m"] for given in params}),
-            gradual=any(given.get("scoring") == "soft_threshold" for given in params),
+            distances_m=sorted({given["threshold_m"] for given in params})
         )
     return rules
 

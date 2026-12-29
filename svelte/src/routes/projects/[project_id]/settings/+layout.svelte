@@ -1,15 +1,16 @@
 <script lang="ts">
-	import { page } from '$app/state';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import SectionShell from '#lib/components/settings/SectionShell.svelte';
-	import SettingsGuidanceMessage from '#lib/components/settings/SettingsGuidanceMessage.svelte';
-	import SettingsNextStep from '#lib/components/settings/SettingsNextStep.svelte';
+	import SettingsStatusBar from '#lib/components/settings/SettingsStatusBar.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
 	import { projectPath, settingsHref } from '#lib/nav/paths.js';
-	import { getProjectReadiness } from '#lib/settings/readiness.js';
-	import { settingsSections } from '#lib/settings/sections.js';
+	import { problems } from '#lib/settings/draft.svelte.js';
+	import { needs } from '#lib/settings/readiness.js';
+	import { PAGES, settingOf, type PageSlug } from '#lib/settings/registry.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import type { Snippet } from 'svelte';
@@ -35,35 +36,26 @@
 		if (!(await projectStore.reload())) toast.error(m.settings_outdated_load_failed());
 	}
 
-	const readiness = $derived(getProjectReadiness(projectStore.config));
-	const activeReadinessSection = $derived(
-		readiness.sections.find(
-			(section) => page.url.pathname === projectPath(projectStore.id, section.href)
-		)
-	);
-	const statusBySlug = $derived(
-		Object.fromEntries(readiness.sections.map(({ slug, status }) => [slug, status]))
+	const missing = $derived(new Set(needs(projectStore.config).map((id) => settingOf(id).page)));
+	const sections = $derived(
+		(Object.keys(PAGES) as PageSlug[]).map((page) => ({
+			href: settingsHref(projectStore.id, page),
+			label: PAGES[page](),
+			status: missing.has(page) ? m.settings_status_required() : undefined
+		}))
 	);
 
-	// A word per row, not a glyph: `*` reads as "this field is required", which is the
-	// opposite of "you have not filled this in". `optional` earns a word too, or an
-	// unset-but-fine section would look the same as a done one.
-	const STATUS_LABEL: Record<string, () => string> = {
-		missing: m.settings_status_required,
-		warning: m.settings_status_check,
-		optional: m.settings_status_optional
-	};
-	const sections = $derived(
-		settingsSections.map(({ slug, label }) => {
-			const status = statusBySlug[slug];
-			const word = STATUS_LABEL[status]?.();
-			return {
-				href: settingsHref(projectStore.id, slug),
-				label,
-				status: word ? { label: word, quiet: status === 'optional' } : undefined
-			};
-		})
-	);
+	// A value that was not saved is lost with its page: ask first.
+	let leaving = $state<URL | null>(null);
+	beforeNavigate((navigation) => {
+		if (!problems.size || navigation.to?.url.pathname === navigation.from?.url.pathname) return;
+		navigation.cancel();
+		if (navigation.to && !navigation.willUnload) leaving = navigation.to.url;
+	});
+	function leave(): void {
+		problems.clear();
+		if (leaving) void goto(leaving);
+	}
 </script>
 
 <SectionShell
@@ -72,37 +64,10 @@
 	{sections}
 	listLabel={m.settings_sections_label()}
 >
-	{#snippet listHead()}
-		{#if !readiness.complete}
-			<!-- Only while there is something left to do: finished, the pinned bar already
-				 says "Setup complete". -->
-			<section class="max-lg:px-3 max-lg:pt-2">
-				<p class="text-muted-foreground text-xs">
-					{m.settings_setup_progress({
-						done: String(readiness.completedRequiredCount),
-						total: String(readiness.requiredCount)
-					})}
-				</p>
-				<div class="bg-muted mt-2 h-1.5 overflow-hidden rounded-full">
-					<div
-						class="bg-primary h-full rounded-full transition-all"
-						style={`width: ${(readiness.completedRequiredCount / readiness.requiredCount) * 100}%`}
-					></div>
-				</div>
-			</section>
-		{/if}
-	{/snippet}
 	{#snippet status()}
 		<StatusPill {...sync} />
 	{/snippet}
-	{#snippet footer()}
-		<!-- Last in DOM order, so reading order still puts "what now" after the work. -->
-		<SettingsNextStep
-			projectId={projectStore.id}
-			{readiness}
-			currentSlug={activeReadinessSection?.slug ?? ''}
-		/>
-	{/snippet}
+	{#snippet footer()}<SettingsStatusBar />{/snippet}
 
 	{#if failure?.outdated}
 		<InlineMessage
@@ -135,9 +100,16 @@
 			description={m.settings_unsaved_retrying()}
 		/>
 	{/if}
-	<SettingsGuidanceMessage section={activeReadinessSection} />
 	<!-- Editors take the settings once, when they are drawn. -->
 	{#key projectStore.loads}
 		{@render children()}
 	{/key}
 </SectionShell>
+
+<ConfirmDialog
+	bind:open={() => leaving !== null, (open) => !open && (leaving = null)}
+	title={m.settings_leave_title()}
+	description={m.settings_leave_description()}
+	confirmLabel={m.settings_leave_confirm()}
+	onconfirm={leave}
+/>

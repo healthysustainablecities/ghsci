@@ -26,10 +26,14 @@ for (const path of [
 	'',
 	'/analysis',
 	'/data',
-	'/settings/region',
-	'/settings/general',
-	'/settings/maintenance',
-	'/settings/gtfs'
+	'/settings/project',
+	'/settings/project/file',
+	'/settings/study-area',
+	'/settings/data-sources',
+	'/settings/pipeline',
+	'/settings/indicators',
+	'/settings/report',
+	'/settings/reset'
 ])
 	test(`buttons are big enough to touch: ${path || '/overview'}`, async ({ page }) => {
 		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);

@@ -3,9 +3,9 @@ import { projectPath, projectRouteOf } from './paths';
 
 describe('projectRouteOf', () => {
 	it('splits a project route into id and section', () => {
-		expect(projectRouteOf('/projects/p1/settings/region')).toEqual({
+		expect(projectRouteOf('/projects/p1/settings/study-area')).toEqual({
 			projectId: 'p1',
-			section: 'settings/region'
+			section: 'settings/study-area'
 		});
 	});
 
@@ -21,7 +21,11 @@ describe('projectRouteOf', () => {
 	});
 
 	it('round-trips through projectPath — the switcher relies on this', () => {
-		for (const path of ['/projects/p1', '/projects/p1/analysis', '/projects/p1/settings/network']) {
+		for (const path of [
+			'/projects/p1',
+			'/projects/p1/analysis',
+			'/projects/p1/settings/pipeline'
+		]) {
 			const { projectId, section } = projectRouteOf(path);
 			expect(projectPath(projectId, section)).toBe(path);
 		}

@@ -34,7 +34,6 @@ from ghsci.testing import (
     make_osm_source,
     make_population_source,
     make_project_config,
-    make_project_sources,
 )
 
 
@@ -116,35 +115,6 @@ def test_validate_returns_osm_canonical_for_both_modes(tmp_path: Path) -> None:
     assert result2.canonical_pop_params["source_path"] == str(pop)
     assert "source_path" not in result2.canonical_osm_params
     assert result2.canonical_osm_params["osm_extract_source"] == "Geofabrik"
-
-
-@pytest.mark.unit
-def test_population_upload_provenance_stripped_from_canonical_params(
-    tmp_path: Path,
-) -> None:
-    """UI-only upload provenance (original_filename/size_bytes) rides in the
-    population params so the upload field can re-show the file, but must NOT
-    reach the raster loader (``RasterGridLoaderParams`` is ``extra='forbid'``)
-    nor perturb the apply identity. The resolver strips it."""
-    pop = tmp_path / "pop.tif"
-    _make_pop_raster(pop)
-    config = make_project_config(
-        name="prov",
-        codename="prov",
-        population=make_population_source(
-            params={
-                "source_path": str(pop),
-                "validate_as_cog": False,
-                "original_filename": "my-ghspop-crop.tif",
-                "size_bytes": 12345,
-            }
-        ),
-        osm=make_osm_source(),
-    )
-    result = validate_static_apply_config(config)
-    assert result.canonical_pop_params["source_path"] == str(pop)
-    assert "original_filename" not in result.canonical_pop_params
-    assert "size_bytes" not in result.canonical_pop_params
 
 
 @pytest.mark.unit
@@ -464,38 +434,6 @@ def test_osm_preset_default_params_merged_into_canonical(tmp_path: Path) -> None
     )
     result = validate_static_apply_config(cfg)
     assert result.canonical_osm_params["osm_extract_source"] == "Geofabrik"
-
-
-@pytest.mark.unit
-def test_non_empty_custom_data_rejected_at_apply(tmp_path: Path) -> None:
-    """``custom_data`` sources have no loader wired into the apply chain yet.
-    They must be REJECTED at static validation, not validated + snapshotted
-    and then silently ignored mid-apply."""
-    pop = tmp_path / "pop.tif"
-    _make_pop_raster(pop)
-    sources = make_project_sources(
-        population=make_population_source(
-            params={"source_path": str(pop), "validate_as_cog": False}
-        ),
-        custom_data=[
-            SourceSelection(
-                loader="raster_grid_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="My custom layer",
-                    attribution="me",
-                    license="CC0-1.0",
-                    citations=["me 2026"],
-                ),
-                params={"source_path": "custom.tif"},
-            )
-        ],
-    )
-    cfg = make_project_config(sources=sources)
-    with pytest.raises(UnresolvableConfigError, match="custom_data") as caught:
-        validate_static_apply_config(cfg)
-    # The failure screen links the refusal to its settings section.
-    assert caught.value.context["error_code"] == "custom_data_unsupported"
 
 
 @pytest.mark.unit

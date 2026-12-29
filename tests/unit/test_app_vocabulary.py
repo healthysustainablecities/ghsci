@@ -28,7 +28,6 @@ from ghsci.i18n import BASE_LOCALE
 from ghsci.i18n.languages import ui_languages
 from ghsci.indicators._metric_labels import BASIS_NOTES
 from ghsci.settings.deployment import DeploymentConfig, I18nSettings
-from ghsci.settings.project_config import ProjectConfig
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
 
 pytestmark = pytest.mark.unit
@@ -219,45 +218,6 @@ def test_the_grid_warning_writes_numbers_the_reader_s_way(
         "500,000, so the run would be refused. Choose larger cells or a smaller region."
     )
     assert grid_cell_warning(1_234_567, 12.5, "es") == "12,5 m: 1.234.567 > 500.000"
-
-
-def test_a_field_s_option_names_follow_the_reader(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    key = "schema.GreenSpaceConfig.method.option.legacy_ee"
-    _translating(monkeypatch, es={key: "Réplica"})
-    assert key in vocabulary.english()
-    schema = ProjectConfig.model_json_schema()
-    spanish = vocabulary.localized_schema(schema, "es")
-    ui = spanish["$defs"]["GreenSpaceConfig"]["properties"]["method"]["x-ui"]
-    assert ui == {
-        "advanced": True,
-        "enumNames": [
-            "Open data (no Google)",
-            "Réplica",
-            "Legacy, better cloud mask (Earth Engine)",
-        ],
-    }
-
-
-def test_the_schema_s_form_words_follow_the_reader(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    key = "schema.OpenSpaceConfig.threshold.title"
-    _translating(monkeypatch, es={key: "Superficie pública mínima"})
-    schema = ProjectConfig.model_json_schema()
-    assert key in vocabulary.english()
-    assert vocabulary.localized_schema(schema, "en") is schema
-    spanish = vocabulary.localized_schema(schema, "es")
-    field = spanish["$defs"]["OpenSpaceConfig"]["properties"]["threshold"]
-    assert field["title"] == "Superficie pública mínima"
-    # Untranslated words read in English; the rest of the contract is untouched.
-    english_field = schema["$defs"]["OpenSpaceConfig"]["properties"]["threshold"]
-    assert field["description"] == english_field["description"]
-    assert spanish | {"$defs": schema["$defs"]} == schema
-    assert (
-        schema["$defs"]["OpenSpaceConfig"]["properties"]["threshold"] == english_field
-    )
 
 
 def test_packaged_poi_categories_follow_the_reader_an_operator_s_keep_theirs(

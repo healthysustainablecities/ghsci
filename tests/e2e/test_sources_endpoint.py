@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -64,19 +63,11 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         )
 
 
-def _project(client: TestClient, *, off: tuple[str, ...] = ()) -> tuple[str, Any]:
-    """A project with a settings snapshot, the metrics ``off`` switched off."""
+def _project(client: TestClient) -> tuple[str, Any]:
+    """A project with a settings snapshot."""
     repo = client.app.state.control_plane.project_config  # type: ignore[attr-defined]
     pid = uuid4()
     config = make_project_config()
-    if off:
-        config = config.model_copy(
-            update={
-                "indicators": config.indicators.model_copy(
-                    update={"display": dict.fromkeys(off, "off")}
-                )
-            }
-        )
     seed_project(repo, ProjectId(pid), config)
     return str(pid), repo.create_snapshot(
         ProjectId(pid), config, source="api", code_version="t"
@@ -105,48 +96,6 @@ def test_the_sources_are_those_the_published_run_recorded(client: TestClient) ->
     # A run in progress changes nothing: what it reads is not published yet.
     open_running_data_preparation(plane, ProjectId(UUID(pid)))
     assert client.get(url).json() == body
-
-
-def test_a_topic_switched_off_is_not_named(client: TestClient) -> None:
-    from ghsci.indicators.metrics import published_metrics
-
-    walkability = tuple(m.key for m in published_metrics() if m.topic == "walkability")
-    pid, snapshot = _project(client, off=walkability)
-    publish_data_preparation(
-        client.app.state.control_plane,  # type: ignore[attr-defined]
-        pid,
-        config_snapshot_id=str(snapshot.id),
-        provenance=_RECORD,
-    )
-    [osm] = client.get(f"/api/v1/projects/{pid}/sources").json()["sources"]
-    assert "walkability" not in osm["topics"]
-
-
-def test_a_topic_switched_on_after_the_data_were_prepared_is_named(
-    client: TestClient,
-) -> None:
-    """A run that only computes indicators publishes no new data preparation."""
-    from ghsci.indicators.metrics import published_metrics
-
-    plane = client.app.state.control_plane  # type: ignore[attr-defined]
-    walkability = tuple(m.key for m in published_metrics() if m.topic == "walkability")
-    pid, before = _project(client, off=walkability)
-    publish_data_preparation(
-        plane, pid, config_snapshot_id=str(before.id), provenance=_RECORD
-    )
-    after = plane.project_config.create_snapshot(
-        ProjectId(UUID(pid)), make_project_config(), source="api", code_version="t"
-    )
-    publish_data_preparation(
-        plane,
-        pid,
-        config_snapshot_id=str(after.id),
-        phase_key="indicator_computation",
-        created_at=NOW + timedelta(hours=1),
-    )
-    osm, reference = client.get(f"/api/v1/projects/{pid}/sources").json()["sources"]
-    assert "walkability" in osm["topics"]
-    assert reference["paper"] is True
 
 
 def test_without_data_or_without_a_record_no_source_is_named(

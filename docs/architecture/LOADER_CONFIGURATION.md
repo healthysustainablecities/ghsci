@@ -112,7 +112,7 @@ pixels, a project-local metric fishnet, and the governed canonical lattice.
 | `pixel_inclusion` | Literal | `"intersect"` | `"intersect"` (area-weighted) or `"centroid"` |
 | `min_intersection_pct` | float \| None | `None` | typically `None` or `0.5` (not applicable in centroid mode) |
 | `threshold` | `Threshold` | `{enabled:false}` | `{enabled:false}`; set `{enabled:true, value:1.0}` to drop sub-threshold cells (applied in the ingestion Filter phase, not the pixel read) |
-| `round_value` | bool | `False` | raster pixels only; allocated grids reject rounding. From `population.round_value`; `true` for `legacy_grid` |
+| `round_value` | bool | `False` | raster pixels only; allocated grids reject rounding. `true` for `legacy_grid`, which alone sets it |
 | `resample_m` | float \| None | `None` | raster pixels only, counts only: resample with GDAL `sum` onto this cell size in `resample_crs` first (legacy GHSCI's grid; from `aggregation.resample_m`) |
 | `resample_crs` | str \| None | `None` | resolver-injected `metric_crs`; unset → the region's local UTM CRS |
 | `analysis_planar_fraction` | bool | `False` | resolver-owned from the methodology (`grid_cell_min_inside`): stamp `analysis_region_planar_fraction` on each cell |
@@ -274,7 +274,7 @@ choices, and both default to the published methodology:
   loader in `ProjectConfig`.
 - **Indicator side** — each slug's method is a parameter in
   `indicators.overrides[slug]`, defaulted to the published value
-  (`scoring="binary"`, `formula="sum"`, `reference="within_city"`,
+  (`threshold_m=500`, `formula="sum"`, `reference="within_city"`,
   `output="percent"`, `sample_point_snap="two_node_interpolation"`,
   `intersection_count_tolerance_m=12`).
   There is **one slug per metric** (see
@@ -284,7 +284,7 @@ So **out of the box the slugs already implement the published indicator
 methodology**; the loader recipes here control the *ingest* (e.g. RasterGrid
 `pixel_inclusion`, `round_value`, `threshold`; the Network knobs) independently.
 Selecting an alternative indicator method is a per-slug override (e.g.
-`{"sp_access_fresh_food_market_score": {"scoring": "soft_threshold"}}`).
+`{"sp_access_fresh_food_market_score": {"threshold_m": 800}}`).
 
 The same loader-recipe choice applies to RegionLoader (bbox vs file
 region), RasterGridLoader (metric-regular vs raster-pixels grid), and

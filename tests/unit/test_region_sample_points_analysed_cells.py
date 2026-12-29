@@ -16,11 +16,9 @@ from uuid import uuid4
 import pytest
 import shapely.geometry as sg
 
-from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins.city_profile import (
     urban_sample_point_count as compute_urban_sample_point_count,  # named by slug
 )
-from ghsci.indicators.idl import IndicatorResultInput
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from tests.unit.test_indicator_covariates import _feat, _points
@@ -81,30 +79,6 @@ def test_the_sum_needs_neither_the_network_nor_the_sample_points() -> None:
     assert _count("legacy_v0", inputs) == []
 
 
-def test_without_the_grids_counts_the_polygon_count_stands_and_says_so() -> None:
-    """A project that disabled ``grid_sample_point_count`` (the input is optional)."""
-    for missing in ({}, None):
-        (row,) = _count("legacy_v4_16", _inputs(grid_count=missing))
-        assert row.value == 3
-        assert row.lineage_json == {"clip": "unbuffered_analysis_region"}
-
-
 def test_a_cell_with_no_sample_point_adds_nothing() -> None:
     (row,) = _count("legacy_v4_16", _inputs(grid_count={uuid4(): 0, uuid4(): 0}))
     assert row.value == 0 and row.lineage_json["cells"] == 2
-
-
-def test_the_spec_reads_the_grid_count_as_an_optional_value_map() -> None:
-    spec = indicator_registry.get_spec("urban_sample_point_count")
-    edge = spec.inputs["grid_count"]
-    assert isinstance(edge, IndicatorResultInput)
-    assert (
-        edge.dependency_indicator_slug,
-        edge.projection,
-        edge.required,
-        edge.grouped_by,
-    ) == ("grid_sample_point_count", "values", False, None)
-    assert spec.computation_kind == "composite"
-    # an upstream read without grouping is not an aggregate edge: the metric family
-    # is still the sample-point count shared with the grid's
-    assert spec.metric_family == "sample_point_count"

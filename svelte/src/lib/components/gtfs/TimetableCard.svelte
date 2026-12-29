@@ -169,7 +169,7 @@
 >
 	<div class="flex min-w-0 flex-[1_1_20rem] flex-col gap-1">
 		<div class="flex flex-wrap items-center gap-2">
-			<h3 class="text-sm font-semibold">{name}</h3>
+			<h2 class="text-sm font-semibold">{name}</h2>
 			{#if stage === 'ready' && servesNone}
 				<Badge variant="attention">{m.gtfs_needs_another_day()}</Badge>
 			{:else if stage === 'ready'}
@@ -183,7 +183,7 @@
 		{#if !fetched}
 			<p class="text-muted-foreground text-sm">
 				{feed.params.source_path
-					? m.gtfs_uploaded({ name: feed.metadata.short_name ?? name })
+					? m.gtfs_uploaded({ name: feed.original_filename ?? name })
 					: m.gtfs_from_transitland()}
 			</p>
 		{:else if gone}

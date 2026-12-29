@@ -1,5 +1,5 @@
 <script lang="ts">
-	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import SectionPage from '#lib/components/settings/SectionPage.svelte';
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import { Monitor, Moon, Sun } from '@lucide/svelte';
 	import { themeStore, type ThemeMode } from '#lib/stores/theme.svelte.js';
@@ -14,7 +14,7 @@
 	] as const;
 </script>
 
-<ConfigSection title={m.appearance_title()} description={m.appearance_description()}>
+<SectionPage wide title={m.appearance_title()} description={m.appearance_description()}>
 	<PreferenceSection>
 		<PreferenceRow label={m.theme_title()} description={m.theme_description()}>
 			<div class="flex items-center">
@@ -27,4 +27,4 @@
 			</div>
 		</PreferenceRow>
 	</PreferenceSection>
-</ConfigSection>
+</SectionPage>

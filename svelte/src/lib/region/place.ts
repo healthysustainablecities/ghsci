@@ -1,5 +1,5 @@
 // A place picked from the place search, turned into a study area. Shared by the
-// Region settings page and the create form, so a project made from a picked
+// study area setting and the create form, so a project made from a picked
 // place has exactly the region it would have had if the place had been picked
 // in Settings.
 import { resolvePlace, type RegionInput } from '#lib/api/queries.js';

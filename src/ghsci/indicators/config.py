@@ -45,27 +45,12 @@ def effective_params_json(params: Any, policy: MethodologyPolicy) -> dict[str, A
     return params_json
 
 
-def disabled_slugs(project_config: ProjectConfig) -> set[str]:
-    """Every slug of every metric the project switched off
-    (``indicators.display``). The planner treats these as unschedulable, so
-    composites whose required dependency is off cascade out of the run instead
-    of failing at compute (or silently consuming a frozen prior result). An
-    unknown metric key or state raises ``UnresolvableConfigError`` (a typo would
-    silently keep computing the metric otherwise)."""
-    from ghsci.indicators.display import off_slugs, resolve_display
-
-    choices = project_config.indicators.display
-    resolve_display(choices, strict=True)
-    return off_slugs(choices)
-
-
 # Thematic config values seeded into every schedulable indicator whose
 # parameters model declares the field (by name — no hardcoded slug list, so a
 # new indicator adopting the param picks up the seed automatically). Seeds sit
 # UNDER per-slug ``indicators.overrides`` in the merge: an explicit override
-# entry for the same key wins. A generic field name (``scoring``, ``slope``)
-# reaching an unrelated future params model would inherit the seed — name
-# params accordingly.
+# entry for the same key wins. A generic field name reaching an unrelated future
+# params model would inherit the seed — name params accordingly.
 _STREET_NETWORK_SEED_FIELD = "intersection_count_tolerance_m"
 
 _HORIZON_FIELD = "accessibility_distance_m"
@@ -103,27 +88,19 @@ def indicator_params_by_slug(
     if unknown:
         raise UnresolvableConfigError(
             f"indicators.overrides references non-schedulable indicator slug(s) "
-            f"{sorted(unknown)} (not in this run's catalog / disabled / not "
+            f"{sorted(unknown)} (not in this run's catalog / not "
             "produced by the prior ingest)."
         )
 
-    # The tolerance seed is unconditional (its None is meaningful — it
-    # disables consolidation); the access-score seeds are skip-None (their
-    # None means "no preference": nothing seeded, defaults apply, existing
-    # results stay current — the worker hashes the full-defaults param dump,
-    # so "no entry" and "entry equal to defaults" fingerprint identically).
+    # Always seeded: a None tolerance is meaningful (no consolidation), and the search
+    # limit's default equals every ``accessibility_distance_m`` default, so a default
+    # project fingerprints as if nothing were seeded.
     seed_values: dict[str, Any] = {
         _STREET_NETWORK_SEED_FIELD: (
             project_config.street_network.intersection_count_tolerance_m
         ),
+        _HORIZON_FIELD: float(project_config.access_scores.search_limit_m),
     }
-    if project_config.access_scores.scoring is not None:
-        seed_values["scoring"] = project_config.access_scores.scoring
-    if project_config.access_scores.slope is not None:
-        seed_values["slope"] = project_config.access_scores.slope
-    # Always seeded: its default (2000) equals every ``accessibility_distance_m``
-    # default, so a default project fingerprints as if nothing were seeded.
-    seed_values[_HORIZON_FIELD] = float(project_config.access_scores.search_limit_m)
 
     seeds: dict[str, dict[str, Any]] = {}
     for slug in slugs:
@@ -190,7 +167,7 @@ def indicator_settings_identities(
 
     Pure, against the catalog rather than the planner's schedulable set (which
     reads the project database): a slug the data cannot satisfy has the settings
-    it would run with all the same. A disabled slug has none. Raises
+    it would run with all the same. Raises
     ``UnresolvableConfigError`` for settings no run could resolve either."""
     import ghsci.indicators.builtins  # noqa: F401 - the catalog the identities are over
     from ghsci._params import validate_params
@@ -199,8 +176,7 @@ def indicator_settings_identities(
     from ghsci.indicators.planner import catalog_execution_order
 
     policy = resolve_methodology(project_config.methodology)
-    disabled = disabled_slugs(project_config)
-    slugs = [slug for slug in catalog_execution_order() if slug not in disabled]
+    slugs = list(catalog_execution_order())
     params = indicator_params_by_slug(project_config, slugs)
     identities: dict[str, dict[str, Any]] = {}
     for slug in slugs:

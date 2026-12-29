@@ -185,19 +185,11 @@ def test_a_point_is_as_far_as_the_nearer_of_its_two_edge_ends_plus_the_walk_to_i
     assert rows[CELL_B.id].value == 100.0
 
 
-def test_the_threshold_is_inclusive_and_the_soft_score_is_a_mean_too(
+def test_the_threshold_is_inclusive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rows = _run(monkeypatch, [500.0, 500.0001, 500.0, 500.0, 500.0, 0.0])
     assert rows[CELL_A.id].value == 50.0
-    soft = _run(
-        monkeypatch,
-        [500.0] * 6,
-        params=GridAccessibilityParams(scoring="soft_threshold"),
-    )
-    assert soft[CELL_A.id].value == pytest.approx(
-        50.0
-    )  # 1 / (1 + e^0) at the threshold
 
 
 def test_a_category_nobody_reaches_has_no_value_in_any_cell_under_the_nan_rule(

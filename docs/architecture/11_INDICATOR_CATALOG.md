@@ -10,7 +10,7 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 
 ## One unified set, method as parameter
 
-There are **no `__legacy` twins**. The legacy↔modern method choice (binary vs soft-threshold access, sum vs weighted-mean daily-living, within-city vs benchmark walkability, ×100 percent vs fraction, two-node vs nearest-node snap, 12 m intersection consolidation vs degree-≥3) is a **parameter** on each slug. **Defaults reproduce the published GHSCI 1000-city reporting methodology**, so out-of-the-box numbers match the reference table; the modern alternatives are opt-in parameter values. Per-project overrides flow through `indicators.overrides[<slug>]` ([`settings/indicators.py`](../../src/ghsci/settings/indicators.py)); `indicators.display` sets each published metric `shown`, `hidden` (computed, not listed in Analysis) or `off` (not computed), with code defaults on the spec (`default_display`).
+There are **no `__legacy` twins**. The legacy↔modern method choice (sum vs weighted-mean daily-living, within-city vs benchmark walkability, ×100 percent vs fraction, two-node vs nearest-node snap, 12 m intersection consolidation vs degree-≥3) is a **parameter** on each slug. **Defaults reproduce the published GHSCI 1000-city reporting methodology**, so out-of-the-box numbers match the reference table; the modern alternatives are opt-in parameter values. Per-project overrides flow through `indicators.overrides[<slug>]` ([`settings/indicators.py`](../../src/ghsci/settings/indicators.py)); `indicators.display` sets each published metric `shown` or `hidden` (computed, not listed in Analysis), with code defaults on the spec (`default_display`).
 
 Where the kernels live:
 
@@ -60,7 +60,7 @@ Ask the code, in whichever form suits the question:
 | The full specs in-process | `indicator_registry.all_specs()` after importing `ghsci.indicators.builtins`; `.to_manifest()` for the catalog-sync projection |
 | The kernels themselves | the modules in the table above |
 
-The registry list is the app-wide catalog; **what a given project computes is a subset of it**. The planner's feasibility pass drops any chain whose declared inputs cannot be produced — a project with no GTFS feed leaves the whole transit-access chain unscheduled rather than writing null rows — and `indicators.display` `off` removes a metric outright (every slug of it, the metrics that require it, and the unpublished steps only it needed). Only the per-project endpoint answers "what will actually run here".
+The registry list is the app-wide catalog; **what a given project computes is a subset of it**. The planner's feasibility pass drops any chain whose declared inputs cannot be produced — a project with no GTFS feed leaves the whole transit-access chain unscheduled rather than writing null rows. Only the per-project endpoint answers "what will actually run here".
 
 Every `IndicatorResultInput` names a slug in the same registry, and every `FeatureInput` / `ObservationInput` leaf is produced by a loader documented in [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md). That closure is what makes the catalog schedulable, and the planner enforces it — this document asserting it would prove nothing.
 
@@ -97,9 +97,9 @@ The urban heat chain (ADR 0019) starts from `UrbanHeatLoader`'s grid layers (ADR
 
 ### Access scores (`composite`, `sample_point`)
 
-Each scores its upstream distance producer against a fixed threshold (default 500 m network distance), via `AccessScoreParams.scoring`. **Default `binary`** (published GHSCI v0): `1` if the nearest destination is within `threshold_m`, else `0`. Opt-in `soft_threshold` (Higgs et al. 2019): `score = 1 / (1 + exp(slope * (distance_m - threshold_m) / threshold_m))`, slope default 5.
+Each scores its upstream distance producer against a fixed threshold (default 500 m network distance), as the published GHSCI v0 does: `1` if the nearest destination is within `threshold_m`, else `0`.
 
-The producer is read via `IndicatorResultInput(projection="values_with_nulls")` so an origin that exists but can't reach the destination arrives as `None`; both scorers map `None → 0` (the "unify on 0" rule — counted in the grid mean). One exception, under `legacy_v4_16` only (`absent_category_score = "nan"`, decision D8): when NO origin reaches the destination the whole score is null, as legacy's `binary_access_score` returns that column as NaN; the composites below then leave that score out (`sp_daily_living_score` adds the scores that exist, `sp_access_pt_any_score` takes the larger of the two that exist). `AccessScoreParams` carries `threshold_m: int = 500` and `slope: float = 5.0`; defaults are app-catalog values, project may override.
+The producer is read via `IndicatorResultInput(projection="values_with_nulls")` so an origin that exists but can't reach the destination arrives as `None`, which scores 0 (the "unify on 0" rule — counted in the grid mean). One exception, under `legacy_v4_16` only (`absent_category_score = "nan"`, decision D8): when NO origin reaches the destination the whole score is null, as legacy's `binary_access_score` returns that column as NaN; the composites below then leave that score out (`sp_daily_living_score` adds the scores that exist, `sp_access_pt_any_score` takes the larger of the two that exist). `AccessScoreParams` carries `threshold_m: int = 500`; the default is an app-catalog value, project may override.
 
 ### Sample-point composites
 

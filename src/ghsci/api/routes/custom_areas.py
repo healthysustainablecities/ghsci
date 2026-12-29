@@ -14,12 +14,16 @@ from ghsci.api.custom_area_service import (
     preview_custom_areas,
 )
 from ghsci.api.dependencies import get_deployment, get_geocoder
+from ghsci.api.openapi import problem_responses
 
 router = APIRouter(prefix="/api/v1/custom-areas", tags=["custom-areas"])
 
 
 @router.post(
-    "/preview", status_code=status.HTTP_200_OK, response_model=CustomAreasPreview
+    "/preview",
+    status_code=status.HTTP_200_OK,
+    response_model=CustomAreasPreview,
+    responses=problem_responses(422),
 )
 async def preview_area_file(
     request: Request, body: CustomAreasPreviewRequest

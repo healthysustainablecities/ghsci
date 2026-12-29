@@ -90,15 +90,15 @@ accepts `scenario_id`. Reports (`13_REPORTS.md`) are an **output of Analysis**,
 beside Export. Neither becomes a fifth tab: they modify or emit from an existing
 intent rather than being one.
 
-Registries (`lib/nav/sections.ts`, `lib/settings/sections.ts`,
-`lib/onboarding/manifest.ts`) and pure modules (`lib/settings/readiness.ts`) hold
-paths **relative** to the project root; `lib/nav/paths.ts` is the single place the
-URL shape is encoded and prefixes them at render.
+Registries (`lib/nav/sections.ts`, `lib/settings/registry.ts`,
+`lib/onboarding/manifest.ts`) and pure modules (`lib/settings/readiness.ts`) name
+pages and settings, or paths **relative** to the project root; `lib/nav/paths.ts` is
+the single place the URL shape is encoded.
 
 **Layout strategy:**
 - `+layout.svelte` (root) — global chrome (top nav, current-project selector, toast region).
 - `+layout.ts` (root) — sets `ssr = false` (client-only SPA).
-- `settings/+layout.svelte` — the Settings shell; its section nav is rendered from the registry (`src/lib/settings/sections.ts`).
+- `settings/+layout.svelte` — the Settings shell; its section nav is rendered from the registry (`src/lib/settings/registry.ts`).
 - Page-level `+page.svelte` per route; server-fetched data flows through `@tanstack/svelte-query` rather than `+page.ts` loaders (no SSR).
 
 ## State management
@@ -228,7 +228,7 @@ src/lib/components/
   ui/                     # primitives (button, input, dialog, legend, dropzone, ...)
   map/ layers/ results/   # MapLibre shell, layer catalog + paint, results map + chart
   analysis/               # analysis side panel, indicator list, areas, downloads
-  config/ settings/       # schema-driven config forms and settings surfaces
+  config/ settings/       # the settings pages' parts
   region/ population/ osm/ gtfs/ network/ country/  # per-source editors
   indicators/ preferences/ project/ workflow/ onboarding/ nav/ auth/ admin/ widgets/
 ```
@@ -243,22 +243,15 @@ Conventions:
 **Reusable file upload (`lib/components/ui/file-dropzone/`).** A container/presentational pair,
 both region-agnostic so any feature reuses them: **`FileDropzone`** — a presentational primitive
 (native `<input type=file>` + HTML5 drag-drop, client-side type/size validation, a11y) that emits a
-`File`; **`FileUploadField`** — composes it with the upload call (`lib/api/uploads.ts`), owns the
-`idle → uploading → uploaded → error` state, and emits the stored server `path`. Its constraints
-come from the backend profile (`uploadProfilesQuery`), so client limits can't drift from what the
-server enforces. The **region "file" kind** is the first consumer
-(`<FileUploadField kind="region_boundary" …/>`); population raster / GTFS zip / config import reuse
-it unchanged.
+`File`; **`FileField`** — composes it with the upload call (`lib/api/uploads.ts`), shows the file
+the settings hold until another has arrived, and emits the stored server `path` with the file's name
+and size. Its limits come from the backend profile (`uploadProfilesQuery`), so the client's can't
+drift from the server's.
 
-**The study-area picker (`lib/components/region/`).** The second worked example of the same
-split, and the one that shows where the seam falls when a surface is bigger than one component.
-`PlaceSearch` owns a debounced query and a candidate list; `RegionMethods` owns the disclosure
-row and the upload / coordinate / paste panels; `RegionMap` mounts the shared `MapPreview` with
-the terra-draw toolbar (`RegionDrawControl`) switched on; `RegionFacts` is pure presentation
-over a region summary. `RegionEditor`
-is layout — it holds no draft state, and every child hands a finished region up to the page,
-which owns the single function that applies one. Two rules came out of building it, both worth
-copying:
+**The study area (`lib/components/region/`).** `BoundarySetting` owns the choice of where the
+boundary comes from and the single function that applies one; `PlaceSearch`, `CoordinatesForm`, the
+file field and the drawing on `RegionMap` each hand it a finished region. `RegionFacts` is pure
+presentation over a region summary. Rules worth copying:
 
 - **One map for the project pages.** The Overview and Analysis share one live map: `MapStage`,
   mounted by the root layout, moves it into the open page's `StagedMap` and keeps it, unseen,
@@ -285,18 +278,19 @@ copying:
   editor's `untrack` guard existed to paper over. Controlled values plus a commit callback
   (`ui/slider`'s `onValueCommit`, the panels' explicit buttons) remove the class.
 
-## Settings sections + schema-driven forms
+## Settings pages
 
-Config authoring is **modular**: the project config is edited through a registry of **settings sections** (`src/lib/settings/sections.ts`), each `{ slug, label }` mapped to a route under `settings/<slug>/` and a `ConfigSection` editor. **Adding a section = one registry entry + one editor**. The shipped sections are **General**, **Region**, **Aggregation** (the analysis lattice), **Population**, **OSM Data**, **Street Network** (travel-mode profile + origin model + topology), **Open space**, **Public transport** (GTFS), **Indicators** (per-indicator overrides + disable), **Config (YAML)** (annotated import/export) and **Maintenance**. Open space is one of the schema-driven ones (`<ConfigForm section="open_space" />`); the remaining accessibility-pipeline knobs (`sample_points`/`poi`) round-trip through the store and the YAML editor but have no dedicated editor page yet. The settings shell renders the nav from the registry; each editor binds its slice of `projectStore.config` and rides the store's autosave. No monolithic config form, and **no per-tab save button** — Region was the one exception, with an `Update` button that also did the geocoding, and it no longer is. Where a change is expensive enough to want a second look, the answer is a gesture that already IS a choice plus a way back (the study-area picker applies on selection and offers Restore), not a form the user must remember to submit.
+Every setting is one entry of the registry (`src/lib/settings/registry.ts`): its place in the project file, its name and hint, the page it stands on and the control that changes it. The pages are **Project**, **Study area**, **Data sources**, **Pipeline**, **Indicators**, **Report**, and **Reset and delete**; **Project** leads to the project file (YAML). **Adding a setting is one entry and its name on a page.**
 
-The dashboard exposes a **single Settings entry point** (one button, the standard `Settings` gear icon from shadcn-svelte's bundled `@lucide/svelte` set) that routes into the settings shell — the registry-driven **section nav inside the shell** is how sections are reached. So adding a section never adds buttons or chrome anywhere else.
+The pages are built from the same parts, each made of the ones below it:
 
-Section editors come in two flavours:
+- `ui/`: `Field` (label, hint, error), `NumberField`, `TextField`, `Select`, `Switch`, `ChoiceList`, `FileField`, `Disclosure`, `ConfirmDialog`. They know nothing of a project.
+- `components/settings/`: `Setting` (a registry entry by its id, read from and written to the draft: a field with its default, **Reset** and what a change affects), `SourceSetting` (one of a few places, or a file of one's own), `SettingsGroup` (a card, with the rarer settings under **More options**) and `SettingsPage`.
+- An editor of its own only where a setting needs one: the boundary, the grid, the population, the streets, the timetables, the user's own areas, the indicators shown.
 
-1. **Custom widgets** for sections that need bespoke UX — the study-area picker is the largest: a search field over a geocoder, a live map preview, and drawing, none of which a generated form can express.
-2. **Schema-driven forms** — generated from the typed config model's JSON Schema (Pydantic v2 `model_json_schema()` → form) for plain sections. Per `04_CONFIGURATION_MANAGEMENT.md`, a **form ⇄ YAML editor** toggle presents two equivalent views over the same draft document (the YAML editor validates/autocompletes against the same schema). This surface (SJSF + CodeMirror + `codemirror-json-schema`) is a **later slice**; the commitment is **forms are generated from typed schemas**, not a specific library.
+Defaults and limits are read from the served schema (`GET /config/schema`), never repeated in the web app. A value that cannot be used is held in its field and not saved; the bar at the bottom of every page (`SettingsStatusBar`) names it, or else what is missing before a run. A setting no page can change (`kind: 'file'`) is listed on its page once the project file changes it. Edits ride the store's autosave: there is no save button.
 
-**Scenario authoring** reuses the same schema-driven generation for declaring scenario deltas.
+A link to a setting is `settingLink(projectId, id)`, the page with the setting's id as its hash; the page scrolls to it and focuses it. Problems of a run and of the project file lead there.
 
 ## Map and charts
 

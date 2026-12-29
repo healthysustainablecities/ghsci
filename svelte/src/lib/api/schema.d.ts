@@ -1919,10 +1919,9 @@ export interface paths {
         };
         /**
          * Config Schema
-         * @description The generated JSON Schema (2020-12) for ``ProjectConfig`` — the single UI
-         *     contract for the YAML editor (validation/autocomplete) and the schema-driven
-         *     forms, whose field titles and descriptions arrive in the reader's language.
-         *     Generated from the typed model, never hand-authored
+         * @description The generated JSON Schema (2020-12) for ``ProjectConfig`` — the YAML editor
+         *     validates and completes against it, and the Settings pages take their limits and
+         *     defaults from it. Generated from the typed model, never hand-authored
          *     (per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.
          */
         get: operations["config_schema"];
@@ -2107,10 +2106,8 @@ export interface paths {
          * List Project Metrics
          * @description The portal metric catalog (``GET /api/v1/catalog/metrics``, same order and
          *     copy) with this project's choice for each resolved from its **draft**:
-         *     ``display`` (``shown`` / ``hidden`` / ``off``), the code ``default_display``,
-         *     ``needed_by`` and ``off_reason``. Showing or hiding takes effect at once;
-         *     switching off stops the computation at the next run. A key the draft names
-         *     that no metric has is ignored here (the run rejects it). Reads the global
+         *     ``display`` (``shown`` / ``hidden``), the code ``default_display`` where the draft
+         *     says nothing valid; every metric is computed either way. Reads the global
          *     database and the registry only, never the project's own.
          */
         get: operations["list_project_metrics"];
@@ -2213,7 +2210,7 @@ export interface paths {
          * Delete Indicator Results
          * @description Delete ALL computed indicator results for one project, keeping its
          *     ingested features/observations and config. Lets you recompute indicators
-         *     without a full re-ingest (Settings → Maintenance).
+         *     without a full re-ingest (Settings › Reset and delete).
          *
          *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
          *     is running. No-op (still ``204``) when the project has no results.
@@ -2346,7 +2343,7 @@ export interface paths {
         /**
          * Get Access View
          * @description The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or
-         *     per custom area of one file, under the threshold, scoring and statistic asked
+         *     per custom area of one file, under the threshold and statistic asked
          *     for: the share of people within reach, or the population-weighted median
          *     walking distance. A parameter left out is the published method's, read from the
          *     published result sets. ``exploratory`` is false only for the published view,
@@ -3093,18 +3090,11 @@ export interface components {
         };
         /**
          * AccessView
-         * @description One reading of the walking distance: threshold, scoring and statistic.
+         * @description One reading of the walking distance: threshold and statistic.
          */
         AccessView: {
             /** Threshold M */
             threshold_m: number;
-            /**
-             * Scoring
-             * @enum {string}
-             */
-            scoring: "binary" | "soft_threshold";
-            /** Slope */
-            slope?: number | null;
             /**
              * Statistic
              * @enum {string}
@@ -3827,17 +3817,23 @@ export interface components {
          */
         CustomAreasConfig: {
             /**
-             * Path
-             * @description Server-side path of the uploaded file. Named ``path`` so ownership transfers
-             *     and the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``).
-             */
-            path: string;
-            /**
              * Original Filename
-             * @description Provenance/UI only: the name of the file as uploaded (``path`` is opaque), so
-             *     the settings page can show it. Never a loader input.
+             * @description The name of the file as uploaded: the stored path is an opaque one.
              */
             original_filename?: string | null;
+            /**
+             * Size Bytes
+             * @description The uploaded file's size in bytes.
+             */
+            size_bytes?: number | null;
+            /**
+             * Path
+             * @description Server-side path of the uploaded file. Unset while the user has chosen own areas
+             *     but not yet a file: such a project reads as one without them
+             *     (``ProjectConfig.own_areas``) and its run is refused. Named ``path`` so ownership
+             *     transfers and the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``).
+             */
+            path?: string | null;
             /**
              * Name Column
              * @description Column holding each area's name. Empty: areas are numbered in file order.
@@ -5526,11 +5522,9 @@ export interface components {
              * Display
              * @enum {string}
              */
-            display: "shown" | "hidden" | "off";
-            /** Needed By */
-            needed_by: string[];
-            /** Off Reason */
-            off_reason: string[];
+            display: "shown" | "hidden";
+            /** Needs Timetables */
+            needs_timetables: boolean;
         };
         /**
          * ProjectMetricsResponse
@@ -5800,6 +5794,16 @@ export interface components {
         /** RegionFromFile */
         RegionFromFile: {
             /**
+             * Original Filename
+             * @description The name of the file as uploaded: the stored path is an opaque one.
+             */
+            original_filename?: string | null;
+            /**
+             * Size Bytes
+             * @description The uploaded file's size in bytes.
+             */
+            size_bytes?: number | null;
+            /**
              * Buffer M
              * @description Edge-effect-mitigation buffer for **data acquisition**, in metres
              *     (default ``1600`` — the legacy GHSCI ``study_buffer``; ``0`` disables). When
@@ -5836,21 +5840,6 @@ export interface components {
              *     omitted.
              */
             source_crs?: string | null;
-            /**
-             * Original Filename
-             * @description Provenance/UI only: the human filename the user uploaded (``path`` is an
-             *     opaque server path). Recorded in the snapshot so lineage shows which file
-             *     backs the region, and re-shown by the web editor after a tab switch. The
-             *     resolver excludes it from the RegionLoader file spec — it never influences
-             *     geometry resolution.
-             */
-            original_filename?: string | null;
-            /**
-             * Size Bytes
-             * @description Provenance/UI only: the uploaded file's size in bytes. Same exclusion
-             *     as ``original_filename`` — display/lineage, not a loader input.
-             */
-            size_bytes?: number | null;
         };
         /** RegionFromGeoJSON */
         RegionFromGeoJSON: {
@@ -6646,6 +6635,8 @@ export interface components {
             size_bytes: number;
             /** Kind */
             kind: string;
+            /** Fits Worldwide Grid */
+            fits_worldwide_grid?: boolean | null;
         };
         /**
          * UsageRefreshStatus
@@ -6830,8 +6821,6 @@ export interface components {
         WalkRule: {
             /** Distances M */
             distances_m: number[];
-            /** Gradual */
-            gradual: boolean;
         };
         /**
          * WorkerCapacityState
@@ -9632,6 +9621,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["UnprocessableContent"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };
@@ -9991,10 +9981,7 @@ export interface operations {
     };
     config_schema: {
         parameters: {
-            query?: {
-                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
-                lang?: string | null;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -10017,7 +10004,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
@@ -10551,8 +10537,6 @@ export interface operations {
                 /** @description ``region``, or ``area:<file_id>`` for the custom areas of one file (its source id). */
                 unit?: string;
                 threshold_m?: number | null;
-                scoring?: ("binary" | "soft_threshold") | null;
-                slope?: number | null;
                 statistic?: ("share_within" | "median_distance") | null;
                 /** @description Count the view's squares and their residents in the classes these limits divide them into (repeat the parameter, low to high). ``unit=region`` only. */
                 breaks?: number[] | null;

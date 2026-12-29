@@ -142,7 +142,7 @@ assumes the missing half will misread the result.
 
 - **Pedestrian accessibility** on a symmetric network: distance to the nearest
   destination of a category, bounded by an explicit search radius, scored
-  binary at a threshold (or by a soft threshold when configured).
+  1 within a threshold and 0 beyond it.
 - **Two methodology versions**, selected per project by `methodology`.
   `legacy_v0` reproduces the published pipeline exactly and is frozen by
   parity fixtures (the sweep baseline in `tests/sweep` is superseded, not a
@@ -211,10 +211,9 @@ publishing for those modes at all.
   window", not "can this trip be made". There is no transfer modelling, no
   in-vehicle time and no realtime data. Feed-declared service spans are
   reported, not enforced.
-- **The published access threshold is 500 m and binary by default.** The slug
-  names encode it; a project may override `threshold_m` or select
-  `soft_threshold` scoring, and the catalog records what was used. No distance
-  decay function is fitted to local behaviour.
+- **The published access threshold is 500 m, in or out.** The slug names encode
+  it; a project may override `threshold_m`, and the catalog records what was
+  used. No distance decay function is fitted to local behaviour.
 - **Resolution sensitivity is a property of the grid, not of the method.** Cell
   size changes which origins share a cell and therefore the aggregate; the
   methodology report quantifies this for the reference corpus rather than
@@ -237,9 +236,9 @@ raster. Drafts saved before a default changed keep what they always ran on:
 the fishnet (storage migration `global/0002`, Postgres `0017`), and the
 canonical grid with `legacy_v0` (`global/0003`, Postgres `0018`), and legacy
 GHSCI's grid with `legacy_v4_16` (`global/0004`, Postgres `0025`). Settings ›
-Aggregation offers two choices, **Standard** (`legacy_grid`, where new
-projects start) and **Custom** (`canonical`, with its cell size); the fishnet and raster pixels are shown
-only to a project that already uses them.
+Study area offers one list of cell sizes: the standard grid (`legacy_grid`, where
+new projects start) and the worldwide grids (`canonical`); the fishnet and raster
+pixels are shown only to a project that already uses them.
 
 `street_network.profile` selects the routable mode. `sample_points` configures
 only the specialised pedestrian/walkability support; it has no effect on the

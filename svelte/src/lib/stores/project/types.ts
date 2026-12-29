@@ -22,6 +22,12 @@ export type ProjectOpenResult =
 //                     current project id (resume-on-open)
 // Writes ship the whole document (PUT-replace), naming the version it was made on.
 //
+/** What the settings keep of an uploaded file, beside its path, to show it again. */
+export interface FileNames {
+	original_filename?: string | null;
+	size_bytes?: number | null;
+}
+
 // A `type` (not `interface`) so it gets TypeScript's implicit index signature
 // and stays assignable to the generated `DraftBody` request type (`{ name,
 // codename } & { [key: string]: unknown }`) without casts.
@@ -32,8 +38,8 @@ export type ProjectDraftConfig = {
 	target_year: number;
 	// Science version (backend ProjectConfig.methodology; legacy_v0 = the
 	// default, the GHSCI method; legacy_v4_16 = legacy GHSCI 4.16, for parity).
-	// No setting of its own: the Aggregation editor's grid choice writes it
-	// (legacy GHSCI's grid = legacy_v4_16) and gates plain raster pixels on it.
+	// No setting of its own: the grid's choice writes it
+	// (legacy GHSCI's grid = legacy_v4_16).
 	methodology?: 'legacy_v0' | 'legacy_v4_16';
 	country?: {
 		code: string;
@@ -68,26 +74,20 @@ export type ProjectDraftConfig = {
 		// Boundary-file kind: the uploaded file's server path. CRS comes from the
 		// file itself / project config — not set per-region here.
 		path?: string;
-		// Provenance/UI only (not forwarded to the loader): the human filename the
-		// user uploaded and its size, so the editor can re-show them after a tab
-		// switch and the snapshot records which file backs the region.
-		original_filename?: string;
-		size_bytes?: number;
-	};
+	} & FileNames;
 	sources: {
 		population: {
 			loader: string;
 			preset: string | null;
 			params: Record<string, unknown>;
-		};
-		// OSM is mandatory for apply. The editor can temporarily clear/reseed it
-		// while switching modes; `params` carries ONLY OsmLoaderParams fields (the
+		} & FileNames;
+		// OSM is mandatory for apply. `params` carries ONLY OsmLoaderParams fields (the
 		// loader is extra="forbid"). `aoi_bbox` is deliberately NOT set here —
 		// OsmLoader derives it from the region at apply.
 		osm?: OsmSource | null;
 		// Public transport (optional). Zero or more GTFS timetables; the backend
 		// merges them and applies one shared analysis window. Absent/empty = no
-		// transit layer or transit-access indicators. See TimetablesEditor.
+		// transit layer or transit-access indicators. See TimetableSettings.
 		gtfs?: GtfsSource[];
 	};
 	// How the routable street network is built from OSM (travel-mode profile +
@@ -95,22 +95,18 @@ export type ProjectDraftConfig = {
 	// sources.network_overrides dict. Omitted = walking defaults.
 	street_network?: StreetNetwork;
 	// Accessibility-pipeline sections (typed; replace the former
-	// sources.*_overrides dicts). Omitted = backend defaults. No dedicated
-	// editor yet — advanced knobs, edited via YAML; kept here so drafts
-	// round-trip losslessly.
+	// sources.*_overrides dicts). Omitted = backend defaults.
 	sample_points?: SamplePointsCfg;
 	access_scores?: AccessScoresCfg;
 	indicators?: IndicatorsCfg;
 	poi?: PoiCfg;
 	open_space?: OpenSpaceCfg;
 	green_space?: GreenSpaceCfg;
-	// The user's own polygons (backend CustomAreasConfig). Edited by the Custom
-	// areas settings page; absent = none.
+	// The user's own polygons (backend CustomAreasConfig). Absent = none.
 	custom_areas?: CustomAreasCfg;
 	urban_heat?: Record<string, unknown>;
-	population?: PopulationCfg;
 	// The analysis lattice results report on (backend AggregationConfig — a
-	// discriminated union on `method`). Edited by the Aggregation settings page.
+	// discriminated union on `method`).
 	aggregation?: AggregationCfg;
 	// The PDF report (backend ReportingConfig) and who wrote the study (its
 	// authors are the report's). Edited by the Report settings page; absent =
@@ -132,7 +128,6 @@ export interface ThresholdCfg {
 interface SamplePointsCfg {
 	interval_m: number;
 	clip_to_grid_cells: boolean;
-	dedup_coincident?: boolean;
 	exclude_open_space?: boolean;
 	origin_pop_threshold?: ThresholdCfg;
 }
@@ -152,9 +147,9 @@ interface GreenSpaceCfg {
 // `report_by_areas`: results are shown by these areas, not the grid (absent in older
 // drafts, which reads as false; the file's indicators run either way). `layer`,
 // `where`, `source_crs`: the file options a boundary file has (RegionFromFile).
-interface CustomAreasCfg {
-	path: string;
-	original_filename?: string | null;
+interface CustomAreasCfg extends FileNames {
+	/** Unset while own areas are chosen and no file is there yet. */
+	path?: string | null;
 	name_column?: string | null;
 	report_by_areas?: boolean;
 	layer?: string | null;
@@ -162,20 +157,9 @@ interface CustomAreasCfg {
 	source_crs?: string | null;
 }
 
-// Project-level access-score method, seeded under per-slug indicator
-// overrides on the backend (settings.accessibility.AccessScoresConfig).
+// How far every access indicator looks (settings.accessibility.AccessScoresConfig).
 interface AccessScoresCfg {
-	scoring?: 'binary' | 'soft_threshold' | null;
-	slope?: number | null;
 	search_limit_m?: number;
-}
-
-// Population VALUE knobs (the dataset SOURCE is `sources.population`; the
-// lattice is the top-level `aggregation` section). Mirrors backend
-// PopulationConfig.
-interface PopulationCfg {
-	round_value?: boolean;
-	threshold?: ThresholdCfg;
 }
 
 // The analysis lattice (backend settings.aggregation.AggregationConfig).
@@ -194,7 +178,7 @@ export interface AggregationCfg {
 }
 // The report's settings (backend settings.reporting). Text left out falls back
 // to the report's standard wording in that language.
-interface ReportImageCfg {
+interface ReportImageCfg extends FileNames {
 	path: string;
 	credit?: string;
 	description?: string;
@@ -209,7 +193,7 @@ export type ReportTextField =
 	| 'additional_context';
 type ReportLanguageCfg = Partial<Record<ReportTextField, string | null>>;
 export type BoundaryLayerKind = 'administrative' | 'urban';
-interface BoundaryLayerCfg {
+interface BoundaryLayerCfg extends FileNames {
 	path: string;
 	where?: string | null;
 	source: string;
@@ -229,21 +213,16 @@ export interface ReportingCfg {
 // Backend ProjectDocumentation; only the authors have an editor (Report page).
 interface DocumentationCfg {
 	authors?: string[];
-	contact_name?: string | null;
-	contact_email?: string | null;
-	contact_position?: string | null;
-	project_url?: string | null;
 }
 
 // Per-indicator method/parameter config (mirrors backend
 // ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:
-// value}} validated against each indicator's schema at apply; disabled: slugs to
-// skip computing (one unified set; no legacy variants).
-export interface IndicatorsCfg {
+// value}} validated against each indicator's schema at apply.
+interface IndicatorsCfg {
 	overrides: Record<string, Record<string, unknown>>;
-	/** Per published metric, a choice that differs from the code default:
-	 *  `shown` / `hidden` (Analysis lists it or not) or `off` (not computed). */
-	display: Record<string, 'shown' | 'hidden' | 'off'>;
+	/** Per published metric, whether Analysis lists it, where that differs from the
+	 *  code's default. */
+	display: Record<string, 'shown' | 'hidden'>;
 }
 interface PoiCfg {
 	who_destinations_path: string | null;
@@ -262,17 +241,13 @@ export interface StreetNetwork {
 	intersection_count_tolerance_m: number | null;
 }
 
-export type OsmExtractSource = 'any' | 'Geofabrik' | 'BBBike' | 'OSMfr';
+type OsmExtractSource = 'any' | 'Geofabrik' | 'BBBike' | 'OSMfr';
 
-export interface OsmMetadata {
+interface OsmMetadata {
 	title: string;
 	attribution: string;
 	license: string;
 	citations: string[];
-	// For an uploaded .pbf, the original filename — persisted as provenance so the
-	// upload field can re-show which file backs the source after a reload (OSM
-	// loader params are extra="forbid", so this rides on the source metadata).
-	short_name?: string;
 }
 
 // OSM provenance is fixed and universal, so the UI supplies it as a constant.
@@ -288,7 +263,7 @@ export const OSM_METADATA: OsmMetadata = {
 	citations: ['OpenStreetMap']
 };
 
-export interface OsmSource {
+export interface OsmSource extends FileNames {
 	loader: string;
 	preset?: string | null;
 	params: {
@@ -309,17 +284,21 @@ interface GtfsMetadata {
 	attribution: string;
 	license: string;
 	citations: string[];
-	// The original uploaded filename — persisted so the upload field re-shows
-	// which file backs the feed after a reload (GtfsLoaderParams is extra="forbid",
-	// so this rides on the source metadata).
-	short_name?: string;
 }
+
+/** What a timetable keeps of the days and hours it is measured in. */
+export const DAY_KEYS = [
+	'time_window',
+	'representative_date',
+	'date_range',
+	'service_days'
+] as const satisfies readonly (keyof GtfsSource['params'])[];
 
 // One GTFS feed source selection: an uploaded file (`source_path`) or a catalogue
 // feed (`fetch`). With no `representative_date` the days are picked from the
 // timetables at apply; days stated alike on every feed are shared, and a feed
 // may have its own when the timetables share no week.
-export interface GtfsSource {
+export interface GtfsSource extends FileNames {
 	loader: string;
 	preset?: string | null;
 	params: {

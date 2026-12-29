@@ -59,7 +59,7 @@
 		value={measure?.slug ?? NONE}
 		onvalue={(slug: string) => areas.select(slug || null)}
 		{options}
-		description={areas.horizon === null ? msg.areas_reading() : undefined}
+		hint={areas.horizon === null ? msg.areas_reading() : undefined}
 	/>
 
 	{#if addUpNote}

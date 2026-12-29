@@ -1,6 +1,6 @@
 """Tier 2 — the param-dispatched method branches added in the indicator
 unification (Phase 0b). Each Family-1/3/4 kernel now selects its method from a
-parameter (scoring / formula / reference / output); the defaults preserve the
+parameter (formula / reference / output); the defaults preserve the
 current v2 (modern) behavior, and the opt-in branch reproduces the published /
 legacy method. These tests exercise the OPT-IN branch directly so it's locked in
 before Phase 1 flips the defaults.

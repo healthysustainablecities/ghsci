@@ -15,9 +15,12 @@ import type { Component } from 'svelte';
 import schema from '../../../../../../tests/fixtures/project_config_schema_baseline.json';
 
 const { pageState } = vi.hoisted(() => ({
-	pageState: { url: { pathname: '/projects/p1/settings/general' }, params: { project_id: 'p1' } }
+	pageState: {
+		url: new URL('http://localhost/projects/p1/settings/project'),
+		params: { project_id: 'p1' }
+	}
 }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('$app/state', () => ({ page: pageState }));
 vi.mock('#lib/paraglide/messages.js', async (importOriginal) => {
 	const real = await importOriginal<Record<string, unknown>>();
@@ -42,28 +45,16 @@ const DATA = vi.hoisted(() => ({
 	'/api/v1/catalog/grids': {
 		items: [{ name: 'g1_mollweide_100m', cell_size_m: 100, crs: 'ESRI:54009' }]
 	},
-	'/api/v1/projects/{project_id}/indicators': {
-		ingested: true,
-		network_mode: 'walking',
+	'/api/v1/projects/{project_id}/metrics': {
 		items: [
 			{
-				// an identifier on display: marked like any other data
-				slug: '⟦access_to_fresh_food⟧',
-				name: '⟦Access to fresh food⟧',
-				result_grain: 'grid_cell',
-				computation_kind: 'accessibility',
-				value_type: 'numeric',
-				unit: 'percent',
-				execution_order: 1,
-				// one parameter, so the page lists the indicator's row
-				parameters_schema: {
-					type: 'object',
-					properties: { distance_m: { type: 'number', title: '⟦Distance⟧', default: 500 } }
-				},
-				computed: false,
-				result_set_id: null,
-				completed_at: null,
-				network_mode: 'walking'
+				key: 'access',
+				label: '⟦Access to fresh food⟧',
+				topic: 'food',
+				topic_label: '⟦Food⟧',
+				default_display: 'shown',
+				display: 'shown',
+				needs_timetables: true
 			}
 		]
 	},
@@ -114,23 +105,7 @@ import Harness from './SettingsPageTestHarness.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 
-// The schema's form sections arrive in the reader's language
-// (`ghsci.api.vocabulary.FORM_SECTIONS`): their words are marked, like the
-// server's other data.
-const FORM_SECTIONS = ['OpenSpaceConfig', 'GreenSpaceConfig', 'UrbanHeatConfig'];
-const defs = structuredClone(schema.$defs) as Record<
-	string,
-	{ properties: Record<string, Record<string, unknown>> }
->;
-for (const model of FORM_SECTIONS)
-	for (const field of Object.values(defs[model].properties)) {
-		for (const part of ['title', 'description'])
-			if (typeof field[part] === 'string') field[part] = `⟦${field[part]}⟧`;
-		const ui = field['x-ui'] as { enumNames?: string[] } | undefined;
-		if (ui?.enumNames)
-			field['x-ui'] = { ...ui, enumNames: ui.enumNames.map((name) => `⟦${name}⟧`) };
-	}
-SCHEMA.value = { ...schema, $defs: defs };
+SCHEMA.value = schema;
 // The browser's own names (languages, countries) are already in the reader's
 // language: marked, like catalogue messages.
 const RealDisplayNames = Intl.DisplayNames;
@@ -144,9 +119,9 @@ Object.defineProperty(Intl, 'DisplayNames', {
 	}
 });
 
-const PAGES = import.meta.glob<{ default: Component }>('./*/+page.svelte');
+const PAGES = import.meta.glob<{ default: Component }>('./**/+page.svelte');
 const SLUGS = Object.keys(PAGES)
-	.map((path) => path.split('/')[1])
+	.map((path) => path.slice(2, -'/+page.svelte'.length))
 	.sort();
 // Names that stay as they are in every language: products, formats, the OSM
 // extract providers (BBBike, OpenStreetMap France), and the project's country code.
@@ -161,6 +136,9 @@ const PROPER = new Set([
 	'YAML',
 	'BBBike',
 	'France',
+	'WorldPop',
+	'GHS',
+	'POP',
 	'IT'
 ]);
 // Elements that sit inside a sentence rather than hold one.
@@ -244,7 +222,7 @@ async function settled(read: () => string[]): Promise<string[]> {
 }
 
 test('the Settings layout reads only from the message catalogue', async () => {
-	const screen = await open('general');
+	const screen = await open('project');
 	const page = screen.container.querySelector('[data-testid="settings-page"]');
 	expect(await settled(() => leftovers(screen.container, page))).toEqual([]);
 });

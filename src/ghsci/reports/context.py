@@ -20,7 +20,7 @@ from ghsci.catalog.attribution import Credit
 from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 

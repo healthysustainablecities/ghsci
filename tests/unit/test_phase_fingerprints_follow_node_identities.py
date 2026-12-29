@@ -44,7 +44,6 @@ from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.metadata import DatasetMetadata
-from ghsci.settings.population import PopulationConfig
 from ghsci.settings.reporting import ReportingConfig
 from ghsci.settings.street_network import StreetNetworkConfig
 from ghsci.settings.threshold import Threshold
@@ -56,7 +55,7 @@ pytestmark = pytest.mark.unit
 _BASE = make_project_config()
 
 # Each section's alternatives, some feeding a loader or an indicator and some
-# (a display threshold, a citation, the report) feeding none.
+# (a citation, the report) feeding none.
 _SECTIONS: dict[str, st.SearchStrategy[Any]] = {
     "region": st.sampled_from(
         [_BASE.region, RegionFromBounds(bbox=(0.0, 0.0, 0.4, 0.3))]
@@ -77,13 +76,6 @@ _SECTIONS: dict[str, st.SearchStrategy[Any]] = {
             CanonicalGridAggregation(method="canonical"),
         ]
     ),
-    "population": st.sampled_from(
-        [
-            PopulationConfig(),
-            PopulationConfig(round_value=True),
-            PopulationConfig(threshold=Threshold(enabled=True, value=25.0)),
-        ]
-    ),
     "open_space": st.sampled_from(
         [
             OpenSpaceConfig(),
@@ -101,7 +93,7 @@ _SECTIONS: dict[str, st.SearchStrategy[Any]] = {
         [GreenSpaceConfig(), GreenSpaceConfig(ndvi_threshold=0.3)]
     ),
     "access_scores": st.sampled_from(
-        [AccessScoresConfig(), AccessScoresConfig(scoring="soft_threshold")]
+        [AccessScoresConfig(), AccessScoresConfig(search_limit_m=2500)]
     ),
     # One indicator's own setting, so a single node can differ alone.
     "indicators": st.sampled_from(

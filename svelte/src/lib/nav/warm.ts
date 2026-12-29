@@ -82,9 +82,8 @@ export async function warmPage(
 		reads.push(read(projectSourcesOptions(projectId)), read(citySnapshotsOptions(projectId)));
 	} else {
 		reads.push(read(configSchemaOptions()));
-		if (section === 'settings/indicators')
-			reads.push(read(projectIndicatorsOptions(projectId)), metrics());
-		if (section === 'settings/region') reads.push(outline());
+		if (section === 'settings/indicators') reads.push(metrics());
+		if (section === 'settings/study-area') reads.push(outline());
 	}
 	await Promise.all(reads);
 }

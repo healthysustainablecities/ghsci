@@ -15,11 +15,8 @@ export function cityFacts(
 ): CityFact[] {
 	const values = new Map(figures.map((figure) => [figure.slug, figure.value]));
 	return CARD_FACTS.flatMap((slug) => {
-		// The card describes the city: a hidden figure stays on it, an off one has no
-		// current result to state.
-		const metric = metrics.find(
-			(each) => each.display !== 'off' && each.grains.some((g) => g.slug === slug)
-		);
+		// The card describes the city: a hidden figure stays on it.
+		const metric = metrics.find((each) => each.grains.some((g) => g.slug === slug));
 		const grain = metric?.grains.find((g) => g.slug === slug);
 		const value = values.get(slug);
 		return metric && grain && value !== undefined

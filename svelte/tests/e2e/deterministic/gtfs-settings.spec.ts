@@ -5,12 +5,12 @@ import {
 } from './artifact-fixtures';
 import { expect, expectNoViolations, test } from './fixtures';
 
-// Settings › Public transport: find a timetable in the ranked list, add it, see it
+// Settings › Data sources: find a timetable in the ranked list, add it, see it
 // downloaded and checked, then the days picked from it and the default hours.
 test('a timetable is found, added and ready, with its days picked', async ({ page }) => {
 	await page.clock.setFixedTime(new Date('2026-10-13T12:00:00'));
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/data-sources`);
 
 	const list = page.getByRole('list', { name: 'Timetables' });
 	await expect(list.getByText(/Metro, tram, bus · 3,235 stops in your area/)).toBeVisible();
@@ -45,7 +45,7 @@ test('a timetable is found, added and ready, with its days picked', async ({ pag
 test('the page works at phone width with no sideways scroll', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/data-sources`);
 	await expect(page.getByRole('button', { name: 'Add Trenord' })).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(
 		0
@@ -66,7 +66,7 @@ test('the list keeps its height while its timetables are checked', async ({ page
 			await route.fallback();
 		}
 	);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/data-sources`);
 	const map = page.getByRole('figure');
 	const list = page.getByRole('list', { name: 'Timetables' });
 	const span = async () => {
@@ -99,7 +99,7 @@ test('the link box waits for the list, so the list does not push it down', async
 			await route.fallback();
 		}
 	);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/data-sources`);
 	await expect(page.getByText('Listing timetables…')).toBeVisible();
 	await expect(page.getByLabel('Link to a GTFS .zip')).toHaveCount(0);
 	await expectNoViolations(page, 'timetables being listed');
@@ -111,7 +111,7 @@ test('the link box waits for the list, so the list does not push it down', async
 
 test('a network the catalogue lacks is added from a link', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/data-sources`);
 	await page.getByLabel('Link to a GTFS .zip').fill('https://opendata.example/parma/gtfs.zip');
 	await expectNoViolations(page, 'link typed');
 	const started = page.waitForRequest(

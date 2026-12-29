@@ -1,5 +1,5 @@
 // An access view (`GET …/access/{key}/view`): the walking distance to a destination
-// read at a threshold, scoring and statistic, per region or per custom area of one
+// read at a threshold and statistic, per region or per custom area of one
 // file. The server decides whether the request is the published method.
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';

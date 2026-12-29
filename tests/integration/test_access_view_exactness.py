@@ -6,9 +6,8 @@ file whose areas overlap (the 8 tiles, a union of three and a disc) and timetabl
 stops (a stand-in for a GTFS feed), run under:
 
 - ``published``: the GHSCI method at its defaults;
-- ``soft_400``: every grid score overridden to a 400 m soft threshold but GTFS's, at a
-  450 m binary one, so the view reads its parameters from the result sets instead of
-  assuming 500 m binary, and ``pt_any`` takes the better of two sources each scored
+- ``at_400``: every grid score overridden to a 400 m threshold but GTFS's, at 450 m,
+  so the view reads its threshold from the result sets instead of assuming 500 m, and ``pt_any`` takes the better of two sources each scored
   at its own;
 - ``whole``: the GHSCI method with border cells counted whole and cells without a
   value kept in the denominator, so the view drops the multiplier as the rollup does;
@@ -87,16 +86,15 @@ HORIZON = {
     for slug in (grid_access_slug(SHORT), distance_slug(SHORT))
 }
 """One search for the score and the per-point distance the views read."""
-SOFT_400 = {
+AT_400 = {
     grid_access_slug(key): {
         "threshold_m": 400,
-        "scoring": "soft_threshold",
         **HORIZON.get(grid_access_slug(key), {}),
     }
     for key in KEYS
     if key != "pt_any"
 } | {
-    grid_access_slug(GTFS): {"threshold_m": 450, "scoring": "binary"},
+    grid_access_slug(GTFS): {"threshold_m": 450},
     distance_slug(SHORT): HORIZON[distance_slug(SHORT)],
 }
 
@@ -115,7 +113,7 @@ class Run:
     params=[
         (backend, variant)
         for backend in CONTRACT_BACKENDS
-        for variant in ("published", "soft_400", "whole", "legacy_v4_16")
+        for variant in ("published", "at_400", "whole", "legacy_v4_16")
     ],
     ids=lambda param: "-".join(param),
 )
@@ -158,7 +156,7 @@ def run(
             slugs=slugs,
             areas=AREAS,
             categories=CATEGORIES,
-            indicator_overrides=SOFT_400 if variant == "soft_400" else HORIZON,
+            indicator_overrides=AT_400 if variant == "at_400" else HORIZON,
             stops=STOPS,
             snapshots=True,
         )
@@ -212,19 +210,13 @@ def test_the_city_reaches_the_cases_exactness_is_about(run: Run) -> None:
 @pytest.mark.parametrize("key", KEYS)
 def test_the_published_view_is_the_published_figure(run: Run, key: str) -> None:
     view = published_view(run.project, key, network_mode=run.network_mode)
-    if run.variant != "soft_400":
-        expected = AccessView(
-            threshold_m=500, scoring="binary", statistic="share_within"
-        )
+    if run.variant != "at_400":
+        expected = AccessView(threshold_m=500, statistic="share_within")
     elif key == GTFS:
-        expected = AccessView(
-            threshold_m=450, scoring="binary", statistic="share_within"
-        )
+        expected = AccessView(threshold_m=450, statistic="share_within")
     else:  # pt_any's are OpenStreetMap's; its GTFS score keeps its own
         expected = AccessView(
             threshold_m=400,
-            scoring="soft_threshold",
-            slope=5.0,
             statistic="share_within",
         )
     assert view == expected

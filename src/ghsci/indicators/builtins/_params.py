@@ -17,12 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator
 class AccessScoreParams(BaseModel):
     """Accessibility score parameters (all 8 Family 1 indicators).
 
-    ``scoring`` selects the method: ``"binary"`` (1 if d ≤ threshold_m else 0 —
-    the **published GHSCI 1000-city / legacy v0 method**, the default so
-    out-of-the-box numbers match the reference table) or ``"soft_threshold"``
-    (Higgs et al. 2019 sigmoid — opt-in). ``slope`` applies only to
-    soft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),
-    ``slope=5.0``.
+    A point scores 1 within ``threshold_m`` metres of the destination and 0 beyond:
+    the published GHSCI 1000-city / legacy v0 method, whose threshold is 500 m.
 
     Operators may override per-project via the standard parameter
     override surface (``ProjectConfig.indicators.overrides``); the catalog
@@ -31,23 +27,13 @@ class AccessScoreParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    scoring: Literal["binary", "soft_threshold"] = "binary"
     threshold_m: int = 500
-    slope: float = 5.0
-    """Sigmoid steepness — used only when ``scoring="soft_threshold"``."""
 
     @field_validator("threshold_m")
     @classmethod
     def _threshold_positive(cls, v: int) -> int:
         if v <= 0:
             raise ValueError("threshold_m must be positive")
-        return v
-
-    @field_validator("slope")
-    @classmethod
-    def _slope_positive_and_finite(cls, v: float) -> float:
-        if not math.isfinite(v) or v <= 0:
-            raise ValueError("slope must be positive and finite")
         return v
 
 

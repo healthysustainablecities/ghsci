@@ -114,7 +114,7 @@ def test_one_whose_snapshot_or_project_is_gone_is_dropped(world: _World) -> None
 def test_settings_this_version_cannot_read_are_refused_with_the_reason(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings = {"config": {"name": "A", "retired_setting": "/srv/secret/path"}}
+    settings = {"config": {"name": "A", "region": "/srv/secret/path"}}
     world.manifest.write_text(
         json.dumps({"id": str(world.snapshot), "files": [], "settings": settings})
     )
@@ -122,7 +122,7 @@ def test_settings_this_version_cannot_read_are_refused_with_the_reason(
         "ghsci.api.snapshot_rerun.kept_settings",
         lambda manifest, **_: dict(manifest["settings"]["config"]),
     )
-    with pytest.raises(SnapshotUnusableError, match="retired_setting") as refused:
+    with pytest.raises(SnapshotUnusableError, match="region") as refused:
         world.reruns.start(world.source, world.snapshot, by="me")
     assert "/srv/secret" not in str(refused.value)
     (hidden,) = world.plane.project_config.list_reruns()

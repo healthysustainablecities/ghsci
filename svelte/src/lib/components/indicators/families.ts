@@ -8,7 +8,7 @@ import * as m from '#lib/paraglide/messages.js';
 /** A topic of `/catalog/enums`, which lists them in display order. */
 export type Topic = { key: string; label: string };
 
-/** An indicator's topic card, the same in Settings › Indicators and the run timeline. */
+/** An indicator's topic card, in the run timeline. */
 export type TopicCard = { family: string; label: string; icon: Component; rank: number };
 
 /** The card of a catalog `category`: its topic's heading and place in `topics`, or

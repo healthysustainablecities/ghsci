@@ -776,7 +776,7 @@ class DuckdbBackend:
         and are not touched — so a subsequent apply re-ingests from scratch
         (``_open_project_backend_locked`` re-creates + re-migrates the dropped
         DB file on the next open). The data-only counterpart to
-        project deletion; used by Settings → Maintenance "Reset project data".
+        project deletion; used by Settings › Reset and delete, "Reset project data".
 
         Raises ``ProjectInUseError`` (→ 409) if another process owns the
         project's database (see ``exclusive_project_files``). Project existence is the

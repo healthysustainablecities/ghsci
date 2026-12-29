@@ -1065,9 +1065,7 @@ export async function installArtifactFixture(
 				: [];
 			const shown = items.map((m) => ({ ...m, default_display: 'shown' }));
 			return json(route, {
-				items: projectMetrics
-					? shown.map((m) => ({ ...m, display: 'shown', needed_by: [], off_reason: [] }))
-					: shown
+				items: projectMetrics ? shown.map((m) => ({ ...m, display: 'shown' })) : shown
 			});
 		}
 		const raster = rasterResponse(route, path);
@@ -1151,7 +1149,6 @@ export async function installArtifactFixture(
 				unit: '% with access',
 				published: {
 					threshold_m: 500,
-					scoring: 'binary',
 					statistic: 'share_within'
 				},
 				exploratory: byDistance,

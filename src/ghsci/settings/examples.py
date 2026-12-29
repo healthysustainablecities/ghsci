@@ -117,10 +117,9 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
       the open-space exclusion and the one-person population gate. Without them
       the origin set runs ~27 % over the published 33.6k and every within-city
       z-score (walkability) shifts. The coincident dedup is the methodology's
-      (``dedup_junctions``, off under the default ``legacy_v0``), and
-      ``dedup_coincident`` below is not read. New projects keep the looser
-      backend defaults; these switches keep the example's origins close to the
-      published study's.
+      (``dedup_junctions``, off under the default ``legacy_v0``). New projects
+      keep the looser backend defaults; these switches keep the example's origins
+      close to the published study's.
 
     - **Report** = legacy's example report text (its ``reporting:`` block, with
       "region configuration file" read as the project's report settings) in
@@ -148,7 +147,6 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
         street_network=StreetNetworkConfig(),
         sample_points=SamplePointsConfig(
             clip_to_grid_cells=True,
-            dedup_coincident=True,
             exclude_open_space=True,
             # Explicit since the default became OFF: accessibility no longer
             # stops at the edge of habitation by default, but this example
@@ -308,7 +306,6 @@ def las_palmas_2025_reference_template(
         street_network=StreetNetworkConfig(),
         sample_points=SamplePointsConfig(
             clip_to_grid_cells=True,
-            dedup_coincident=True,
             exclude_open_space=True,
             origin_pop_threshold=Threshold(enabled=True, value=1.0, on_missing="drop"),
         ),

@@ -32,8 +32,7 @@ The catalog is organised one home per concept:
 - ``_spatial_ops``           — the shared spatial primitives (CRS, region, cell
                                polygons, point counting, areas), one copy each
 
-There is ONE unified indicator set. Legacy/modern divergences (binary vs
-soft-threshold access, sum vs weighted-mean daily-living, within-city vs
+There is ONE unified indicator set. Legacy/modern divergences (sum vs weighted-mean daily-living, within-city vs
 benchmark walkability, ×100 vs fraction, etc.) are expressed as **parameters**
 on the surviving slugs whose **defaults reproduce the published GHSCI 1000-city
 reporting methodology** (see the param models in ``_params.py`` /

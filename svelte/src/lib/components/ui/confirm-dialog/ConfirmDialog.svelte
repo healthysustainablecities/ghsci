@@ -69,8 +69,8 @@
 				class={buttonVariants({ variant: destructive ? 'destructive' : 'default', size: 'sm' })}
 				disabled={confirmDisabled}
 				onclick={() => {
-					open = false;
 					onconfirm();
+					open = false;
 				}}
 			>
 				{confirmLabel}

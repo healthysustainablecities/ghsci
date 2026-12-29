@@ -14,14 +14,11 @@ import pytest
 import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins import urban_heat as heat
-from ghsci.indicators.config import disabled_slugs
 from ghsci.indicators.idl import ObservationInput
 from ghsci.indicators.metrics import published_metrics
 from ghsci.loaders.builtins._heat_keys import LEGACY_RESULT_KEYS
 from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
-from ghsci.settings.indicators import IndicatorSettings
-from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
@@ -145,13 +142,3 @@ def test_lst_listed_at_region_only() -> None:
     assert [g.grain for g in m.grains] == ["region"]
     assert m.label == "Land surface temperature" and m.unit_label == "°C"
     assert m.default_display == "shown"
-
-
-def test_display_naming_deleted_input_fails() -> None:
-    config = make_project_config(
-        indicators=IndicatorSettings(
-            display={"urban_heat_land_surface_albedo": "hidden"}
-        )
-    )
-    with pytest.raises(UnresolvableConfigError, match="urban_heat_land_surface_albedo"):
-        disabled_slugs(config)

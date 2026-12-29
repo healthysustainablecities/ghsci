@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
+	import { Disclosure } from '#lib/components/ui/disclosure/index.js';
 	import { formatNumber } from '#lib/utils.js';
 	import { regionKindLabel } from '#lib/region/previewable.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -9,26 +8,13 @@
 		kind: string;
 		area_sqkm: number;
 		boundary_area_sqkm?: number | null;
+		utm_crs?: string | null;
 		bbox: number[];
 		centroid: number[];
 		provenance?: Record<string, unknown>;
 	};
 
-	let {
-		summary,
-		gridWarning = null,
-		gridCheckFailed = false,
-		aggregationHref
-	}: {
-		summary: RegionSummaryLike;
-		/** The ceiling message from the region×grain estimate, when there is one. */
-		gridWarning?: string | null;
-		/** The estimate never answered. Distinct from `gridWarning == null`, which
-		 *  means it answered and the pairing is fine — silence in the failure case
-		 *  would read as an all-clear for a region the run may well refuse. */
-		gridCheckFailed?: boolean;
-		aggregationHref: string;
-	} = $props();
+	let { summary }: { summary: RegionSummaryLike } = $props();
 
 	// `area_sqkm` is whatever the map has to frame — the buffered acquisition
 	// footprint when a buffer is set, which for Las Palmas is 156 km² against a
@@ -73,28 +59,7 @@
 		{/if}
 	</div>
 
-	{#if gridWarning}
-		<!-- The NUMBER lives on Aggregation, which owns the grain and already renders
-			 it; repeating it here would be a second copy to keep in step. This says
-			 the current pairing breaks the ceiling, and where to change it. -->
-		<InlineMessage
-			variant="warning"
-			title={m.region_grid_warning_title()}
-			description={gridWarning}
-			actionHref={aggregationHref}
-			actionLabel={m.region_grid_warning_action()}
-		/>
-	{:else if gridCheckFailed}
-		<InlineMessage
-			variant="info"
-			title={m.region_grid_check_failed_title()}
-			description={m.region_grid_check_failed_desc()}
-			actionHref={aggregationHref}
-			actionLabel={m.region_grid_warning_action()}
-		/>
-	{/if}
-
-	<AdvancedSection title={m.region_facts_details()}>
+	<Disclosure title={m.region_facts_details()}>
 		<dl class="grid grid-cols-2 gap-x-4 gap-y-2 pt-2 text-sm">
 			{#if displayName}
 				<dt class="text-muted-foreground col-span-2">{m.region_facts_resolved()}</dt>
@@ -108,6 +73,10 @@
 			{/if}
 			<dt class="text-muted-foreground">{m.region_facts_kind()}</dt>
 			<dd>{regionKindLabel(summary.kind)}</dd>
+			{#if summary.utm_crs}
+				<dt class="text-muted-foreground">{m.region_facts_utm()}</dt>
+				<dd>{summary.utm_crs}</dd>
+			{/if}
 			<dt class="text-muted-foreground">{m.region_facts_centroid()}</dt>
 			<dd class="tabular-nums">{fmt(summary.centroid[0], 4)}, {fmt(summary.centroid[1], 4)}</dd>
 			<dt class="text-muted-foreground">{m.region_facts_bbox()}</dt>
@@ -117,5 +86,5 @@
 				)}
 			</dd>
 		</dl>
-	</AdvancedSection>
+	</Disclosure>
 </div>

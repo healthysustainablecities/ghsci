@@ -117,73 +117,6 @@ def number(locale: str, value: float) -> str:
     return str(format_decimal(value, locale=_cldr(locale)))
 
 
-#: The configuration sections Settings draws as a form from the schema
-#: (``ConfigForm``): their fields' titles, descriptions and option names are a
-#: reader's words.
-FORM_SECTIONS = ("OpenSpaceConfig", "GreenSpaceConfig", "UrbanHeatConfig")
-
-
-def _options(model: str, field: str, prop: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """``(key, English)`` for each named option of a field (``x-ui.enumNames``)."""
-    names = prop.get("x-ui", {}).get("enumNames", ())
-    return [
-        (f"schema.{model}.{field}.option.{value}", name)
-        for value, name in zip(prop.get("enum", ()), names, strict=True)
-    ]
-
-
-def _form_fields(schema: Mapping[str, Any]) -> list[tuple[str, str, str]]:
-    """``(key, part, English)`` for each title, description and option name of the
-    :data:`FORM_SECTIONS` fields in ``schema`` (a ``ProjectConfig`` schema)."""
-    fields = [
-        (model, field, prop)
-        for model in FORM_SECTIONS
-        for field, prop in schema["$defs"][model]["properties"].items()
-    ]
-    return [
-        (f"schema.{model}.{field}.{part}", part, prop[part])
-        for model, field, prop in fields
-        for part in ("title", "description")
-        if part in prop
-    ] + [
-        (key, "option", name)
-        for model, field, prop in fields
-        for key, name in _options(model, field, prop)
-    ]
-
-
-def _localized_field(
-    locale: str, model: str, field: str, prop: dict[str, Any]
-) -> dict[str, Any]:
-    localized = prop | {
-        part: translate(locale, f"schema.{model}.{field}.{part}", text)
-        for part, text in prop.items()
-        if part in ("title", "description")
-    }
-    if options := _options(model, field, prop):
-        localized["x-ui"] = prop["x-ui"] | {
-            "enumNames": [translate(locale, key, name) for key, name in options]
-        }
-    return localized
-
-
-def localized_schema(schema: dict[str, Any], locale: str) -> dict[str, Any]:
-    """The ``ProjectConfig`` schema with the form sections' words in ``locale``;
-    the rest is the authoring contract and stays as written."""
-    if locale == BASE_LOCALE:
-        return schema
-    defs = dict(schema["$defs"])
-    for model in FORM_SECTIONS:
-        defs[model] = {
-            **defs[model],
-            "properties": {
-                field: _localized_field(locale, model, field, prop)
-                for field, prop in defs[model]["properties"].items()
-            },
-        }
-    return {**schema, "$defs": defs}
-
-
 @cache
 def english() -> dict[str, str]:
     """Every key a catalogue may translate, with its English text."""
@@ -229,7 +162,6 @@ def english() -> dict[str, str]:
     )
     from ghsci.indicators.metrics import metric_publications
     from ghsci.loaders.builtins.poi import builtin_category_labels
-    from ghsci.settings.project_config import ProjectConfig
     from ghsci.spatial.layer_registry import LAYER_REGISTRY
 
     words: dict[str, str] = {}
@@ -286,8 +218,6 @@ def english() -> dict[str, str]:
         if error.problem_detail is not None:
             words[error.detail_key()] = error.problem_detail
     words["region.grid_cell_warning"] = GRID_CELL_WARNING
-    for key, _, text in _form_fields(ProjectConfig.model_json_schema()):
-        words[key] = text
     return words
 
 
@@ -428,7 +358,6 @@ __all__ = [
     "localized_topics",
     "localized_layer_names",
     "localized_metrics",
-    "localized_schema",
     "number",
     "request_locale",
     "translate",

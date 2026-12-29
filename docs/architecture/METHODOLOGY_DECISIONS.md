@@ -173,7 +173,7 @@ the grain, which is the consequence stated above.
 ## 3. Binary 500 m threshold
 
 **What we do.** A destination is accessible or not, at 500 m network distance.
-`soft_threshold` (a Higgs et al. 2019 sigmoid) exists and is opt-in.
+A gradual score (a Higgs et al. 2019 sigmoid) was opt-in until 2026-12-29 and is gone.
 
 **Why.** The published method is binary at 500 m, and the slugs
 (`pct_access_500m_*`) are a parity contract pinned across map tiles,
@@ -475,12 +475,12 @@ under `legacy_v4_16`, for comparisons with published legacy figures.
 *Revisited 2026-10-08.* `legacy_v4_16` is now the project default (see "The default
 method is legacy GHSCI 4.16" below), so a new project counts border cells whole. The
 reasoning above is unchanged: counting by share is the exact count, and it is one choice
-away (Settings › Aggregation: any grid but legacy GHSCI's runs `legacy_v0`). Existing
+away (Settings › Study area: any grid but legacy GHSCI's runs `legacy_v0`). Existing
 projects keep the method they had.
 
 *Revisited 2026-11-08.* The GHSCI method (`legacy_v0`) is the project default again
 ([ADR 0021](../adr/0021-one-cell-transfer-rule.md)), so a new project counts border cells
-by share. Whole-cell counting stays under `legacy_v4_16` (Settings › Aggregation ›
+by share. Whole-cell counting stays under `legacy_v4_16` (Settings › Study area ›
 Standard). Existing projects keep the method they had.
 
 *Revisited 2026-12-23.* Projects created in the app start on Standard, so they count border
@@ -556,13 +556,13 @@ otherwise:
   local UTM zone when unset), each storing whole people. The resolver hands the
   loader `raster_pixels` with `resample_m: 100` and `round_value: true`.
 
-The grid carries the method, under Settings › Aggregation: Standard (legacy GHSCI's
+The grid carries the method, under Settings › Study area: Standard (legacy GHSCI's
 grid) runs `legacy_v4_16`, Custom (the canonical grid) and any other grid the GHSCI
 method (`legacy_v0`), so the exact count is one
 choice away. The map projection is set under
-Settings › Region, and Settings › General › Restore default settings puts every option
+Settings › Study area, and Settings › Reset and delete › Restore default settings puts every option
 back to the defaults, which reproduce legacy. (Until 2026-10-08 the method was its own
-choice under Settings › General and moved the grid with it; one choice now does both.
+choice under Settings and moved the grid with it; one choice now does both.
 Since 2026-10-12 the page offers only Standard and Custom; the fishnet and raster pixels
 are shown only to a project that already uses them.)
 Existing projects keep what they ran on: storage migrations `global/0003` and Postgres
@@ -610,7 +610,7 @@ Decided 2026-11-08 (Rossano): new projects default to the GHSCI method on the ca
 grid, `methodology: legacy_v0` and `aggregation: {method: canonical}` (Settings ›
 Aggregation › Custom), where every grid value counts toward a boundary by the share of
 the cell inside it ([ADR 0021](../adr/0021-one-cell-transfer-rule.md), Decisions 3 and 4).
-Legacy GHSCI 4.16 stays opt-in for parity (Settings › Aggregation › Standard) and keeps
+Legacy GHSCI 4.16 stays opt-in for parity (Settings › Study area, the standard grid) and keeps
 its figures: under it, Las Palmas 2025 still gives 379,235 people and 10,192 per km². On
 the defaults it gives the canonical grid's 375,997.862 people (Evidence above). The area summary says whether a project's areas add up to
 the region (`adds_up_to_region`): true when the areas' people add up to the city's within
@@ -619,7 +619,7 @@ city where people live is false, while overlaps or gaps where nobody lives do no
 in it. Existing projects keep what they ran on:
 storage migrations `global/0004` and Postgres `0025` write `legacy_v4_16` and
 `legacy_grid` into every draft that relied on the 2026-10-08 defaults, key by key, as
-`global/0003` did the other way. Settings › General › Restore default settings put a
+`global/0003` did the other way. Settings › Reset and delete › Restore default settings put a
 project on the GHSCI method and the canonical grid (until 2026-12-23, below). The built-in Las Palmas example
 follows the defaults; the Las Palmas 2025 reference run, which exists to reproduce
 legacy's figures, states `legacy_v4_16` on legacy's grid.
@@ -767,8 +767,7 @@ indicator starts from) are made as legacy GHSCI makes them (`_07_locate_origins_
 by three methodology fields the resolver hands to the sample point loader:
 - `dedup_junctions` is on. Where several streets meet, each starts a point at the junction;
   legacy keeps one (`DELETE ... WHERE st_equals(a.geom, b.geom)`).
-  `legacy_v0` does not, and the project setting `sample_points.dedup_coincident` is overruled
-  by the methodology in all three, as it was.
+  `legacy_v0` does not. No project setting changes it.
 - `origin_excluded_highways` is `("trunk", "trunk_link")`. Legacy places no point on a street
   whose OSM `highway` is exactly one of those values (`WHERE highway NOT IN ('trunk',
   'trunk_link')`). The test is on the whole text: a street OSMnx tagged with several kinds
@@ -1288,7 +1287,7 @@ when the distance column is null for EVERY origin, the whole score column is NaN
 every origin of the score (lineage reason `category_unreachable_everywhere`), and the two composites that read it follow
 legacy's pandas: `sp_daily_living_score` adds the scores that exist (`sum(axis=1)` skips NaN), `sp_access_pt_any_score`
 takes the larger of the two that exist (`max(axis=1)` skips NaN; NaN only where both are, which here means no value for
-anyone). The model applies to both scoring methods. One origin that reaches the category is enough for the rest to
+anyone). One origin that reaches the category is enough for the rest to
 score 0, not NaN.
 
 This decision is the sample-point layer. The grid cells (`pct_access_500m_*_score`) follow it in "The access figure of
@@ -1314,8 +1313,8 @@ misread. A reviewed method should keep 0; legacy does not, and the parity versio
   of the five categories, bit for bit and NaN pattern included, and legacy's own function reproduces the stored scores
   the same way;
 - **golden** (`tests/fixtures/access_score_legacy_golden.json`, written by `harness/gen_access_score_golden.py` from
-  legacy's own `binary_access_score` and `soft_access_score`): columns that each pin a rule (a mixed column, exactly
-  500, none reached, all reached, all beyond, one reached), replayed for both methods;
+  legacy's own `binary_access_score`): columns that each pin a rule (a mixed column, exactly
+  500, none reached, all reached, all beyond, one reached);
 - **pipeline** (`harness/s2_2_e2e.py`, report `log/S2.2/pr13/e2e.md`): the scores equal legacy's for 26,732, 26,735,
   26,739, 26,736 and 26,733 of the 26,739 shared origins, and every one of the 20 that differ is an origin whose
   distance (ghsci's against legacy's) is on the other side of 500 m, the remainder of the distance differences the
@@ -1354,8 +1353,8 @@ parity check against `indicators_sample_points` needs them; the grid step cannot
 **The alternative.** Keep them retired and compute the three in the grid kernel from the stored sample points. That
 avoids the rows for projects that never read them, at the price of a second implementation of the sample-point
 distance and score; the grid mean of per-point scores (including the transit score, a per-point maximum) is then only
-exact if both stay in step. The eight rows of one table are simpler. Projects that do not want them can switch the metric
-off (`indicators.display`).
+exact if both stay in step. The eight rows of one table are simpler. Projects that do not want them can hide the metric
+(`indicators.display`).
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
 (`harness/s2_6_gate.sh`, report `log/S2.6/pr14`), against `indicators_sample_points`:
@@ -1696,7 +1695,7 @@ metric with a map grid and a whole-city figure and needs no new editorial copy.
   equal-area cells, as `population_per_sqkm`'s is.
 
 No plan decision is involved. The cost is four results per cell (about 16,000 rows in Las Palmas) and one pass over the
-cells and the intersection points; a project that does not want them switches the metric off (`indicators.display`).
+cells and the intersection points; a project that does not want them hides the metric (`indicators.display`).
 
 **Why.** Legacy's summary table has these four columns, so the parity check of the grid compares them, and the step that
 gives each of legacy's per-cell figures an indicator is the last before the regional figures built on them (S4).

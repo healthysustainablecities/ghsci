@@ -25,9 +25,9 @@ const runButton = (page: Page) =>
 test('Run pressed right after an edit is planned from the saved edit', async ({ page }) => {
 	const sent = record(page);
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.settings_stale);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/general`);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/project`);
 	await expect(runButton(page).first()).toBeVisible();
-	await page.locator('#project-description').fill('edited just before Run');
+	await page.getByLabel('Description').fill('edited just before Run');
 	await runButton(page).first().click();
 	await expect
 		.poll(() => sent.some((s) => s.method === 'POST' && s.path.endsWith('/workflow-runs')))
@@ -100,10 +100,10 @@ test('the top bar offers a run after a saved edit made the results stale', async
 	page.on('request', (request) => {
 		if (request.method() === 'PUT' && request.url().endsWith('/draft')) stale = true;
 	});
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/general`);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/project`);
 	await expect(page.getByText('Up to date').first()).toBeVisible();
 	await expect(runButton(page)).toHaveCount(0);
-	await page.locator('#project-description').fill('an edit that makes the results stale');
+	await page.getByLabel('Description').fill('an edit that makes the results stale');
 	await expect.poll(() => stale, { timeout: 5000 }).toBe(true);
 	await expect(runButton(page).first()).toBeVisible({ timeout: 10_000 });
 });

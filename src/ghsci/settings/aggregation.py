@@ -11,9 +11,8 @@ they historically started (the grid was born as "how to grid GHS-POP").
 A discriminated union keeps each method's knobs on its own variant, so
 impossible states (a cell size under ``canonical``, a lattice name under
 ``metric_regular``) are unrepresentable rather than validated away.
-Discriminator values keep the legacy ``grid_method`` strings so stored drafts
-migrate by key moves alone (``settings/draft.py``), and field names keep the
-``RasterGridLoaderParams`` wire names so the resolver threads them by one
+Discriminator values are the ``grid_method`` strings and field names the
+``RasterGridLoaderParams`` wire names, so the resolver threads them by one
 ``model_dump()`` spread plus a single ``method`` → ``grid_method`` rename.
 
 Future variant, deliberately not built yet: ``method="zones"`` — user-uploaded
@@ -51,11 +50,9 @@ class RegularGridAggregation(BaseModel):
     method; ADR 0002 records 250–300 m as already inside the MAUP-insensitive
     regime for population-weighted access indicators."""
 
-    grid_crs: CRSCode | None = Field(
-        default=None, json_schema_extra={"x-ui": {"advanced": True}}
-    )
+    grid_crs: CRSCode | None = None
     """Metric CRS the fishnet is built in. Optional — unset falls back to the
-    region's auto-picked local UTM zone. Advanced setting."""
+    region's auto-picked local UTM zone."""
 
 
 class CanonicalGridAggregation(BaseModel):
@@ -117,7 +114,6 @@ class NativeGridAggregation(BaseModel):
         # Left out of every dump while unset, so the drafts, freshness digests and
         # loader parameters of existing raster_pixels projects stay byte-identical.
         exclude_if=lambda value: value is None,
-        json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Legacy GHSCI's population grid. When set, the population raster is first
     clipped to the buffered region's bounds (whole source pixels) and resampled

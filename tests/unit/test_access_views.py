@@ -1,4 +1,4 @@
-"""Access views: the threshold, scoring and statistic chosen when the reader asks."""
+"""Access views: the threshold and statistic chosen when the reader asks."""
 
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ from ghsci.indicators.access_views import (
     daily_needs_distances,
     read_points,
 )
-from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.destinations import distance_slug, grid_access_slug
 from ghsci.indicators.builtins.grid_accessibility import GridAccessibilityParams
 from ghsci.indicators.methodology import resolve_methodology
@@ -34,9 +33,8 @@ from tests.unit.test_grid_access_scores import INF, _run, containment
 
 pytestmark = pytest.mark.unit
 
-_SHARE = AccessView(threshold_m=500, scoring="binary", statistic="share_within")
-_MEDIAN = AccessView(threshold_m=500, scoring="binary", statistic="median_distance")
-_BINARY = AccessScoreParams(scoring="binary", threshold_m=500)
+_SHARE = AccessView(threshold_m=500, statistic="share_within")
+_MEDIAN = AccessView(threshold_m=500, statistic="median_distance")
 
 METHODOLOGIES = ["legacy_v0", "legacy_v4_16"]
 
@@ -57,7 +55,7 @@ def _one_group(view: AccessView, distances: dict[str, float | None]) -> float | 
         {"g": list(distances)},
         cell_values(
             view,
-            [Source(view.score_params(), 1500.0)],
+            [Source(view.threshold_m, 1500.0)],
             [_distances(distances.values())],
             _one_per_cell(list(distances)),
         ),
@@ -101,15 +99,13 @@ def test_the_median_weighs_by_people_and_share() -> None:
     assert value == 100.0
 
 
-def test_the_soft_threshold_needs_a_slope_and_the_threshold_a_floor() -> None:
+def test_the_threshold_has_a_floor() -> None:
     with pytest.raises(ValidationError):
-        AccessView(threshold_m=500, scoring="soft_threshold", statistic="share_within")
-    with pytest.raises(ValidationError):
-        AccessView(threshold_m=40, scoring="binary", statistic="share_within")
+        AccessView(threshold_m=40, statistic="share_within")
 
 
 def test_a_threshold_past_the_horizon_is_refused() -> None:
-    view = AccessView(threshold_m=2000, scoring="binary", statistic="share_within")
+    view = AccessView(threshold_m=2000, statistic="share_within")
     with pytest.raises(ValueError, match="horizon"):
         _one_group(view, {"a": 100.0})
 
@@ -158,7 +154,7 @@ def test_published_view_reproduces_stored_figure(
         (reached, GridAccessibilityParams()),
         (
             reached,
-            GridAccessibilityParams(scoring="soft_threshold", threshold_m=400),
+            GridAccessibilityParams(threshold_m=400),
         ),
         ([INF] * 6, GridAccessibilityParams()),
     ):
@@ -177,13 +173,11 @@ def test_published_view_reproduces_stored_figure(
         )
         view = AccessView(
             threshold_m=params.threshold_m,
-            scoring=params.scoring,
-            slope=params.slope if params.scoring == "soft_threshold" else None,
             statistic="share_within",
         )
         values = cell_values(
             view,
-            [Source(params, 2000.0)],
+            [Source(params.threshold_m, 2000.0)],
             [point_distances],
             point_cells,
             published=True,
@@ -209,12 +203,10 @@ def test_view_moves_with_threshold(methodology: str) -> None:
     cells = _cells(2, 3)
 
     def at(threshold_m: int) -> dict[Any, float | None]:
-        view = AccessView(
-            threshold_m=threshold_m, scoring="binary", statistic="share_within"
-        )
+        view = AccessView(threshold_m=threshold_m, statistic="share_within")
         return cell_values(
             view,
-            [Source(_BINARY, 2000.0)],
+            [Source(500, 2000.0)],
             distances,
             cells,
             absent_category_score=policy.absent_category_score,
@@ -231,12 +223,10 @@ def test_view_absent_category_follows_methodology(methodology: str) -> None:
     0 under ``legacy_v0``, at any threshold, as the stored figure."""
     rule = resolve_methodology(methodology).absent_category_score
     for threshold_m in (500, 1500):
-        view = AccessView(
-            threshold_m=threshold_m, scoring="binary", statistic="share_within"
-        )
+        view = AccessView(threshold_m=threshold_m, statistic="share_within")
         values = cell_values(
             view,
-            [Source(_BINARY, 2000.0)],
+            [Source(500, 2000.0)],
             [_distances([None] * 6)],
             _cells(2, 3),
             absent_category_score=rule,
@@ -251,7 +241,7 @@ def test_view_pt_any_takes_nearer_source(methodology: str) -> None:
     at 500 m: each point takes its better source before the square's mean, not the
     better of two square means."""
     rule = resolve_methodology(methodology).absent_category_score
-    sources = [Source(_BINARY, 2000.0), Source(_BINARY, 2000.0)]
+    sources = [Source(500, 2000.0), Source(500, 2000.0)]
     osm = _distances([400.0, 900.0, None])
     gtfs = _distances([700.0, 300.0, None])
     values = cell_values(
@@ -270,17 +260,17 @@ def test_view_pt_any_takes_nearer_source(methodology: str) -> None:
     assert alone == {"c0": 50.0}
 
 
-def test_pt_any_published_scores_each_source_at_its_own_params() -> None:
-    """Published, each source keeps its stored parameters; at the reader's, both
+def test_pt_any_published_scores_each_source_at_its_own_threshold() -> None:
+    """Published, each source keeps its stored threshold; at the reader's, both
     take the view's, and the nearer source decides."""
     osm = _distances([380.0, 460.0, None, 700.0, 120.0])
     gtfs = _distances([420.0, 300.0, 440.0, None, 900.0])
     sources = [
-        Source(AccessScoreParams(scoring="binary", threshold_m=400), 1500.0),
-        Source(AccessScoreParams(scoring="binary", threshold_m=450), 1500.0),
+        Source(400, 1500.0),
+        Source(450, 1500.0),
     ]
     cells = _one_per_cell(["a", "b", "c", "d", "e"])
-    view = AccessView(threshold_m=400, scoring="binary", statistic="share_within")
+    view = AccessView(threshold_m=400, statistic="share_within")
     published = cell_values(view, sources, [osm, gtfs], cells, published=True)
     assert published == {"a": 100.0, "b": 100.0, "c": 100.0, "d": 0.0, "e": 100.0}
     chosen = cell_values(view, sources, [osm, gtfs], cells)
@@ -290,7 +280,7 @@ def test_pt_any_published_scores_each_source_at_its_own_params() -> None:
 def test_the_median_is_each_squares_points_median() -> None:
     values = cell_values(
         _MEDIAN,
-        [Source(_BINARY, 2000.0)],
+        [Source(500, 2000.0)],
         [_distances([100.0, 300.0, 200.0, None, None, 5.0])],
         _cells(3, 2),
     )
@@ -303,7 +293,6 @@ def test_the_client_cannot_ask_for_the_published_method() -> None:
         AccessView.model_validate(
             {
                 "threshold_m": 800,
-                "scoring": "binary",
                 "statistic": "share_within",
                 "published": True,
             }
@@ -354,7 +343,7 @@ def test_daily_needs_square_median_distance_view() -> None:
         _distances([200.0, 100.0, 50.0, 1.0]),
         [_distances([150.0, 500.0, 900.0, 1.0])],
     )
-    values = cell_values(_MEDIAN, [Source(_BINARY, 2000.0)], [combined], _cells(2, 1))
+    values = cell_values(_MEDIAN, [Source(500, 2000.0)], [combined], _cells(2, 1))
     assert values == {"c0": 350.0, "c1": 900.0}
 
 
@@ -375,7 +364,7 @@ def _daily_needs_sets(tmp_path: Path, horizons: dict[str, float]) -> Any:
     }
     sets[grid_access_slug("fresh_food_market")] = SimpleNamespace(
         id=uuid4(),
-        parameters_json={"scoring": "binary", "threshold_m": 500, "slope": 0.01},
+        parameters_json={"threshold_m": 500},
     )
     path = tmp_path / "per_point.parquet"
     table = pa.table(

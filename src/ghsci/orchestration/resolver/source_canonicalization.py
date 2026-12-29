@@ -22,6 +22,7 @@ from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.loaders.builtins._population_dataset_registry import (
     get_population_dataset,
 )
+from ghsci.settings._base import FILE_NAME_FIELDS
 from ghsci.settings.project_config import ProjectConfig, source_crs_for
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
@@ -47,13 +48,6 @@ def _resolved_locator(value: Any, *, field_label: str) -> Any:
         ) from exc
 
 
-# RegionFromFile carries provenance/UI fields (the human filename + size) that
-# must NOT reach RegionLoader's FileSpec (``extra="forbid"``). Strip them from
-# every region-file model_dump that feeds the loader — they live only in the
-# config snapshot for lineage and in the web editor for re-display.
-_REGION_FILE_PROVENANCE_FIELDS = frozenset({"original_filename", "size_bytes"})
-
-
 class StaticApplyConfigResult(BaseModel):
     """Backend-free apply validation/canonicalization result."""
 
@@ -77,7 +71,7 @@ class StaticApplyConfigResult(BaseModel):
 def _region_file_spec(project_config: ProjectConfig) -> dict[str, Any]:
     """``RegionFromFile`` → RegionLoader FileSpec-shaped dict.
 
-    Strips provenance/UI fields and fills ``source_crs`` from the
+    Strips the uploaded file's name and size and fills ``source_crs`` from the
     project-level ``default_source_crs`` (EPSG:4326 when unset). The
     single derivation point used by both ``validate_static_apply_config``
     and the ``apply_resolution`` region-param builder, so the two can never
@@ -92,8 +86,8 @@ def _region_file_spec(project_config: ProjectConfig) -> dict[str, Any]:
         # ``buffer_m`` is a region-level acquisition concern forwarded as a
         # top-level RegionLoaderParams field (see ``apply_resolution``); it is
         # NOT a FileSpec field (``extra="forbid"``), so strip it here alongside
-        # the provenance/UI fields.
-        exclude={"kind", "buffer_m", *_REGION_FILE_PROVENANCE_FIELDS},
+        # the file's name and size.
+        exclude={"kind", "buffer_m", *FILE_NAME_FIELDS},
         exclude_none=True,
     )
     # One rule for a region file, here and in the preview: absent or empty falls back
@@ -327,18 +321,6 @@ def _validate(
             "exploration, then save the resolved OSM identity in project config.",
             context=source_error_context("region."),
         )
-    # custom_data sources have no loader wired into the apply chain yet.
-    # Reject loudly instead of validating + snapshotting them and then
-    # silently ignoring them mid-apply (the user would believe their data
-    # contributed to the results).
-    if project_config.sources.custom_data:
-        raise UnresolvableConfigError(
-            "custom_data sources are not yet supported at apply — remove "
-            "them from sources.custom_data or wait for a release that wires "
-            "them into the loader chain.",
-            context={"error_code": "custom_data_unsupported"},
-        )
-
     # Resolve the population SourceSelection so a preset's ``default_params``
     # (e.g. a ``worldpop_r2025a`` preset carrying ``fetch``) is merged in — the
     # apply path otherwise reads the RAW config params and a preset-only source
@@ -347,30 +329,17 @@ def _validate(
     pop_params = dict(
         resolve_source_selection(project_config.sources.population).params
     )
-    # UI-only provenance (the original upload filename / size) rides in
-    # ``params`` so the Population upload field can re-show the file after a
-    # reload; strip it before the raster loader (``RasterGridLoaderParams`` is
-    # ``extra="forbid"``) and before it can perturb the apply idempotency key —
-    # mirrors the region loader excluding its own provenance fields. The full
-    # provenance still lives in the snapshot's ``config_json``.
-    #
-    # Lattice and value knobs now live in the typed ``aggregation`` /
-    # ``population`` sections (threaded by the resolver), so strip any that an
-    # older draft left in the source params — otherwise the stale value would
-    # override the typed section in the resolver's last-wins spread. This
-    # source selection carries SOURCE identity only (``fetch`` /
-    # ``source_path``).
-    for _stale in (
-        "original_filename",
-        "size_bytes",
-        "threshold",
+    # This source selection says only what data it is (``fetch`` / ``source_path``).
+    # The grid is the ``aggregation`` section's: a lattice or value knob here would win
+    # over it in the resolver's last-wins spread.
+    for lattice_key in (
         "round_value",
         "grid_method",
         "grid_size_m",
         "grid_crs",
         "active_grid_name",
     ):
-        pop_params.pop(_stale, None)
+        pop_params.pop(lattice_key, None)
     if "source_path" in pop_params:
         pop_params["source_path"] = _resolved_locator(
             pop_params["source_path"],
@@ -404,7 +373,7 @@ def _validate(
     if isinstance(project_config.region, RegionFromFile):
         region_params = _region_file_spec(project_config)
 
-    custom_areas = project_config.custom_areas
+    custom_areas = project_config.own_areas
     custom_areas_params: dict[str, Any] | None = None
     if custom_areas is not None:
         areas_path = _resolved_locator(

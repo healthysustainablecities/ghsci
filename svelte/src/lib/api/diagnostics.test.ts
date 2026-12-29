@@ -20,8 +20,8 @@ const step: FailedStep = {
 	from_run_root: false
 };
 
-test('custom areas that cannot be read send the user to the aggregation page', () => {
-	expect(failurePresentation(step).settings?.section).toBe('aggregation');
+test('custom areas that cannot be read send the user to their setting', () => {
+	expect(failurePresentation(step).settings?.id).toBe('own-areas');
 });
 
 test('a source the project was prepared from that is gone asks for a source update check', () => {
@@ -76,7 +76,7 @@ test('a refused timetable points to its settings, while an interruption keeps re
 		error_subtype: 'source_access_denied'
 	};
 	const refused = failurePresentation(source);
-	expect(refused.settings?.section).toBe('gtfs');
+	expect(refused.settings?.id).toBe('timetables');
 	expect(refused.message).toContain('refused');
 	const map = failurePresentation({ ...source, node_ref: 'OpenStreetMap.osm.download' });
 	expect(map.settings).toBeUndefined();

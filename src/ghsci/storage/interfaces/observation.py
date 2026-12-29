@@ -189,7 +189,7 @@ class ObservationRepository(Protocol):
         """Projection pushdown — return only ``(feature_id, value_numeric)``.
 
         Skips Pydantic row materialization for indicators that only
-        need scalar values (e.g. Family 1 soft-threshold access scores).
+        need scalar values (e.g. Family 1 access scores).
 
         ``include_nulls=False`` (default): observations with
         ``value_numeric IS NULL`` are omitted from the result.

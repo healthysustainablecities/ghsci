@@ -299,13 +299,13 @@ export const catalogLanguagesQuery = () =>
 	releaseQuery(queryKeys.catalogLanguages(), () => api.GET('/api/v1/catalog/languages'));
 
 /** The registered canonical lattices (the aggregation resolution ladder) —
- *  the registry is the single source of truth, so the Aggregation editor's
- *  resolution selector renders from this rather than hardcoding grains. */
+ *  the registry is the single source of truth, so the grid
+ *  setting renders from this rather than hardcoding grains. */
 export const catalogGridsQuery = () =>
 	releaseQuery(queryKeys.catalogGrids(), () => api.GET('/api/v1/catalog/grids'));
 
 /** Upload profiles (accepted types + size caps per kind) — the single source of
- *  truth `FileUploadField` configures itself from. */
+ *  truth `FileField` configures itself from. */
 export const uploadProfilesQuery = () =>
 	releaseQuery(queryKeys.uploadProfiles(), () => api.GET('/api/v1/uploads/profiles'));
 

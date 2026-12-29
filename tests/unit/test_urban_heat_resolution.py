@@ -88,22 +88,6 @@ def test_heat_season_is_an_upstream_of_every_heat_loader() -> None:
         assert spec.required is False
 
 
-def test_a_stored_old_heat_setting_is_dropped_on_read() -> None:
-    import json
-
-    from pydantic import ValidationError
-
-    from ghsci.settings import ProjectConfig
-    from ghsci.settings.draft import project_config_from_stored_json
-
-    stored = make_project_config().model_dump(mode="json", by_alias=True)
-    stored["urban_heat"] = {"enabled": False, "scale_m": 500, "year": 2019}
-    config = project_config_from_stored_json(json.dumps(stored))
-    assert config.urban_heat == UrbanHeatConfig(year=2019)
-    with pytest.raises(ValidationError, match="enabled"):
-        ProjectConfig.model_validate(stored)
-
-
 def test_the_season_reads_the_region_and_the_layers_its_buffer() -> None:
     config = make_project_config()
     config.region.buffer_m = 1600

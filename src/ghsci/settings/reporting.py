@@ -15,14 +15,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from ghsci.i18n import SHIPPED
+from ghsci.settings._base import UploadedFile
 
 _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
 
-class ReportImage(BaseModel):
+class ReportImage(UploadedFile):
     """A photograph shown in the report."""
-
-    model_config = _CONFIG
 
     path: str
     """The uploaded image (``report_image`` upload profile: JPEG or PNG)."""
@@ -55,11 +54,9 @@ class ReportLanguage(BaseModel):
     """Anything else that bears on reading the results; printed only when given."""
 
 
-class BoundaryLayer(BaseModel):
+class BoundaryLayer(UploadedFile):
     """A boundary drawn on the report's study-region map for context only. It
     never feeds the analysis."""
-
-    model_config = _CONFIG
 
     path: str
     """The uploaded vector file (``region_boundary`` upload profile)."""

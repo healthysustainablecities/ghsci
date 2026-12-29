@@ -48,6 +48,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "sources.population": "Population grid (required).",
     "sources.population.loader": "Loader id, e.g. raster_grid_loader.",
     "sources.population.preset": "Catalog preset id (GET /catalog/presets), or null for a custom file.",
+    "sources.population.original_filename": "The file you uploaded.",
     "sources.population.params": "Loader parameters (preset-specific).",
     "sources.population.params.source_path": "Server-side path to a custom population raster (advanced; otherwise use 'preset').",
     "sources.osm": "OpenStreetMap (required) — powers network / POIs / open space / transit access.",
@@ -56,24 +57,21 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     ),
     "sources.osm.params.source_path": "Internal storage reference (auto-managed).",
     "sources.osm.metadata": "Provenance for the OSM source.",
-    "sources.osm.metadata.short_name": "The .pbf file you uploaded.",
+    "sources.osm.original_filename": "The file you uploaded.",
     "sources.gtfs": "Optional GTFS transit feeds (list; empty = none).",
-    "sources.custom_data": "Optional custom datasets (list).",
     # --- Accessibility pipeline (typed sections; were sources.*_overrides) ---
     "sample_points": "Pedestrian walkability sampling (interval_m, clip_to_grid_cells).",
-    "access_scores": "Access-score method for every access indicator; per-slug overrides win.",
-    "access_scores.scoring": "binary = published GHSCI 0/1 at 500 m; soft_threshold = Higgs 2019 sigmoid.",
+    "access_scores.search_limit_m": "How far (m) each walk to a destination is searched.",
     "poi": "Per-project POI (destination) taxonomy overlays.",
     "open_space": "Open-space area filter (the definition is fixed-legacy; only the threshold is configurable).",
     "green_space": "Green space from Sentinel-2 imagery, measured for every project.",
     "custom_areas": "Your own polygons (school districts, suburbs), reported area by area; unset = none.",
     "urban_heat": "Urban heat from satellite imagery, measured for every project.",
     "aggregation": "Analysis grid results report on; default = the canonical 100 m grid.",
-    "population": "Population value knobs (round_value + the map display threshold).",
     # --- Per-indicator method/parameter config (separate from loader sections) -
     "indicators": "Per-indicator method/parameter config (overrides + display).",
     "indicators.overrides": "Per-slug param overrides {slug: {param: value}}; published defaults if omitted.",
-    "indicators.display": "Per published metric: shown, hidden (not listed) or off (not computed).",
+    "indicators.display": "Per published metric: shown or hidden in Analysis; every one is computed.",
     # --- Street network -----------------------------------------------------
     "street_network": (
         "How the routable street network is built from OSM "

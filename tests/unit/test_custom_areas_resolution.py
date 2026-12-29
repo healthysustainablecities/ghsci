@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import pytest
 
+from ghsci.api.analysis_state import compute_fingerprints
 from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
 from ghsci.orchestration.resolver import validate_static_apply_config
 from ghsci.orchestration.resolver.apply_resolution import (
     loader_settings_identities,
     planned_loader_classes,
 )
+from ghsci.reports.build import reports_by_areas
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.project_config import CRSReference
 from ghsci.storage.errors import UnresolvableConfigError
@@ -47,22 +49,23 @@ def test_the_freshness_path_resolves_without_a_project_database() -> None:
     assert params["source_path"] == "/uploads/areas.gpkg"
 
 
-def test_the_file_identifies_the_step_but_the_upload_name_does_not() -> None:
+def test_the_file_identifies_the_step() -> None:
     identity = loader_settings_identities
     assert (
-        identity(_with_areas("/uploads/a.gpkg", original_filename="x.gpkg"))[  # type: ignore[arg-type]
-            "custom_areas"
-        ]
-        == identity(_with_areas("/uploads/a.gpkg", original_filename="y.gpkg"))[  # type: ignore[arg-type]
-            "custom_areas"
-        ]
+        identity(_with_areas("/uploads/a.gpkg"))["custom_areas"]  # type: ignore[arg-type]
+        != identity(_with_areas("/uploads/b.gpkg"))["custom_areas"]  # type: ignore[arg-type]
     )
-    assert (
-        identity(_with_areas("/uploads/a.gpkg"))["custom_areas"]
-        != identity(  # type: ignore[arg-type]
-            _with_areas("/uploads/b.gpkg")  # type: ignore[arg-type]
-        )["custom_areas"]
+
+
+def test_own_areas_without_a_file_yet_change_nothing() -> None:
+    """Chosen but unfinished: only the start of a run refuses it."""
+    without = make_project_config()
+    unfinished = without.model_copy(
+        update={"custom_areas": CustomAreasConfig(report_by_areas=True)}
     )
+    assert unfinished.own_areas is None
+    assert not reports_by_areas(unfinished)
+    assert compute_fingerprints(unfinished) == compute_fingerprints(without)
 
 
 def test_a_planar_methodology_asks_for_the_planar_area() -> None:

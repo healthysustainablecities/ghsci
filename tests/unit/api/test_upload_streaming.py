@@ -18,8 +18,12 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from fastapi import FastAPI
+from pyproj import CRS
+from rasterio.io import MemoryFile
+from rasterio.transform import from_origin
 
 from ghsci.api.auth_errors import RateLimitedProblem
 from ghsci.api.errors import ProblemError, problem_error_handler
@@ -218,6 +222,40 @@ def test_content_that_is_not_the_profiles_is_refused_and_not_kept(
     assert sent.status == 400
     assert sent.json()["code"] == "upload_rejected"
     assert _stored(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("crs", "pixel", "fits"),
+    [
+        pytest.param("ESRI:54009", 100.0, True, id="mollweide-100m"),
+        pytest.param(CRS.from_user_input("ESRI:54009").to_wkt(), 100.0, True, id="wkt"),
+        pytest.param("ESRI:54009", 1000.0, False, id="mollweide-1km"),
+        pytest.param("EPSG:32628", 100.0, False, id="utm"),
+    ],
+)
+def test_a_population_upload_says_whether_it_fits_the_worldwide_grids(
+    tmp_path: Path, crs: str, pixel: float, fits: bool
+) -> None:
+    with MemoryFile() as memory:
+        with memory.open(
+            driver="GTiff",
+            width=2,
+            height=2,
+            count=1,
+            dtype="float32",
+            crs=crs,
+            transform=from_origin(0, 0, pixel, pixel),
+        ) as raster:
+            raster.write(np.ones((1, 2, 2), dtype="float32"))
+        content = memory.read()
+    sent = _post(_app(tmp_path), "population_raster", [_form("pop.tif", content)])
+    assert sent.status == 200, sent.body
+    assert sent.json()["fits_worldwide_grid"] is fits
+
+
+def test_no_other_upload_is_asked_whether_it_fits(tmp_path: Path) -> None:
+    sent = _post(_app(tmp_path), "report_image", [_form("hero.jpg", _JPEG)])
+    assert sent.json()["fits_worldwide_grid"] is None
 
 
 def _zip(members: dict[str, bytes]) -> bytes:

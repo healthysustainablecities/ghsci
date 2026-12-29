@@ -9,7 +9,7 @@
 	import { settled } from '#lib/api/submit.js';
 	import { unansweredMessage } from '#lib/auth/credentials.js';
 	import { oauthFailureMessage } from '#lib/auth/oauthErrors.js';
-	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import { Field } from '#lib/components/ui/field/index.js';
 	import AuthFrame from '#lib/components/auth/AuthFrame.svelte';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
 	import CreateAccountForm from '#lib/components/auth/CreateAccountForm.svelte';
@@ -234,12 +234,12 @@
 	{:else if step === 'password'}
 		<ProviderButtons next={nextTarget()} divider={{ label: m.login_or() }} />
 		<form class="space-y-4" onsubmit={submitPassword}>
-			<AuthField id="email" label={m.signup_email()}>
+			<Field id="email" label={m.signup_email()}>
 				{#snippet children(field)}
 					<Input {...field} type="email" bind:value={email} autocomplete="username" required />
 				{/snippet}
-			</AuthField>
-			<AuthField id="password" label={m.login_password()}>
+			</Field>
+			<Field id="password" label={m.login_password()}>
 				{#snippet children(field)}
 					<PasswordInput
 						{...field}
@@ -248,7 +248,7 @@
 						required
 					/>
 				{/snippet}
-			</AuthField>
+			</Field>
 			<Button type="submit" class="w-full" disabled={busy}>{m.signup_sign_in()}</Button>
 			{#if signup}
 				<!-- Same condition as Create account: the reset link is mailed. -->
@@ -322,13 +322,13 @@
 		{/if}
 		<form class="space-y-4" onsubmit={submitTotp}>
 			{#if useRecovery}
-				<AuthField id="recovery" label={m.mfa_recovery_code()} error={codeError}>
+				<Field id="recovery" label={m.mfa_recovery_code()} error={codeError}>
 					{#snippet children(field)}
 						<Input {...field} bind:value={recoveryCode} autocomplete="one-time-code" required />
 					{/snippet}
-				</AuthField>
+				</Field>
 			{:else}
-				<AuthField id="code" label={m.mfa_code()} error={codeError}>
+				<Field id="code" label={m.mfa_code()} error={codeError}>
 					{#snippet children(field)}
 						<Input
 							{...field}
@@ -338,7 +338,7 @@
 							required
 						/>
 					{/snippet}
-				</AuthField>
+				</Field>
 			{/if}
 			<Button type="submit" class="w-full" disabled={busy}>{m.login_code_verify()}</Button>
 			<div class="flex flex-wrap items-center justify-between gap-2">

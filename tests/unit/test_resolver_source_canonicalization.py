@@ -481,10 +481,9 @@ def test_legacy_grid_reaches_the_loader_as_legacys_resampled_whole_people_grid(
 ) -> None:
     """``legacy_grid`` (the default) is no loader method of its own: the loader gets
     exactly what reproduces legacy GHSCI's grid — raster pixels resampled to the cell
-    size in the project's ``metric_crs``, stored as whole people — whatever the
-    ``population.round_value`` knob says, since that knob is for plain pixels."""
+    size in the project's ``metric_crs``, stored as whole people. No other grid
+    rounds."""
     from ghsci.settings.aggregation import LegacyGridAggregation, NativeGridAggregation
-    from ghsci.settings.population import PopulationConfig
 
     counts = make_population_source(
         params={
@@ -497,7 +496,7 @@ def test_legacy_grid_reaches_the_loader_as_legacys_resampled_whole_people_grid(
         osm=make_osm_source(),
         population=counts,
         aggregation=LegacyGridAggregation(method="legacy_grid"),
-    ).model_copy(update={"population": PopulationConfig(round_value=False)})
+    )
     params = resolve_apply_args(legacy, project_backend).params_by_role["raster_grid"]
     expected = {
         "grid_method": "raster_pixels",
@@ -508,19 +507,18 @@ def test_legacy_grid_reaches_the_loader_as_legacys_resampled_whole_people_grid(
     assert {key: params[key] for key in expected} == expected
     assert "cell_size_m" not in params
 
-    # The same loader parameters as spelling legacy's grid out by hand.
+    # The same loader parameters as spelling legacy's grid out by hand, but unrounded.
     by_hand = legacy.model_copy(
         update={
             "aggregation": NativeGridAggregation(
                 method="raster_pixels", resample_m=100.0
             ),
-            "population": PopulationConfig(round_value=True),
         }
     )
-    assert (
-        resolve_apply_args(by_hand, project_backend).params_by_role["raster_grid"]
-        == params
-    )
+    unrounded = resolve_apply_args(by_hand, project_backend).params_by_role[
+        "raster_grid"
+    ]
+    assert unrounded == {k: v for k, v in params.items() if k != "round_value"}
 
 
 def _link_source(feed_id: str = "link-1") -> SourceSelection:

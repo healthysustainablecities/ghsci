@@ -23,7 +23,11 @@ import pytest
 from ghsci.assets.graph import REPORT, indicator_node, loader_node, project_graph
 from ghsci.assets.impact import impact
 from ghsci.indicators import indicator_registry
-from ghsci.indicators.metrics import indicator_outputs, published_metrics
+from ghsci.indicators.metrics import (
+    indicator_outputs,
+    metrics_needing_timetables,
+    published_metrics,
+)
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.orchestration.resolver.apply_resolution import (
@@ -33,7 +37,6 @@ from ghsci.orchestration.resolver.apply_resolution import (
 from ghsci.reports.build import REPORT_SLUGS
 from ghsci.settings import DatasetMetadata, ProjectConfig, SourceSelection
 from ghsci.settings.custom_areas import CustomAreasConfig
-from ghsci.settings.indicators import IndicatorSettings
 from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -213,17 +216,6 @@ def _write_what_the_plan_writes(project: Any, config: ProjectConfig) -> None:
     [
         pytest.param(_project(), ("pt_gtfs",), id="no-gtfs"),
         pytest.param(_project(gtfs=True), (), id="gtfs"),
-        pytest.param(
-            _project(gtfs=True).model_copy(
-                update={
-                    "indicators": IndicatorSettings(
-                        display={"region_population": "off"}
-                    )
-                }
-            ),
-            ("grid_population",),
-            id="off-metric",
-        ),
     ],
 )
 def test_the_preview_counts_the_indicators_a_run_schedules(
@@ -271,3 +263,18 @@ def test_a_run_counts_every_indicator_it_shows_somewhere(
     assert all("region" in grains[key] for key in city_only)
     assert city_only == {"region_area_sqkm", "urban_heat_land_surface_temp_c"}
     assert len(listed) == indicators
+
+
+def test_a_metric_that_needs_timetables_has_no_figure_without_them() -> None:
+    """What the web app marks is what the plan leaves out."""
+    without = project_graph(_project()).parents
+    with_feed = project_graph(_project(gtfs=True)).parents
+    lost = {
+        metric.key
+        for metric in published_metrics()
+        if (nodes := {indicator_node(grain.slug) for grain in metric.grains})
+        & with_feed.keys()
+        and not nodes & without.keys()
+    }
+    assert lost
+    assert metrics_needing_timetables() == lost

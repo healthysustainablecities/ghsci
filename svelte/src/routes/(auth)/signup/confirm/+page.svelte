@@ -10,7 +10,7 @@
 	import { api } from '#lib/api/client.js';
 	import { settled } from '#lib/api/submit.js';
 	import { takeFragmentToken } from '#lib/auth/credentials.js';
-	import AuthField from '#lib/components/auth/AuthField.svelte';
+	import { Field } from '#lib/components/ui/field/index.js';
 	import AuthFrame from '#lib/components/auth/AuthFrame.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
@@ -70,7 +70,7 @@
 		{@render links()}
 	{:else}
 		<form class="space-y-4" onsubmit={confirm} novalidate>
-			<AuthField id="confirm-password" label={m.signup_confirm_password()} error={passwordError}>
+			<Field id="confirm-password" label={m.signup_confirm_password()} error={passwordError}>
 				{#snippet children(field)}
 					<PasswordInput
 						{...field}
@@ -79,7 +79,7 @@
 						required
 					/>
 				{/snippet}
-			</AuthField>
+			</Field>
 			{#if refused}
 				<InlineMessage variant="error" title={m.signup_confirm_refused()} />
 				{@render links()}

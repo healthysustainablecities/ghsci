@@ -1,4 +1,2 @@
-import FileDropzone from './FileDropzone.svelte';
-import FileUploadField from './FileUploadField.svelte';
-
-export { FileDropzone, FileUploadField };
+export { default as FileDropzone } from './FileDropzone.svelte';
+export { default as FileField, type StoredFile, type UploadedFile } from './FileField.svelte';

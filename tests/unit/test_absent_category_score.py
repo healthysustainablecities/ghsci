@@ -1,6 +1,6 @@
 """Tier 2 — an access score for a category no sample point reaches (``absent_category_score``).
 
-Legacy GHSCI's ``binary_access_score`` (and ``soft_access_score``) return a score column as NaN
+Legacy GHSCI's ``binary_access_score`` returns a score column as NaN
 when its distances are null for EVERY origin: a city with no convenience store within the walk
 of any sample point has no convenience score at all, not a score of 0. Elsewhere an origin that
 reaches nothing scores 0. ghsci's own rule scores every origin 0 either way. The golden file holds
@@ -11,7 +11,6 @@ read a missing score follow legacy's ``sum`` and ``max``, which skip NaN.
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -38,14 +37,12 @@ LEGACY = SimpleNamespace(methodology=resolve_methodology("legacy_v4_16"))
 OWN = SimpleNamespace(methodology=resolve_methodology("legacy_v0"))
 
 
-def _score(
-    ctx: Any, distances: list[float | None], **params: Any
-) -> list[float | None]:
+def _score(ctx: Any, distances: list[float | None]) -> list[float | None]:
     ids = list(range(len(distances)))
     batch = _score_kernel(
         ctx,
         {"distance_m": dict(zip(ids, distances, strict=True))},
-        AccessScoreParams(**params),
+        AccessScoreParams(),
     )
     nulls = batch.nulls or [False] * len(ids)
     return [
@@ -64,22 +61,9 @@ def _values(batch: Any) -> dict[Any, float]:
 
 
 @pytest.mark.parametrize("name", list(CASES))
-@pytest.mark.parametrize("method", ["binary", "soft"])
-def test_the_score_equals_what_legacys_function_returned(
-    name: str, method: str
-) -> None:
+def test_the_score_equals_what_legacys_function_returned(name: str) -> None:
     case = CASES[name]
-    got = _score(
-        LEGACY,
-        case["distances"],
-        scoring="binary" if method == "binary" else "soft_threshold",
-    )
-    for g, e in zip(got, case[method], strict=True):
-        assert (g is None and e is None) or (
-            g is not None
-            and e is not None
-            and math.isclose(g, e, rel_tol=1e-12, abs_tol=0)
-        ), (name, method)
+    assert _score(LEGACY, case["distances"]) == case["binary"]
 
 
 def test_a_category_nobody_reaches_says_why_it_is_null() -> None:

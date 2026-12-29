@@ -13,22 +13,15 @@ import { expect, expectNoViolations, test } from './fixtures';
 const es = JSON.parse(
 	readFileSync(new URL('../../../messages/es.json', import.meta.url), 'utf8')
 ) as Record<string, string>;
-const SECTIONS = [
-	['general', 'general'],
-	['region', 'region'],
-	['aggregation', 'aggregation'],
-	['population', 'population'],
-	['osm', 'osm'],
-	['network', 'network'],
-	['open-space', 'open_space'],
-	['green-space', 'green_space'],
-	['urban-heat', 'urban_heat'],
-	['gtfs', 'gtfs'],
-	['indicators', 'indicators'],
-	['report', 'report'],
-	['config', 'config'],
-	['maintenance', 'maintenance']
-] as const;
+const SECTIONS = {
+	project: es.settings_page_project,
+	'study-area': es.settings_page_study_area,
+	'data-sources': es.settings_page_data_sources,
+	pipeline: es.settings_page_pipeline,
+	indicators: es.settings_page_indicators,
+	report: es.settings_page_report,
+	reset: es.settings_page_reset
+};
 
 /** Text the page cuts off: an element hiding what overflows it (a truncated
  *  label, a clipped badge) whose content is wider than its box. A 1 px box is
@@ -64,8 +57,7 @@ for (const [width, height] of [
 		await page.setViewportSize({ width, height });
 		const sidebar = page.getByRole('navigation', { name: es.settings_sections_label });
 
-		for (const [slug, key] of SECTIONS) {
-			const label = es[`settings_section_${key}`];
+		for (const [slug, label] of Object.entries(SECTIONS)) {
 			await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/${slug}`);
 			await expect(page.locator('html')).toHaveAttribute('lang', 'es');
 			await expect(page.getByRole('heading', { level: 1, name: label })).toBeVisible();
@@ -87,7 +79,7 @@ for (const [width, height] of [
 				await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
 				`page wider than the screen on ${slug}`
 			).toBe(0);
-			// On a phone the pinned step bar covers whatever reaches the bottom of the
+			// On a phone the pinned bar covers whatever reaches the bottom of the
 			// screen, which axe counts as an obscured target: audit the desktop pass.
 			if (width > 375) await expectNoViolations(page, `${slug} in Spanish`);
 		}

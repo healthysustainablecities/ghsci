@@ -70,10 +70,36 @@
           "title": "Citation",
           "type": "string"
         },
+        "original_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The name of the file as uploaded: the stored path is an opaque one.",
+          "title": "Original Filename"
+        },
         "path": {
           "description": "The uploaded vector file (``region_boundary`` upload profile).",
           "title": "Path",
           "type": "string"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The uploaded file's size in bytes.",
+          "title": "Size Bytes"
         },
         "source": {
           "description": "A short name for the map legend, e.g. \"GHS Urban Centre Database 2015\".",
@@ -428,10 +454,36 @@
           "title": "Description",
           "type": "string"
         },
+        "original_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The name of the file as uploaded: the stored path is an opaque one.",
+          "title": "Original Filename"
+        },
         "path": {
           "description": "The uploaded image (``report_image`` upload profile: JPEG or PNG).",
           "title": "Path",
           "type": "string"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The uploaded file's size in bytes.",
+          "title": "Size Bytes"
         }
       },
       "required": [
@@ -1301,7 +1353,7 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 13,
+      "default": 14,
       "title": "Schema Version",
       "type": "integer"
     },

@@ -1,5 +1,7 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { around } from '#lib/i18n/around.js';
+	import type { FieldControl } from '#lib/components/ui/field/index.js';
 	import { FieldError } from '#lib/components/ui/field-error/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatBytes } from '#lib/utils.js';
@@ -16,20 +18,24 @@
 	// uploads or regions, so any feature can compose it. The authoritative
 	// type/size gate is the server.
 	let {
+		id,
+		'aria-describedby': describedby,
+		'aria-invalid': invalid,
 		accept = '',
 		maxSizeBytes,
 		disabled = false,
-		hint,
 		error = null,
-		onselect
-	}: {
+		onselect,
+		children
+	}: Partial<FieldControl> & {
 		accept?: string;
 		maxSizeBytes?: number;
 		disabled?: boolean;
-		hint?: string;
 		/** Why the file chosen could not be used, from the caller that tried. */
 		error?: string | null;
 		onselect: (file: File) => void;
+		/** In place of the drop area, which stays one: `choose` opens the file list. */
+		children?: Snippet<[choose: () => void]>;
 	} = $props();
 
 	const [promptBefore, promptAfter] = around((choose) => m.dropzone_prompt({ choose }));
@@ -90,37 +96,46 @@
 	}
 </script>
 
-<div class="space-y-2">
-	<button
-		type="button"
-		{disabled}
-		aria-describedby={problem ? `${uid}-error` : undefined}
-		onclick={() => input.click()}
-		ondragover={onDragOver}
-		ondragleave={() => (dragActive = false)}
-		ondrop={onDrop}
-		class={cn(
-			'flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-4 py-8 text-center transition-colors',
-			'focus-visible:border-ring focus-visible:ring-ring outline-hidden focus-visible:ring-2',
-			dragActive
-				? 'border-primary bg-primary/5'
-				: 'border-input hover:border-ring/60 hover:bg-accent',
-			disabled && 'pointer-events-none opacity-50'
-		)}
-	>
-		<span class="text-sm font-medium">
-			{promptBefore}<span class="text-primary">{m.dropzone_choose()}</span>{promptAfter}
-		</span>
-		{#if hint}
-			<span class="text-muted-foreground text-xs">{hint}</span>
-		{:else if accept}
-			<span class="text-muted-foreground text-xs">
-				{maxSizeBytes != null
-					? m.dropzone_accept_up_to({ accept, size: formatBytes(maxSizeBytes) })
-					: accept}
+<!-- The buttons in it do the same from the keyboard. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+	class="space-y-2"
+	ondragover={onDragOver}
+	ondragleave={() => (dragActive = false)}
+	ondrop={onDrop}
+>
+	{#if children}
+		{@render children(() => input.click())}
+	{:else}
+		<button
+			{id}
+			type="button"
+			{disabled}
+			aria-describedby={[describedby, problem && `${uid}-error`].filter(Boolean).join(' ') ||
+				undefined}
+			data-invalid={invalid || problem ? true : undefined}
+			onclick={() => input.click()}
+			class={cn(
+				'flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-4 py-5 text-center transition-colors',
+				'focus-visible:border-ring focus-visible:ring-ring outline-hidden focus-visible:ring-2',
+				dragActive
+					? 'border-primary bg-primary/5'
+					: 'border-input hover:border-ring/60 hover:bg-accent',
+				disabled && 'pointer-events-none opacity-50'
+			)}
+		>
+			<span class="text-sm font-medium">
+				{promptBefore}<span class="text-primary">{m.dropzone_choose()}</span>{promptAfter}
 			</span>
-		{/if}
-	</button>
+			{#if accept}
+				<span class="text-muted-foreground text-xs">
+					{maxSizeBytes != null
+						? m.dropzone_accept_up_to({ accept, size: formatBytes(maxSizeBytes) })
+						: accept}
+				</span>
+			{/if}
+		</button>
+	{/if}
 
 	<input
 		bind:this={input}

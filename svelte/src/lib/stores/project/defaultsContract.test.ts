@@ -4,8 +4,6 @@ import schema from '../../../../../tests/fixtures/project_config_schema_baseline
 
 import {
 	DEFAULT_CANONICAL_GRID,
-	DEFAULT_FISHNET_SIZE_M,
-	DEFAULT_METHODOLOGY,
 	DEFAULT_REGION_BUFFER_M,
 	defaultProjectDraft,
 	defaultStreetNetwork,
@@ -72,11 +70,7 @@ describe('the seeded street-network defaults match the backend schema', () => {
 	}
 });
 
-describe('the seeded aggregation and methodology defaults match the backend schema', () => {
-	it('DEFAULT_METHODOLOGY matches backend ProjectConfig.methodology default', () => {
-		expect(DEFAULT_METHODOLOGY).toBe(typedSchema.properties.methodology.default);
-	});
-
+describe('the seeded aggregation, region and places defaults match the backend schema', () => {
 	it('DEFAULT_REGION_BUFFER_M matches backend RegionFromPlace.buffer_m default', () => {
 		expect(DEFAULT_REGION_BUFFER_M).toBe(defs.RegionFromPlace.properties.buffer_m.default);
 	});
@@ -93,16 +87,5 @@ describe('the seeded aggregation and methodology defaults match the backend sche
 	it('CanonicalGridAggregation default grid matches backend', () => {
 		const backend = defs.CanonicalGridAggregation.properties;
 		expect(DEFAULT_CANONICAL_GRID).toBe(backend.active_grid_name.default);
-	});
-
-	it('RegularGridAggregation default cell size matches backend', () => {
-		const backend = defs.RegularGridAggregation.properties;
-		expect(DEFAULT_FISHNET_SIZE_M).toBe(backend.grid_size_m.default);
-	});
-
-	it('PopulationConfig and Threshold expose descriptions in JSON Schema', () => {
-		expect(defs.PopulationConfig.properties.round_value).toHaveProperty('description');
-		expect(defs.PopulationConfig.properties.threshold).toHaveProperty('description');
-		expect(defs.Threshold).toHaveProperty('description');
 	});
 });

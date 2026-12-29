@@ -281,7 +281,7 @@ def view_raster_key(
     the grid's lattice, its scope and its block rule (people-weighted for a
     ``weighted_mean``). Written once, named by all it is drawn from: its record (the
     grid, scope, rule and people), whose value is the distances it reads and, for the
-    share, the view (with each source's own stored scoring for the ``published`` one).
+    share, the view (with each source's own stored parameters for the ``published`` one).
     The newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no grid, or no population to
     weight by. ``raster``: instead of the share, by a plain mean block rule, the median
     walk over all the street points of a square, one that reaches nothing the farthest:
@@ -303,9 +303,9 @@ def view_raster_key(
     definition = project_backend.indicator_catalog.get(
         grid_access_slug(scored_key(key))
     )
-    scoring: list[object] = []
+    stored: list[object] = []
     if published and raster is None:
-        # ``view`` holds one source's parameters; ``pt_any`` scores each at its own.
+        # ``view`` holds one source's threshold; ``pt_any`` scores each at its own.
         sets = project_backend.indicator_result.current_succeeded_sets_by_slug(
             network_mode=network_mode
         )
@@ -314,13 +314,13 @@ def view_raster_key(
             if key == "pt_any"
             else [grid_access_slug(scored_key(key))]
         )
-        scoring = [_published(sets, slug).parameters_json for slug in scored]
+        stored = [_published(sets, slug).parameters_json for slug in scored]
     values_digest = tagged_digest(
         "access_view_raster" if raster is None else f"access_median_{raster}_raster",
         distance_set_ids(project_backend, key, network_mode=network_mode),
         key,
         # The distances alone make the other two, whatever the view.
-        *((view.model_dump(), published, scoring) if raster is None else ()),
+        *((view.model_dump(), published, stored) if raster is None else ()),
     )
     record = grid.record(
         values_digest,

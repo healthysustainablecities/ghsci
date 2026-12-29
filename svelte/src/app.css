@@ -2,9 +2,6 @@
 @import 'tw-animate-css';
 /* MapLibre's own stylesheet loads with the map (lib/components/map/maplibreStyles.ts). */
 
-/* Schema-driven config forms render through @sjsf/shadcn4-theme, whose component classes
-   live in its dist — tell Tailwind v4 to scan them so their utilities are emitted. */
-@source "../node_modules/@sjsf/shadcn4-theme/dist";
 /* Tailwind v4's automatic source detection treats `[` and `]` as glob syntax, so
    it silently skips SvelteKit's dynamic-route directories. Every class used ONLY
    under `routes/projects/[project_id]/` was therefore never generated — the
@@ -305,7 +302,7 @@
    (`focus-visible:ring-*`) is invisible here — forced-colors mode strips
    backgrounds and shadows, keeping only borders, outlines and text. This is
    the safety net for every focusable element, ours and third-party (MapLibre,
-   @sjsf/shadcn4-theme, svelte-sonner), which is why it is UNLAYERED and `!important`:
+   svelte-sonner), which is why it is UNLAYERED and `!important`:
    unlayered alone only wins specificity ties, but third-party CSS (e.g.
    svelte-sonner's `[data-button]` rule, which sets its outline to none, injected
    after app.css) can out-specify it or tie and win on source order. `!important` beats any

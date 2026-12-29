@@ -82,7 +82,6 @@ def test_las_palmas_example_is_apply_ready() -> None:
     # without these the origin set runs ~27 % over the published 33.6k and
     # within-city z-scores shift).
     assert cfg.sample_points.clip_to_grid_cells is True
-    assert cfg.sample_points.dedup_coincident is True
     assert cfg.sample_points.exclude_open_space is True
     # Explicit in the example, NOT inherited: the default is off, because
     # accessibility is a property of location rather than of habitation. The

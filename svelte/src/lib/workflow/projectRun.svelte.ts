@@ -33,11 +33,11 @@ import {
 import { buildAnalysisWorkflowView } from '#lib/components/analysis/workflowModel.js';
 import type { Topic } from '#lib/components/indicators/families.js';
 import type { WorkflowBarAction, WorkflowPhaseView } from '#lib/components/workflow/model.js';
-import { projectPath } from '#lib/nav/paths.js';
 import { activeProjectSection } from '#lib/nav/sections.js';
 import * as m from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
-import { getProjectReadiness } from '#lib/settings/readiness.js';
+import { needs } from '#lib/settings/readiness.js';
+import { settingLink, settingOf } from '#lib/settings/registry.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 import { activePhase } from '#lib/workflow/phase.js';
@@ -83,7 +83,7 @@ export function createProjectRun(projectId: string) {
 	const observed = $derived(workflowState.data ?? null);
 	const active = $derived(observed && !isWorkflowTerminal(observed.status) ? observed : null);
 	const running = $derived(isRunActive(analysis, observed));
-	const readiness = $derived(getProjectReadiness(projectStore.config));
+	const missing = $derived(needs(projectStore.config)[0]);
 	const allowed = $derived(workspace.data?.actions ?? []);
 	const canLaunch = $derived(LAUNCHES.some((action) => allowed.includes(action)));
 
@@ -139,7 +139,7 @@ export function createProjectRun(projectId: string) {
 				? {
 						label: updating ? m.run_starting() : runCommandLabel(analysis?.overall_status),
 						kind: 'run',
-						disabled: updating || !readiness.complete
+						disabled: updating || !!missing
 					}
 				: null
 	);
@@ -222,10 +222,9 @@ export function createProjectRun(projectId: string) {
 					? { kind: 'capacity', text: observed.waiting_reason }
 					: null
 	);
-	const setup = $derived.by(() => {
-		const missing = readiness.missingRequired[0];
-		return missing ? { label: missing.label, href: projectPath(projectId, missing.href) } : null;
-	});
+	const setup = $derived(
+		missing ? { label: settingOf(missing).label(), href: settingLink(projectId, missing) } : null
+	);
 	const status = $derived(
 		runStatus({
 			phases,
@@ -405,7 +404,7 @@ export function createProjectRun(projectId: string) {
 		if (analysis === undefined || workflowState.data === undefined || workspace.data === undefined)
 			return;
 		consume();
-		if (readiness.complete && canLaunch && !running)
+		if (!missing && canLaunch && !running)
 			untrack(() => void (autorun === 'report' ? rerunPhase('report_generation') : update()));
 	});
 

@@ -2,25 +2,8 @@
   "$defs": {
     "AccessScoresConfig": {
       "additionalProperties": false,
-      "description": "One scoring decision for ALL access scores (\u00a7 module docstring).\n\nSeeded by field name into every scheduled indicator whose parameters model\ndeclares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` \u2014\nthe 5 sample-point and 8 grid access scores). For ``scoring`` and ``slope``,\n``None`` = no preference: nothing is seeded, defaults apply, existing results\nstay current. ``search_limit_m`` is always seeded (into every slug declaring\n``accessibility_distance_m``); its default equals the params' default.",
+      "description": "The settings all access indicators share.",
       "properties": {
-        "scoring": {
-          "anyOf": [
-            {
-              "enum": [
-                "binary",
-                "soft_threshold"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Access-score method. ``binary`` (the published GHSCI 1000-city / legacy\nv0 method, and the catalog default): 1 within the threshold distance, 0\nbeyond. ``soft_threshold``: the Higgs et al. 2019 sigmoid \u2014 continuous,\n0.5 at the threshold. Omitted: catalog defaults (binary) apply.",
-          "title": "Scoring"
-        },
         "search_limit_m": {
           "default": 2000,
           "description": "How far, in metres, each sample point's walk to the nearest destination\nis searched (default 2,000 m, 500-3,000 m). Seeded as\n``accessibility_distance_m`` into every indicator that declares it, so every\naccess distance is stored out to this one limit and any threshold up to it\ncan be scored. Under ``legacy_v4_16`` it is also the network leg cap. A\nper-slug ``indicators.overrides`` entry still wins.",
@@ -28,20 +11,6 @@
           "minimum": 500,
           "title": "Search Limit M",
           "type": "integer"
-        },
-        "slope": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Sigmoid steepness for ``soft_threshold`` (catalog default 5.0). Ignored\nunder binary scoring. The 500 m threshold itself is deliberately NOT\nseedable here: the published slugs encode it by name\n(``pct_access_500m_*``), so changing it globally would make every slug\nlie \u2014 override ``threshold_m`` per slug if you must.",
-          "title": "Slope"
         }
       },
       "title": "AccessScoresConfig",
@@ -57,10 +26,36 @@
           "title": "Citation",
           "type": "string"
         },
+        "original_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The name of the file as uploaded: the stored path is an opaque one.",
+          "title": "Original Filename"
+        },
         "path": {
           "description": "The uploaded vector file (``region_boundary`` upload profile).",
           "title": "Path",
           "type": "string"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The uploaded file's size in bytes.",
+          "title": "Size Bytes"
         },
         "source": {
           "description": "A short name for the map legend, e.g. \"GHS Urban Centre Database 2015\".",
@@ -184,19 +179,40 @@
             }
           ],
           "default": null,
-          "description": "Provenance/UI only: the name of the file as uploaded (``path`` is opaque), so\nthe settings page can show it. Never a loader input.",
+          "description": "The name of the file as uploaded: the stored path is an opaque one.",
           "title": "Original Filename"
         },
         "path": {
-          "description": "Server-side path of the uploaded file. Named ``path`` so ownership transfers\nand the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``).",
-          "title": "Path",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Server-side path of the uploaded file. Unset while the user has chosen own areas\nbut not yet a file: such a project reads as one without them\n(``ProjectConfig.own_areas``) and its run is refused. Named ``path`` so ownership\ntransfers and the uploads cutover carry it (``ghsci.uploads.CONFIG_PATH_FIELDS``).",
+          "title": "Path"
         },
         "report_by_areas": {
           "default": false,
           "description": "Report the project's results area by area as well as for the whole city.",
           "title": "Report By Areas",
           "type": "boolean"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The uploaded file's size in bytes.",
+          "title": "Size Bytes"
         },
         "source_crs": {
           "anyOf": [
@@ -225,9 +241,6 @@
           "title": "Where"
         }
       },
-      "required": [
-        "path"
-      ],
       "title": "CustomAreasConfig",
       "type": "object"
     },
@@ -436,7 +449,7 @@
           "description": "Leaves out satellite images with at least this much cloud, in percent.",
           "maximum": 100,
           "minimum": 0,
-          "title": "Maximum cloud cover",
+          "title": "Max Scene Cloud Pct",
           "type": "number"
         },
         "method": {
@@ -448,22 +461,14 @@
             "legacy_ee_scl"
           ],
           "title": "Method",
-          "type": "string",
-          "x-ui": {
-            "advanced": true,
-            "enumNames": [
-              "Open data (no Google)",
-              "Legacy (Earth Engine)",
-              "Legacy, better cloud mask (Earth Engine)"
-            ]
-          }
+          "type": "string"
         },
         "ndvi_threshold": {
           "default": 0.2,
           "description": "Land counts as green at or above this vegetation index (NDVI).",
           "maximum": 1,
           "minimum": -1,
-          "title": "Greenness threshold",
+          "title": "Ndvi Threshold",
           "type": "number"
         },
         "year": {
@@ -479,7 +484,7 @@
           ],
           "default": null,
           "description": "Empty: the target year, or the year before if it has not ended yet.",
-          "title": "Imagery year"
+          "title": "Year"
         }
       },
       "title": "GreenSpaceConfig",
@@ -493,12 +498,11 @@
           "additionalProperties": {
             "enum": [
               "shown",
-              "hidden",
-              "off"
+              "hidden"
             ],
             "type": "string"
           },
-          "description": "Per published metric (the key ``GET /api/v1/catalog/metrics`` gives each\nitem), how this project treats it: ``shown`` lists it in Analysis,\n``hidden`` keeps computing it (downloads, the metrics that need it) without\nlisting it, ``off`` stops computing it. Only choices that differ from the\ncode default are stored; an absent key is the default. ``off`` reaches every\nslug of the metric: a metric that *requires* one cascades out too, one whose\ninput on it is *optional* still computes with the absent-fallback (e.g.\n``sp_access_pt_any_score`` falls back to OSM-only) \u2014 never the switched-off\nslug's frozen prior results. Showing or hiding changes no fingerprint;\nswitching off takes effect at the next run. An unknown key fails at apply.",
+          "description": "Per published metric (the key ``GET /api/v1/catalog/metrics`` gives each\nitem), whether Analysis lists it: ``shown`` or ``hidden``. Both are computed and\ndownloadable. Only choices that differ from the code default are stored; an\nabsent key is the default. Changes no fingerprint. A key of no\npublished metric is ignored.",
           "title": "Display",
           "type": "object"
         },
@@ -507,7 +511,7 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "description": "Per-indicator parameter overrides, keyed by indicator slug:\n``{slug: {param: value}}``. Each value overrides that indicator's parameter\ndefaults; unspecified params keep their (published) defaults. Validated\nagainst the indicator's parameter schema at apply (an unknown slug, unknown\nparam, or bad value fails there). Example \u2014 opt into the modern soft-threshold\nscore and nearest-node snap: ``{\"sp_access_fresh_food_market_score\":\n{\"scoring\": \"soft_threshold\"}, \"sp_distance_fresh_food_market_m\":\n{\"sample_point_snap\": \"nearest_node\"}}``. Each item of\n``GET /api/v1/projects/{project_id}/indicators`` carries that slug's\n``parameters_schema`` (JSON Schema 2020-12) \u2014 the options and their defaults.\n(``/api/v1/catalog/indicators`` is a *planned* surface, not routed in v1.)",
+          "description": "Per-indicator parameter overrides, keyed by indicator slug:\n``{slug: {param: value}}``. Each value overrides that indicator's parameter\ndefaults; unspecified params keep their (published) defaults. Validated\nagainst the indicator's parameter schema at apply (an unknown slug, unknown\nparam, or bad value fails there). Example \u2014 the nearest-node snap:\n``{\"sp_distance_fresh_food_market_m\": {\"sample_point_snap\": \"nearest_node\"}}``.\nEach item of\n``GET /api/v1/projects/{project_id}/indicators`` carries that slug's\n``parameters_schema`` (JSON Schema 2020-12) \u2014 the options and their defaults.\n(``/api/v1/catalog/indicators`` is a *planned* surface, not routed in v1.)",
           "title": "Overrides",
           "type": "object"
         }
@@ -561,10 +565,7 @@
           ],
           "default": null,
           "description": "Legacy GHSCI's population grid. When set, the population raster is first\nclipped to the buffered region's bounds (whole source pixels) and resampled\nwith GDAL's ``sum`` onto a lattice of this cell size, in metres, in the\nproject's ``metric_crs`` (the auto-picked UTM zone when that is unset); the\nresampled pixels then become the cells. The total is conserved, but each new\ncell blends several source pixels by approximate coverage. ``legacy_grid``\nis the way to ask for legacy's grid; this knob is its loader-level form.\nRequires ``value_semantics=\"count\"`` on the population source. Unset\n(default): the source's own pixels.",
-          "title": "Resample M",
-          "x-ui": {
-            "advanced": true
-          }
+          "title": "Resample M"
         }
       },
       "required": [
@@ -584,11 +585,7 @@
             "on_missing": "keep",
             "value": null
           },
-          "description": "Leaves out open spaces with less public area than this, in hectares.",
-          "title": "Minimum public area",
-          "x-ui": {
-            "advanced": true
-          }
+          "description": "Leaves out open spaces with less public area than this, in hectares."
         }
       },
       "title": "OpenSpaceConfig",
@@ -600,16 +597,13 @@
       "properties": {
         "conflation": {
           "default": "none",
-          "description": "Duplicate handling for OSM destinations. ``none`` (default, as in legacy\nGHSCI) counts every matched OSM element raw. ``evidence`` merges only provable\nsame-venue twins (node-inside-polygon with compatible names, exact name +\nidentity signal, PTv2 platform\u2194stop_position pairs) and flags unproven suspects\n\u2014 spatial proximity alone never deletes a destination. Las Palmas: 1,123\npublic transport destinations with ``evidence``, 1,170 with ``none``. Advanced\nsetting.",
+          "description": "Duplicate handling for OSM destinations. ``none`` (default, as in legacy\nGHSCI) counts every matched OSM element raw. ``evidence`` merges only provable\nsame-venue twins (node-inside-polygon with compatible names, exact name +\nidentity signal, PTv2 platform\u2194stop_position pairs) and flags unproven suspects\n\u2014 spatial proximity alone never deletes a destination. Las Palmas: 1,123\npublic transport destinations with ``evidence``, 1,170 with ``none``.",
           "enum": [
             "evidence",
             "none"
           ],
           "title": "Conflation",
-          "type": "string",
-          "x-ui": {
-            "advanced": true
-          }
+          "type": "string"
         },
         "id_presets_dir": {
           "anyOf": [
@@ -654,35 +648,6 @@
       "title": "PoiConfig",
       "type": "object"
     },
-    "PopulationConfig": {
-      "additionalProperties": false,
-      "description": "Operator-facing population value knobs. The dataset source is configured\nseparately on ``sources.population``; the analysis lattice on the\nproject-level ``aggregation`` section.",
-      "properties": {
-        "round_value": {
-          "default": false,
-          "description": "Store ``round(raw)`` whole-person counts on a raster-pixel grid. Legacy\nGHSCI's grid (``aggregation.method=\"legacy_grid\"``) always stores whole\npeople; the allocated grids reject rounding because it breaks\nconservation.",
-          "title": "Round Value",
-          "type": "boolean",
-          "x-ui": {
-            "advanced": true
-          }
-        },
-        "threshold": {
-          "$ref": "#/$defs/Threshold",
-          "default": {
-            "enabled": false,
-            "on_missing": "keep",
-            "value": null
-          },
-          "description": "VISUALISATION filter: hide grid cells with fewer than ``value`` people from\nthe population MAPS (Explore choropleth + results density). It never touches\nthe data \u2014 the curated grid, all indicator results, and the region/\nneighbourhood aggregates keep every cell (so aggregations stay unbiased). Off\nby default. Advanced setting.\n\n**This field is NOT threaded to the loader.**\n``RasterGridLoaderParams.threshold`` has the same name and IS an ingest-time\ncell drop, so it reads as if this forwarded to it. It does not:\n``apply_resolution.raster_grid_params`` spreads this section with\n``exclude={\"threshold\"}``, and the resolver strips a stale ``threshold``\nout of ``sources.population.params`` too. Anything reasoning about what\nchanges the *built* grid (an idempotency key, a staleness fingerprint)\nmust leave this field out, or a display toggle forces a re-ingest.",
-          "x-ui": {
-            "advanced": true
-          }
-        }
-      },
-      "title": "PopulationConfig",
-      "type": "object"
-    },
     "ProjectDocumentation": {
       "additionalProperties": false,
       "properties": {
@@ -693,57 +658,6 @@
           },
           "title": "Authors",
           "type": "array"
-        },
-        "contact_email": {
-          "anyOf": [
-            {
-              "format": "email",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Contact Email"
-        },
-        "contact_name": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Contact Name"
-        },
-        "contact_position": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Contact Position"
-        },
-        "project_url": {
-          "anyOf": [
-            {
-              "format": "uri",
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Project Url"
         }
       },
       "title": "ProjectDocumentation",
@@ -752,14 +666,6 @@
     "ProjectSources": {
       "additionalProperties": false,
       "properties": {
-        "custom_data": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/SourceSelection"
-          },
-          "title": "Custom Data",
-          "type": "array"
-        },
         "gtfs": {
           "default": [],
           "items": {
@@ -864,7 +770,7 @@
             }
           ],
           "default": null,
-          "description": "Provenance/UI only: the human filename the user uploaded (``path`` is an\nopaque server path). Recorded in the snapshot so lineage shows which file\nbacks the region, and re-shown by the web editor after a tab switch. The\nresolver excludes it from the RegionLoader file spec \u2014 it never influences\ngeometry resolution.",
+          "description": "The name of the file as uploaded: the stored path is an opaque one.",
           "title": "Original Filename"
         },
         "path": {
@@ -882,7 +788,7 @@
             }
           ],
           "default": null,
-          "description": "Provenance/UI only: the uploaded file's size in bytes. Same exclusion\nas ``original_filename`` \u2014 display/lineage, not a loader input.",
+          "description": "The uploaded file's size in bytes.",
           "title": "Size Bytes"
         },
         "source_crs": {
@@ -1071,11 +977,8 @@
             }
           ],
           "default": null,
-          "description": "Metric CRS the fishnet is built in. Optional \u2014 unset falls back to the\nregion's auto-picked local UTM zone. Advanced setting.",
-          "title": "Grid Crs",
-          "x-ui": {
-            "advanced": true
-          }
+          "description": "Metric CRS the fishnet is built in. Optional \u2014 unset falls back to the\nregion's auto-picked local UTM zone.",
+          "title": "Grid Crs"
         },
         "grid_size_m": {
           "default": 100.0,
@@ -1111,10 +1014,36 @@
           "title": "Description",
           "type": "string"
         },
+        "original_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The name of the file as uploaded: the stored path is an opaque one.",
+          "title": "Original Filename"
+        },
         "path": {
           "description": "The uploaded image (``report_image`` upload profile: JPEG or PNG).",
           "title": "Path",
           "type": "string"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The uploaded file's size in bytes.",
+          "title": "Size Bytes"
         }
       },
       "required": [
@@ -1341,13 +1270,6 @@
           "title": "Clip To Grid Cells",
           "type": "boolean"
         },
-        "dedup_coincident": {
-          "default": false,
-          "deprecated": true,
-          "description": "NOT READ. The methodology decides whether coincident sample points (the\nduplicates emitted where several edges share a start node) are dropped:\n``dedup_junctions`` is on in ``legacy_v4_16`` and off in ``legacy_v0``,\nand the resolver hands it to the sample-point loader as ``dedup_coincident``,\nwhatever this says. Kept so that saved configurations stay valid, and because\nhonouring an explicit value would let the editor's ``false`` (written by \"Restore\ndefault settings\") switch the dedup off under a methodology that has it.",
-          "title": "Dedup Coincident",
-          "type": "boolean"
-        },
         "exclude_open_space": {
           "default": false,
           "description": "When ``True``, drop sample points inside areas of open space (points on\npaths *through* parks are not residential origins). Legacy GHSCI v0 parity\n(``_07``'s ``DELETE \u2026 USING open_space_areas``); opt-in like the other legacy\nfilters. Which open space it means is the methodology's: the public areas\nghsci derives, or, under ``legacy_v4_16``, every area of open space as legacy\nbuilds them (not-public ones too).",
@@ -1368,10 +1290,7 @@
             "on_missing": "keep",
             "value": null
           },
-          "description": "Drop pedestrian samples whose containing grid cell holds fewer than\n``value`` people.\n\n**Off by default.** Accessibility is a property of a location, not of the\npeople standing on it: whether a transit stop is within a 500 m walk of a\nstreet does not depend on how many residents that cell holds. Population\nbelongs one step later, as the weight in the population-weighted aggregates,\nwhere an empty cell already contributes nothing. Sampling only where someone\nlives was GHSCI v0 parity plus compute economy, and it cost the measurement\nits meaning in exactly the places a planner asks about \u2014 the edge of the\nbuilt-up area, a new development, a cell that is about to be housed.\nMeasured on the Las Palmas example by running it both ways: turning the gate\noff took the cells carrying sample points from 4,471 to 5,090 of the study\nregion's 6,758, so the gate had been costing 619 cells their measurement,\nleaving each with no value. (A first estimate\nput it at 1,345 by counting every cell with less than one resident; that\nover-counts, because about 726 of those contain no street to sample and no\nsetting reaches them.)\n\nThe published walkability contract needs it ON, so the packaged Las Palmas\nexample opts in explicitly alongside the other v0 parity filters\n(``clip_to_grid_cells``, ``dedup_coincident``, ``exclude_open_space``).\nEnable it on any project reproducing published GHSCI v0 numbers.\n\n``on_missing`` controls origins with no population data (outside the grid,\nor a cell with no population): ``\"drop\"`` when enabled, set ``\"keep\"`` to\ninclude them. Advanced setting.",
-          "x-ui": {
-            "advanced": true
-          }
+          "description": "Drop pedestrian samples whose containing grid cell holds fewer than\n``value`` people.\n\n**Off by default.** Accessibility is a property of a location, not of the\npeople standing on it: whether a transit stop is within a 500 m walk of a\nstreet does not depend on how many residents that cell holds. Population\nbelongs one step later, as the weight in the population-weighted aggregates,\nwhere an empty cell already contributes nothing. Sampling only where someone\nlives was GHSCI v0 parity plus compute economy, and it cost the measurement\nits meaning in exactly the places a planner asks about \u2014 the edge of the\nbuilt-up area, a new development, a cell that is about to be housed.\nMeasured on the Las Palmas example by running it both ways: turning the gate\noff took the cells carrying sample points from 4,471 to 5,090 of the study\nregion's 6,758, so the gate had been costing 619 cells their measurement,\nleaving each with no value. (A first estimate\nput it at 1,345 by counting every cell with less than one resident; that\nover-counts, because about 726 of those contain no street to sample and no\nsetting reaches them.)\n\nThe published walkability contract needs it ON, so the packaged Las Palmas\nexample opts in explicitly alongside the other v0 parity filters\n(``clip_to_grid_cells``, ``exclude_open_space``).\nEnable it on any project reproducing published GHSCI v0 numbers.\n\n``on_missing`` controls origins with no population data (outside the grid,\nor a cell with no population): ``\"drop\"`` when enabled, set ``\"keep\"`` to\ninclude them."
         }
       },
       "title": "SamplePointsConfig",
@@ -1395,6 +1314,19 @@
           ],
           "default": null
         },
+        "original_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The name of the file as uploaded: the stored path is an opaque one.",
+          "title": "Original Filename"
+        },
         "params": {
           "additionalProperties": true,
           "default": {},
@@ -1412,6 +1344,19 @@
           ],
           "default": null,
           "title": "Preset"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The uploaded file's size in bytes.",
+          "title": "Size Bytes"
         }
       },
       "required": [
@@ -1450,10 +1395,7 @@
           ],
           "default": 12.0,
           "description": "Consolidation tolerance (metres) for intersection *counting*. A buffer of\nthis radius is drawn round every junction node and touching buffers merge, so\nnodes up to twice this distance apart (24 m at the published 12 m) become one\nintersection, counted at the merged cluster's centroid, before the density /\ncovariate indicators count them (published GHSCI methodology: 12 m). Never\nmodifies the routing graph. ``None`` disables consolidation: every node where\n\u2265 3 street edges meet counts. Per-slug ``indicators.overrides`` still wins\nover this value.",
-          "title": "Intersection Count Tolerance M",
-          "x-ui": {
-            "advanced": true
-          }
+          "title": "Intersection Count Tolerance M"
         },
         "pedestrian_sample_model": {
           "default": "network",
@@ -1539,14 +1481,7 @@
             "legacy_open"
           ],
           "title": "Method",
-          "type": "string",
-          "x-ui": {
-            "advanced": true,
-            "enumNames": [
-              "Legacy method on Earth Engine",
-              "Legacy method on open data"
-            ]
-          }
+          "type": "string"
         },
         "year": {
           "anyOf": [
@@ -1561,10 +1496,7 @@
           ],
           "default": null,
           "description": "Empty: the latest hot season that has ended, up to the target year.",
-          "title": "Season year",
-          "x-ui": {
-            "advanced": true
-          }
+          "title": "Year"
         }
       },
       "title": "UrbanHeatConfig",
@@ -1576,10 +1508,10 @@
   "properties": {
     "access_scores": {
       "$ref": "#/$defs/AccessScoresConfig",
-      "description": "Project-level access-score method (``scoring`` + optional ``slope``),\nseeded into every access-score indicator (sample-point and grid families)\nunder per-slug ``indicators.overrides``. Omitted = catalog defaults\n(binary, the published GHSCI method)."
+      "description": "How far every access indicator looks for a destination\n(``search_limit_m``), seeded under per-slug ``indicators.overrides``."
     },
     "aggregation": {
-      "description": "The project's aggregation support \u2014 the analysis lattice every\ngrid-grain result reports on (choropleth cells, the ``grid_cell`` grain of\nthe indicator pyramid). A project-level choice independent of any data\nsource; population and every other gridded source are allocated onto it.\nDefaults to the canonical 100 m grid (``canonical``, Settings \u203a Aggregation\n\u203a Custom; ADR 0021). Legacy GHSCI's 100 m population grid (``legacy_grid``,\nStandard) reproduces legacy's population figures. Threaded to\n``RasterGridLoader`` by the same typed channel as ``sample_points`` /\n``open_space``. See ``ghsci.settings.aggregation``.",
+      "description": "The project's aggregation support \u2014 the analysis lattice every\ngrid-grain result reports on (choropleth cells, the ``grid_cell`` grain of\nthe indicator pyramid). A project-level choice independent of any data\nsource; population and every other gridded source are allocated onto it.\nDefaults to the canonical 100 m grid (``canonical``, a worldwide\ngrid of Settings \u203a Study area; ADR 0021). Legacy GHSCI's 100 m population grid (``legacy_grid``,\nStandard) reproduces legacy's population figures. Threaded to\n``RasterGridLoader`` by the same typed channel as ``sample_points`` /\n``open_space``. See ``ghsci.settings.aggregation``.",
       "discriminator": {
         "mapping": {
           "canonical": "#/$defs/CanonicalGridAggregation",
@@ -1665,7 +1597,7 @@
     },
     "indicators": {
       "$ref": "#/$defs/IndicatorSettings",
-      "description": "Per-indicator method/parameter configuration (``overrides`` + ``display``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, per-slug threshold tweaks, etc. live here as per-slug\noverrides; modern defaults apply when omitted. The access-score *method*\nhas a project-level knob (``access_scores``) seeded under these overrides.\nSee ``ghsci.settings.indicators.IndicatorSettings``."
+      "description": "Per-indicator method/parameter configuration (``overrides`` + ``display``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, per-slug threshold tweaks, etc. live here as per-slug\noverrides; modern defaults apply when omitted.\nSee ``ghsci.settings.indicators.IndicatorSettings``."
     },
     "methodology": {
       "default": "legacy_v0",
@@ -1701,10 +1633,6 @@
     "poi": {
       "$ref": "#/$defs/PoiConfig",
       "description": "Per-project POI (destination) taxonomy overlays. Replaces\n``sources.poi_overrides``."
-    },
-    "population": {
-      "$ref": "#/$defs/PopulationConfig",
-      "description": "Operator-facing population value knobs (``round_value`` + the map\ndisplay ``threshold``). The dataset *source* (upload / auto-fetch) is on\n``sources.population``; the analysis lattice is the ``aggregation``\nsection."
     },
     "region": {
       "discriminator": {

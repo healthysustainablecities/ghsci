@@ -3,8 +3,8 @@
 Per ``docs/architecture/11_INDICATOR_CATALOG.md`` Family 1: each
 indicator reads one ``IndicatorResultInput`` (the network distance to
 nearest destination, computed by the ``sp_distance_<x>_m`` producer in
-``indicators/builtins/accessibility.py``) and runs the soft-threshold
-scoring formula from ``_kernels.soft_threshold_score``.
+``indicators/builtins/accessibility.py``) and scores it 1 within the threshold, 0
+beyond.
 
 These were ``direct`` indicators reading an ``AccessibilityLoader``
 observation; the distance is now a scalar ``direct`` indicator (the Dijkstra is
@@ -13,7 +13,7 @@ consumers of it. The kernel body is unchanged — both the old observation
 projection and the new indicator-result projection deliver
 ``dict[FeatureId, float]``.
 
-They share one kernel, one ``AccessScoreParams`` (threshold + slope) and one
+They share one kernel, one ``AccessScoreParams`` and one
 scoring function (:func:`score_array`, which the grid scores use too), and are
 generated from the destination registry (``destinations.ROUTED``): a new "access
 to X" is a registry row, not a declaration here.
@@ -21,7 +21,6 @@ to X" is a registry row, not a declaration here.
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
 from ghsci.indicators._metric_labels import Topic
@@ -48,16 +47,13 @@ def _score_kernel(
     """Shared kernel body for every Family-1 indicator.
 
     Reads ``inputs['distance_m']`` (the upstream distance producer's
-    per-feature values) and applies the scoring method selected by
-    ``params.scoring``: ``binary`` (1 if d ≤ threshold_m else 0, published
-    default) or ``soft_threshold`` (sigmoid) — ``binary_access_score`` and
-    ``soft_threshold_score`` over the whole column, one score per sample point.
+    per-feature values) and scores each 1 if d ≤ threshold_m, else 0:
+    one score per sample point.
     """
     # IndicatorResultInput(projection="values_with_nulls") delivers
     # inputs["distance_m"] as dict[FeatureId, float | None]: an origin that
-    # exists but can't reach the destination appears with a None distance. Both
-    # kernels map None → 0 (binary_access_score(None) == soft_threshold_score(
-    # None) == 0.0), so the unreachable origin scores 0 and is counted in the
+    # exists but can't reach the destination appears with a None distance, which
+    # scores 0, so the unreachable origin scores 0 and is counted in the
     # grid mean — the "unify on 0" rule, matching legacy parity. (GTFS-absent is
     # handled by *not scheduling* the pt_gtfs_* chain, not by null rows.) The one
     # exception is a category NO origin reaches, below.
@@ -75,28 +71,17 @@ def _score_kernel(
             null_lineage_json={"reason": "category_unreachable_everywhere"},
         )
     return IndicatorResultBatch(
-        feature_ids=list(distances), values=score_array(d, params).tolist()
+        feature_ids=list(distances), values=score_array(d, params.threshold_m).tolist()
     )
 
 
-def score_array(d: Any, params: AccessScoreParams) -> Any:
-    """The 0-1 access score of each distance in ``d`` (NaN, infinite or negative
-    distances score 0.0) under ``params.scoring``. One function for the sample-point
+def score_array(d: Any, threshold_m: float) -> Any:
+    """The access score of each distance in ``d``: 1 within ``threshold_m``, else 0 (a
+    NaN, infinite or negative distance scores 0). One function for the sample-point
     scores and for the grid access that averages them, so the two cannot drift."""
     import numpy as np
 
-    usable = np.isfinite(d) & (d >= 0)
-    if params.scoring == "binary":
-        return np.where(usable & (d <= params.threshold_m), 1.0, 0.0)
-    with np.errstate(invalid="ignore"):
-        exponent = params.slope * (d - params.threshold_m) / params.threshold_m
-    scored = usable & ~(exponent > 700)  # exp() would overflow: score 0.0
-    scores = np.zeros(d.size)
-    # math.exp per value, as soft_threshold_score calls it: numpy's exp
-    # is not the platform's in the last bit.
-    exp = np.array(list(map(math.exp, exponent[scored].tolist())), dtype=float)
-    scores[scored] = 1.0 / (1.0 + exp)
-    return scores
+    return np.where(np.isfinite(d) & (d >= 0) & (d <= threshold_m), 1.0, 0.0)
 
 
 def _build(dest: Destination) -> tuple[dict[str, Any], KernelBody]:
@@ -110,10 +95,8 @@ def _build(dest: Destination) -> tuple[dict[str, Any], KernelBody]:
         name=f"Sample-point access to {access.phrase}",
         description=(
             "Accessibility score computed from the upstream distance producer "
-            f"{dependency_slug!r}. Default ``binary`` scoring (published GHSCI "
-            "v0): 1 if the nearest destination is within the threshold, else 0. "
-            "``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in "
-            "[0, 1]."
+            f"{dependency_slug!r}: 1 if the nearest destination is within the "
+            "threshold, else 0 (published GHSCI v0)."
         ),
         category=Topic.ACCESS,
         version="1",

@@ -1,12 +1,14 @@
-"""Showing or hiding a metric is presentation: it must leave every fingerprint,
-and so every freshness state, alone. Switching one off changes what is computed."""
+"""What only the reader sees, a metric shown or hidden and the name of a file, must
+leave every fingerprint, and so every freshness state, alone."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
-from pydantic import ValidationError
 
 from ghsci.api.analysis_state import compute_fingerprints
+from ghsci.settings import ProjectConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.testing.factories import make_project_config
 
@@ -28,14 +30,43 @@ def test_hiding_a_metric_leaves_every_fingerprint_alone() -> None:
     assert compute_fingerprints(hidden) == compute_fingerprints(base)
 
 
-@pytest.mark.unit
-def test_switching_a_metric_off_changes_only_the_indicator_fingerprint() -> None:
-    base, off = _with_display({WALKABILITY: "off"})
-    assert compute_fingerprints(off).indicators != compute_fingerprints(base).indicators
-    assert compute_fingerprints(off).map_layers == compute_fingerprints(base).map_layers
+_FILE = {"path": "/uploads/f.gpkg"}
+_NAMED = {"original_filename": "mine", "size_bytes": 12}
 
 
 @pytest.mark.unit
-def test_old_disabled_field_is_rejected() -> None:
-    with pytest.raises(ValidationError):
-        IndicatorSettings.model_validate({"disabled": ["x"]})
+@pytest.mark.parametrize(
+    ("section", "settings"),
+    [
+        ("region", {"kind": "file", **_FILE}),
+        ("custom_areas", {**_FILE, "report_by_areas": True}),
+        ("sources.population", {}),
+        ("sources.osm", {}),
+        ("sources.gtfs.0", {"params": {"source_path": "/uploads/f"}}),
+        ("reporting.cover_image", _FILE),
+        ("reporting.boundary_layers.urban", {**_FILE, "source": "S"}),
+    ],
+)
+def test_the_name_and_size_of_a_file_leave_every_fingerprint_alone(
+    section: str, settings: dict[str, Any]
+) -> None:
+    def fingerprints(file: dict[str, Any]) -> Any:
+        dumped = make_project_config().model_dump(mode="json", by_alias=True)
+        if section == "sources.gtfs.0":
+            dumped["sources"]["gtfs"] = [
+                dict(dumped["sources"]["osm"], loader="gtfs_loader")
+            ]
+        *parents, last = section.split(".")
+        node: Any = dumped
+        for key in parents:
+            node = node[int(key)] if key.isdigit() else node[key]
+        key = int(last) if last.isdigit() else last
+        kept = node[key] if section.startswith("sources.") else {}
+        node[key] = {**kept, **file}
+        config = ProjectConfig.model_validate(dumped)
+        return config, compute_fingerprints(config)
+
+    plain, before = fingerprints(settings)
+    named, after = fingerprints({**settings, **_NAMED})
+    assert named != plain
+    assert after == before

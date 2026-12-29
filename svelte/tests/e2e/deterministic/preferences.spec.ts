@@ -53,7 +53,12 @@ test('with a project open, the way out of Preferences is its Overview', async ({
 // The sections above the form filled the first screen of a phone.
 for (const [name, path, list, other] of [
 	['Preferences', '/preferences/appearance', 'Preference sections', 'Language'],
-	['Settings', `/projects/${FIXTURE_PROJECT_ID}/settings/region`, 'Settings sections', 'Population']
+	[
+		'Settings',
+		`/projects/${FIXTURE_PROJECT_ID}/settings/study-area`,
+		'Settings sections',
+		'Pipeline'
+	]
 ] as const) {
 	test(`on a phone ${name} opens on the section, its list behind one button`, async ({ page }) => {
 		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);

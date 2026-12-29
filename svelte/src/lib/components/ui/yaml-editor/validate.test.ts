@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateYaml, makeValidator } from './validate';
-import { settingsGuideForConfigPath } from '#lib/settings/readiness.js';
+import { settingForPath } from '#lib/settings/registry.js';
 
 const schema = {
 	type: 'object',
@@ -46,8 +46,8 @@ describe('evaluateYaml', () => {
 
 // The validator reports `instanceLocation` as a `#`-prefixed JSON pointer. These pin
 // the normalisation, because the consumer fails SILENTLY without it: a surviving `#`
-// makes `parts[0] === '#'`, every section lookup misses, and the config page's
-// "N sections to complete" links all point at General instead of the real section.
+// makes `parts[0] === '#'`, every section lookup misses, and the project file's
+// page names no setting to correct.
 describe('parsing as PyYAML does', () => {
 	it('merges `<<` keys', () => {
 		const r = evaluateYaml('base: &b {buffer_m: 1600}\nregion:\n  <<: *b\n  kind: place\n');
@@ -78,7 +78,7 @@ describe('parsing as PyYAML does', () => {
 	});
 });
 
-describe('issue paths feed settingsGuideForConfigPath', () => {
+describe('issue paths feed settingForPath', () => {
 	const nested = {
 		type: 'object',
 		properties: {
@@ -104,7 +104,7 @@ describe('issue paths feed settingsGuideForConfigPath', () => {
 		// so select the one under test rather than indexing.
 		const issue = r.errors.find((e) => e.path === '/region/kind');
 		expect(issue, 'no issue reported at /region/kind').toBeDefined();
-		expect(settingsGuideForConfigPath(issue!.path).slug).toBe('region');
+		expect(settingForPath(issue!.path)).toBe('boundary');
 	});
 
 	it('reports every violation, not just the first (shortCircuit off)', () => {

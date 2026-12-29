@@ -315,7 +315,7 @@ class IndicatorResultRepository(Protocol):
     def delete_all(self) -> int:
         """Delete every result set + its per-feature rows for this project.
 
-        The data-only cleanup behind Settings → Maintenance "Delete indicator
+        The data-only cleanup behind Settings › Reset and delete, "Delete indicator
         results": wipes computed results so they can be recomputed without a full
         re-ingest, leaving features/observations untouched. Returns the number of
         result *sets* removed. Idempotent (returns 0 when there are none)."""

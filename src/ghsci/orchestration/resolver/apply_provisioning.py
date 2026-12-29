@@ -415,7 +415,7 @@ def provision_apply(
     ).id
 
     # ---- The user's own polygons (only when configured; ADR 0020) --
-    if project_config.custom_areas is not None:
+    if project_config.own_areas is not None:
         src["custom_areas"] = backend.source_catalog.register_or_get_source(
             slot_name="custom_areas",
             provider="derived",

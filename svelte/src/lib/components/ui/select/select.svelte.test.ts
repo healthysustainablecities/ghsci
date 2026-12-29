@@ -37,13 +37,13 @@ test('SelectField labels the select it generated an id for', async () => {
 	await expect.element(screen.getByLabelText('Missing values')).toHaveRole('combobox');
 });
 
-test('SelectField renders a plain-text description', async () => {
+test('the hint of a SelectField is read with it', async () => {
 	const screen = await render(SelectField, {
 		label: 'Missing values',
 		options: OPTIONS,
-		description: 'What to do with features lacking the value.'
+		hint: 'What to do with features lacking the value.'
 	});
 	await expect
-		.element(screen.getByText('What to do with features lacking the value.'))
-		.toBeInTheDocument();
+		.element(screen.getByRole('combobox'))
+		.toHaveAccessibleDescription('What to do with features lacking the value.');
 });

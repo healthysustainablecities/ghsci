@@ -56,7 +56,7 @@ test('the card states identity and exactly one next action', async () => {
 		name: 'Las Palmas',
 		meta: ['Las Palmas de Gran Canaria', 'ES', '2026', '102 km²'],
 		action,
-		editHref: '/projects/p1/settings/region'
+		editHref: '/projects/p1/settings/study-area'
 	});
 
 	await expect.element(screen.getByRole('heading', { name: 'Las Palmas' })).toBeInTheDocument();
@@ -64,10 +64,10 @@ test('the card states identity and exactly one next action', async () => {
 	await expect
 		.element(screen.getByRole('link', { name: /explore results/i }))
 		.toHaveAttribute('href', '/projects/p1/analysis');
-	// Project-scoped: a bare '/settings/region' is a route this app has never had.
+	// Project-scoped: a bare '/settings/study-area' is a route this app has never had.
 	await expect
 		.element(screen.getByRole('link', { name: /edit region/i }))
-		.toHaveAttribute('href', '/projects/p1/settings/region');
+		.toHaveAttribute('href', '/projects/p1/settings/study-area');
 	// The governing rule, as a count: one way forward per screen.
 	expect(document.querySelectorAll('[data-role="next-action"]')).toHaveLength(1);
 	// Compare, report and share wait for results.
@@ -84,7 +84,7 @@ test('with results the card states the city itself, then the actions', async () 
 	const screen = await render(ProjectPlaceCard, {
 		name: 'Parma',
 		action,
-		editHref: '/projects/p1/settings/region',
+		editHref: '/projects/p1/settings/study-area',
 		facts: [
 			fact('region_population', 'City population', 192_013, 'people'),
 			fact('region_area_sqkm', 'City area', 260.65, 'km²'),
@@ -120,7 +120,7 @@ test('the state block lists setup steps and marks the next one', async () => {
 				id: 'general',
 				label: 'Project basics',
 				desc: 'Name, country, and target year.',
-				href: '/projects/p1/settings/general',
+				href: '/projects/p1/settings/project',
 				done: true,
 				next: false
 			},
@@ -128,7 +128,7 @@ test('the state block lists setup steps and marks the next one', async () => {
 				id: 'region',
 				label: 'Study region',
 				desc: 'Define the urban area to analyse.',
-				href: '/projects/p1/settings/region',
+				href: '/projects/p1/settings/study-area',
 				done: false,
 				next: true
 			}

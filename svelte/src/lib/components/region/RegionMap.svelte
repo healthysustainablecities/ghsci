@@ -19,7 +19,8 @@
 		bbox?: [number, number, number, number] | null;
 		loading?: boolean;
 		bufferM?: number;
-		ondrawn: (region: RegionInput) => void;
+		/** Without it the map is only looked at. */
+		ondrawn?: (region: RegionInput) => void;
 	} = $props();
 
 	// The user is looking at the shape they just drew; re-framing on its bbox pulls
@@ -34,7 +35,7 @@
 
 	function onDrawn(region: RegionInput): void {
 		awaitingDrawn = true;
-		ondrawn(region);
+		ondrawn?.(region);
 	}
 
 	$effect(() => {
@@ -53,6 +54,6 @@
 		{bbox}
 		{loading}
 		refit={!holdFrame}
-		draw={{ bufferM, ondrawn: onDrawn }}
+		draw={ondrawn && { bufferM, ondrawn: onDrawn }}
 	/>
 </div>

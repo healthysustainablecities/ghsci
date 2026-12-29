@@ -3,7 +3,7 @@ import * as m from '#lib/paraglide/messages.js';
 // The Administration section registry. The shell renders the sidebar from this
 // list; adding a section = one entry here + a route under admin/<slug>/.
 //
-// Same shape as `lib/settings/sections.ts` on purpose: an administrator moving
+// Same shape as a project's Settings on purpose: an administrator moving
 // between Settings and Administration should not have to learn a second layout.
 type AdminSection = {
 	/** Empty for the index route, which IS the first section rather than a

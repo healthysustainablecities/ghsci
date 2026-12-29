@@ -14,7 +14,7 @@
 	import { duplicateProject, renameProject } from '#lib/api/projectActions.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import type { CountryOption } from '#lib/components/country/index.js';
-	import ChoiceGroup from '#lib/components/settings/ChoiceGroup.svelte';
+	import { ChoiceList } from '#lib/components/ui/choice-list/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import ConfirmedActionDialog from '#lib/components/ui/confirm-dialog/ConfirmedActionDialog.svelte';
 	import { ConfirmedAction } from '#lib/components/ui/confirm-dialog/confirmedAction.svelte.js';
@@ -412,7 +412,7 @@
 		<Dialog.Description>{m.new_project_description()}</Dialog.Description>
 		{#if example}
 			<p id="new-project-start" class="sr-only">{m.new_project_start()}</p>
-			<ChoiceGroup
+			<ChoiceList
 				value={start}
 				onValueChange={(value) => (start = value)}
 				labelledby="new-project-start"

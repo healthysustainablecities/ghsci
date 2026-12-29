@@ -28,7 +28,7 @@
 	import { indicatorMarks } from '#lib/analysis/indicatorMarks.js';
 	import { surfaceOpacity } from '#lib/analysis/surfaceOpacity.svelte.js';
 	import { analysisStateQuery } from '#lib/api/analysis.js';
-	import { getProjectReadiness } from '#lib/settings/readiness.js';
+	import { needs } from '#lib/settings/readiness.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import { createAccessController } from '#lib/analysis/accessController.svelte.js';
 	import { createAreasController } from '#lib/analysis/areasController.svelte.js';
@@ -91,7 +91,7 @@
 	const analysisState = analysisStateQuery(projectId);
 	/** Null until its host, which the project layout loads, is there. */
 	const run = $derived(currentRun.current);
-	const readiness = $derived(getProjectReadiness(projectStore.config));
+	const incomplete = $derived(needs(projectStore.config).length > 0);
 	const workspaceFailure = lastFailure(projectWorkspace);
 	const analysisFailure = lastFailure(analysisState);
 	// Phone (< sm): the map takes the screen; the list and the run are behind a pill.
@@ -346,7 +346,7 @@
 		{workspace}
 		{areas}
 		{marks}
-		muted={!readiness.complete}
+		muted={incomplete}
 	/>
 {/snippet}
 

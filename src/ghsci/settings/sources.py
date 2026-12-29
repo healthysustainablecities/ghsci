@@ -20,12 +20,11 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from ghsci.settings._base import UploadedFile
 from ghsci.settings.metadata import DatasetMetadata
 
 
-class SourceSelection(BaseModel):
-    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
-
+class SourceSelection(UploadedFile):
     loader: str
     preset: str | None = None
     params: dict[str, Any] = {}
@@ -65,7 +64,6 @@ class ProjectSources(BaseModel):
     is no population-only mode. Required exactly like ``population``; enforced
     structurally at ``ProjectConfig`` construction (apply-time validation)."""
     gtfs: list[SourceSelection] = []
-    custom_data: list[SourceSelection] = []
 
     # NOTE: the former ``network_overrides`` / ``sample_points_overrides`` /
     # ``accessibility_overrides`` / ``poi_overrides`` / ``open_space_overrides``

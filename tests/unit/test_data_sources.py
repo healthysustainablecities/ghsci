@@ -14,14 +14,12 @@ from ghsci.catalog.imagery_datasets import (
     HEAT_DATASETS,
     LAYER_DATASETS,
 )
-from ghsci.indicators._metric_labels import Topic
 from ghsci.indicators.idl import IndicatorResultInput
 from ghsci.indicators.metrics import published_metrics
 from ghsci.indicators.registry import indicator_registry
 
 pytestmark = pytest.mark.unit
 
-_ALL = {topic.value for topic in Topic}
 _AT = "2026-12-17T09:52:25Z"
 _WORLDPOP = {"certified": True, "dataset_id": "worldpop_r2025a"}
 
@@ -48,11 +46,9 @@ def _file(name: str, sha256: str, kind: str = "geotiff") -> dict[str, Any]:
     return {"name": name, "format": kind, "sha256": sha256, "size_bytes": 10}
 
 
-def _rows(
-    *entries: dict[str, Any], settings: Any = None, computed: Any = _ALL
-) -> list[DataSource]:
+def _rows(*entries: dict[str, Any], settings: Any = None) -> list[DataSource]:
     """The rows but the walkability reference, which every project has."""
-    found = data_sources({"inputs": list(entries)}, settings or {}, computed)
+    found = data_sources({"inputs": list(entries)}, settings or {})
     return [row for row in found if not row.paper]
 
 
@@ -336,15 +332,12 @@ def test_only_topics_the_project_has_are_named() -> None:
         "walkability",
         "density",
     ]  # no heat was read
-    assert _rows(population, computed={"density"})[0].topics == ["density"]
-    assert _rows(population, computed={"green_space"}) == []  # nothing uses it
 
 
-def test_the_walkability_reference_is_listed_where_walkability_is() -> None:
-    *_, row = data_sources({"inputs": []}, {}, _ALL)
+def test_the_walkability_reference_is_always_listed() -> None:
+    *_, row = data_sources({"inputs": []}, {})
     assert (row.paper, row.topics) == (True, ["walkability"])
     assert len(row.citations) == 2
-    assert data_sources({"inputs": []}, {}, {"access"}) == []
 
 
 def test_every_registered_dataset_can_be_credited() -> None:

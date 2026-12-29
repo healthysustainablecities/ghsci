@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ghsci.settings._base import SettingsModel, validate_authority_code
 from ghsci.settings.accessibility import (
@@ -26,7 +26,6 @@ from ghsci.settings.aggregation import AggregationConfig, CanonicalGridAggregati
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
-from ghsci.settings.population import PopulationConfig
 from ghsci.settings.region import RegionDefinition
 from ghsci.settings.reporting import ReportingConfig
 from ghsci.settings.sources import ProjectSources
@@ -83,10 +82,6 @@ class ProjectDocumentation(BaseModel):
     model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
     authors: list[str] = []
-    contact_name: str | None = None
-    contact_email: EmailStr | None = None
-    contact_position: str | None = None
-    project_url: AnyUrl | None = None
 
 
 class ProjectConfig(BaseModel):
@@ -171,15 +166,12 @@ class ProjectConfig(BaseModel):
     — a separate surface from the loader sections above because these knobs are
     per *indicator*. Accessibility routing radius, density buffer,
     sample-point snap, per-slug threshold tweaks, etc. live here as per-slug
-    overrides; modern defaults apply when omitted. The access-score *method*
-    has a project-level knob (``access_scores``) seeded under these overrides.
+    overrides; modern defaults apply when omitted.
     See ``ghsci.settings.indicators.IndicatorSettings``."""
 
     access_scores: AccessScoresConfig = Field(default_factory=AccessScoresConfig)
-    """Project-level access-score method (``scoring`` + optional ``slope``),
-    seeded into every access-score indicator (sample-point and grid families)
-    under per-slug ``indicators.overrides``. Omitted = catalog defaults
-    (binary, the published GHSCI method)."""
+    """How far every access indicator looks for a destination
+    (``search_limit_m``), seeded under per-slug ``indicators.overrides``."""
 
     poi: PoiConfig = Field(default_factory=PoiConfig)
     """Per-project POI (destination) taxonomy overlays. Replaces
@@ -214,17 +206,11 @@ class ProjectConfig(BaseModel):
     grid-grain result reports on (choropleth cells, the ``grid_cell`` grain of
     the indicator pyramid). A project-level choice independent of any data
     source; population and every other gridded source are allocated onto it.
-    Defaults to the canonical 100 m grid (``canonical``, Settings › Aggregation
-    › Custom; ADR 0021). Legacy GHSCI's 100 m population grid (``legacy_grid``,
+    Defaults to the canonical 100 m grid (``canonical``, a worldwide
+    grid of Settings › Study area; ADR 0021). Legacy GHSCI's 100 m population grid (``legacy_grid``,
     Standard) reproduces legacy's population figures. Threaded to
     ``RasterGridLoader`` by the same typed channel as ``sample_points`` /
     ``open_space``. See ``ghsci.settings.aggregation``."""
-
-    population: PopulationConfig = Field(default_factory=PopulationConfig)
-    """Operator-facing population value knobs (``round_value`` + the map
-    display ``threshold``). The dataset *source* (upload / auto-fetch) is on
-    ``sources.population``; the analysis lattice is the ``aggregation``
-    section."""
 
     documentation: ProjectDocumentation = Field(default_factory=ProjectDocumentation)
 
@@ -232,6 +218,12 @@ class ProjectConfig(BaseModel):
     """The project's reports (legacy GHSCI's spatial report by default, in
     English) and the text only the project can supply: narrative, photographs,
     DOI. Changing it re-renders the reports, never the analysis."""
+
+    @property
+    def own_areas(self) -> CustomAreasConfig | None:
+        """The user's own areas, once their file is there."""
+        areas = self.custom_areas
+        return areas if areas is not None and areas.path else None
 
     @field_validator("codename")
     @classmethod

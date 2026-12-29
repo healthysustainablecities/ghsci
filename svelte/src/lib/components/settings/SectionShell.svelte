@@ -1,9 +1,9 @@
 <script lang="ts" module>
-	export interface ShellSection {
+	interface ShellSection {
 		href: string;
 		label: string;
-		/** A word on what the section still needs; `quiet` when nothing does. */
-		status?: { label: string; quiet?: boolean };
+		/** What the section still needs, in a word. */
+		status?: string;
 	}
 </script>
 
@@ -27,7 +27,6 @@
 		back,
 		sections,
 		listLabel,
-		listHead,
 		status,
 		footer,
 		children
@@ -38,8 +37,6 @@
 		sections: readonly ShellSection[];
 		/** What the list is called. */
 		listLabel: string;
-		/** Above the list. */
-		listHead?: Snippet;
 		/** At the end of the strip. */
 		status?: Snippet;
 		/** Pinned to the bottom of the pane. */
@@ -55,7 +52,6 @@
 </script>
 
 {#snippet list()}
-	{@render listHead?.()}
 	<ul class="space-y-1">
 		{#each sections as section (section.label)}
 			{@const active = section === current}
@@ -64,7 +60,7 @@
 					href={section.href}
 					aria-current={active ? 'page' : undefined}
 					aria-label={section.status
-						? m.settings_section_aria({ section: section.label, status: section.status.label })
+						? m.settings_section_aria({ section: section.label, status: section.status })
 						: section.label}
 					onclick={() => (open = false)}
 					class={cn(
@@ -83,14 +79,10 @@
 							aria-hidden="true"
 							class={cn(
 								'shrink-0 rounded-full px-1.5 text-2xs font-medium',
-								active
-									? 'text-primary-foreground/80'
-									: section.status.quiet
-										? 'text-muted-foreground'
-										: 'bg-attention/15 text-attention-foreground'
+								active ? 'text-primary-foreground/80' : 'bg-attention/15 text-attention-foreground'
 							)}
 						>
-							{section.status.label}
+							{section.status}
 						</span>
 					{/if}
 				</a>
