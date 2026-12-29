@@ -146,9 +146,9 @@ imagery only):
 | Las Palmas (fixture region) | 36 / 30 | 22 s | 69 MB | 136 MB |
 | Greater London (its boundary, 1,595 km²) | 324 / 24 | 265 s | 1,794 MB | 3.4 GB |
 
-After the green index's year, Las Palmas's season downloads 65 blocks of `swir16` and its Landsat
+After the vegetation index's year, Las Palmas's season downloads 65 blocks of `swir16` and its Landsat
 blocks, and nothing else. London at 20 m, for comparison: 570 s, 4,450 MB, 6.9 GB kept, with no
-`nir` or `red` block shared with the green index.
+`nir` or `red` block shared with the vegetation index.
 
 First runs of green space at 40 m, beside today's 10 m code in the same hour (2026-11-16, the scenes
 of 2025, a link of 7 MB/s, `tests/perf/composite_probe.py`):

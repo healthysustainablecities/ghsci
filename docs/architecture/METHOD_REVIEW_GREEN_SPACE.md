@@ -175,7 +175,7 @@ work through greenness near home, physical activity through parks one can use. A
 Schifanella 2024 argue for several dimensions for this reason.
 
 **Suggestion.** Two more indicators beside access: greenness of the walking
-neighbourhood of each sample point (the product's per-cell green index averaged the way
+neighbourhood of each sample point (the product's per-cell vegetation index averaged the way
 the neighbourhood densities are), and green area per person within reach.
 
 **Where.** New slugs. Nothing existing changes.

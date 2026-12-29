@@ -816,7 +816,7 @@
   },
   {
     "key": "green_index",
-    "label": "Vegetation greenness (NDVI)",
+    "label": "Vegetation index (NDVI)",
     "summary": "How green the land is over the year, from the year's satellite imagery.",
     "unit_label": "NDVI (-1 to 1)",
     "topic": "green_space",

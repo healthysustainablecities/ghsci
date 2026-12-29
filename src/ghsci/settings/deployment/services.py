@@ -172,7 +172,7 @@ class CacheSettings(BaseModel):
 
 
 class EarthEngineSettings(BaseModel):
-    """Google Earth Engine access for the green index (the yearly NDVI average).
+    """Google Earth Engine access for the vegetation index (the yearly NDVI average).
 
     Both are needed to use Earth Engine; with either missing, a green run says so
     instead of starting. Only the key file's path is held here, never its contents."""

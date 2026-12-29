@@ -400,7 +400,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `geocoding` | `GeocodingSettings` | `GeocodingSettings()` | Nominatim client for `region.kind="place"`. §4.8 |
 | `cache` | `CacheSettings` | `CacheSettings()` | Server-side caching (cachelib; `file`/`memory`) — global kill-switch + per-namespace policy. `dir` derives from `storage.data_dir` unless set. §4.9, and see `CACHING.md`. |
 | `gtfs` | `GtfsSettings` | `GtfsSettings()` | Public-transport (GTFS) service-fetch keys. §4.10 |
-| `earth_engine` | `EarthEngineSettings` | `EarthEngineSettings()` | The Google Earth Engine credential of the green index's two Earth Engine methods. §4.10b |
+| `earth_engine` | `EarthEngineSettings` | `EarthEngineSettings()` | The Google Earth Engine credential of the vegetation index's two Earth Engine methods. §4.10b |
 | `spatial_serving` | `SpatialServingSettings` | `SpatialServingSettings()` | Build-once PMTiles materialization and analytics snapshots. §4.11 |
 | `reporting` | `ReportingSettings` | `ReportingSettings()` | The PDF reports' map imagery. §4.12 |
 | `privacy` | `PrivacySettings` | `PrivacySettings()` | What the privacy notice says about whoever runs this deployment. §4.12b |

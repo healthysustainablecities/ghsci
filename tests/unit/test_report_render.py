@@ -296,7 +296,7 @@ def test_the_green_and_heat_pages_come_before_the_back_page() -> None:
     )
     reader = pypdf.PdfReader(io.BytesIO(render(context, "en")))
     assert len(reader.pages) == 16
-    assert "Vegetation cover" in reader.pages[11].extract_text()
+    assert "Green cover" in reader.pages[11].extract_text()
     assert "Urban heat vulnerability" in reader.pages[14].extract_text()
     assert "Citation" in reader.pages[15].extract_text()
 
@@ -309,7 +309,7 @@ def test_only_the_pages_with_a_map_print() -> None:
     )
     reader = pypdf.PdfReader(io.BytesIO(render(context, "en")))
     assert len(reader.pages) == 13
-    assert "Vegetation cover" in reader.pages[11].extract_text()
+    assert "Green cover" in reader.pages[11].extract_text()
     assert "Citation" in reader.pages[12].extract_text()
 
 

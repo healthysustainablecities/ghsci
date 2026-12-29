@@ -1,7 +1,7 @@
-"""The green index and green cover, from ``GreennessLoader``'s annual Sentinel-2 NDVI
-(ADR 0019).
+"""The vegetation index and green cover, from ``GreennessLoader``'s annual
+Sentinel-2 NDVI (ADR 0019).
 
-``ndvi_mean`` is the green index itself: the mean, over a feature's valid pixels, of
+``ndvi_mean`` is the vegetation index (NDVI) itself: the mean, over a feature's valid pixels, of
 the year's mean NDVI. It is written on the grid cells and on the unbuffered region,
 and published as measured, from -1 to 1.
 
@@ -116,7 +116,7 @@ def _as_measured(values: dict[Any, float]) -> IndicatorResultBatch:
 
 @indicator(
     slug="grid_green_index",
-    name="Grid cell vegetation greenness (NDVI)",
+    name="Grid cell vegetation index (NDVI)",
     description=(
         "Mean, over the cell's valid Sentinel-2 pixels, of the year's mean NDVI: its "
         "``ndvi_mean`` value as measured. The grid-grain twin of "
@@ -148,12 +148,12 @@ def compute_grid_green_index(
 
 @indicator(
     publication=MetricLabel(
-        label="Vegetation greenness (NDVI)",
+        label="Vegetation index (NDVI)",
         summary="How green the land is over the year, from the year's satellite imagery.",
         unit_label="NDVI (-1 to 1)",
     ),
     slug="green_index",
-    name="Regional vegetation greenness (NDVI)",
+    name="Regional vegetation index (NDVI)",
     description=(
         "Mean, over the unbuffered analysis region's valid Sentinel-2 pixels, of the "
         "year's mean NDVI: the region's ``ndvi_mean`` observation as measured, on the "
