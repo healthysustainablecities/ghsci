@@ -1172,6 +1172,7 @@
 	"measure_walkability_map": "Walkability, 0 is the city’s average",
 	"measure_walkability_note": "Combines population density, street connectivity and daily needs",
 	"measure_walkability_statement": "Blue areas are more walkable than the city’s average, brown areas less.",
+	"measure_walkability_statement_outdated": "Blue areas are more walkable, brown areas less.",
 	"message_dismiss": "Dismiss",
 	"mfa_checking": "Checking…",
 	"mfa_code": "Authentication code",

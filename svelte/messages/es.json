@@ -1172,6 +1172,7 @@
 	"measure_walkability_map": "Caminabilidad, 0 es la media de la ciudad",
 	"measure_walkability_note": "Combina densidad de población, conectividad de las calles y servicios cotidianos",
 	"measure_walkability_statement": "Las zonas azules son más caminables que la media de la ciudad; las marrones, menos.",
+	"measure_walkability_statement_outdated": "Las zonas azules son más caminables; las marrones, menos.",
 	"message_dismiss": "Descartar",
 	"mfa_checking": "Comprobando…",
 	"mfa_code": "Código de autenticación",

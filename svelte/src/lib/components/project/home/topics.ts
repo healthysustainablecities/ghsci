@@ -239,9 +239,10 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				name: m.measure_needs,
 				statement: (_, walk) => m.measure_needs_statement({ distance: walkText(walk) }),
 				note: m.measure_needs_note,
-				// The weighted mean is no count of them, so its map is the share itself.
+				// The weighted mean is no count of them, so its map is the share itself: also
+				// of results out of date, whose formula is not known.
 				map: (input) =>
-					settingOf(input, 'sp_daily_living_score', 'formula') === 'weighted_mean'
+					input.outdated || settingOf(input, 'sp_daily_living_score', 'formula') === 'weighted_mean'
 						? {
 								source: { grid: 'pct_all_daily_needs' },
 								title: m.measure_needs(),
@@ -265,12 +266,20 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				name: m.measure_walkability,
 				text: null,
 				shown: (input) => settingOf(input, 'sp_walkability_index', 'reference') !== 'benchmark',
-				statement: () => m.measure_walkability_statement(),
+				// Of results out of date, what they were compared with is not known.
+				statement: ({ outdated }) =>
+					outdated ? m.measure_walkability_statement_outdated() : m.measure_walkability_statement(),
 				note: m.measure_walkability_note,
-				map: gridMap('local_walkability', m.measure_walkability_map, 'midpoint', () => ({
-					fixed: fixedScaleFor(null, rangeOfMetric('sp_walkability_index')),
-					streets: true
-				}))
+				map: gridMap(
+					'local_walkability',
+					m.measure_walkability_map,
+					'midpoint',
+					({ outdated }) => ({
+						...(outdated && { title: m.measure_walkability() }),
+						fixed: fixedScaleFor(null, rangeOfMetric('sp_walkability_index')),
+						streets: true
+					})
+				)
 			},
 			{
 				slug: DENSITY,

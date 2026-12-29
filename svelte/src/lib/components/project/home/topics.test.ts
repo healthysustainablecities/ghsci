@@ -203,6 +203,15 @@ test('the walkability index is a map without a figure', () => {
 	expect(rowsOf(benchmark).walkability).toEqual([NEEDS, DENSITY, CONNECTIVITY]);
 });
 
+test('of results that are out of date, the maps say nothing the settings decide', () => {
+	// The setting can have changed since: the share and the direction hold either way.
+	expect(measure(NEEDS, { outdated: true }).map.source).toEqual({ grid: 'pct_all_daily_needs' });
+	expect(measure(INDEX, { outdated: true })).toMatchObject({
+		statement: 'Blue areas are more walkable, brown areas less.',
+		map: { source: { grid: 'local_walkability' }, title: 'Walkability index' }
+	});
+});
+
 test('the vegetation index is not a share', () => {
 	expect(measure(NDVI, figure(NDVI, 0.153))).toMatchObject({
 		name: 'Vegetation index (NDVI)',
