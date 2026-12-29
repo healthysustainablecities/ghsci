@@ -66,27 +66,34 @@ const saying = (page: Page, words: string) =>
 		words
 	);
 
-/** What the top bar cuts or pushes out: text wider than its box in the pill, and
- *  any control past the window's edge or over the one beside it. */
-const broken = (page: Page) =>
+/** Controls past the window's edge, or under the one beside them. */
+const pushedOut = (page: Page) =>
 	page.evaluate(() => {
 		const out: string[] = [];
-		const pill = document.querySelector('#run-details')!.parentElement!;
-		for (const el of [pill, ...pill.querySelectorAll('*')]) {
-			// 1 px: for screen readers only.
-			if (el.clientWidth > 1 && el.scrollWidth > el.clientWidth)
-				out.push(`cut: ${el.textContent?.trim()} ${el.scrollWidth} > ${el.clientWidth}`);
-		}
 		const utilities = document.querySelector('[data-testid=utility-actions]')!;
 		for (const el of utilities.querySelectorAll('a, button')) {
-			const { right } = el.getBoundingClientRect();
-			if (right > innerWidth)
-				out.push(`outside: ${el.getAttribute('aria-label')} ${right} > ${innerWidth}`);
+			const { left, right, width } = el.getBoundingClientRect();
+			if (left < 0 || right > innerWidth || width < 20)
+				out.push(`${el.getAttribute('aria-label')}: ${left} to ${right} of ${innerWidth}`);
 		}
-		const end = pill.getBoundingClientRect().right;
+		const end = document
+			.querySelector('#run-details')!
+			.parentElement!.getBoundingClientRect().right;
 		const start = utilities.getBoundingClientRect().left;
 		if (end > start) out.push(`overlap: pill ends at ${end}, utilities start at ${start}`);
 		return out;
+	});
+
+/** Text wider than its box in the pill. */
+const cut = (page: Page) =>
+	page.evaluate(() => {
+		const pill = document.querySelector('#run-details')!.parentElement!;
+		return (
+			[pill, ...pill.querySelectorAll('*')]
+				// 1 px: for screen readers only.
+				.filter((el) => el.clientWidth > 1 && el.scrollWidth > el.clientWidth)
+				.map((el) => `${el.textContent?.trim()} ${el.scrollWidth} > ${el.clientWidth}`)
+		);
 	});
 
 const PAGES = ['', '/analysis', '/settings/project', '/preferences/appearance'];
@@ -106,30 +113,66 @@ for (const width of [1280, 800, 375])
 			await expect(page.locator('#run-details')).toHaveAccessibleName(/^Computing indicators/);
 			await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 			expect(await saying(page, 'Computing indicators'), path).toEqual(['SPAN pill']);
-			expect(await broken(page), path).toEqual([]);
+			expect(await cut(page), path).toEqual([]);
+			expect(await pushedOut(page), path).toEqual([]);
 		}
 	});
 
-// The longest words the pill has: a failed download while preparation goes on, in
-// Spanish, beside a long project name.
-for (const width of [640, 800, 1024])
-	for (const language of ['en', 'es'])
-		test(`a long status and project name fit the top bar (${width} px, ${language})`, async ({
+/** A run in `language`, beside a long project name, on the Analysis page. */
+async function longName(page: Page, language: string, phases: ReturnType<typeof phase>[]) {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.preparation_running);
+	await page.addInitScript(
+		(language) => localStorage.setItem('ghsci_ui_language', language),
+		language
+	);
+	const name = 'Metropolitan City of Santa Cruz de Tenerife and La Laguna';
+	const project = { project_id: FIXTURE_PROJECT_ID, codename: 'long', name };
+	await page.route('**/api/v1/projects', (route) => route.fulfill({ json: [project] }));
+	await page.route('**/api/v1/projects/*/draft', (route) =>
+		route.fulfill({
+			json: { name, codename: 'long', country: { code: 'ES' }, region: { kind: 'place' } }
+		})
+	);
+	await running(page, phases);
+	await page.goto(`${PROJECT}/analysis`);
+}
+
+const WIDTHS = [640, 800, 1024, 1280];
+const TEXTS = {
+	en: {
+		preparing: 'Preparing data',
+		reporting: 'Generating report',
+		failed: 'Download failed — Transit timetable'
+	},
+	es: {
+		preparing: es.phase_prepare_active,
+		reporting: es.phase_report_active,
+		failed: es.run_download_failed.replace('{source}', es.source_gtfs)
+	}
+};
+
+for (const width of WIDTHS)
+	for (const language of ['en', 'es'] as const) {
+		for (const kind of ['preparing', 'reporting'] as const)
+			test(`a phase's words are whole (${kind}, ${width} px, ${language})`, async ({ page }) => {
+				await page.setViewportSize({ width, height: 844 });
+				const data = kind === 'preparing' ? 'running' : 'succeeded';
+				await longName(page, language, [
+					phase('data_preparation', data, 100),
+					phase('indicator_computation', kind === 'preparing' ? 'blocked' : 'succeeded', 200),
+					phase('report_generation', kind === 'preparing' ? 'blocked' : 'running', 300)
+				]);
+				await expect(page.locator('#run-details')).toContainText(TEXTS[language][kind]);
+				expect(await cut(page)).toEqual([]);
+				expect(await pushedOut(page)).toEqual([]);
+			});
+
+		// The longest words the pill has: a failed download while preparation goes on.
+		test(`a long status keeps the buttons on screen (${width} px, ${language})`, async ({
 			page
 		}) => {
 			await page.setViewportSize({ width, height: 844 });
-			await installArtifactFixture(page, ARTIFACT_SCENARIOS.preparation_running);
-			await page.addInitScript(
-				(language) => localStorage.setItem('ghsci_ui_language', language),
-				language
-			);
-			const name = 'Metropolitan City of Santa Cruz de Tenerife and La Laguna';
-			await page.route('**/api/v1/projects/*/draft', (route) =>
-				route.fulfill({
-					json: { name, codename: 'long', country: { code: 'ES' }, region: { kind: 'place' } }
-				})
-			);
-			await running(page, [
+			await longName(page, language, [
 				phase('data_preparation', 'running', 100, [
 					{
 						task_key: 'gtfs.download',
@@ -143,11 +186,9 @@ for (const width of [640, 800, 1024])
 				phase('indicator_computation', 'blocked', 200),
 				phase('report_generation', 'blocked', 300)
 			]);
-			await page.goto(`${PROJECT}/analysis`);
-			const headline =
-				language === 'es'
-					? es.run_download_failed.replace('{source}', es.source_gtfs)
-					: 'Download failed — Transit timetable';
-			await expect(page.locator('#run-details')).toContainText(headline);
-			expect(await broken(page)).toEqual([]);
+			// Whole or ending in an ellipsis, the words are all in the title.
+			const headline = TEXTS[language].failed;
+			await expect(page.locator('#run-details').getByTitle(headline)).toHaveText(headline);
+			expect(await pushedOut(page)).toEqual([]);
 		});
+	}

@@ -127,7 +127,7 @@
 					size="sm"
 					aria-label={m.topbar_switch_project_from({ name: projectName })}
 					title={m.topbar_switch_project()}
-					class="text-foreground hover:bg-accent data-[state=open]:bg-accent focus-visible:ring-ring touch-area min-w-0 shrink rounded-md text-sm font-medium outline-hidden focus-visible:ring-2"
+					class="text-foreground hover:bg-accent data-[state=open]:bg-accent focus-visible:ring-ring touch-area min-w-6 shrink-[999] rounded-md text-sm font-medium outline-hidden focus-visible:ring-2"
 				>
 					<span class="max-w-[14rem] truncate">{projectName}</span>
 					<ChevronDown class="text-muted-foreground size-3.5 shrink-0" />
@@ -164,7 +164,7 @@
 			{#if tabsBeside.current}{@render tabs()}{/if}
 
 			{#if currentRun.current}
-				<div class="flex shrink-0" data-tour={TOUR_ANCHORS.run}>
+				<div class="flex min-w-0" data-tour={TOUR_ANCHORS.run}>
 					{#await import('#lib/components/workflow/RunStatusControl.svelte') then { default: RunStatusControl }}
 						{#key currentRun.current}
 							{#if currentRun.current}
@@ -180,7 +180,7 @@
 
 		<!-- Right cluster: global utilities. Page-level commands stay with the
 		 surface that owns them. -->
-		<div class="ml-auto flex items-center gap-3" data-testid="utility-actions">
+		<div class="ml-auto flex shrink-0 items-center gap-3" data-testid="utility-actions">
 			{#if projectStore.id}
 				<Button
 					variant={activeSection === 'settings' ? 'default' : 'ghost'}

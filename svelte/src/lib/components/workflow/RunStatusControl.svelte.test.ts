@@ -53,11 +53,18 @@ test('its button carries the state in words, and opens and closes the panel', as
 	expect(currentRun.panelOpen).toBe(false);
 });
 
-test('the pill keeps its words: it neither cuts them nor gives way', async () => {
+test('short of room the pill gives way: its words end in an ellipsis, kept whole in a title', async () => {
 	const screen = await render(RunStatusControl, props(RUNNING));
 	const headline = screen.getByText('Computing indicators', { exact: true }).last().element();
-	expect(headline.classList).not.toContain('truncate');
-	expect(details().element().parentElement!.classList).toContain('shrink-0');
+	expect(headline.classList).toContain('truncate');
+	expect(headline.getAttribute('title')).toBe(headline.textContent);
+	expect(details().element().parentElement!.classList).not.toContain('shrink-0');
+});
+
+test('Cancel is in the pill on wide screens only; the panel has it below that', async () => {
+	await render(RunStatusControl, props(RUNNING));
+	const cancel = page.getByRole('button', { name: 'Cancel', exact: true }).element();
+	expect(cancel.classList).toContain('max-xl:hidden');
 });
 
 test('the state’s one action is beside it, and does what it says', async () => {
