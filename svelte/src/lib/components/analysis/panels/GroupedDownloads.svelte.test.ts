@@ -1,17 +1,13 @@
 import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
-import { TOPIC_KEYS } from '#lib/test/topics.js';
+import { placed } from '#lib/test/topics.js';
 import GroupedDownloads from './GroupedDownloads.svelte';
 import type { AnalysisWorkspace, VisibleLayer } from '#lib/analysis/workspace.js';
 import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
 
 const metric = (key: string, label: string, rsid: string, display = 'shown') =>
 	({
-		key,
-		label,
-		summary: '',
-		topic: TOPIC_KEYS['Walkability'],
-		topicLabel: 'Walkability',
+		...placed(key, label, 'walkability'),
 		paint: { item: { result_set_id: rsid } },
 		display
 	}) as unknown as PickableMetric;
@@ -49,6 +45,24 @@ const report = (language: string) => ({
 	download_url: `/api/v1/projects/p1/reports/run-${language}`,
 	view_url: `/api/v1/projects/p1/reports/run-${language}?view=true`,
 	completed_at: '2026-10-10T12:00:00Z'
+});
+
+test('indicators under their groups, by their short names, found by the full ones', async () => {
+	const market = placed('food', 'Food market', 'access', 'food_shops', 'Access to a fresh one');
+	const screen = await render(GroupedDownloads, {
+		workspace: {
+			...workspace,
+			metrics: [{ ...market, paint: { item: { result_set_id: 'rs' } } }]
+		} as unknown as AnalysisWorkspace
+	});
+	const tick = screen
+		.getByRole('list', { name: 'Food shops' })
+		.getByRole('checkbox', { name: 'Food market' });
+	await expect.element(tick).toBeVisible();
+	await screen.getByRole('searchbox').fill('fresh');
+	await expect.element(tick).toBeVisible();
+	await screen.getByRole('searchbox').fill('food shops');
+	await expect.element(tick).toBeVisible();
 });
 
 test('ticking a layer row and choosing CSV downloads the ticked files', async () => {

@@ -5,6 +5,12 @@
 // whole-city figure with nothing to paint, so it is not part of this list.
 import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
+import {
+	metricGroups,
+	placeOf,
+	type MetricTopic,
+	type Placed
+} from '#lib/components/indicators/families.js';
 
 /** One grain of a metric, resolved to the project's result for it. */
 type MetricSurface = {
@@ -19,12 +25,10 @@ type MetricSurface = {
 	basisNote: string;
 };
 
-export type PickableMetric = {
+export type PickableMetric = Placed & {
 	key: string;
 	label: string;
 	summary: string;
-	topic: string;
-	topicLabel: string;
 	/** The choropleth surface; a metric without one is not pickable. */
 	paint: MetricSurface;
 	/** The whole-city figure's slug, when the metric has one. */
@@ -52,8 +56,7 @@ export function buildPickableMetrics(
 			key: metric.key,
 			label: metric.label,
 			summary: metric.summary,
-			topic: metric.topic,
-			topicLabel: metric.topic_label,
+			...placeOf(metric),
 			paint: {
 				item,
 				grainLabel: grain.label,
@@ -64,40 +67,27 @@ export function buildPickableMetrics(
 			display: metric.display
 		});
 	}
-	// Catalog order is the backend's (topic, then label) — preserved, not re-sorted.
+	// Catalog order is the backend's — preserved, not re-sorted.
 	return pickable;
 }
 
-/** The picker's topics with how many metrics each will offer once a running
- *  indicator set publishes: a metric counts when its map grain is among the
- *  scheduled slugs, so a project without transit data is not promised transit
- *  metrics. Catalog order (topic, then label) is kept. */
+/** What the list will offer once a running indicator set publishes: a metric counts
+ *  when its map grain is among the scheduled slugs, so a project without transit data
+ *  is not promised transit metrics. */
 export function upcomingTopics(
 	metrics: readonly ProjectMetric[],
 	/** The run's scheduled steps; null = every metric (the never-run preview). */
 	scheduled: ReadonlySet<string> | null
-): { topic: string; label: string; count: number }[] {
-	const offered = metrics.filter(
-		(metric) =>
-			metric.display === 'shown' &&
-			metric.grains.some(
-				(grain) => grain.grain === 'grid_cell' && (!scheduled || scheduled.has(grain.slug))
+): MetricTopic<Placed & { key: string }>[] {
+	return metricGroups(
+		metrics
+			.filter(
+				(metric) =>
+					metric.display === 'shown' &&
+					metric.grains.some(
+						(grain) => grain.grain === 'grid_cell' && (!scheduled || scheduled.has(grain.slug))
+					)
 			)
+			.map((metric) => ({ key: metric.key, ...placeOf(metric) }))
 	);
-	return [...Map.groupBy(offered, (metric) => metric.topic)].map(([topic, own]) => ({
-		topic,
-		label: own[0].topic_label,
-		count: own.length
-	}));
-}
-
-/** The picker's metrics in their topics, in the order given. */
-export function metricsByTopic(
-	metrics: readonly PickableMetric[]
-): { topic: string; label: string; metrics: PickableMetric[] }[] {
-	return [...Map.groupBy(metrics, (metric) => metric.topic)].map(([topic, own]) => ({
-		topic,
-		label: own[0].topicLabel,
-		metrics: own
-	}));
 }

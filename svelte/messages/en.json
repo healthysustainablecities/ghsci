@@ -936,7 +936,6 @@
 	"indicator_list_search": "Search indicators",
 	"indicator_mark_failed": "Couldn't compute",
 	"indicator_mark_stale": "Out of date",
-	"indicator_topic_access_short": "Access",
 	"indicators_choose": "Choose indicators",
 	"indicators_load_failed": "Could not load the indicators.",
 	"indicators_loading": "Loading indicator catalog…",

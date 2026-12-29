@@ -936,7 +936,6 @@
 	"indicator_list_search": "Buscar indicadores",
 	"indicator_mark_failed": "No se pudo calcular",
 	"indicator_mark_stale": "Desactualizado",
-	"indicator_topic_access_short": "Acceso",
 	"indicators_choose": "Elegir indicadores",
 	"indicators_load_failed": "No se pudieron cargar los indicadores.",
 	"indicators_loading": "Cargando el catálogo de indicadores…",
