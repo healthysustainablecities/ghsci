@@ -8,9 +8,18 @@ import * as m from '#lib/paraglide/messages.js';
 /** One topic of a comparison. */
 export type TopicSection<Row> = { topic: string; label: string; rows: Row[] };
 
-type CompareRow = {
-	key: string;
-	label: string;
+/** What a table says of a measure: its name there, and the heading it stands under. */
+export type RowName = { key: string; label: string; shortLabel: string; group: string | null };
+
+/** The name of `metric` in a table; `label`, in full, is the files'. */
+export const rowName = ({ key, label, short_label, group_label }: PublishedMetric): RowName => ({
+	key,
+	label,
+	shortLabel: short_label,
+	group: group_label
+});
+
+type CompareRow = RowName & {
 	unit: string;
 	/** A percentage share: drawn as a bar on one 0–100 scale. */
 	share: boolean;
@@ -45,15 +54,15 @@ export function compareSections(
 	const cities = summaries.map(
 		(summary) => new Map((summary?.figures ?? []).map((f) => [f.slug, f.value]))
 	);
-	return byTopic(metrics, ({ key, label, grains }) => {
-		const grain = grains.find((g) => g.grain === 'region');
+	return byTopic(metrics, (metric) => {
+		const grain = metric.grains.find((g) => g.grain === 'region');
 		if (!grain) return null;
 		const values = cities.map((city) => city.get(grain.slug) ?? null);
 		const present = values.filter((value) => value !== null);
 		if (!present.length) return null;
 		const share = grain.unit_label.startsWith('%');
 		const best = share && present.length > 1 ? values.indexOf(Math.max(...present)) : null;
-		return { key, label, unit: grain.unit_label, share, values, best };
+		return { ...rowName(metric), unit: grain.unit_label, share, values, best };
 	});
 }
 

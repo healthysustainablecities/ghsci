@@ -12,6 +12,7 @@
 		label,
 		input,
 		trailing,
+		slash = false,
 		class: className,
 		...rest
 	}: Omit<HTMLInputAttributes, 'type' | 'value' | 'class' | 'aria-label'> & {
@@ -22,9 +23,20 @@
 		input?: Snippet;
 		/** At the end of the field: a key hint, a spinner. */
 		trailing?: Snippet;
+		/** "/" focuses it from anywhere outside a text field, and it says so. */
+		slash?: boolean;
 		class?: string;
 	} = $props();
+
+	function onKey(event: KeyboardEvent) {
+		if (!slash || event.key !== '/' || !ref?.offsetParent) return;
+		if ((event.target as HTMLElement).closest('input, textarea, [contenteditable]')) return;
+		event.preventDefault();
+		ref.focus();
+	}
 </script>
+
+<svelte:window onkeydown={onKey} />
 
 <label
 	data-slot="search-field"
@@ -47,4 +59,9 @@
 		/>
 	{/if}
 	{@render trailing?.()}
+	{#if slash}
+		<kbd class="text-muted-foreground rounded border px-1.5 text-[0.6875rem]" aria-hidden="true">
+			/
+		</kbd>
+	{/if}
 </label>

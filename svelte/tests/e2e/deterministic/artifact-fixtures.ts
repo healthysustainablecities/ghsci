@@ -1021,7 +1021,10 @@ export async function installArtifactFixture(
 							summary: 'People with a fresh-food destination nearby.',
 							unit_label: '% with access',
 							topic: 'access',
-							topic_label: 'Access to destinations',
+							topic_label: 'Access',
+							short_label: 'Fresh food',
+							group: 'food_shops',
+							group_label: 'Food shops',
 							grains
 						},
 						...(scenario.hasRenderableResults
@@ -1032,7 +1035,10 @@ export async function installArtifactFixture(
 										summary: TRANSIT.summary,
 										unit_label: '% with access',
 										topic: 'access',
-										topic_label: 'Access to destinations',
+										topic_label: 'Access',
+										short_label: 'Public transport',
+										group: 'public_transport',
+										group_label: 'Public transport',
 										grains: [
 											{
 												grain: 'grid_cell',
@@ -1049,7 +1055,10 @@ export async function installArtifactFixture(
 										summary: HEALTHCARE.summary,
 										unit_label: '% with access',
 										topic: 'access',
-										topic_label: 'Access to destinations',
+										topic_label: 'Access',
+										short_label: 'Healthcare',
+										group: null,
+										group_label: null,
 										grains: [
 											{
 												grain: 'grid_cell',
@@ -1061,7 +1070,28 @@ export async function installArtifactFixture(
 										]
 									}
 								]
-							: [])
+							: [
+									{
+										key: 'public_transport_access',
+										label: TRANSIT.name,
+										summary: TRANSIT.summary,
+										unit_label: '% with access',
+										topic: 'access',
+										topic_label: 'Access',
+										short_label: 'Public transport',
+										group: 'public_transport',
+										group_label: 'Public transport',
+										grains: [
+											{
+												grain: 'region',
+												slug: 'pop_pct_access_500m_pt_any_score',
+												label: 'Whole city',
+												unit_label: '% with access',
+												basis_note: 'Population-weighted city result.'
+											}
+										]
+									}
+								])
 					]
 				: [];
 			const shown = items.map((m) => ({ ...m, default_display: 'shown' }));

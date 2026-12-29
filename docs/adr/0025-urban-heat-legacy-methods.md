@@ -51,8 +51,11 @@ method is computed the right way. Improvements to the method go to the method re
 4. **Layers stay separate from the index** (ADR 0022). `landsat_hot_season` and `s2_hot_season` hold legacy's two
    grids; `urban_heat` computes the index from them and the other inputs, each project cell taking the
    coverage-weighted mean of the legacy cells it touches.
-5. **Legacy's `POPD` is replaced by the project's population layer**, read at the cell as legacy reads `POPD`
-   (owner, 2026-12-11). Population is the project's own choice; the method is legacy's.
+5. **Legacy's `POPD` is replaced by the project's population layer** (owner, 2026-12-11). Population is the project's
+   own choice; the method is legacy's. *Amended 2026-12-29 (owner):* the density is the people inside each of legacy's
+   squares over its area, and its range is over those squares. Legacy reads a 1 km raster pixel by pixel, for the
+   value and for the range; doing the same on a 100 m raster scored 1 km densities on a scale that ended at the most
+   crowded 100 m pixel, and read one pixel per square on an uploaded file.
 6. **Checks against legacy are method checks:** about 1e-4 per cell on the same data. Different data is not a
    failure. A run outside what legacy's study covered says "not checked against legacy" in its details.
 7. **One reset after deploy.** Every project's data phase says its settings changed, and its next run measures heat

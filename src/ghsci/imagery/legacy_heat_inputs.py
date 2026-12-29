@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import shapely
-from rasterio.windows import Window
+from rasterio.windows import Window, intersect
 
 from ghsci.imagery import lcz
 from ghsci.imagery.ee_emulation import (
@@ -31,7 +31,7 @@ from ghsci.imagery.ee_emulation import (
 )
 from ghsci.imagery.legacy_grid import grid_of
 from ghsci.imagery.read import read_with_retry
-from ghsci.spatial.geo import reproject_coordinates, reproject_many
+from ghsci.spatial.geo import reproject_many
 
 #: Earth Engine holds the climate zone map as six tiles of 60 degrees, and each tile's
 #: pyramid is counted from the tile's own west edge (its projection, as queried).
@@ -187,69 +187,66 @@ def ages(
 
 
 def density(
-    path: Path | str, grids: dict[str, Points], *, band: int = 1
+    path: Path | str,
+    grids: dict[str, Points],
+    *,
+    nodata_is_nobody: bool,
+    band: int = 1,
 ) -> dict[str, Layer]:
-    """Legacy's population density at each grid's points (``legacy:1491``): the
-    population raster at ``path`` read as Earth Engine reads it (``file_at``), each
-    pixel's people over its area in km² (geodesic, at the point, for a raster in
-    degrees), so any raster of people per pixel stands for legacy's people-per-km²
-    raster. ``band`` is the raster's band of people (the grid's)."""
+    """People per km² in each grid's squares, from the raster of people per pixel at
+    ``path``: the people inside a square, a pixel it cuts giving its share, over the
+    square's area. So the raster's resolution does not decide the density, and a fine
+    one stands for legacy's 1 km ``POPD`` (``legacy:1491``).
+
+    ``nodata_is_nobody`` is what the product's NoData means: nobody lives there, or, if
+    not, unknown, which leaves both the people and the area; past the raster's edges
+    is always unknown. The mask is the share of the square that is known. ``band`` is
+    the raster's band of people (the grid's)."""
     import rasterio
 
+    with rasterio.open(path) as src:
+        return {
+            name: _density_on(src, points, nodata_is_nobody, band)
+            for name, points in grids.items()
+        }
+
+
+def _density_on(src: Any, points: Points, nodata_is_nobody: bool, band: int) -> Layer:
+    """``density`` on one grid, from the open raster ``src``."""
+    from ghsci.imagery.zonal import band_means
     from ghsci.roi._geometry import geodesic_area_km2
 
-    with rasterio.open(path) as src:
-        geographic, crs = src.crs.is_geographic, src.crs.to_string()
-        width, height = abs(src.transform.a), abs(src.transform.e)
-    found = file_at(path, grids, band=band)
-
-    def per_km2(points: Points, layer: Layer) -> Layer:
-        value, mask = layer
-        if not geographic:
-            return value / (width * height / _M2_PER_KM2), mask
-        lon, lat = reproject_coordinates(
-            points.x.ravel(),
-            points.y.ravel(),
-            src_crs=points.crs,
-            dst_crs=crs,
-        )
-        area = np.array(
-            [
-                geodesic_area_km2(
-                    shapely.box(
-                        x - width / 2, y - height / 2, x + width / 2, y + height / 2
-                    )
-                )
-                for x, y in zip(lon, lat, strict=True)
-            ]
-        ).reshape(value.shape)
-        return value / area, mask
-
-    return {name: per_km2(points, found[name]) for name, points in grids.items()}
-
-
-def density_range(
-    path: Path | str, region: Any, region_crs: str, *, band: int = 1
-) -> tuple[float, float] | None:
-    """The range legacy scores density on (``legacy:1892``): ``reduceRegion(minMax,
-    scale)`` on one image reads it in its own projection, so over the raster's own
-    pixels whose centres are in ``region`` (in ``region_crs``), as ``density``
-    reads them; ``None`` as ``scorable`` says."""
-    import rasterio
-
-    from ghsci.imagery.grid import Grid
-    from ghsci.imagery.legacy_heat_index import scorable
-    from ghsci.spatial.geo import reproject
-
-    with rasterio.open(path) as src:
-        crs, transform = src.crs.to_string(), src.transform
-    shape = reproject(region, src_crs=region_crs, dst_crs=crs)
-    grid = Grid.covering(
-        crs, shape.bounds, abs(transform.a), (transform.c, transform.f)
+    crs, shape = src.crs.to_string(), points.x.shape
+    squares = points.squares().ravel()
+    on_raster = reproject_many(squares, src_crs=points.crs, dst_crs=crs)
+    whole = Window(0, 0, src.width, src.height)
+    window = src.window(*shapely.total_bounds(on_raster))
+    if not intersect(window, whole):
+        return np.full(shape, np.nan), np.zeros(shape)
+    window = window.round_offsets().round_lengths(op="ceil", pixel_precision=0)
+    window = Window(
+        window.col_off, window.row_off, window.width + 1, window.height + 1
+    ).intersection(whole)
+    people = src.read(band, window=window, masked=True).astype(np.float64)
+    people = np.ma.masked_invalid(people).filled(0.0 if nodata_is_nobody else np.nan)
+    profile = {
+        "driver": "GTiff",
+        "width": people.shape[1],
+        "height": people.shape[0],
+        "dtype": "float64",
+        "crs": src.crs,
+        "transform": src.window_transform(window),
+    }
+    found = band_means(
+        people[np.newaxis],
+        profile,
+        list(on_raster),
+        op=("sum", "count"),
+        geometry_crs=crs,
     )
-    x, y = grid.centres()
-    inside = shapely.contains_xy(shape, x, y)
-    points = Points(x[inside], y[inside], crs, grid.res)
-    value, mask = density(path, {"in": points}, band=band)["in"]
-    kept = value[(mask > 0) & np.isfinite(value)]
-    return scorable(float(kept.min()), float(kept.max())) if kept.size else None
+    pixel = abs(src.transform.a * src.transform.e)
+    known = np.clip(found[:, 1] * pixel / shapely.area(on_raster), 0.0, 1.0)
+    on_globe = reproject_many(squares, src_crs=points.crs, dst_crs="EPSG:4326")
+    area = known * np.array([geodesic_area_km2(square) for square in on_globe])
+    value = np.where(known > 0, found[:, 0] / np.where(known > 0, area, 1.0), np.nan)
+    return value.reshape(shape), known.reshape(shape)

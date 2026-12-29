@@ -2,6 +2,7 @@
 	// How the city changed between two of its snapshots. The older is computed again
 	// on the terms of the newer, so what the data or the method did is told apart from
 	// the rest.
+	import { BAND } from '#lib/components/indicators/listStyles.js';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import type { Snippet } from 'svelte';
 	import { saveFile } from '#lib/saveFile.js';
@@ -280,15 +281,22 @@
 		{#snippet changes()}
 			{#each sections as section (section.topic)}
 				<tbody>
-					<tr class="bg-muted/40 border-t">
-						<th scope="colgroup" colspan="6" class="px-3 py-2 text-left text-xs font-semibold">
+					<tr class="border-t">
+						<th scope="colgroup" colspan="6" class="px-3 py-2 text-left font-semibold">
 							{section.label}
 						</th>
 					</tr>
-					{#each section.rows as row (row.key)}
+					{#each section.rows as row, index (row.key)}
+						{#if row.group && row.group !== section.rows[index - 1]?.group}
+							<tr>
+								<th scope="colgroup" colspan="6" class="p-0">
+									<span class={[BAND, 'px-3']}>{row.group}</span>
+								</th>
+							</tr>
+						{/if}
 						<tr class="border-t tabular-nums">
 							<th scope="row" class="px-3 py-2 text-left font-normal">
-								{row.label}
+								{row.shortLabel}
 								<span class="text-muted-foreground block text-xs">{row.unit}</span>
 							</th>
 							<td class="px-3 py-2 text-right">{shown(row, row.figure.older_published)}</td>

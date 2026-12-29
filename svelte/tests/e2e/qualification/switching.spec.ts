@@ -79,7 +79,7 @@ const settle = (page: Page) =>
 async function pickMetric(page: Page, metric: string): Promise<void> {
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('option', { name: new RegExp(metric.replace(/^Access to /i, ''), 'i') })
+		.getByRole('button', { name: new RegExp(metric.replace(/^Access to /i, ''), 'i') })
 		.click();
 }
 

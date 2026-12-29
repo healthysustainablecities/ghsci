@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import shapely
 
 from ghsci.loaders.builtins import _legacy_study
 from ghsci.loaders.builtins._heat_keys import (
@@ -382,7 +383,7 @@ def legacy_run(
     against legacy when it is not."""
     from ghsci.imagery import legacy_grid, legacy_heat_inputs
     from ghsci.imagery.ee_emulation import simplified
-    from ghsci.imagery.legacy_heat_index import ADAPTIVE, index
+    from ghsci.imagery.legacy_heat_index import ADAPTIVE, index, input_range
     from ghsci.loaders.builtins import _upstreams
 
     if p.metric_crs is None or p.legacy_scale_m is None or p.window is None:
@@ -405,17 +406,21 @@ def legacy_run(
         "ndvi": satellite["ndvi"],
         "ndbi": satellite["ndbi"],
         "popd": legacy_heat_inputs.density(
-            str(raster.source_path), points, band=raster.band
+            str(raster.source_path),
+            points,
+            nodata_is_nobody=raster.nodata_policy == "zero",
+            band=raster.band,
         ),
     }
     inputs = gather(ctx, p, sources, points, region_m, composites, details)
     layers |= inputs.layers
-    # legacy:1892: the image clipped to the region, reduced over its simplified shape
-    popd_range = legacy_heat_inputs.density_range(
-        str(raster.source_path),
-        region_m.intersection(simplified(region_m)),
-        p.metric_crs,
-        band=raster.band,
+    # legacy:1892 ranges density on its raster's own 1 km pixels: here, on the squares
+    cells = points["cells"]
+    popd_range = input_range(
+        layers["popd"]["cells"],
+        shapely.contains_xy(
+            region_m.intersection(simplified(region_m)), cells.x, cells.y
+        ),
     )
     ranges = {**(inputs.ranges or {}), "popd": popd_range}
     found = index(

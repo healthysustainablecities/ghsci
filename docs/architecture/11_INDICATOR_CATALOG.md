@@ -35,9 +35,12 @@ A new POI category also needs its OpenStreetMap rule in
 (`dest_count_*`, `dest_per_sqkm_*`) were retired 2026-12.
 
 **Every indicator has one topic,** its `category` (`indicators._metric_labels.Topic`:
-access, walkability, density, city profile, in display order). The
-portal, Settings › Indicators and the run timeline group by it, and
-`GET /api/v1/catalog/enums` serves each topic's heading in the reader's language.
+access, walkability, vegetation, heat, city profile, in display order). A published
+metric can also name its `group` inside the topic (`Group`: food shops, public
+transport, ...), its place there (`order`) and a `short_label` for lists. The metric
+catalogue is served in that order, and Analysis, its downloads, Settings › Indicators,
+the comparisons and the Overview's topics follow it. The run timeline groups by topic
+alone; `GET /api/v1/catalog/enums` serves each topic's heading in the reader's language.
 
 > **Accessibility metrics are indicators, not a loader.** Generic accessibility
 > derives origins from every grid cell in memory and writes direct grid results.
