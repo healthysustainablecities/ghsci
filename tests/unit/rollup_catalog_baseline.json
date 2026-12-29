@@ -163,7 +163,7 @@
     "area_local_daily_living": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Plain mean of upstream 'sp_daily_living_score' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
       "materializations_json": {
@@ -183,7 +183,7 @@
     "area_local_nh_intersection_density": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Plain mean of upstream 'sp_local_nh_avg_intersection_density' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
       "materializations_json": {
@@ -203,7 +203,7 @@
     "area_local_nh_population_density": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Plain mean of upstream 'sp_local_nh_avg_pop_density' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
       "materializations_json": {
@@ -243,7 +243,7 @@
     "area_pct_all_daily_needs": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Plain mean of upstream 'sp_all_daily_needs' over the sample points inside each custom area, every point counted once (legacy ``aggregation_source: point``). Unlike the population-weighted figure, an area where nobody lives has one.",
       "materializations_json": {
@@ -283,7 +283,7 @@
     "area_pop_daily_living": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-area population-weighted mean of upstream 'local_daily_living': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_daily_living'.",
       "materializations_json": {
@@ -303,7 +303,7 @@
     "area_pop_nh_intersection_density": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-area population-weighted mean of upstream 'local_nh_intersection_density': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_intersection_density'.",
       "materializations_json": {
@@ -323,7 +323,7 @@
     "area_pop_nh_pop_density": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-area population-weighted mean of upstream 'local_nh_population_density': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_nh_pop_density'.",
       "materializations_json": {
@@ -703,7 +703,7 @@
     "area_pop_pct_all_daily_needs": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-area population-weighted mean of upstream 'pct_all_daily_needs': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_pct_all_daily_needs'.",
       "materializations_json": {
@@ -803,7 +803,7 @@
     "area_pop_per_sqkm": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "'area_population' over 'area_sqkm': people per km\u00b2 of the part of each custom area inside the analysis region.",
       "materializations_json": {
@@ -1323,7 +1323,7 @@
     "local_daily_living": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Mean of upstream 'sp_daily_living_score' sample-point results, grouped to grid_cell via direct parent containment.",
       "materializations_json": {
@@ -1343,7 +1343,7 @@
     "local_nh_intersection_density": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Mean of upstream 'sp_local_nh_avg_intersection_density' sample-point results, grouped to grid_cell via direct parent containment.",
       "materializations_json": {
@@ -1397,7 +1397,7 @@
     "local_nh_population_density": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Mean of upstream 'sp_local_nh_avg_pop_density' sample-point results, grouped to grid_cell via direct parent containment.",
       "materializations_json": {
@@ -1471,7 +1471,7 @@
     "mean_daily_living": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region mean of upstream 'local_daily_living' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
       "materializations_json": {
@@ -1491,7 +1491,7 @@
     "mean_nh_intersection_density": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region mean of upstream 'local_nh_intersection_density' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
       "materializations_json": {
@@ -1511,7 +1511,7 @@
     "mean_nh_pop_density": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region mean of upstream 'local_nh_population_density' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
       "materializations_json": {
@@ -2141,7 +2141,7 @@
     "pct_all_daily_needs": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Mean of upstream 'sp_all_daily_needs' sample-point results, grouped to grid_cell via direct parent containment.",
       "materializations_json": {
@@ -2201,7 +2201,7 @@
     "pop_daily_living": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'local_daily_living', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -2221,7 +2221,7 @@
     "pop_nh_intersection_density": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'local_nh_intersection_density', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -2241,7 +2241,7 @@
     "pop_nh_pop_density": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'local_nh_population_density', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -2621,7 +2621,7 @@
     "pop_pct_all_daily_needs": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Per-region population-weighted mean of upstream 'pct_all_daily_needs', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
       "materializations_json": {
@@ -2721,7 +2721,7 @@
     "pop_per_sqkm": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Analysis-region population density in people/km\u00b2: ``region_population`` (each grid cell's population times its analysis_region_overlap_fraction, the share of its people the source pixels put inside the region) over ``region_area_sqkm``. Under a methodology that asks, a whole number, as legacy stores it.",
       "materializations_json": {
@@ -2861,7 +2861,7 @@
     "population_per_sqkm": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Population density per grid cell in people/km\u00b2: the cell's population (``grid_population``) over its area (``grid_area_sqkm``, geodesic, or planar under a methodology whose ``cell_area`` asks).",
       "materializations_json": {
@@ -3421,7 +3421,7 @@
     "sp_all_daily_needs": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "100 where a food market, a convenience store and a public transport stop are each within the walk of its own access score, else 0. A need met nowhere in the city counts as not met. Read from the three scores and not from the daily living score, whose optional weighted mean has another range.",
       "materializations_json": {
@@ -3441,7 +3441,7 @@
     "sp_daily_living_score": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "access",
+      "category": "walkability",
       "computation_kind": "composite",
       "description": "Daily-living composite. Published default ``sum`` of three binary components (fresh_food_market + convenience + pt_any), range 0\u20133. ``weighted_mean`` (opt-in) is the weighted mean of four components incl. public_open_space_any; default weights equal (0.25 each), rebalanced per-project via DailyLivingParams.weights.",
       "materializations_json": {
@@ -4114,7 +4114,7 @@
     "sp_local_nh_avg_intersection_density": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "direct",
       "description": "Local neighbourhood intersection density at each sample point: the mean intersection density of the grid cells reachable within the network buffer (default 1 km, Higgs et al. 2019) by bounded Dijkstra over the pedestrian network. Rolled up to grid_cell + region; consumed by the walkability composite.",
       "materializations_json": {
@@ -4169,7 +4169,7 @@
     "sp_local_nh_avg_pop_density": {
       "aggregation_method": "mean",
       "applies_to": [],
-      "category": "density",
+      "category": "walkability",
       "computation_kind": "direct",
       "description": "Local neighbourhood population density at each sample point: the mean population density of the grid cells reachable within the network buffer (default 1 km, Higgs et al. 2019) by bounded Dijkstra over the pedestrian network. Rolled up to grid_cell + region; consumed by the walkability composite.",
       "materializations_json": {

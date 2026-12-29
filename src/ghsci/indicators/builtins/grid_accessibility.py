@@ -17,7 +17,7 @@ from typing import Any, Self
 from pydantic import PositiveFloat, model_validator
 
 from ghsci._abort import raise_if_aborted
-from ghsci.indicators._metric_labels import MetricLabel, Topic
+from ghsci.indicators._metric_labels import Group, MetricLabel, Topic
 from ghsci.indicators.builtins._accessibility_config import (
     SAMPLE_POINT_KEYS,
 )
@@ -248,6 +248,9 @@ def _build_accessibility(
             slug=grid_access_slug(dest.key),
             publication=MetricLabel(
                 label=dest.access.label,
+                short_label=dest.access.short_label,
+                group=dest.access.group,
+                order=dest.access.order,
                 summary=dest.access.summary,
                 unit_label="% with access",
                 grid_unit_label=_GRID_UNIT_LABEL,
@@ -307,6 +310,9 @@ _REGISTERED = (*register_from_table(ROUTED, _build_accessibility, module=__name_
 @indicator(
     publication=MetricLabel(
         label="Access to any public transport",
+        short_label="Any stop",
+        group=Group.PUBLIC_TRANSPORT,
+        order=1,
         summary="Any public transport stop within a 500 m walk.",
         unit_label="% with access",
         grid_unit_label=_GRID_UNIT_LABEL,

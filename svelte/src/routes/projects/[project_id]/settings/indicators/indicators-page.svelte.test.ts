@@ -7,6 +7,9 @@ const METRICS = vi.hoisted(() => {
 	const metric = (key: string, label: string, topic: string, more = {}) => ({
 		key,
 		label,
+		short_label: label,
+		group: null as string | null,
+		group_label: null as string | null,
 		topic,
 		topic_label: topic,
 		display: 'shown',
@@ -18,7 +21,16 @@ const METRICS = vi.hoisted(() => {
 		...more
 	});
 	return [
-		metric('market', 'Food market', 'Access'),
+		metric('market', 'Access to a fresh food market', 'Access', {
+			short_label: 'Food market',
+			group: 'food_shops',
+			group_label: 'Food shops'
+		}),
+		metric('shop', 'Access to a convenience store', 'Access', {
+			short_label: 'Convenience store',
+			group: 'food_shops',
+			group_label: 'Food shops'
+		}),
 		metric('frequent', 'Frequent transport', 'Access', { needs_timetables: true }),
 		metric('walkability', 'Walkability', 'Walking'),
 		metric('z', 'Walkability relative to 25 cities', 'Walking', {
@@ -80,6 +92,24 @@ test('a topic says how many are shown, and shows or hides them together', async 
 	await walking.click();
 	expect(display()).toEqual({ walkability: 'hidden' });
 	await expect.element(screen.getByText('0 of 2')).toBeVisible();
+});
+
+test('a group is a heading over its ticks', async () => {
+	const screen = await open();
+	const shops = screen.getByRole('list', { name: 'Food shops' });
+	await expect.element(shops.getByRole('checkbox', { name: 'Food market' })).toBeVisible();
+	await expect.element(shops.getByRole('checkbox', { name: 'Convenience store' })).toBeVisible();
+	expect(shops.getByRole('checkbox', { name: 'Frequent transport' }).query()).toBeNull();
+});
+
+test('the search reads the full names and the headings', async () => {
+	const screen = await open();
+	const search = screen.getByRole('searchbox');
+	await search.fill('fresh food');
+	await expect.element(screen.getByRole('checkbox')).toHaveAccessibleName('Food market');
+	await search.fill('food shops');
+	await expect.element(screen.getByRole('checkbox', { name: 'Convenience store' })).toBeVisible();
+	expect(screen.getByRole('checkbox', { name: 'Walkability' }).query()).toBeNull();
 });
 
 test('a search leaves the topics as headings, and says when nothing matches', async () => {

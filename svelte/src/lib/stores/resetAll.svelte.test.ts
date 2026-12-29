@@ -122,7 +122,8 @@ describe('resetAllClientState', () => {
 			'ghsci_explore_layers_v2',
 			'ghsci_explore_top_surface_v1',
 			'ghsci_map_prefs',
-			'ghsci_onboarding'
+			'ghsci_onboarding',
+			'ghsci_open_topics_v1'
 		]);
 	});
 });

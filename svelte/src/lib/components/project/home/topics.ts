@@ -9,7 +9,6 @@ import {
 	Hamburger,
 	Leaf,
 	ListChecks,
-	MapPin,
 	ShoppingBasket,
 	Store,
 	Sun,
@@ -33,6 +32,7 @@ import {
 	percentText,
 	type ChoroplethScale
 } from '#lib/choropleth/index.js';
+import { topicIcon } from '#lib/components/indicators/families.js';
 import { rangeOfMetric, scaleColours, type ScaleName } from '#lib/colours/index.js';
 import * as m from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
@@ -62,10 +62,10 @@ export type MeasureMap = {
 
 export type Measure = {
 	slug: string;
-	/** The published metric its Analysis link opens; null where none is known. */
-	metric: string | null;
+	/** The published metric its Analysis link opens. */
+	metric: string;
 	icon: Component;
-	/** The heading it stands under, in a topic that has them. */
+	/** The heading it stands under, in a topic that has them: its group in the catalogue. */
 	heading: string | null;
 	name: string;
 	/** The figure as written; null for a map that has none for the whole city. */
@@ -78,6 +78,7 @@ export type Measure = {
 	map: MeasureMap;
 };
 
+/** A topic of the catalogue, by its key and its title there. */
 export type TopicView = { id: string; title: string; icon: Component; measures: Measure[] };
 
 export type TopicInput = {
@@ -96,7 +97,6 @@ type Row = {
 	slug: string;
 	icon: Component;
 	name: () => string;
-	heading?: () => string;
 	/** The figure is not a share of residents: how it is written, or null for none. */
 	text?: ((value: number) => string) | null;
 	statement: (input: TopicInput, walk: Walk) => string;
@@ -158,10 +158,6 @@ const gridMap = (
 	return (input) => ({ source: { grid }, title: title(), scale, ...more(input) });
 };
 
-/** `rows` under one heading. */
-const under = (heading: () => string, ...rows: Row[]): Row[] =>
-	rows.map((row) => ({ ...row, heading }));
-
 /** How many of three are near: a class for each of 0, 1, 2 and 3. */
 const OF_THREE: ReturnType<typeof fixedScaleFor> = {
 	domain: [-0.5, 3.5],
@@ -169,69 +165,56 @@ const OF_THREE: ReturnType<typeof fixedScaleFor> = {
 	ends: { whole: true }
 };
 
-const TOPICS: readonly { id: string; title: () => string; icon: Component; rows: Row[] }[] = [
+/** The page's choice of measures and their order, in the catalogue's topics, which the
+ *  catalogue also names. */
+const TOPICS: readonly { topic: string; headings?: true; rows: Row[] }[] = [
 	{
-		id: 'access',
-		title: m.topic_access,
-		icon: MapPin,
+		topic: 'access',
+		headings: true,
 		rows: [
-			...under(
-				m.measure_heading_needs,
-				walkTo(
-					'fresh_food_market',
-					ShoppingBasket,
-					m.measure_food_market,
-					m.place_food_market,
-					m.measure_food_market_note
-				),
-				walkTo(
-					'convenience',
-					Store,
-					m.measure_convenience,
-					m.place_convenience,
-					m.measure_convenience_note
-				)
+			walkTo(
+				'fresh_food_market',
+				ShoppingBasket,
+				m.measure_food_market,
+				m.place_food_market,
+				m.measure_food_market_note
 			),
-			...under(
-				m.measure_heading_transport,
-				walkTo('pt_any', Bus, m.measure_transport_stop, m.place_transport_stop),
-				walkTo(
-					'pt_gtfs_freq_20',
-					Clock,
-					m.measure_regular_transport,
-					m.place_regular_transport,
-					({ config, outdated }) =>
-						!outdated && weekdayTimetable(config)
-							? m.measure_regular_transport_weekday()
-							: m.measure_regular_transport_note()
-				)
+			walkTo(
+				'convenience',
+				Store,
+				m.measure_convenience,
+				m.place_convenience,
+				m.measure_convenience_note
 			),
-			...under(
-				m.measure_heading_open_space,
-				walkTo('public_open_space_any', Trees, m.measure_any_open_space, m.place_any_open_space),
-				walkTo(
-					'public_open_space_large',
-					TreeDeciduous,
-					m.measure_large_open_space,
-					m.place_large_open_space,
-					m.measure_large_open_space_note
-				)
+			walkTo('pt_any', Bus, m.measure_transport_stop, m.place_transport_stop),
+			walkTo(
+				'pt_gtfs_freq_20',
+				Clock,
+				m.measure_regular_transport,
+				m.place_regular_transport,
+				({ config, outdated }) =>
+					!outdated && weekdayTimetable(config)
+						? m.measure_regular_transport_weekday()
+						: m.measure_regular_transport_note()
 			),
-			...under(
-				m.measure_heading_eating,
-				walkTo('restaurant', Utensils, m.measure_restaurant, m.place_restaurant),
-				walkTo('cafe', Coffee, m.measure_cafe, m.place_cafe),
-				walkTo('fast_food', Hamburger, m.measure_fast_food, m.place_fast_food),
-				walkTo('bar', Wine, m.measure_bar, m.place_bar),
-				walkTo('pub', Beer, m.measure_pub, m.place_pub),
-				walkTo('food_court', Croissant, m.measure_food_court, m.place_food_court)
-			)
+			walkTo('public_open_space_any', Trees, m.measure_any_open_space, m.place_any_open_space),
+			walkTo(
+				'public_open_space_large',
+				TreeDeciduous,
+				m.measure_large_open_space,
+				m.place_large_open_space,
+				m.measure_large_open_space_note
+			),
+			walkTo('restaurant', Utensils, m.measure_restaurant, m.place_restaurant),
+			walkTo('cafe', Coffee, m.measure_cafe, m.place_cafe),
+			walkTo('fast_food', Hamburger, m.measure_fast_food, m.place_fast_food),
+			walkTo('bar', Wine, m.measure_bar, m.place_bar),
+			walkTo('pub', Beer, m.measure_pub, m.place_pub),
+			walkTo('food_court', Croissant, m.measure_food_court, m.place_food_court)
 		]
 	},
 	{
-		id: 'walkability',
-		title: m.topic_walkability,
-		icon: Footprints,
+		topic: 'walkability',
 		rows: [
 			{
 				slug: NEEDS,
@@ -316,9 +299,7 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 		]
 	},
 	{
-		id: 'green-heat',
-		title: m.topic_green_heat,
-		icon: Leaf,
+		topic: 'green_space',
 		rows: [
 			{
 				slug: VEGETATION,
@@ -342,7 +323,12 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				statement: () => m.measure_ndvi_statement(),
 				note: m.measure_ndvi_note,
 				map: gridMap('grid_green_index', m.measure_ndvi, 'vegetation', () => ({ digits: 2 }))
-			},
+			}
+		]
+	},
+	{
+		topic: 'urban_heat',
+		rows: [
 			{
 				slug: TEMPERATURE,
 				icon: Thermometer,
@@ -384,21 +370,23 @@ export function topicViews(input: TopicInput): TopicView[] {
 	const figures = new Map(
 		visibleFigures(input.metrics, input.figures).map((figure) => [figure.slug, figure])
 	);
-	return TOPICS.flatMap(({ id, title, icon, rows }) => {
+	return TOPICS.flatMap(({ topic, headings, rows }) => {
+		let title = '';
 		const measures = rows.flatMap((row): Measure[] => {
 			const figure = figures.get(row.slug);
-			if (!figure || row.shown?.(input) === false) return [];
-			const { value, walk } = figure;
 			const metric = input.metrics.find(({ grains }) =>
 				grains.some((grain) => grain.slug === row.slug)
 			);
+			if (!figure || !metric || row.shown?.(input) === false) return [];
+			const { value, walk } = figure;
+			title ||= metric.topic_label;
 			return [
 				{
 					slug: row.slug,
 					icon: row.icon,
-					heading: row.heading?.() ?? null,
+					heading: headings ? metric.group_label : null,
 					name: row.name(),
-					metric: metric?.key ?? null,
+					metric: metric.key,
 					text: row.text === null ? null : (row.text ?? share)(value),
 					residents: row.text === undefined ? value : null,
 					statement: row.statement(input, walk),
@@ -407,7 +395,7 @@ export function topicViews(input: TopicInput): TopicView[] {
 				}
 			];
 		});
-		return measures.length ? [{ id, title: title(), icon, measures }] : [];
+		return measures.length ? [{ id: topic, title, icon: topicIcon(topic), measures }] : [];
 	});
 }
 
