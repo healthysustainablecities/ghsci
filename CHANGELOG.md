@@ -10,7 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
-- Map legends say how their classes were cut: equal steps, or the same number of squares in each. Where neither holds, such as walking distances, they say nothing. Under maps with the same number of squares in each class, the limits have two decimals at most.
+- Map legends say how their classes were cut: equal steps, or the same number of squares in each. Where neither holds, such as walking distances, they say nothing. The limits written under the colours never read alike; where classes are cut by squares they have two decimals, more only if needed to tell them apart.
 - **The Overview has three topics**: Access, Walkability, and Green and heat. Access holds every walk to a place, under the headings Daily needs, Public transport, Open space and Eating out. Walkability opens with the residents who have all three daily needs nearby, and gains the walkability index as a map. Green and heat gains the vegetation index (NDVI). What has no result is left out instead of saying "Not measured", and large public green space is now in Analysis and the report only.
 - Overview: the card keeps one size and its list scrolls inside it; on a phone the page scrolls. What explains a figure, and "About these figures", are behind the information button beside it. Long names wrap instead of being cut.
 - New indicator, **All daily needs nearby**: the share of residents with a food market, a convenience store and a public transport stop, each within its walk. Every project shows its results as out of date once, though no setting changed, and needs one update to get it; no data is downloaded again.

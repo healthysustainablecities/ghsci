@@ -2,6 +2,7 @@
 // spans and, once counted (`format=classes`), its cells and its shares of the squares
 // and of the people; and the limits written under its bar. Pure, like the scale: the
 // legend component only lays them out.
+import { formatNumber } from '#lib/utils.js';
 import type { ChoroplethScale } from './scale';
 
 /** Each class's cells and people, for the breaks they were counted at. */
@@ -92,8 +93,12 @@ export function legendLimits(
 	scale: ChoroplethScale,
 	format: (value: number) => string
 ): LegendLimit[] {
-	if (scale.method === 'quantile') format = twoDecimals(scale, format);
 	const rows = legendClasses(scale, null);
+	format = telling(
+		rows.flatMap(({ low, high }) => [low, high]),
+		format,
+		scale.method === 'quantile'
+	);
 	const count = rows.length;
 	const [first, last] = [rows[0], rows[count - 1]];
 	if (scale.whole || (count === 1 && first.low === first.high))
@@ -116,14 +121,30 @@ export function legendLimits(
 	);
 }
 
-/** `format` with two decimals at most, unless that writes two class edges alike. */
-function twoDecimals(
-	{ min, breaks, max }: ChoroplethScale,
-	format: (value: number) => string
+/** The writer of the limits: the first that writes no two of `values` alike and none
+ *  but zero as zero. `format`, rounded first to two decimals where `short`; failing
+ *  that, as many significant digits as it takes. */
+function telling(
+	values: number[],
+	format: (value: number) => string,
+	short: boolean
 ): (value: number) => string {
-	const short = (value: number) => format(Math.round(value * 100) / 100);
-	const edges = [...new Set([min, ...breaks, max])];
-	return new Set(edges.map(short)).size === edges.length ? short : format;
+	const different = [...new Set(values)];
+	const tells = (write: (value: number) => string) => {
+		const zeros = [write(0), write(-0)];
+		return (
+			new Set(different.map((value) => write(value))).size === different.length &&
+			different.every((value) => value === 0 || !zeros.includes(write(value)))
+		);
+	};
+	const writers = [
+		...(short ? [(value: number) => format(Math.round(value * 100) / 100)] : []),
+		format,
+		...[4, 6, 10].map(
+			(digits) => (value: number) => formatNumber(value, { maximumSignificantDigits: digits })
+		)
+	];
+	return writers.find(tells) ?? format;
 }
 
 /** Both ends, and from left to right each limit that touches neither the last one kept

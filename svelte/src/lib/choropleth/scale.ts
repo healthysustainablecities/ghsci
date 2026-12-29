@@ -2,6 +2,7 @@
 // to ramp colours → the ONE `ChoroplethScale` that drives the map `step` expression,
 // and the legend swatches. Pure + framework-agnostic, and the single builder, so a map
 // and its legend can never drift.
+import { bisectRight } from 'd3-array';
 import { classify, dedupeBreaks, type Classification } from './classification';
 
 /** A classed colour scale: `colors` low→high with `colors.length - 1`
@@ -17,8 +18,7 @@ export interface ChoroplethScale {
 	open?: 'above' | 'both';
 	/** How the breaks were cut; none for set limits, such as walking distances. */
 	method?: Classification['method'];
-	/** Quantile classes that do not hold equal counts: too few, whole numbers, or a
-	 *  floor in a class of its own. */
+	/** Quantile classes that do not hold equal counts, as ties leave them. */
 	uneven?: boolean;
 }
 
@@ -63,16 +63,18 @@ export function choroplethScale(
 	// Undivided values are one value and its float noise: named once.
 	if (!domain && breaks.length === 0) max = min;
 	const colors = sampleRamp(ramp, breaks.length + 1);
-	const { method, classes } = classification;
-	const uneven =
-		method === 'quantile' &&
-		(whole || breaks.length < classes - 1 || floorShare(values) >= 1 / classes);
+	const { method } = classification;
+	const uneven = method === 'quantile' && !evenlyFilled(values, breaks);
 	return { breaks, colors, min, max, whole, method, ...(uneven && { uneven }) };
 }
 
-/** The share of the values that are the lowest one. */
-function floorShare(values: ArrayLike<number>): number {
-	const finite = Array.from(values).filter(Number.isFinite);
-	const floor = finite.reduce((low, value) => Math.min(low, value), Infinity);
-	return finite.filter((value) => value === floor).length / finite.length;
+/** Whether the classes hold the same number of values, to within 1 % of them all (one
+ *  value at least). Counted as the map's `step` paints: a value at a break is in the
+ *  class above it. */
+function evenlyFilled(values: ArrayLike<number>, breaks: readonly number[]): boolean {
+	const counts = new Array<number>(breaks.length + 1).fill(0);
+	for (const value of Array.from(values).filter(Number.isFinite))
+		counts[bisectRight(breaks, value)] += 1;
+	const total = counts.reduce((sum, n) => sum + n, 0);
+	return Math.max(...counts) - Math.min(...counts) <= Math.max(1, total / 100);
 }

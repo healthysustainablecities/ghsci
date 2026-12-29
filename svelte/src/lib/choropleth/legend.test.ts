@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { legendClasses, legendLimits, legendRule } from './legend';
 import { fixedScaleFor } from './fixedScales';
 import { choroplethScale, type ChoroplethScale } from './scale';
+import { formatHeadline, formatNumber } from '#lib/utils.js';
 
 const SCALE: ChoroplethScale = { breaks: [20, 40], colors: ['a', 'b', 'c'], min: 0, max: 100 };
 const RAMP = ['#440154', '#3b518b', '#21918c', '#5ec962', '#fde725'];
@@ -172,7 +173,12 @@ describe('legendRule', () => {
 		expect(five('quantile', [...Array(50).fill(0), ...spread])).toBeNull();
 		// Ties leave fewer classes.
 		expect(five('quantile', [...spread, ...Array(100).fill(100)])).toBeNull();
-		expect(five('quantile', spread, true)).toBeNull();
+		// Ties that leave every break, in the middle and at the top.
+		const seventy = spread.slice(0, 70);
+		expect(five('quantile', [...seventy, ...Array(30).fill(35)])).toBeNull();
+		expect(five('quantile', [...seventy, ...Array(30).fill(60.5)])).toBeNull();
+		// Whole numbers that do fill the classes alike.
+		expect(five('quantile', spread, true)).toEqual({ method: 'quantile' });
 	});
 });
 
@@ -194,5 +200,27 @@ describe('the limits of a quantile scale', () => {
 			'0.104',
 			'0.5'
 		]);
+	});
+});
+
+describe('limits that would read alike', () => {
+	const texts = (scale: ChoroplethScale, format: (value: number) => string) =>
+		legendLimits(scale, format).map((one) => one.text);
+	const scale = (min: number, stop: number, max: number): ChoroplethScale => ({
+		breaks: [stop],
+		colors: ['a', 'b'],
+		min,
+		max,
+		method: 'equal'
+	});
+
+	it('are written with more digits', () => {
+		expect(texts(scale(1234, 1236, 5000), formatHeadline)).toEqual(['1,234', '1,236', '5,000']);
+	});
+
+	it('write nothing but zero as zero', () => {
+		const coarse = (value: number) => formatNumber(value, { maximumFractionDigits: 1 });
+		expect(texts(scale(0.004, 0.5, 1), coarse)).toEqual(['0.004', '0.5', '1']);
+		expect(texts(scale(-0.004, 0.5, 1), coarse)).toEqual(['-0.004', '0.5', '1']);
 	});
 });
