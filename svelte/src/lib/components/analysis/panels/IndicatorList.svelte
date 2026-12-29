@@ -53,13 +53,14 @@
 
 	// A newly mapped indicator opens its topic, once: results read again do not reopen
 	// what the reader has closed.
-	let openedFor: string | null = null;
+	let openedFor: string | null | undefined; // undefined: nothing mapped yet
 	$effect.pre(() => {
 		const key = workspace.selectedFamilyKey;
 		const topic = shown.find((metric) => metric.key === key)?.topic;
-		if (!key || !topic || key === openedFor) return;
-		const arrival = openedFor === null;
+		if (!shown.length || key === openedFor || (!key && openedFor === undefined)) return;
+		const arrival = openedFor === undefined;
 		openedFor = key;
+		if (!topic) return;
 		untrack(() => open.add(topic));
 		// Not on arrival: the scroll would make the browser start Tab from the row, past
 		// the skip link and the top bar.

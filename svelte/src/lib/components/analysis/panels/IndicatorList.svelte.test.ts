@@ -73,6 +73,21 @@ test('a mapped indicator that is not listed opens nothing', async () => {
 	await expanded('Walkability', false);
 });
 
+test.each([null, 'hidden'])(
+	'chosen again after %s, an indicator opens its topic',
+	async (between) => {
+		const screen = await render(IndicatorList, { workspace: workspace('walk') });
+		await topic('Walkability').first().click();
+		await expanded('Walkability', false);
+		const other = workspace(between);
+		other.metrics.push({ ...other.metrics[0], key: 'hidden', display: 'hidden' });
+		await screen.rerender({ workspace: other });
+		await expanded('Access', false);
+		await screen.rerender({ workspace: workspace('walk') });
+		await expanded('Walkability', true);
+	}
+);
+
 test('search looks in closed topics, by short name, full name, group and topic', async () => {
 	await render(IndicatorList, { workspace: workspace('walk') });
 	for (const asked of ['market', 'fresh', 'food shops', 'ACCESS']) {
