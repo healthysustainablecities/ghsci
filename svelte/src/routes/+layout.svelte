@@ -1,4 +1,5 @@
 <script module lang="ts">
+	const loadRunHost = () => import('#lib/workflow/RunHost.svelte');
 	const loadRunPanel = () => import('#lib/components/workflow/RunPanel.svelte');
 </script>
 
@@ -119,6 +120,15 @@
 		}
 	});
 
+	/** The project whose run the top bar and the panel show: the open one, on every page
+	 *  but those of another project, where its run would act on that address
+	 *  (`?autorun`, `?panel`). */
+	const runProject = $derived.by(() => {
+		const { id } = projectStore;
+		const named = projectRouteOf(page.url.pathname).projectId;
+		return !projectStore.resuming && (!named || named === id) ? id : '';
+	});
+
 	const wide = new MediaQuery(WIDE_SCREEN, true);
 
 	// The page on screen stays until the next one can be drawn whole, for a while at
@@ -217,6 +227,18 @@
 					inert={leaving}
 					class="min-w-0 flex-1 overflow-auto overscroll-contain focus:outline-hidden"
 				>
+					{#if runProject}
+						<!-- One for each open project: it draws nothing. -->
+						{#key runProject}
+							<DeferredComponent
+								load={loadRunHost}
+								props={{ projectId: runProject }}
+								failureTitle={m.run_status_failed()}
+							>
+								{#snippet pending()}{/snippet}
+							</DeferredComponent>
+						{/key}
+					{/if}
 					{@render children()}
 				</main>
 				<!-- Here and not in a page, so that it stays open from page to page. -->

@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Test-only wrapper: AppTopBar reads TanStack Query context, and the run its
-	// project's layout owns.
+	// Test-only wrapper: AppTopBar reads TanStack Query context, and the run the
+	// root layout owns.
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import RunHost from '#lib/workflow/RunHost.svelte';
