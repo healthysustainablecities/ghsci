@@ -8,6 +8,7 @@
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import type { WorkspaceReports } from '#lib/api/workspace.js';
 import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
+import type { MetricTopic, Placed } from '#lib/components/indicators/families.js';
 
 export type VisibleLayer = LayerManifestEntry & {
 	visible: boolean;
@@ -23,7 +24,7 @@ export type AnalysisWorkspace = {
 
 	// --- indicator selection -------------------------------------------------
 	/** The published catalog joined to this project's results, in the backend's
-	 *  order (topic, then label). One entry per concept, not per slug. */
+	 *  order. One entry per concept, not per slug. */
 	readonly metrics: PickableMetric[];
 	/** Metric key currently selected, or null before the first resolve. */
 	readonly selectedFamilyKey: string | null;
@@ -31,9 +32,9 @@ export type AnalysisWorkspace = {
 	 *  Results publish together once every step is done; this is what the
 	 *  indicator panel shows until then. */
 	readonly indicatorProgress: { done: number; total: number } | null;
-	/** While indicators compute: the picker's topics, with how many metrics each
-	 *  will offer once the set publishes. Empty until the scheduled steps load. */
-	readonly upcomingTopics: { topic: string; label: string; count: number }[];
+	/** While indicators compute: what the list will offer once the set
+	 *  publishes. Empty until the scheduled steps load. */
+	readonly upcomingTopics: MetricTopic<Placed & { key: string }>[];
 	selectFamily(key: string | null): void;
 
 	// --- input layers --------------------------------------------------------

@@ -1,19 +1,15 @@
 <script lang="ts">
 	import GroupedList, { type ListGroup } from './GroupedList.svelte';
 
-	type Item = { id: string; name: string };
-	let {
-		onSelect,
-		ticked = false,
-		as = 'listbox'
-	}: { onSelect?: (item: Item) => void; ticked?: boolean; as?: 'listbox' | 'list' } = $props();
+	type Item = { id: string; name: string; band?: string };
 	const groups: ListGroup<Item>[] = [
 		{
 			key: 'access',
 			label: 'Access',
 			items: [
-				{ id: 'bar', name: 'Bar' },
-				{ id: 'cafe', name: 'Cafe' }
+				{ id: 'market', name: 'Market', band: 'Food shops' },
+				{ id: 'bar', name: 'Bar', band: 'Eating out' },
+				{ id: 'cafe', name: 'Cafe', band: 'Eating out' }
 			]
 		},
 		{ key: 'walk', label: 'Walkability', items: [{ id: 'dense', name: 'Dense' }] }
@@ -21,14 +17,12 @@
 </script>
 
 <GroupedList
-	{as}
 	{groups}
 	itemKey={(i) => i.id}
 	keywords={(i) => [i.name]}
-	{onSelect}
-	checked={ticked ? (i) => i.id === 'cafe' : undefined}
+	band={(i) => i.band ?? null}
 	label="Indicators"
 >
-	{#snippet row(item)}{item.name}{#if as === 'list'}<button>Open {item.name}</button>{/if}{/snippet}
+	{#snippet row(item)}<span>{item.name}</span><button>Open {item.name}</button>{/snippet}
 	{#snippet footer()}<button data-testid="foot">Download</button>{/snippet}
 </GroupedList>

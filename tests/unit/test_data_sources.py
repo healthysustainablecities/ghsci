@@ -326,12 +326,8 @@ def test_urban_heat_is_a_row_per_dataset_of_the_route_it_used() -> None:
 
 def test_only_topics_the_project_has_are_named() -> None:
     population = _entry("raster_grid", {"": _source()})
-    assert _rows(population)[0].topics == [
-        "city_profile",
-        "access",
-        "walkability",
-        "density",
-    ]  # no heat was read
+    # No heat was read.
+    assert _rows(population)[0].topics == ["city_profile", "access", "walkability"]
 
 
 def test_the_walkability_reference_is_always_listed() -> None:

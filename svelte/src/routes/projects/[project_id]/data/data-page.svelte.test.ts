@@ -32,7 +32,7 @@ const SATELLITE = {
 const POPULATION = {
 	...NOTHING,
 	name: 'WorldPop population, 100 m',
-	topics: ['density'],
+	topics: ['walkability'],
 	citations: ['Bondarenko M. (2025). Estimates.'],
 	credit: '© WorldPop',
 	periods: [{ describes: '2025', projection: true, hot_season: false }],
@@ -83,9 +83,7 @@ test('a source is one row: its name, what it is used for and its licence', async
 	const screen = await show();
 	await expect.element(screen.getByText("The 5 sources behind this city's results.")).toBeVisible();
 	const row = screen.getByRole('row', { name: /Sentinel-2/ });
-	await expect
-		.element(row.getByRole('cell').nth(1))
-		.toMatchTextContent(/Access, green space, urban heat/);
+	await expect.element(row.getByRole('cell').nth(1)).toMatchTextContent(/Access, vegetation, heat/);
 	await expect.element(row.getByRole('cell').nth(2)).toMatchTextContent(/Copernicus terms/);
 	// two of one name are two rows
 	expect(screen.getByRole('button', { name: 'Buses' }).elements()).toHaveLength(2);

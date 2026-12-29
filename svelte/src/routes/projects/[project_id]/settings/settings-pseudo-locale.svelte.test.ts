@@ -50,8 +50,11 @@ const DATA = vi.hoisted(() => ({
 			{
 				key: 'access',
 				label: '⟦Access to fresh food⟧',
-				topic: 'food',
-				topic_label: '⟦Food⟧',
+				short_label: '⟦Fresh food⟧',
+				topic: 'access',
+				topic_label: '⟦Access⟧',
+				group: 'food_shops',
+				group_label: '⟦Food shops⟧',
 				default_display: 'shown',
 				display: 'shown',
 				needs_timetables: true

@@ -57,7 +57,6 @@
 </script>
 
 <GroupedList
-	as="list"
 	class="max-h-[65vh]"
 	label={m.layers_label()}
 	placeholder={m.layers_search()}

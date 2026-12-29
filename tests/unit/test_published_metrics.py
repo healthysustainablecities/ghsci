@@ -13,9 +13,10 @@ from pathlib import Path
 import pytest
 
 from ghsci.indicators import builtins  # noqa: F401  (side-effect: registers builtins)
-from ghsci.indicators._metric_labels import BASIS_NOTES, Topic
+from ghsci.indicators._metric_labels import BASIS_NOTES, Group, Topic
 from ghsci.indicators.metrics import (
     PORTAL_GRAINS,
+    _publication_owners,
     metric_families,
     metric_publications,
     published_metrics,
@@ -241,6 +242,67 @@ def test_topics_are_a_closed_vocabulary_and_every_one_is_used() -> None:
     # Each metric carries its topic's key beside the heading it names.
     heading = {topic.value: topic.label for topic in Topic}
     assert all(heading[m.topic] == m.topic_label for m in published_metrics())
+
+
+@pytest.mark.unit
+def test_every_published_metric_has_its_own_place() -> None:
+    """A new indicator that names no place, or another's, fails here."""
+    places = [
+        (owner.category, owner.publication.group, owner.publication.order)
+        for owner in _publication_owners().values()
+        if owner.publication is not None
+    ]
+    assert all(order >= 1 for *_, order in places)
+    assert len(set(places)) == len(places)
+
+
+@pytest.mark.unit
+def test_the_catalogue_is_in_display_order() -> None:
+    by_topic: dict[str, list[tuple[str | None, str]]] = {}
+    for m in published_metrics():
+        by_topic.setdefault(m.topic, []).append((m.group, m.short_label))
+    assert list(by_topic) == [
+        "access",
+        "walkability",
+        "green_space",
+        "urban_heat",
+        "city_profile",
+    ]
+    assert by_topic["access"][:5] == [
+        ("food_shops", "Food market"),
+        ("food_shops", "Convenience store"),
+        ("public_transport", "Any stop"),
+        ("public_transport", "Every 20 minutes or better"),
+        ("public_transport", "Every 30 minutes or better"),
+    ]
+    assert by_topic["walkability"][:4] == [
+        (None, "Walkability index"),
+        (None, "All daily needs nearby"),
+        (None, "Number of daily needs nearby"),
+        ("density", "Neighbourhood population density"),
+    ]
+
+
+@pytest.mark.unit
+def test_every_group_is_used_in_one_topic() -> None:
+    topics: dict[str, set[str]] = {}
+    for m in published_metrics():
+        if m.group:
+            topics.setdefault(m.group, set()).add(m.topic)
+    assert set(topics) == {g.value for g in Group}
+    assert all(len(used) == 1 for used in topics.values())
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("locale", ["en", "es"])
+def test_no_two_metrics_share_a_short_name(locale: str) -> None:
+    """Settings and the downloads list them all, each tick named by it."""
+    from ghsci.api.vocabulary import localized_metrics
+
+    metrics = localized_metrics(published_metrics(), locale)
+    names = [m.short_label for m in metrics]
+    assert len(set(names)) == len(names)
+    assert not set(names) & {m.topic_label for m in metrics}
 
 
 # Terms that name the machinery rather than the thing measured. A label or summary

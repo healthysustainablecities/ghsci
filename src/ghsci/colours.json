@@ -11,12 +11,14 @@
   "topics": {
     "access": "access",
     "walkability": "access",
-    "density": "amount",
     "city_profile": "amount",
     "green_space": "vegetation",
     "urban_heat": "heat"
   },
   "metrics": {
+    "neighbourhood_population_density": { "scale": "amount" },
+    "neighbourhood_intersection_density": { "scale": "amount" },
+    "population_density": { "scale": "amount" },
     "sp_walkability_index": { "scale": "midpoint", "range": [-6, 6] },
     "all_cities_walkability": { "scale": "midpoint", "range": [-6, 6] },
     "z_local_daily_living": { "scale": "midpoint", "range": [-3, 3] },
