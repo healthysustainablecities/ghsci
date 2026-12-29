@@ -233,16 +233,15 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 	if (step.error_code === 'source_fetch_failed') {
 		const title = m.run_download_failed({ source: loaderStepName(step.node_ref) });
 		if (step.error_subtype === 'source_access_denied') {
-			const timetable = loaderRole(step.node_ref) === 'gtfs';
-			return {
-				title,
-				message: m.problem_source_denied(),
-				action: 'settings',
-				showRetry: true,
-				...(timetable
-					? { settings: { section: 'gtfs', label: m.problem_timetable_settings() } }
-					: {})
-			};
+			const refused = { title, message: m.problem_source_denied(), showRetry: true };
+			// Only a timetable has a source to correct in Settings.
+			return loaderRole(step.node_ref) === 'gtfs'
+				? {
+						...refused,
+						action: 'settings',
+						settings: { section: 'gtfs', label: m.problem_timetable_settings() }
+					}
+				: { ...refused, action: 'retry' };
 		}
 		if (step.error_subtype === 'source_interrupted' || step.error_subtype === 'source_unavailable')
 			return {
