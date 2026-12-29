@@ -1098,7 +1098,7 @@ def test_builtin_certification_rejects_unexpected_resolution(tmp_path: Path) -> 
     wrong = tmp_path / "wrong-resolution-rewritten.tif"
     with rasterio.open(wrong, "w", **profile) as dst:
         dst.write(data, 1)
-    with pytest.raises(ValueError, match="certified for resolution.*Standard grid"):
+    with pytest.raises(ValueError, match="certified for resolution.*standard grid"):
         _run(
             tmp_path,
             _off_phase_aoi(transform),
@@ -1120,7 +1120,7 @@ def test_builtin_certification_rejects_unexpected_crs_and_says_what_to_do(
     wrong = tmp_path / "wrong-crs-rewritten.tif"
     with rasterio.open(wrong, "w", **profile) as dst:
         dst.write(data, 1)
-    with pytest.raises(ValueError, match="certified for CRS.*Standard grid"):
+    with pytest.raises(ValueError, match="certified for CRS.*standard grid"):
         _run(tmp_path, _off_phase_aoi(transform), source_path=wrong)
 
 
@@ -1605,7 +1605,7 @@ def test_an_uploaded_raster_claims_no_vintage_and_no_fetch(tmp_path: Path) -> No
     batch = RasterGridLoader().derive(ctx, {"region": _region_upstream(_aoi_4326())})
 
     assert batch.details_json["allocation_manifest"]["vintage"] is None
-    # The Standard grid refused anything that was not that dataset, so it is proven.
+    # The standard grid refused anything that was not that dataset, so it is proven.
     assert batch.details_json["population_source"] == {
         "dataset_id": "ghs_pop_2023a",
         "certified": True,
