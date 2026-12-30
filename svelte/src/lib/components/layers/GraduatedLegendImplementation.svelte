@@ -11,13 +11,15 @@
 	//
 	// It is also where the painted layer is explained and switched off, as in Felt
 	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
-	// hides the surface while the legend stays, so it can be shown again. On a phone
-	// those buttons are one "Layer" menu, and what they open is in the card.
+	// hides the surface while the legend stays, so it can be shown again.
+	//
+	// On a phone only the colour key shows, and one button opens all the rest under it:
+	// in the sheet over the map (`sheet`), or from one line under the map (`row`).
 	import { Blend, ChevronDown, ChevronUp, Eye, EyeOff } from '@lucide/svelte';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { StatusDot } from '#lib/components/ui/status-pill/index.js';
 	import {
 		legendClasses,
@@ -29,6 +31,7 @@
 	import { HelpHint } from '#lib/components/ui/help-hint/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn, compact, formatHeadline, formatNumber } from '#lib/utils.js';
+	import type { Snippet } from 'svelte';
 	import { benchmarkMark } from './benchmark.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 	import { shareText, wholePercent } from './shareText.js';
@@ -52,7 +55,11 @@
 		benchmark = null,
 		opacity = null,
 		onOpacity,
-		stale = false
+		stale = false,
+		layout = 'card',
+		expanded = $bindable(false),
+		onExpanded,
+		lead
 	}: {
 		scale: ChoroplethScale;
 		/** Short, with the unit. */
@@ -88,7 +95,16 @@
 		onOpacity?: (value: number) => void;
 		/** The painted values predate a settings change. */
 		stale?: boolean;
+		/** `sheet` and `row`: a phone's, see above. */
+		layout?: 'card' | 'sheet' | 'row';
+		/** The classes, and on a phone all the details, are open. */
+		expanded?: boolean;
+		onExpanded?: (expanded: boolean) => void;
+		/** What a phone's details open with. */
+		lead?: Snippet;
 	} = $props();
+
+	const uid = $props.id();
 
 	const rows = $derived(legendClasses(scale, classes));
 	/** A column without figures, or any on their way, is left out. */
@@ -98,20 +114,19 @@
 	const rule = $derived(legendRule(scale));
 	const mark = $derived(benchmark === null ? null : benchmarkMark(benchmark, scale));
 	const along = (at: number) => `${(at / rows.length) * 100}%`;
-	let expanded = $state(false);
-	// What the phone's menu has opened in the card.
-	let aboutShown = $state(false);
-	let opacityShown = $state(false);
-	const adjustable = $derived(opacity !== null && !!onOpacity);
-	/** Only a legend that changes its layer has the menu: the others' buttons fit. */
-	const menu = $derived(!!onToggleVisible || adjustable);
+	function toggle() {
+		expanded = !expanded;
+		onExpanded?.(expanded);
+	}
 	const aboutLines = $derived(
 		about ? [about.detail, about.basis, stale && m.legend_stale_note()].filter(Boolean) : []
 	);
 	/** A map of yes and no is its two rows: always open, with no bar of limits, the
-	 *  "yes" row first. */
+	 *  "yes" row first. On a phone its key is the two colours with their words. */
 	const answers = $derived(scale.answers);
-	const open = $derived(expanded || !!answers);
+	const open = $derived(expanded || (!!answers && layout === 'card'));
+	const answerOf = (row: (typeof rows)[number]) =>
+		row.low === 0 ? (answers?.no ?? m.legend_binary_no()) : (answers?.yes ?? m.legend_binary_yes());
 	const listed = $derived(answers ? rows.toReversed() : rows);
 </script>
 
@@ -135,151 +150,67 @@
 		size="xs"
 		class="touch-area pointer-coarse:after:-inset-y-2.5 -ml-2"
 		aria-expanded={expanded}
-		onclick={() => (expanded = !expanded)}
+		onclick={toggle}
 	>
 		{m.legend_classes()}
 		{#if expanded}<ChevronUp />{:else}<ChevronDown />{/if}
 	</Button>
 {/snippet}
 
-<div class="space-y-1">
-	<!-- On a touch screen the buttons take a line of their own where the title needs the room. -->
-	<div class="flex items-start gap-0.5 pointer-coarse:flex-wrap pointer-coarse:items-center">
-		<div class="min-w-0 flex-1 basis-30 pt-0.5 text-xs font-medium break-words">
-			{#if stale}
-				<StatusDot
-					condition="attention"
-					label={m.indicator_mark_stale()}
-					class="mr-1 size-1.5 align-middle"
-				/>
-			{/if}{title}
-		</div>
-		{#if menu}
-			<DropdownMenu.Root>
-				<DropdownMenu.Trigger
-					size="xs"
-					class="phone:inline-flex phone:min-h-11 phone:min-w-11 text-muted-foreground ml-auto hidden"
-				>
-					{m.legend_layer_menu()}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Content side="top" align="end">
-					{#if about}
-						<DropdownMenu.Item onSelect={() => (aboutShown = !aboutShown)}>
-							{aboutShown ? m.legend_about_hide() : m.legend_about_show()}
-						</DropdownMenu.Item>
-					{/if}
-					{#if onToggleVisible}
-						<DropdownMenu.Item onSelect={onToggleVisible}>
-							{visible ? m.legend_hide() : m.legend_show()}
-						</DropdownMenu.Item>
-					{/if}
-					{#if adjustable}
-						<DropdownMenu.Item onSelect={() => (opacityShown = !opacityShown)}>
-							{opacityShown ? m.legend_opacity_hide() : m.legend_opacity_show()}
-						</DropdownMenu.Item>
-					{/if}
-				</DropdownMenu.Content>
-			</DropdownMenu.Root>
+{#snippet name()}
+	{#if stale}
+		<StatusDot
+			condition="attention"
+			label={m.indicator_mark_stale()}
+			class="mr-1 size-1.5 align-middle"
+		/>
+	{/if}{title}
+{/snippet}
+
+{#snippet key()}
+	<!-- Class colours, in order — identical to the map's `step` ramp. Faded while
+		 the layer is hidden, when they key nothing on screen. Outlined, as the palest
+		 class hardly shows on a light card. -->
+	<div class={['relative pt-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
+		{#if mark}
+			<span
+				class="border-t-foreground absolute -top-0.5 size-0 -translate-x-1/2 border-4 border-b-0 border-transparent"
+				style:left={along(mark.at)}
+				data-testid="legend-benchmark"
+			></span>
 		{/if}
-		<div class={['ml-auto flex shrink-0 gap-0.5', menu && 'phone:hidden']}>
-			{#if about}
-				<HelpHint
-					label={m.legend_about({ label: fullName })}
-					title={fullName}
-					content={about.summary}
-				>
-					{#each aboutLines as line (line)}
-						<p class="text-muted-foreground text-xs">{line}</p>
-					{/each}
-				</HelpHint>
-			{/if}
-			{#if onToggleVisible}
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					class="text-muted-foreground"
-					aria-pressed={!visible}
-					aria-label={visible ? m.legend_hide() : m.legend_show()}
-					title={visible ? m.legend_hide() : m.legend_show()}
-					data-testid="indicator-visibility"
-					onclick={onToggleVisible}
-				>
-					{#if visible}<Eye class="size-3.5" />{:else}<EyeOff class="size-3.5" />{/if}
-				</Button>
-			{/if}
-			{#if opacity !== null && onOpacity}
-				<Popover.Root>
-					<Popover.Trigger
-						class={cn(
-							buttonVariants({ variant: 'ghost', size: 'icon-xs' }),
-							'text-muted-foreground'
-						)}
-						aria-label={m.legend_opacity()}
-						title={m.legend_opacity()}
-					>
-						<Blend class="size-3.5" />
-					</Popover.Trigger>
-					<Popover.Content side="top" align="end" class="w-56 p-3">
-						{@render opacityControl(onOpacity, opacity)}
-					</Popover.Content>
-				</Popover.Root>
-			{/if}
+		<div class="outline-muted-foreground flex h-2.5 outline" data-testid="legend-bar">
+			<PaletteSwatches colors={scale.colors} />
 		</div>
-	</div>
-	{#if aboutShown && about}
-		<div class="phone:block text-muted-foreground hidden text-xs" data-testid="legend-about">
-			<p>{about.summary}</p>
-			{#each aboutLines as line (line)}
-				<p>{line}</p>
+		<span class="bg-muted-foreground absolute top-0 left-0 h-4.5 w-px" data-legend-end></span>
+		<span class="bg-muted-foreground absolute top-0 right-0 h-4.5 w-px" data-legend-end></span>
+		<div class="text-muted-foreground relative h-5 text-2xs tabular-nums">
+			{#if !scale.whole}
+				{#each scale.breaks as _, index (index)}
+					<span
+						class="bg-muted-foreground absolute top-0 h-1 w-px -translate-x-1/2"
+						style:left={along(index + 1)}
+					></span>
+				{/each}
+			{/if}
+			{#each limits as { at, text } (at)}
+				<span
+					class={[
+						'absolute top-1 whitespace-nowrap',
+						at === rows.length ? '-translate-x-full' : at > 0 && '-translate-x-1/2'
+					]}
+					style:left={along(at)}
+					data-legend-limit
+				>
+					{text}
+				</span>
 			{/each}
 		</div>
-	{/if}
-	{#if opacityShown && opacity !== null && onOpacity}
-		<div class="phone:block hidden [&_[data-slot=slider]]:h-11">
-			{@render opacityControl(onOpacity, opacity)}
-		</div>
-	{/if}
-	{#if !answers}
-		<!-- Class colours, in order — identical to the map's `step` ramp. Faded while
-			 the layer is hidden, when they key nothing on screen. Outlined, as the palest
-			 class hardly shows on a light card. -->
-		<div class={['relative pt-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
-			{#if mark}
-				<span
-					class="border-t-foreground absolute -top-0.5 size-0 -translate-x-1/2 border-4 border-b-0 border-transparent"
-					style:left={along(mark.at)}
-					data-testid="legend-benchmark"
-				></span>
-			{/if}
-			<div class="outline-muted-foreground flex h-2.5 outline" data-testid="legend-bar">
-				<PaletteSwatches colors={scale.colors} />
-			</div>
-			<span class="bg-muted-foreground absolute top-0 left-0 h-4.5 w-px" data-legend-end></span>
-			<span class="bg-muted-foreground absolute top-0 right-0 h-4.5 w-px" data-legend-end></span>
-			<div class="text-muted-foreground relative h-5 text-2xs tabular-nums">
-				{#if !scale.whole}
-					{#each scale.breaks as _, index (index)}
-						<span
-							class="bg-muted-foreground absolute top-0 h-1 w-px -translate-x-1/2"
-							style:left={along(index + 1)}
-						></span>
-					{/each}
-				{/if}
-				{#each limits as { at, text } (at)}
-					<span
-						class={[
-							'absolute top-1 whitespace-nowrap',
-							at === rows.length ? '-translate-x-full' : at > 0 && '-translate-x-1/2'
-						]}
-						style:left={along(at)}
-						data-legend-limit
-					>
-						{text}
-					</span>
-				{/each}
-			</div>
-		</div>
-	{/if}
+	</div>
+{/snippet}
+
+<!-- What the bar is read against, and how its classes were cut. -->
+{#snippet reading()}
 	{#if mark}
 		<p class="text-muted-foreground text-2xs tabular-nums">{mark.label}</p>
 	{/if}
@@ -298,17 +229,22 @@
 	{#if gridNote}
 		<p class="text-muted-foreground text-2xs">{gridNote}</p>
 	{/if}
-	{#if !answers}
-		{@render classesToggle()}
-	{/if}
-	{#if open && !title.startsWith(fullName)}
-		<p class="text-muted-foreground text-2xs">{fullName}</p>
+{/snippet}
+
+{#snippet table()}
+	<!-- A row cuts a long title short: it is whole here. -->
+	{#if open && (layout === 'row' || !title.startsWith(fullName))}
+		<p class="text-muted-foreground text-2xs">{title.startsWith(fullName) ? title : fullName}</p>
 	{/if}
 	<!-- Hidden by its wrapper: a table takes no height under its rows', so `sr-only` on it
 		 left it hanging below the map, and the page scrolled by as much. -->
 	<div class={[!open && 'sr-only']}>
 		<table
-			class={['w-full text-2xs tabular-nums transition-opacity', !visible && 'opacity-40']}
+			class={[
+				'w-full tabular-nums transition-opacity',
+				layout === 'card' ? 'text-2xs' : 'text-xs [&_td]:py-1 [&_tbody_th]:py-1',
+				!visible && 'opacity-40'
+			]}
 			aria-label={m.legend_table_label({ label: fullName })}
 			aria-busy={counting}
 		>
@@ -341,9 +277,7 @@
 									aria-hidden="true"
 								></span>
 								{#if answers}
-									{row.low === 0
-										? (answers.no ?? m.legend_binary_no())
-										: (answers.yes ?? m.legend_binary_yes())}
+									{answerOf(row)}
 								{:else if row.open === 'below'}
 									<span aria-hidden="true">&lt;{high}</span>
 									<span class="sr-only">{m.distribution_under({ value: high })}</span>
@@ -382,4 +316,169 @@
 			<p class="text-muted-foreground text-2xs">{note}</p>
 		{/each}
 	{/if}
-</div>
+{/snippet}
+
+<!-- The colours with their first and last limit (a map of yes and no: its two words). -->
+{#snippet line()}
+	{const ends = $derived(
+		answers ? rows.map(answerOf) : [limits[0], limits[limits.length - 1]].map(({ text }) => text)
+	)}
+	<span
+		class="text-muted-foreground flex min-w-28 flex-1 items-center gap-2 text-2xs whitespace-nowrap tabular-nums"
+		aria-hidden="true"
+	>
+		{ends[0]}
+		<span
+			class="outline-muted-foreground flex h-2 min-w-0 flex-1 outline"
+			data-testid="legend-line"
+		>
+			<PaletteSwatches colors={scale.colors} />
+		</span>
+		{ends[ends.length - 1]}
+	</span>
+{/snippet}
+
+{#snippet details()}
+	{#if expanded}
+		{@render lead?.()}
+		{@render reading()}
+	{/if}
+	{@render table()}
+	{#if expanded}
+		{#if about}
+			<div class="text-muted-foreground mt-2 space-y-1 text-xs" data-testid="legend-about">
+				<p>{about.summary}</p>
+				{#each aboutLines as line (line)}
+					<p>{line}</p>
+				{/each}
+			</div>
+		{/if}
+		{#if opacity !== null && onOpacity}
+			<div class="mt-3 border-t pt-3 [&_[data-slider-thumb]]:size-7 [&_[data-slot=slider]]:h-11">
+				{@render opacityControl(onOpacity, opacity)}
+			</div>
+		{/if}
+		{#if onToggleVisible}
+			<label class="flex min-h-11 items-center justify-between border-t text-xs font-medium">
+				<span id="{uid}-visible">{m.legend_on_map()}</span>
+				<!-- Drawn small: a touch reaches 44 px around it. -->
+				<Switch
+					checked={visible}
+					onCheckedChange={onToggleVisible}
+					aria-labelledby="{uid}-visible"
+					class="relative after:absolute after:-inset-3.5"
+				/>
+			</label>
+		{/if}
+	{/if}
+{/snippet}
+
+{#if layout === 'row'}
+	<button
+		type="button"
+		class="focus-visible:ring-ring flex h-11 w-full items-center gap-2.5 rounded text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset"
+		aria-expanded={expanded}
+		onclick={toggle}
+	>
+		<span class="text-muted-foreground min-w-0 truncate text-xs">{@render name()}</span>
+		{@render line()}
+		<ChevronDown
+			class={['text-muted-foreground size-4 shrink-0', expanded && 'rotate-180']}
+			aria-hidden="true"
+		/>
+	</button>
+	<div class={['space-y-1', expanded && 'pb-3']}>
+		{#if expanded && !answers}{@render key()}{/if}
+		{@render details()}
+	</div>
+{:else if layout === 'sheet'}
+	{#if answers}
+		<!-- As high as a bar with its limits: the sheet keeps its height. -->
+		<div class="flex h-8.5 items-center gap-4 text-xs" aria-hidden="true">
+			{#each listed as row (row.low)}
+				<span class="flex min-w-0 items-center gap-1.5">
+					<span
+						class="border-muted-foreground size-3 shrink-0 rounded-[2px] border"
+						style:background-color={row.color}
+					></span>
+					<span class="truncate">{answerOf(row)}</span>
+				</span>
+			{/each}
+		</div>
+	{:else}
+		{@render key()}
+	{/if}
+	<div class="flex h-11 items-center justify-between gap-2">
+		<span class="text-muted-foreground line-clamp-2 min-w-0 text-xs">{@render name()}</span>
+		<Button
+			variant="ghost"
+			size="sm"
+			class="-mr-2 min-h-11 aria-expanded:bg-transparent"
+			aria-expanded={expanded}
+			onclick={toggle}
+		>
+			{expanded ? m.legend_details_close() : m.legend_details()}
+			{#if expanded}<ChevronDown />{:else}<ChevronUp />{/if}
+		</Button>
+	</div>
+	<div class="space-y-1">{@render details()}</div>
+{:else}
+	<div class="space-y-1">
+		<!-- On a touch screen the buttons take a line of their own where the title needs the room. -->
+		<div class="flex items-start gap-0.5 pointer-coarse:flex-wrap pointer-coarse:items-center">
+			<div class="min-w-0 flex-1 basis-30 pt-0.5 text-xs font-medium break-words">
+				{@render name()}
+			</div>
+			<div class="ml-auto flex shrink-0 gap-0.5">
+				{#if about}
+					<HelpHint
+						label={m.legend_about({ label: fullName })}
+						title={fullName}
+						content={about.summary}
+					>
+						{#each aboutLines as line (line)}
+							<p class="text-muted-foreground text-xs">{line}</p>
+						{/each}
+					</HelpHint>
+				{/if}
+				{#if onToggleVisible}
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						class="text-muted-foreground"
+						aria-pressed={!visible}
+						aria-label={visible ? m.legend_hide() : m.legend_show()}
+						title={visible ? m.legend_hide() : m.legend_show()}
+						data-testid="indicator-visibility"
+						onclick={onToggleVisible}
+					>
+						{#if visible}<Eye class="size-3.5" />{:else}<EyeOff class="size-3.5" />{/if}
+					</Button>
+				{/if}
+				{#if opacity !== null && onOpacity}
+					<Popover.Root>
+						<Popover.Trigger
+							class={cn(
+								buttonVariants({ variant: 'ghost', size: 'icon-xs' }),
+								'text-muted-foreground'
+							)}
+							aria-label={m.legend_opacity()}
+							title={m.legend_opacity()}
+						>
+							<Blend class="size-3.5" />
+						</Popover.Trigger>
+						<Popover.Content side="top" align="end" class="w-56 p-3">
+							{@render opacityControl(onOpacity, opacity)}
+						</Popover.Content>
+					</Popover.Root>
+				{/if}
+			</div>
+		</div>
+		{#if !answers}{@render key()}{/if}
+		{@render reading()}
+		{#if !answers}
+			{@render classesToggle()}
+		{/if}
+		{@render table()}
+	</div>
+{/if}

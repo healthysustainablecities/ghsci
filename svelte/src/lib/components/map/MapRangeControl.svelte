@@ -1,7 +1,8 @@
 <script lang="ts">
 	// A one-row map control for picking a distance: slider, the value, and a
 	// readout whose explanation opens on hover (mouse) or tap. Generic: the
-	// caller supplies every word.
+	// caller supplies every word. In a phone's sheet it is a stepper instead (−, the
+	// value, +), and the slider a row of its own once the sheet's details are open.
 	import type { Snippet } from 'svelte';
 	import { Minus, Plus } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -27,6 +28,8 @@
 		lessLabel,
 		moreLabel,
 		lead,
+		sheet = false,
+		open = false,
 		class: className = ''
 	}: {
 		value: number;
@@ -46,11 +49,15 @@
 		explanation: string | null;
 		onCommit: (v: number) => void;
 		ariaLabel: string;
-		/** Names of the phone's buttons, one step down and up. */
+		/** Names of the sheet's buttons, one step down and up. */
 		lessLabel: string;
 		moreLabel: string;
 		/** What stands before the slider. */
 		lead?: Snippet;
+		/** Stand in a phone's sheet, not in a bar over the map. */
+		sheet?: boolean;
+		/** The sheet's details are open. */
+		open?: boolean;
 		/** Placement overrides, merged over the default top-centre spot. */
 		class?: string;
 	} = $props();
@@ -143,7 +150,7 @@
 	<Button
 		variant="ghost"
 		size="icon"
-		class="phone:inline-flex hidden size-11 aria-disabled:opacity-50"
+		class="size-11 aria-disabled:opacity-50"
 		aria-label={label}
 		aria-disabled={by < 0 ? value <= min : value >= max}
 		onclick={() => nudge(by)}
@@ -152,18 +159,9 @@
 	</Button>
 {/snippet}
 
-<MapControlBar
-	slotName="map-range-control"
-	readout={shown?.readout ?? null}
-	{reading}
-	{widestReadout}
-	details={shown?.html ? sentence : null}
-	class={className}
->
-	{@render lead?.()}
-	{@render stepper(-step, lessLabel, Minus)}
+{#snippet track()}
 	<div
-		class="phone:h-11 relative flex min-w-12 flex-1 items-center"
+		class={['relative flex min-w-12 flex-1 items-center', sheet && 'h-11']}
 		onpointerdowncapture={startDrag}
 	>
 		<!-- `exact`: the thumb sits on the dot of the distance it holds. -->
@@ -176,7 +174,7 @@
 			{onValueChange}
 			{onValueCommit}
 			thumbPositioning="exact"
-			class="phone:h-11 phone:[&_[data-slider-thumb]]:size-7"
+			class={sheet ? 'h-11 [&_[data-slider-thumb]]:size-7' : undefined}
 		/>
 		{#each shownStops as s (s)}
 			<span
@@ -187,11 +185,13 @@
 			></span>
 		{/each}
 	</div>
-	{@render stepper(step, moreLabel, Plus)}
+{/snippet}
+
+{#snippet distance()}
 	<!-- Stacked in one cell with its narrowest and widest readings, drawn
 		 invisibly by CSS (so no text or screen-reader output), so its width never
 		 changes as the value does. -->
-	<span class="inline-grid justify-items-end tabular-nums">
+	<span class={['inline-grid tabular-nums', sheet ? 'justify-items-center' : 'justify-items-end']}>
 		<span
 			data-sizer={format(min)}
 			class="invisible [grid-area:1/1] before:content-[attr(data-sizer)]"
@@ -202,4 +202,38 @@
 		></span>
 		<span class="[grid-area:1/1]">{format(value)}</span>
 	</span>
-</MapControlBar>
+{/snippet}
+
+{#if sheet}
+	<div data-slot="map-range-control" class={className}>
+		<div class="flex items-center gap-2.5">
+			{@render lead?.()}
+			<div
+				role="group"
+				aria-label={ariaLabel}
+				class="inset-ring-border flex shrink-0 items-center rounded-lg text-sm font-medium inset-ring"
+			>
+				{@render stepper(-step, lessLabel, Minus)}
+				{@render distance()}
+				{@render stepper(step, moreLabel, Plus)}
+			</div>
+		</div>
+		{#if open}
+			<!-- In by half the thumb, which hangs over the track's ends. -->
+			<div class="mt-1.5 flex px-3.5">{@render track()}</div>
+		{/if}
+	</div>
+{:else}
+	<MapControlBar
+		slotName="map-range-control"
+		readout={shown?.readout ?? null}
+		{reading}
+		{widestReadout}
+		details={shown?.html ? sentence : null}
+		class={className}
+	>
+		{@render lead?.()}
+		{@render track()}
+		{@render distance()}
+	</MapControlBar>
+{/if}

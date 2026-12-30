@@ -56,7 +56,7 @@
 	import { nextShown } from '#lib/components/layers/surfaces.js';
 	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import { WIDE_SCREEN } from '#lib/utils.js';
+	import { PHONE_LAYOUT, WIDE_SCREEN } from '#lib/utils.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { refetchFailedReads } from '#lib/api/queryClient.js';
@@ -100,6 +100,12 @@
 	const analysisFailure = lastFailure(analysisState);
 	// Phone (< sm): the map takes the screen; the list and the run are behind a pill.
 	const wide = new MediaQuery(WIDE_SCREEN, true);
+	// Narrow or touch: one sheet across the map's foot has the distance and the legend.
+	const phone = new MediaQuery(PHONE_LAYOUT, false);
+	/** On its side it has little height: the sheet's two parts stand side by side. */
+	const onItsSide = new MediaQuery('(height < 30rem) and (width >= 30rem)', false);
+	let detailsOpen = $state(false);
+	let mapHeight = $state(0);
 	// The side panel shows the indicators, or one of its drill-ins.
 	let sideView = $state<SideView>('indicators');
 	let pickerOpen = $state(false);
@@ -302,11 +308,9 @@
 		results.selectedFamilyKey ? marks.get(results.selectedFamilyKey) : undefined
 	);
 	const selectedFailed = $derived(selectedMark === 'failed');
-	/** On a phone the legend says the share within the chosen distance, and the control no
-	 *  longer does. Null without a legend card to say it in: the control keeps it. */
+	/** On a phone the sheet's details say the share within the chosen distance. */
 	const accessHeadline = $derived.by(() => {
-		const legend = areaFrame ? !areaFrame.summary.file_overlaps : !!picture && !selectedFailed;
-		if (!legend || !showAccessControl || accessMode !== 'within') return null;
+		if (!showAccessControl || accessMode !== 'within') return null;
 		const answer = access.answer;
 		const share = answer?.mode === 'within' ? answer.view.groups[0]?.value : undefined;
 		// Its room is kept until it is read: the card would move when it comes.
@@ -318,12 +322,57 @@
 			reading: access.current === null
 		};
 	});
-	// On a phone an opened legend scrolls, and leaves free the access bar (11rem with
-	// the card's own margin) and the notices under it. A short screen has no such room:
-	// there it keeps 9.5rem, enough for its colour key from about 375 px of height (not at 330 px, where the card scrolls to it), as far as that stays under the
-	// bar (7.5rem).
-	const phoneLegend =
-		'phone:max-h-[max(100%-11rem-var(--notices),min(9.5rem,100%-7.5rem))] phone:overflow-y-auto';
+	/** A card over the map's corner; in a phone's sheet there is one already. */
+	const card = $derived(
+		phone.current
+			? ''
+			: 'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md'
+	);
+	/** What a phone's legend has more: its details are the sheet's, the distance's too. */
+	const phoneLegend = $derived(
+		phone.current
+			? ({
+					layout: 'sheet',
+					expanded: detailsOpen,
+					onExpanded: (open: boolean) => (detailsOpen = open),
+					lead: headlineSentence
+				} as const)
+			: {}
+	);
+	/** There are colours to key. */
+	const keyed = $derived(
+		areaFrame ? !areaFrame.summary.file_overlaps : !!picture && !selectedFailed
+	);
+	/** Or a failure to tell of, in the legend's place. */
+	const hasLegend = $derived(keyed || (!areaFrame && selectedFailed));
+	/** The sheet's first row. Its room is kept while the distance is read. */
+	const accessRow = $derived(
+		showAccessControl ||
+			(!areaFrame &&
+				!!picture?.frame.item.access_key &&
+				results.indicatorVisible &&
+				!selectedFailed &&
+				!access.failed)
+	);
+	// The sheet at rest, in px: its frame, the row of the distance, and the legend's key
+	// over its title. The city is framed over the tallest, so no metric moves the camera.
+	const FRAME = 29;
+	const ACCESS_ROW = 54;
+	const LEGEND = 78;
+	const sheetHeight = $derived(
+		FRAME + LEGEND + (accessRow && hasLegend && !onItsSide.current ? ACCESS_ROW : 0)
+	);
+	/** The indicator's button, over the map where there is no side panel. */
+	const PICKER = 58;
+	const cover = $derived.by(() => {
+		if (!phone.current) return null;
+		const top = wide.current ? 0 : PICKER;
+		const bottom = FRAME + LEGEND + (onItsSide.current ? 0 : ACCESS_ROW);
+		// Too low a map to frame anything between them.
+		return { top, bottom: mapHeight && mapHeight - top - bottom < 100 ? 0 : bottom };
+	});
+	/** What stands at the top of a phone's map, clear of the map's buttons. */
+	const besideButtons = $derived(onItsSide.current ? 'left-3 right-44' : 'left-3 right-19');
 	let noticesHeight = $state(0);
 	const noticesRoom = $derived(noticesHeight ? `${noticesHeight + 8}px` : '0px');
 	/** The painted metric's distribution is on the map, where the access control
@@ -396,11 +445,91 @@
 	{#if accessHeadline}
 		<p
 			data-testid="legend-headline"
-			class={['phone:block mb-1.5 hidden min-h-12 text-xs', accessHeadline.reading && 'dim-late']}
+			class={['mb-2 min-h-10 text-sm', accessHeadline.reading && 'dim-late']}
 			aria-busy={accessHeadline.reading}
 		>
 			{accessHeadline.text}
 		</p>
+	{/if}
+{/snippet}
+
+<!-- How an access metric is read, while one is painted. -->
+{#snippet accessControl()}
+	{#if showAccessControl && controlled}
+		<AccessDistanceControl
+			{access}
+			mode={accessMode}
+			onMode={(mode) => {
+				accessMode = mode;
+				writeView();
+			}}
+			view={(accessMode === 'within' && access.answer?.view) || controlled.view}
+			tally={controlled.mode === 'distance' ? controlled.view.classes : null}
+			sheet={phone.current}
+			open={detailsOpen && keyed}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet legend()}
+	<!-- The legend: title, ⓘ, eye, opacity and the bar of colours; its class
+		 table is one click away. It stays when the surface is hidden: it is
+		 how the surface comes back. -->
+	{#if areaFrame}
+		<!-- No colours to key when the areas overlap: the map draws outlines. -->
+		{#if !areaFrame.summary.file_overlaps}
+			{const { label, unitLabel } = $derived(areaFrame.measure)}
+			{const words = $derived(access.legend ?? wordsOf(label, unitLabel))}
+			<div data-testid="areas-legend" class={card}>
+				<GraduatedLegend
+					{...phoneLegend}
+					scale={areaFrame.scale}
+					classes={areaTally(areas.rows, areaFrame.scale)}
+					title={words.title}
+					fullName={words.fullName}
+					format={words.format}
+					formatUnit={words.formatUnit}
+					countLabel={msg.legend_column_areas()}
+					reference={areas.reference}
+				/>
+			</div>
+		{/if}
+	{:else if selectedFailed}
+		<!-- The chosen indicator failed: said where its legend would be. The
+			 way to the reason is the run panel; Run again is the top bar's. -->
+		<div data-testid="indicator-failed" class={[card, 'flex items-start gap-2 text-xs']}>
+			<TriangleAlert class="text-destructive mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+			<span class="min-w-0 flex-1">
+				<span class="block font-medium">{msg.indicator_failed_title()}</span>
+				<button
+					type="button"
+					class="text-muted-foreground hover:text-foreground underline underline-offset-2"
+					onclick={currentRun.open}
+				>
+					{msg.indicator_failed_log()}
+				</button>
+			</span>
+		</div>
+	{:else if picture}
+		<!-- Opaque, so its small text keeps its contrast over any map (WCAG 1.4.3). -->
+		<div
+			data-testid="results-legend"
+			class={[card, 'transition-opacity', squares.switching && 'dim-late']}
+		>
+			<GraduatedLegend
+				{...phoneLegend}
+				{...picture.legend}
+				scale={picture.paint.scale}
+				classes={picture.classes}
+				counting={picture.counting}
+				benchmark={picture.frame.item.distribution?.target?.value ?? null}
+				visible={results.indicatorVisible}
+				opacity={surfaceOpacity.value}
+				onOpacity={(value) => surfaceOpacity.set(value)}
+				stale={selectedMark === 'stale'}
+				onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
+			/>
+		</div>
 	{/if}
 {/snippet}
 
@@ -453,13 +582,15 @@
 
 		<div
 			class="relative min-h-0 w-full min-w-0 flex-1"
+			bind:clientHeight={mapHeight}
+			style:--map-foot={phone.current && (hasLegend || accessRow) ? `${sheetHeight}px` : undefined}
 			data-tour={TOUR_ANCHORS.map}
 			{...{ [TOUR_RESULTS_ATTR]: results.metrics.length > 0 }}
 		>
 			{#if !wide.current}
 				<!-- Phone: the painted indicator, which opens the list's sheet. With no side
 					 panel and the sheet closed, it stands in for the tour's panel steps. -->
-				<div class="absolute top-3 right-14 left-3 z-20">
+				<div class="absolute top-3 right-3 left-3 z-20">
 					<div class="bg-card flex h-11.5 w-full items-center rounded-xl border shadow-md">
 						<div class="flex h-full min-w-0 flex-1" data-tour={TOUR_ANCHORS.rail}>
 							<button
@@ -507,6 +638,7 @@
 					manifestLayers={layerState.activeLayers}
 					manifestVersion={projectWorkspace.data?.prepared_layers.generation ?? null}
 					layerOpacity={surfaceOpacity.value}
+					{cover}
 					controls={layersControl}
 				/>
 				{#snippet failed(error, reset)}
@@ -514,21 +646,6 @@
 				{/snippet}
 			</svelte:boundary>
 
-			<!-- How an access metric is read, while one is painted. -->
-			{#if showAccessControl && controlled}
-				<AccessDistanceControl
-					{access}
-					mode={accessMode}
-					onMode={(mode) => {
-						accessMode = mode;
-						writeView();
-					}}
-					view={(accessMode === 'within' && access.answer?.view) || controlled.view}
-					tally={controlled.mode === 'distance' ? controlled.view.classes : null}
-					figureInLegend={!!accessHeadline}
-					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
-				/>
-			{/if}
 			<!-- How the residents are spread over the painted metric's values. It places
 				 itself, so its failure is placed here. -->
 			{#if distribution}
@@ -542,7 +659,15 @@
 						label: squares.label,
 						unit: squares.unit,
 						city: distribution.frame.city,
-						class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
+						class: phone.current
+							? [
+									'w-auto! translate-x-0! left-3!',
+									onItsSide.current ? 'right-44!' : 'right-19!',
+									!wide.current && 'top-16!'
+								]
+									.filter(Boolean)
+									.join(' ')
+							: ''
 					}}
 					failureTitle={msg.distribution_load_failed()}
 					failureClass="bg-card absolute inset-x-4 top-4 z-10 rounded-lg shadow-md max-sm:top-16"
@@ -556,14 +681,10 @@
 			<div
 				bind:clientHeight={noticesHeight}
 				class={[
-					'pointer-events-none absolute inset-x-3 z-10 flex flex-col items-center gap-2',
-					showAccessControl || distribution ? 'top-16' : 'top-4',
-					// On a phone the access bar has two lines (AccessDistanceControl).
-					showAccessControl
-						? 'max-sm:top-40 sm:pointer-coarse:top-28'
-						: distribution
-							? 'max-sm:top-28'
-							: 'max-sm:top-16'
+					'pointer-events-none absolute z-10 flex flex-col items-center gap-2',
+					phone.current ? besideButtons : 'inset-x-3',
+					distribution || (showAccessControl && !phone.current) ? 'top-16' : 'top-4',
+					distribution ? 'max-sm:top-28' : 'max-sm:top-16'
 				]}
 			>
 				<!-- First in the stack, where the distribution's chart goes otherwise. -->
@@ -610,78 +731,28 @@
 					/>
 				{/if}
 			</div>
-			<!-- The legend: title, ⓘ, eye, opacity and the bar of colours; its class
-				 table is one click away. It stays when the surface is hidden: it is
-				 how the surface comes back. -->
-			{#if areaFrame}
-				<!-- No colours to key when the areas overlap: the map draws outlines. -->
-				{#if !areaFrame.summary.file_overlaps}
-					{const { label, unitLabel } = $derived(areaFrame.measure)}
-					{const words = $derived(access.legend ?? wordsOf(label, unitLabel))}
-					<div
-						data-testid="areas-legend"
-						class={[
-							'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md',
-							phoneLegend
-						]}
-						style:--notices={noticesRoom}
-					>
-						{@render headlineSentence()}
-						<GraduatedLegend
-							scale={areaFrame.scale}
-							classes={areaTally(areas.rows, areaFrame.scale)}
-							title={words.title}
-							fullName={words.fullName}
-							format={words.format}
-							formatUnit={words.formatUnit}
-							countLabel={msg.legend_column_areas()}
-							reference={areas.reference}
-						/>
-					</div>
-				{/if}
-			{:else if selectedFailed}
-				<!-- The chosen indicator failed: said where its legend would be. The
-					 way to the reason is the run panel; Run again is the top bar's. -->
+			{#if !phone.current}
+				{@render accessControl()}
+				{@render legend()}
+			{:else if hasLegend || accessRow}
+				<!-- As high as it needs, up to the indicator's button and the notices under it. -->
 				<div
-					data-testid="indicator-failed"
-					class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 flex w-60 items-start gap-2 rounded-lg border p-2.5 text-xs shadow-md"
-				>
-					<TriangleAlert class="text-destructive mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-					<span class="min-w-0 flex-1">
-						<span class="block font-medium">{msg.indicator_failed_title()}</span>
-						<button
-							type="button"
-							class="text-muted-foreground hover:text-foreground underline underline-offset-2"
-							onclick={currentRun.open}
-						>
-							{msg.indicator_failed_log()}
-						</button>
-					</span>
-				</div>
-			{:else if picture}
-				<!-- Opaque, so its small text keeps its contrast over any map (WCAG 1.4.3). -->
-				<div
-					data-testid="results-legend"
+					data-testid="analysis-sheet"
 					class={[
-						'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity',
-						phoneLegend,
-						squares.switching && 'dim-late'
+						'bg-card text-card-foreground absolute inset-x-0 bottom-0 z-10 max-h-[max(100%-4.5rem-var(--notices),min(11rem,100%-4.5rem))] overflow-y-auto rounded-t-2xl border-t px-3.5 pb-2 shadow-lg',
+						accessRow && hasLegend && onItsSide.current && 'grid grid-cols-[5fr_3fr] gap-x-4'
 					]}
 					style:--notices={noticesRoom}
 				>
-					{@render headlineSentence()}
-					<GraduatedLegend
-						{...picture.legend}
-						scale={picture.paint.scale}
-						classes={picture.classes}
-						counting={picture.counting}
-						benchmark={picture.frame.item.distribution?.target?.value ?? null}
-						visible={results.indicatorVisible}
-						opacity={surfaceOpacity.value}
-						onOpacity={(value) => surfaceOpacity.set(value)}
-						stale={selectedMark === 'stale'}
-						onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
-					/>
+					<div class="col-span-full flex h-5 items-center justify-center" aria-hidden="true">
+						<span class="bg-muted-foreground/40 h-1 w-9 rounded-full"></span>
+					</div>
+					{#if accessRow}
+						<div class="mb-2.5 min-h-11">{@render accessControl()}</div>
+					{/if}
+					<!-- No colours to key: nothing opens, so the share is said at once. -->
+					{#if !keyed}{@render headlineSentence()}{/if}
+					{@render legend()}
 				</div>
 			{/if}
 		</div>

@@ -2703,7 +2703,9 @@ test('phone: the map takes the screen, a pill opens the list', async () => {
 		.element(screen.getByTestId('results-map'))
 		.toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 
-	await screen.getByRole('button', { name: /Details$/ }).click();
+	await topChip(screen)
+		.getByRole('button', { name: /Details$/ })
+		.click();
 	await expect.element(screen.getByRole('dialog', { name: 'Run details' })).toBeVisible();
 });
 
@@ -3088,17 +3090,55 @@ async function paintsWalk(screen: Screen) {
 	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
 }
 
-// Which of the two shows, by width and pointer, is the touch-targets spec's to say.
-test('the headline figure is said in the legend too, for the phone layout', async () => {
+test('phone: one sheet has the distance and the colour key, and Details opens the rest', async () => {
+	await page.viewport(375, 812);
+	onTestFinished(() => page.viewport(1280, 800));
 	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
+	const sheet = screen.getByTestId('analysis-sheet');
+	await expect.element(sheet.getByRole('button', { name: '50 m more' })).toBeVisible();
+	const legend = sheet.getByTestId('results-legend');
+	await expect.element(legend.getByText('Residents within 500 m (%)')).toBeVisible();
+	expect(screen.getByTestId('legend-headline').query()).toBeNull();
+	expect(sheet.getByRole('slider').query()).toBeNull();
+
+	await legend.getByRole('button', { name: 'Details' }).click();
 	await expect
-		.element(screen.getByTestId('results-legend').getByTestId('legend-headline'))
+		.element(legend.getByTestId('legend-headline'))
 		.toHaveTextContent(
 			'50.0% of residents live within 500 m (about 6 min on foot) of the nearest bar, walking along streets.'
 		);
+	await expect
+		.element(sheet.getByRole('slider', { name: /^Walking distance/ }))
+		.toBeInTheDocument();
+	// Hidden from the sheet, the layer comes back from it.
+	const shown = legend.getByRole('switch', { name: 'Show on the map' });
+	await shown.click();
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-visible', 'false');
+	await shown.click();
+	await expect.element(map).toHaveAttribute('data-visible', 'true');
+
 	await choice(screen, 'Distance').click();
 	await expect.element(screen.getByTestId('legend-headline')).not.toBeInTheDocument();
+	await expect.element(legend.getByRole('button', { name: 'Close' })).toBeVisible();
+	await legend.getByRole('button', { name: 'Close' }).click();
+	expect(sheet.getByRole('slider').query()).toBeNull();
+});
+
+test('phone: a metric without a distance has the sheet without its row', async () => {
+	await page.viewport(375, 812);
+	onTestFinished(() => page.viewport(1280, 800));
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const sheet = screen.getByTestId('analysis-sheet');
+	await sheet.getByRole('button', { name: 'Details' }).click();
+	expect(sheet.getByRole('radiogroup').query()).toBeNull();
+	expect(sheet.getByRole('slider').elements()).toHaveLength(1);
+	await expect.element(sheet.getByRole('slider', { name: 'Layer opacity' })).toBeInTheDocument();
 });
 
 test('choosing Distance paints the walking distance, and the address says so', async () => {

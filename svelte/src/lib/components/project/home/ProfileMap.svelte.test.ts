@@ -168,6 +168,27 @@ test('draws the walk in the classes of Analysis, and one past the search in the 
 	await expect.element(screen.getByText(/The middle walking distance/)).toBeVisible();
 });
 
+test('on a phone the legend is one line under the map, before and after it is read', async () => {
+	const [width, height] = [window.innerWidth, window.innerHeight];
+	onTestFinished(() => page.viewport(width, height));
+	await page.viewport(375, 812);
+	const screen = await mount({ wide: false, raster: { ...ready(null), state: 'pending' } });
+	const legend = screen.getByTestId('profile-legend');
+	await expect.element(legend.getByText('Walking distance (km)')).toBeVisible();
+	// The row and the line over it.
+	const high = () => legend.element().getBoundingClientRect().height;
+	expect(high()).toBe(45);
+	await screen.rerender({ raster: ready(url('distance')) });
+	const row = legend.getByRole('button', { name: 'Walking distance (km)' });
+	await expect.element(row).toHaveAttribute('aria-expanded', 'false');
+	expect(high()).toBe(45);
+	expect(legend.getByRole('button').elements()).toHaveLength(1);
+	await row.click();
+	await expect.element(legend.getByText('Walk to the nearest food market')).toBeVisible();
+	await expect.element(legend.getByText(/The middle walking distance/)).toBeVisible();
+	expect(high()).toBeGreaterThan(200);
+});
+
 test('a search past the last limit is said with the classes', async () => {
 	const raster = known(url('distance'), { own: walkTo(3000) });
 	const screen = await mount({ raster });

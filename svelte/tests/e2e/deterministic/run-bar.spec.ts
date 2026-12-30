@@ -74,7 +74,8 @@ for (const [width, height] of [
 		await page.route('**/api/v1/workflow-runs/*', (route) => route.fulfill({ json: state }));
 
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-		const chip = page.getByRole('button', { name: /Details$/ });
+		// On a phone the map's sheet has a Details button too.
+		const chip = page.getByRole('banner').getByRole('button', { name: /Details$/ });
 		await expect(chip).toHaveAccessibleName('Up to date Details');
 		const rest = await shape(page);
 		expect(rest).not.toBeNull();

@@ -16,7 +16,7 @@ const base = {
 	moreLabel: 'More'
 };
 
-const setup = async (over: Partial<typeof base> = {}) => {
+const setup = async (over: Partial<typeof base & { sheet: boolean; open: boolean }> = {}) => {
 	const onCommit = vi.fn();
 	const screen = await render(MapRangeControl, { ...base, ...over, onCommit });
 	const thumb = document.querySelector<HTMLElement>('[role="slider"]')!;
@@ -44,7 +44,7 @@ afterEach(() => vi.useRealTimers());
 
 describe('MapRangeControl', () => {
 	it('keeps focus on a step button at the end, and sends nothing from there', async () => {
-		const { onCommit } = await setup({ value: 150 });
+		const { onCommit } = await setup({ value: 150, sheet: true, open: true });
 		const less = document.querySelector<HTMLButtonElement>('[aria-label="Less"]')!;
 		less.focus();
 		less.click();
@@ -143,8 +143,7 @@ describe('MapRangeControl', () => {
 		await setup({ explanation: '' });
 		expect(document.querySelector('[data-slot="popover-trigger"]')).toBeNull();
 		const control = document.querySelector<HTMLElement>('[data-slot="map-range-control"]')!;
-		// The phone's step buttons are not shown here.
-		expect(control.querySelector('button:not([data-slot="button"])')).toBeNull();
+		expect(control.querySelector('button')).toBeNull();
 		expect(control.textContent).toContain('26.5 %');
 	});
 
@@ -152,7 +151,7 @@ describe('MapRangeControl', () => {
 		await setup();
 		const control = document.querySelector<HTMLElement>('[data-slot="map-range-control"]')!;
 		expect(control.textContent!.replace(/\s+/g, ' ').trim()).toBe('600 m · 8 min 26.5 %');
-		expect(control.querySelector('svg:not(button svg), img')).toBeNull();
+		expect(control.querySelector('svg, img')).toBeNull();
 		// Track children: the slider plus one dot per stop, nothing else.
 		const dots = control.querySelectorAll('[data-stop]');
 		expect(dots).toHaveLength(5);
