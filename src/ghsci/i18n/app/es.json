@@ -145,6 +145,8 @@
 	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.summary": "Personas que viven en la quinta parte más vulnerable de la ciudad.",
 	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.unit_label": "% de personas",
 	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.grid_unit_label": "más vulnerable (0 o 100)",
+	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.binary_yes": "Más vulnerables",
+	"metric.pct_urban_heat_guhvi_class_5_most_vulnerable.binary_no": "Otras zonas",
 	"metric.sp_access_large_public_green_space_score.short_label": "Grande y verde",
 	"metric.all_cities_walkability_below_median.short_label": "Por debajo de la mediana",
 	"metric.z_local_daily_living.short_label": "Servicios cotidianos comparados",

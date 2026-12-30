@@ -6,6 +6,9 @@ the people at each value explains the figure beside it. The rule leaves out a sh
 of people (its squares are yes/no), a figure measured over land (population
 density, green cover) and a metric with no city figure.
 
+:func:`yes_no_slugs` says which squares are yes/no, for the map's legend. Not every
+share of people is one: a square's access score is the average of its street points.
+
 It is derived from the published catalog, and lives here rather than in
 ``ghsci.indicators`` because an edit there puts every stored result out of date.
 """
@@ -63,6 +66,33 @@ def metric_distributions() -> dict[str, MetricDistribution]:
     return found
 
 
+@lru_cache(maxsize=1)
+def yes_no_slugs() -> frozenset[str]:
+    """The published grid results where every square with a value holds 100 or 0.
+
+    The rule is structural, inferred from the metric's shape and not from its values: a
+    test of the square's own values (composite, nothing grouped into it) scored 0 to
+    100. A new ungrouped 0 to 100 composite must be checked against the pinned list in
+    ``test_the_metrics_whose_squares_are_yes_or_no``."""
+    from ghsci.indicators.idl import IndicatorResultInput
+    from ghsci.indicators.metrics import published_metrics
+    from ghsci.indicators.registry import indicator_registry
+
+    specs = {spec.slug: spec for spec in indicator_registry.all_specs()}
+    return frozenset(
+        grain.slug
+        for metric in published_metrics()
+        for grain in metric.grains
+        if grain.grain == "grid_cell"
+        and (spec := specs[grain.slug]).computation_kind == "composite"
+        and spec.unit == "score_0_100"
+        and not any(
+            isinstance(given, IndicatorResultInput) and given.grouped_by
+            for given in spec.inputs.values()
+        )
+    )
+
+
 def _targets() -> dict[str, DistributionTarget]:
     from ghsci.indicators.builtins.composites import REFERENCE_FLAGS
 
@@ -84,4 +114,9 @@ def _targets() -> dict[str, DistributionTarget]:
     return targets
 
 
-__all__ = ["DistributionTarget", "MetricDistribution", "metric_distributions"]
+__all__ = [
+    "DistributionTarget",
+    "MetricDistribution",
+    "metric_distributions",
+    "yes_no_slugs",
+]

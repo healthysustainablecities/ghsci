@@ -48,7 +48,11 @@
 	/** A known cause has a title; of any other, only the steps are known. */
 	function title(steps: FailedStep[], shown: FailurePresentation): string {
 		const [step] = steps;
-		if (step.from_run_root || (shown.action !== 'retry' && step.incident_id !== null))
+		if (
+			step.from_run_root ||
+			step.error_code === 'earth_engine_unavailable' ||
+			(shown.action !== 'retry' && step.incident_id !== null)
+		)
 			return shown.title;
 		return steps.length > 1
 			? m.problem_steps_failed({ count: steps.length })
@@ -62,13 +66,28 @@
 		});
 	}
 
+	/** The first step's lines, then each other error of its block under its own step and
+	 *  incident. */
+	function detailsOf(steps: FailedStep[]): string[] {
+		const [first, ...rest] = steps;
+		const lines = technicalDetails(first, root);
+		for (const [index, step] of rest.entries()) {
+			// Said already by an earlier step of the block.
+			if (steps.findIndex((s) => s.technical_summary === step.technical_summary) <= index) continue;
+			lines.push(
+				...technicalDetails(step, null).filter((line) => !line.startsWith('Error code: '))
+			);
+		}
+		return lines;
+	}
+
 	let confirming = $state(false);
 </script>
 
 {#each causes as steps (steps[0].task_id)}
 	{const shown = $derived(failurePresentation(steps[0]))}
 	{const heading = $derived(title(steps, shown))}
-	{const details = $derived(technicalDetails(steps[0], root))}
+	{const details = $derived(detailsOf(steps))}
 	<div
 		data-testid="run-problem"
 		class={[
@@ -78,7 +97,8 @@
 	>
 		<p class={['font-medium', phase.status === 'failed' && 'text-destructive']}>{heading}</p>
 		{#if shown.message}<p class="break-words">{shown.message}</p>{/if}
-		{#if steps.length > 1 || heading === shown.title}
+		<!-- Only "This step failed: {step}" already names the step. -->
+		{#if steps.length > 1 || heading !== m.problem_step_failed({ step: stepName(steps[0]) })}
 			<p class="text-muted-foreground text-xs">{stepList(steps)}</p>
 		{/if}
 

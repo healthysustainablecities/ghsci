@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { legendClasses, legendLimits } from './legend';
-import { fixedScaleFor } from './fixedScales';
+import { legendClasses, legendLimits, legendRule } from './legend';
+import { classedScale, fixedScaleFor, yesNoScale } from './fixedScales';
 import { choroplethScale, type ChoroplethScale } from './scale';
+import { formatHeadline, formatNumber } from '#lib/utils.js';
 
 const SCALE: ChoroplethScale = { breaks: [20, 40], colors: ['a', 'b', 'c'], min: 0, max: 100 };
+const RAMP = ['#440154', '#3b518b', '#21918c', '#5ec962', '#fde725'];
 
 describe('legendClasses', () => {
 	it('is one row per class, low to high, each spanning its breaks', () => {
@@ -150,5 +152,110 @@ describe('legendLimits', () => {
 			{ at: 2.5, text: '3–4' }
 		]);
 		expect(limits({ breaks: [], colors: ['z'], min: 5, max: 5 })).toEqual([{ at: 0.5, text: '5' }]);
+	});
+});
+
+describe('legendRule', () => {
+	const five = (method: 'equal' | 'quantile', values: number[], whole = false) =>
+		legendRule(choroplethScale(values, { method, classes: 5 }, RAMP, undefined, whole));
+	const spread = Array.from({ length: 100 }, (_, i) => i + 1);
+
+	it('gives the step of equal classes, and none where the steps differ', () => {
+		expect(five('equal', [0, 1])).toEqual({ method: 'equal', step: 0.2 });
+		// Whole numbers move each break up to the next one: 2, 3, 5, 6 of 0 to 7.
+		expect(five('equal', [0, 7], true)).toBeNull();
+		expect(five('equal', [3, 3])).toBeNull();
+	});
+
+	it('says nothing of classes that are one whole value each', () => {
+		// The heat classes, 1 to 5, and the Overview's count of daily needs, 0 to 3.
+		const heat = classedScale([], fixedScaleFor(null, [0.5, 5.5]), () => RAMP);
+		const needs = classedScale(
+			[],
+			{
+				domain: [-0.5, 3.5],
+				classification: { method: 'equal', classes: 4 },
+				ends: { whole: true }
+			},
+			() => RAMP.slice(1)
+		);
+		expect([legendRule(heat), legendRule(needs)]).toEqual([null, null]);
+		// A step of 1 between values that are not whole numbers is still said.
+		expect(five('equal', [0, 5])).toEqual({ method: 'equal', step: 1 });
+	});
+
+	it('claims equal counts only where the classes hold them', () => {
+		expect(five('quantile', spread)).toEqual({ method: 'quantile' });
+		// The zeros get a class of their own, larger than the others.
+		expect(five('quantile', [...Array(50).fill(0), ...spread])).toBeNull();
+		// Ties leave fewer classes.
+		expect(five('quantile', [...spread, ...Array(100).fill(100)])).toBeNull();
+		// Ties that leave every break, in the middle and at the top.
+		const seventy = spread.slice(0, 70);
+		expect(five('quantile', [...seventy, ...Array(30).fill(35)])).toBeNull();
+		expect(five('quantile', [...seventy, ...Array(30).fill(60.5)])).toBeNull();
+		// Whole numbers that do fill the classes alike.
+		expect(five('quantile', spread, true)).toEqual({ method: 'quantile' });
+	});
+});
+
+describe('the limits of a quantile scale', () => {
+	const scale = (values: number[]) =>
+		choroplethScale(values, { method: 'quantile', classes: 2 }, RAMP);
+
+	it('are written with two decimals at most', () => {
+		expect(legendLimits(scale([0, 0.0988, 1]), String).map((one) => one.text)).toEqual([
+			'0',
+			'0.1',
+			'1'
+		]);
+	});
+
+	it('keep their decimals where two would write two of them alike', () => {
+		expect(legendLimits(scale([0.101, 0.104, 0.5]), String).map((one) => one.text)).toEqual([
+			'0.101',
+			'0.104',
+			'0.5'
+		]);
+	});
+});
+
+describe('limits that would read alike', () => {
+	const texts = (scale: ChoroplethScale, format: (value: number) => string) =>
+		legendLimits(scale, format).map((one) => one.text);
+	const scale = (min: number, stop: number, max: number): ChoroplethScale => ({
+		breaks: [stop],
+		colors: ['a', 'b'],
+		min,
+		max,
+		method: 'equal'
+	});
+
+	it('are written with more digits', () => {
+		expect(texts(scale(1234, 1236, 5000), formatHeadline)).toEqual(['1,234', '1,236', '5,000']);
+	});
+
+	it('write nothing but zero as zero', () => {
+		const coarse = (value: number) => formatNumber(value, { maximumFractionDigits: 1 });
+		expect(texts(scale(0.004, 0.5, 1), coarse)).toEqual(['0.004', '0.5', '1']);
+		expect(texts(scale(-0.004, 0.5, 1), coarse)).toEqual(['-0.004', '0.5', '1']);
+	});
+});
+
+describe('yesNoScale', () => {
+	const scale = yesNoScale(() => RAMP, {});
+
+	it('is two classes in the first and last colour of the ramp, with no rule line', () => {
+		expect(scale.colors).toEqual([RAMP[0], RAMP[4]]);
+		expect(scale.breaks).toEqual([50]);
+		expect(legendRule(scale)).toBeNull();
+	});
+
+	it('keeps both classes of a map where every square is no', () => {
+		const rows = legendClasses(scale, { breaks: [50], cells: [7, 0], population: [90, 0] });
+		expect(rows.map((row) => [row.color, row.cells, row.share])).toEqual([
+			[RAMP[0], 7, 1],
+			[RAMP[4], 0, 0]
+		]);
 	});
 });

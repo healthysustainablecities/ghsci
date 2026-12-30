@@ -38,7 +38,7 @@
 	import { settingLink } from '#lib/settings/registry.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
-	import { missingResults } from '#lib/workflow/runStatus.js';
+	import { figuresOutdated, missingResults } from '#lib/workflow/runStatus.js';
 	import { activePhase } from '#lib/workflow/phase.js';
 	import { formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -131,7 +131,7 @@
 	const cityLine = $derived(factTexts(cityFigures));
 	const cfg = $derived(projectStore.config);
 	// Anything to say before the figures: why they are out of date, or what a run does to them.
-	const bannered = $derived(running || analysis?.overall_status !== 'current');
+	const bannered = $derived(figuresOutdated(analysis, running));
 
 	/** What the last run could not make, though it finished: no other word on the page
 	 *  would say that a chapter is absent for that reason. */

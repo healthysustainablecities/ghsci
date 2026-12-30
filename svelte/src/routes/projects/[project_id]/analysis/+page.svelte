@@ -49,7 +49,8 @@
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import type { AccessMode } from '#lib/api/access.js';
-	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
+	import { projectWorkspaceQuery, resultVersion } from '#lib/api/workspace.js';
+	import { figuresOutdated } from '#lib/workflow/runStatus.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import { areaTally } from '#lib/components/analysis/areaModel.js';
 	import { nextShown } from '#lib/components/layers/surfaces.js';
@@ -303,7 +304,7 @@
 	const selectedFailed = $derived(selectedMark === 'failed');
 	/** On a phone the legend says the share within the chosen distance, and the control no
 	 *  longer does. Null without a legend card to say it in: the control keeps it. */
-	const headline = $derived.by(() => {
+	const accessHeadline = $derived.by(() => {
 		const legend = areaFrame ? !areaFrame.summary.file_overlaps : !!picture && !selectedFailed;
 		const answer = access.answer;
 		if (!legend || !showAccessControl || accessMode !== 'within' || answer?.mode !== 'within')
@@ -334,6 +335,20 @@
 			? picture
 			: null
 	);
+	/** A painted metric with a whole-city figure and no distribution to chart says it
+	 *  in a sentence. An access metric has its own control instead. */
+	const headline = $derived.by(() => {
+		if (!picture?.metric?.regionSlug || areas.published || selectedFailed) return null;
+		if (!results.indicatorVisible) return null;
+		const { distribution, access_key, result_set_id } = picture.frame.item;
+		// Squares of replaced results stay up while a run writes the new ones; the
+		// figures published by then are not theirs.
+		const published = projectWorkspace.data?.map_indicators.items;
+		if (!published?.some((item) => item.result_set_id === result_set_id)) return null;
+		const version = resultVersion(projectWorkspace.data?.city_indicators.items);
+		if (distribution || access_key || !version) return null;
+		return { metricKey: picture.metric.key, version };
+	});
 </script>
 
 <svelte:head><title>{msg.analysis_page_title()}</title></svelte:head>
@@ -377,13 +392,13 @@
 {/snippet}
 
 {#snippet headlineSentence()}
-	{#if headline}
+	{#if accessHeadline}
 		<p
 			data-testid="legend-headline"
-			class={['phone:block mb-1.5 hidden text-xs', headline.reading && 'dim-late']}
-			aria-busy={headline.reading}
+			class={['phone:block mb-1.5 hidden text-xs', accessHeadline.reading && 'dim-late']}
+			aria-busy={accessHeadline.reading}
 		>
-			{headline.text}
+			{accessHeadline.text}
 		</p>
 	{/if}
 {/snippet}
@@ -509,7 +524,7 @@
 					}}
 					view={(accessMode === 'within' && access.answer?.view) || controlled.view}
 					tally={controlled.mode === 'distance' ? controlled.view.classes : null}
-					figureInLegend={!!headline}
+					figureInLegend={!!accessHeadline}
 					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
 				/>
 			{/if}
@@ -550,6 +565,22 @@
 							: 'max-sm:top-16'
 				]}
 			>
+				<!-- First in the stack, where the distribution's chart goes otherwise. -->
+				{#if headline}
+					<DeferredComponent
+						load={() => import('#lib/components/results/MetricHeadline.svelte')}
+						props={{
+							projectId: projectStore.id,
+							...headline,
+							config: projectStore.config ?? {},
+							outdated: figuresOutdated(analysisState.data, !!run?.running)
+						}}
+						failureTitle={msg.distribution_load_failed()}
+						failureClass="bg-card pointer-events-auto rounded-lg shadow-md"
+					>
+						{#snippet pending()}{/snippet}
+					</DeferredComponent>
+				{/if}
 				{#if results.refreshing && !areaFrame && results.indicatorVisible}
 					<MapNotice message={msg.analysis_previous_results()} />
 				{/if}

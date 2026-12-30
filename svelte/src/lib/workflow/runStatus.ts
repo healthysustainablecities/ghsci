@@ -25,6 +25,11 @@ export function isRunActive(
 	);
 }
 
+/** Whether figures on screen may not be those of the settings: a run is going, or
+ *  the project is not current. */
+export const figuresOutdated = (analysis: Analysis | null | undefined, running: boolean): boolean =>
+	running || analysis?.overall_status !== 'current';
+
 /** What the next run would update and check, from the parts that are out of date. */
 export function runAffected(analysis: Analysis | null | undefined): string {
 	return affectedLine(

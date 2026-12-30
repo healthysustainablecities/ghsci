@@ -22,12 +22,13 @@
 	import {
 		legendClasses,
 		legendLimits,
+		legendRule,
 		type ChoroplethScale,
 		type ClassTally
 	} from '#lib/choropleth/index.js';
 	import { HelpHint } from '#lib/components/ui/help-hint/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { cn, compact, formatHeadline } from '#lib/utils.js';
+	import { cn, compact, formatHeadline, formatNumber } from '#lib/utils.js';
 	import { benchmarkMark } from './benchmark.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 	import { shareText, wholePercent } from './shareText.js';
@@ -40,6 +41,7 @@
 		formatUnit = format,
 		formatBar = format,
 		notes = [],
+		gridNote = null,
 		classes = null,
 		counting = false,
 		about = null,
@@ -65,6 +67,8 @@
 		formatBar?: (value: number) => string;
 		/** What the colours leave unsaid; shown with the classes. */
 		notes?: string[];
+		/** The grid the values were measured on, where it is not the map's; always shown. */
+		gridNote?: string | null;
 		/** Each class's cells and people; null until counted, or if they cannot be. */
 		classes?: ClassTally | null;
 		/** The counts are on their way: the table is busy until they land. */
@@ -91,6 +95,7 @@
 	const counted = $derived(counting || rows.some((row) => row.cells !== null));
 	const shared = $derived(counting || rows.some((row) => row.share !== null));
 	const limits = $derived(legendLimits(scale, formatBar));
+	const rule = $derived(legendRule(scale));
 	const mark = $derived(benchmark === null ? null : benchmarkMark(benchmark, scale));
 	const along = (at: number) => `${(at / rows.length) * 100}%`;
 	let expanded = $state(false);
@@ -103,6 +108,11 @@
 	const aboutLines = $derived(
 		about ? [about.detail, about.basis, stale && m.legend_stale_note()].filter(Boolean) : []
 	);
+	/** A map of yes and no is its two rows: always open, with no bar of limits, the
+	 *  "yes" row first. */
+	const answers = $derived(scale.answers);
+	const open = $derived(expanded || !!answers);
+	const listed = $derived(answers ? rows.toReversed() : rows);
 </script>
 
 {#snippet opacityControl(set: (value: number) => void, value: number)}
@@ -229,58 +239,74 @@
 			{@render opacityControl(onOpacity, opacity)}
 		</div>
 	{/if}
-	<!-- Class colours, in order — identical to the map's `step` ramp. Faded while
-		 the layer is hidden, when they key nothing on screen. Outlined, as the palest
-		 class hardly shows on a light card. -->
-	<div class={['relative pt-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
-		{#if mark}
-			<span
-				class="border-t-foreground absolute -top-0.5 size-0 -translate-x-1/2 border-4 border-b-0 border-transparent"
-				style:left={along(mark.at)}
-				data-testid="legend-benchmark"
-			></span>
-		{/if}
-		<div class="outline-muted-foreground flex h-2.5 outline" data-testid="legend-bar">
-			<PaletteSwatches colors={scale.colors} />
-		</div>
-		<span class="bg-muted-foreground absolute top-0 left-0 h-4.5 w-px" data-legend-end></span>
-		<span class="bg-muted-foreground absolute top-0 right-0 h-4.5 w-px" data-legend-end></span>
-		<div class="text-muted-foreground relative h-5 text-2xs tabular-nums">
-			{#if !scale.whole}
-				{#each scale.breaks as _, index (index)}
-					<span
-						class="bg-muted-foreground absolute top-0 h-1 w-px -translate-x-1/2"
-						style:left={along(index + 1)}
-					></span>
-				{/each}
-			{/if}
-			{#each limits as { at, text } (at)}
+	{#if !answers}
+		<!-- Class colours, in order — identical to the map's `step` ramp. Faded while
+			 the layer is hidden, when they key nothing on screen. Outlined, as the palest
+			 class hardly shows on a light card. -->
+		<div class={['relative pt-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
+			{#if mark}
 				<span
-					class={[
-						'absolute top-1 whitespace-nowrap',
-						at === rows.length ? '-translate-x-full' : at > 0 && '-translate-x-1/2'
-					]}
-					style:left={along(at)}
-					data-legend-limit
-				>
-					{text}
-				</span>
-			{/each}
+					class="border-t-foreground absolute -top-0.5 size-0 -translate-x-1/2 border-4 border-b-0 border-transparent"
+					style:left={along(mark.at)}
+					data-testid="legend-benchmark"
+				></span>
+			{/if}
+			<div class="outline-muted-foreground flex h-2.5 outline" data-testid="legend-bar">
+				<PaletteSwatches colors={scale.colors} />
+			</div>
+			<span class="bg-muted-foreground absolute top-0 left-0 h-4.5 w-px" data-legend-end></span>
+			<span class="bg-muted-foreground absolute top-0 right-0 h-4.5 w-px" data-legend-end></span>
+			<div class="text-muted-foreground relative h-5 text-2xs tabular-nums">
+				{#if !scale.whole}
+					{#each scale.breaks as _, index (index)}
+						<span
+							class="bg-muted-foreground absolute top-0 h-1 w-px -translate-x-1/2"
+							style:left={along(index + 1)}
+						></span>
+					{/each}
+				{/if}
+				{#each limits as { at, text } (at)}
+					<span
+						class={[
+							'absolute top-1 whitespace-nowrap',
+							at === rows.length ? '-translate-x-full' : at > 0 && '-translate-x-1/2'
+						]}
+						style:left={along(at)}
+						data-legend-limit
+					>
+						{text}
+					</span>
+				{/each}
+			</div>
 		</div>
-	</div>
+	{/if}
 	{#if mark}
 		<p class="text-muted-foreground text-2xs tabular-nums">{mark.label}</p>
 	{/if}
 	{#if reference}
 		<p class="text-muted-foreground text-2xs tabular-nums">{reference}</p>
 	{/if}
-	{@render classesToggle()}
-	{#if expanded && !title.startsWith(fullName)}
+	{#if rule}
+		<p class="text-muted-foreground text-2xs">
+			{rule.method === 'equal'
+				? m.legend_rule_equal_steps({
+						step: formatNumber(rule.step, { maximumSignificantDigits: 3 })
+					})
+				: m.legend_rule_equal_counts()}
+		</p>
+	{/if}
+	{#if gridNote}
+		<p class="text-muted-foreground text-2xs">{gridNote}</p>
+	{/if}
+	{#if !answers}
+		{@render classesToggle()}
+	{/if}
+	{#if open && !title.startsWith(fullName)}
 		<p class="text-muted-foreground text-2xs">{fullName}</p>
 	{/if}
 	<!-- Hidden by its wrapper: a table takes no height under its rows', so `sr-only` on it
 		 left it hanging below the map, and the page scrolled by as much. -->
-	<div class={[!expanded && 'sr-only']}>
+	<div class={[!open && 'sr-only']}>
 		<table
 			class={['w-full text-2xs tabular-nums transition-opacity', !visible && 'opacity-40']}
 			aria-label={m.legend_table_label({ label: fullName })}
@@ -288,7 +314,9 @@
 		>
 			<thead class="text-muted-foreground text-2xs">
 				<tr>
-					<th scope="col" class="pb-0.5 text-left font-medium">{m.legend_column_value()}</th>
+					<th scope="col" class="pb-0.5 text-left font-medium">
+						{answers ? m.legend_column_area() : m.legend_column_value()}
+					</th>
 					{#if counted}
 						<th scope="col" class="pb-0.5 text-right font-medium">
 							{countLabel ?? m.legend_column_cells()}
@@ -302,7 +330,7 @@
 				</tr>
 			</thead>
 			<tbody>
-				{#each rows as row, index (index)}
+				{#each listed as row, index (index)}
 					{const high = $derived(formatUnit(row.high))}
 					<tr>
 						<th scope="row" class="py-px text-left font-normal whitespace-nowrap">
@@ -312,7 +340,11 @@
 									style:background-color={row.color}
 									aria-hidden="true"
 								></span>
-								{#if row.open === 'below'}
+								{#if answers}
+									{row.low === 0
+										? (answers.no ?? m.legend_binary_no())
+										: (answers.yes ?? m.legend_binary_yes())}
+								{:else if row.open === 'below'}
 									<span aria-hidden="true">&lt;{high}</span>
 									<span class="sr-only">{m.distribution_under({ value: high })}</span>
 								{:else if row.open}
@@ -345,7 +377,7 @@
 			</tbody>
 		</table>
 	</div>
-	{#if expanded}
+	{#if open}
 		{#each notes as note (note)}
 			<p class="text-muted-foreground text-2xs">{note}</p>
 		{/each}

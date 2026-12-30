@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import socket
+import threading
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -202,6 +205,121 @@ def test_a_dropped_connection_is_retried_then_named(
     with pytest.raises(EarthEngineUnavailable, match="ConnectionResetError"):
         earth_engine_client.computed(object(), _GRID)
     assert count["n"] == EE_RETRY.max_attempts
+
+
+@pytest.fixture
+def silent_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[socket.socket]]:
+    """Earth Engine as a server that takes each request and never answers; yields
+    the connections it took. The library itself is real."""
+    from google.auth.credentials import AnonymousCredentials
+
+    taken: list[socket.socket] = []
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def accept() -> None:
+            while True:
+                try:
+                    taken.append(server.accept()[0])
+                except OSError:
+                    return
+
+        threading.Thread(target=accept, daemon=True).start()
+        url = f"http://127.0.0.1:{server.getsockname()[1]}"
+        monkeypatch.setattr(ee.data, "DEFAULT_CLOUD_API_BASE_URL", url)
+        monkeypatch.setattr(
+            ee, "ServiceAccountCredentials", lambda *a, **k: AnonymousCredentials()
+        )
+        ee.Reset()
+        yield taken
+        ee.Reset()
+    for connection in taken:
+        connection.close()
+
+
+def test_a_server_that_never_answers_ends_the_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, silent_server: list[socket.socket]
+) -> None:
+    """Djibouti's vegetation step waited 50 minutes on a request with no time limit.
+    One wait per attempt: the library's own retries would multiply them."""
+    monkeypatch.setattr(earth_engine_client, "REQUEST_LIMIT_SECONDS", 0.2)
+    _settings(monkeypatch, project="p", key=_key_file(tmp_path))
+    raised: list[BaseException] = []
+
+    def start() -> None:
+        try:
+            earth_engine_client.connect()
+        except EarthEngineUnavailable as exc:
+            raised.append(exc)
+
+    # In a thread, so that a missing limit fails this test instead of hanging it.
+    waiting = threading.Thread(target=start, daemon=True)
+    waiting.start()
+    waiting.join(timeout=20)
+
+    assert not waiting.is_alive(), "the request is still waiting"
+    assert "TimeoutError" in str(raised[0])
+    assert len(silent_server) == earth_engine_client.EE_RETRY.max_attempts
+
+
+@pytest.mark.parametrize(
+    ("status", "message", "tried"),
+    [
+        (503, "The service is currently unavailable.", EE_RETRY.max_attempts),
+        (502, "Bad Gateway", EE_RETRY.max_attempts),
+        (403, "Rate Limit Exceeded", EE_RETRY.max_attempts),
+        (403, "Caller does not have permission", 1),
+        (400, "Image.select: no such band", 1),
+    ],
+)
+def test_a_failing_service_is_retried_and_a_refusal_is_not(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    status: int,
+    message: str,
+    tried: int,
+) -> None:
+    """The library's message leaves out the HTTP status, and its own retries, which
+    read it, are off."""
+    import httplib2
+    from googleapiclient.errors import HttpError
+
+    _fake_ee(monkeypatch)
+    _settings(monkeypatch, project="p", key=_key_file(tmp_path))
+    count = {"n": 0}
+
+    class Call:
+        def execute(self, num_retries: int = 0) -> bytes:
+            count["n"] += 1
+            body = json.dumps({"error": {"message": message}}).encode()
+            raise HttpError(httplib2.Response({"status": status}), body)
+
+    monkeypatch.setattr(
+        ee.data, "computePixels", lambda _: ee.data._execute_cloud_call(Call())
+    )
+    with pytest.raises(EarthEngineUnavailable, match=message):
+        earth_engine_client.computed(object(), _GRID)
+    assert count["n"] == tried
+
+
+def test_no_new_attempt_starts_once_the_retry_time_is_spent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_ee(monkeypatch)
+    _settings(monkeypatch, project="p", key=_key_file(tmp_path))
+    clock = {"now": 0.0}
+    monkeypatch.setattr(earth_engine_client, "monotonic", lambda: clock["now"])
+    count = {"n": 0}
+
+    def compute_pixels(_request: dict[str, Any]) -> bytes:
+        count["n"] += 1
+        clock["now"] += earth_engine_client.REQUEST_LIMIT_SECONDS
+        raise TimeoutError("read timed out")
+
+    monkeypatch.setattr(ee.data, "computePixels", compute_pixels)
+    with pytest.raises(EarthEngineUnavailable, match="read timed out"):
+        earth_engine_client.computed(object(), _GRID)
+    # 6, 12, 18 and 24 minutes: the fourth ends past the 20 allowed.
+    assert count["n"] == 4
 
 
 def test_only_value_bands_lose_no_data(monkeypatch: pytest.MonkeyPatch) -> None:
