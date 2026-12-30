@@ -10,6 +10,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { FieldError } from '#lib/components/ui/field-error/index.js';
+	import { HelpHint } from '#lib/components/ui/help-hint/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { cn } from '#lib/utils.js';
 
@@ -19,6 +20,7 @@
 	let {
 		id = uid,
 		label,
+		about,
 		hint,
 		error,
 		inline = false,
@@ -29,6 +31,8 @@
 	}: {
 		id?: string;
 		label: string;
+		/** An explanation behind an info button beside the name. */
+		about?: string;
 		hint?: string;
 		error?: string | null;
 		/** The control at the end of the label's line, as for a switch. */
@@ -65,7 +69,10 @@
 		{#if group}
 			<p id="{id}-label" class="text-sm leading-none font-medium">{label}</p>
 		{:else}
-			<Label id="{id}-label" for={id}>{label}</Label>
+			<span class="flex items-center gap-1">
+				<Label id="{id}-label" for={id}>{label}</Label>
+				{#if about}<HelpHint content={about} class="pointer-coarse:-my-2" />{/if}
+			</span>
 		{/if}
 		{@render children(control)}
 	</div>

@@ -336,6 +336,18 @@ test('the map projection takes a code, and says so when it is not one', async ()
 	expect(projectStore.config.metric_crs).toBeNull();
 });
 
+test('the distance error can be accepted only once a projection is named', async () => {
+	const screen = await open();
+	await screen.getByText('More options', { exact: true }).click();
+	const accept = screen.getByRole('switch', {
+		name: "Accept this projection's distance error (up to 4 %)"
+	});
+	expect(accept.query()).toBeNull();
+	await screen.getByRole('textbox', { name: 'Map projection' }).fill('5635');
+	await accept.click();
+	expect(projectStore.config.metric_crs).toEqual({ id: 'EPSG:5635', accept_distortion: true });
+});
+
 test('a list of grids that cannot be read says so, and keeps the grid of the project', async () => {
 	delete answers['/api/v1/catalog/grids'];
 	applyGrid(projectStore.config, 'canonical');

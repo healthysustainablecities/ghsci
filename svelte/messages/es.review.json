@@ -1623,6 +1623,8 @@
 	"setting_points_people": "draft",
 	"setting_population": "draft",
 	"setting_projection": "draft",
+	"setting_projection_error": "draft",
+	"setting_projection_error_hint": "draft",
 	"setting_report_boundaries": "draft",
 	"setting_report_boundaries_hint": "draft",
 	"setting_report_final": "draft",

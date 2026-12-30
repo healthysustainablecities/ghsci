@@ -69,11 +69,11 @@ def test_year_and_crs_go_to_the_season_only(tmp_path: Path) -> None:
 
 
 def test_a_set_year_and_crs_reach_the_season(tmp_path: Path) -> None:
-    from ghsci.settings import CRSReference
+    from ghsci.settings import MetricCRS
 
     args = _args(
         tmp_path,
-        metric_crs=CRSReference(id="EPSG:5635"),
+        metric_crs=MetricCRS(id="EPSG:5635"),
         urban_heat=UrbanHeatConfig(year=2024),
     )
     p = args.params_by_role["heat_season"]

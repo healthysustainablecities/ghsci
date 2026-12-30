@@ -23,8 +23,8 @@ from ghsci.api.routes import layers
 from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS, LAND_SHARE_KEY
 from ghsci.settings import (
     CountryReference,
-    CRSReference,
     DeploymentConfig,
+    MetricCRS,
     RegionFromBounds,
 )
 from ghsci.spatial.layer_registry import grid_attribute_layers
@@ -66,7 +66,7 @@ def _config() -> Any:
         name="Atlas",
         codename="atlas",
         region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
-        metric_crs=CRSReference(id="EPSG:32631"),
+        metric_crs=MetricCRS(id="EPSG:32631"),
         target_year=2024,
         country=CountryReference(code="ES"),
     )

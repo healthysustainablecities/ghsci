@@ -46,6 +46,7 @@ export type ProjectDraftConfig = {
 	} | null;
 	metric_crs?: {
 		id: string;
+		accept_distortion?: boolean;
 	} | null;
 	// How a file without CRS metadata is read (backend ProjectConfig.default_source_crs).
 	// No setting of its own here; carried so previews read files as the run does.

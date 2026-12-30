@@ -25,7 +25,7 @@ from ghsci.loaders.builtins.region import (
     REGION_BUFFERED_SOURCE_RECORD_REF,
     REGION_SOURCE_RECORD_REF,
 )
-from ghsci.settings import CountryReference, CRSReference, RegionFromBounds
+from ghsci.settings import CountryReference, MetricCRS, RegionFromBounds
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
@@ -73,7 +73,7 @@ def _config() -> Any:
         name="Atlas",
         codename="atlas",
         region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
-        metric_crs=CRSReference(id="EPSG:32631"),
+        metric_crs=MetricCRS(id="EPSG:32631"),
         target_year=2024,
         country=CountryReference(code="ES"),
     )

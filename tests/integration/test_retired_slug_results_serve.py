@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.settings import CountryReference, CRSReference, RegionFromBounds
+from ghsci.settings import CountryReference, MetricCRS, RegionFromBounds
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.indicator_catalog import (
     CatalogManifest,
@@ -50,7 +50,7 @@ def test_project_with_retired_slug_results_still_serves(tmp_path: Path) -> None:
             name="Atlas",
             codename="atlas",
             region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
-            metric_crs=CRSReference(id="EPSG:32631"),
+            metric_crs=MetricCRS(id="EPSG:32631"),
             target_year=2024,
             country=CountryReference(code="ES"),
         )

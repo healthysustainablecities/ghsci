@@ -1799,6 +1799,8 @@
 	"setting_points_people": "Excluir puntos donde vive poca gente",
 	"setting_population": "Población",
 	"setting_projection": "Proyección del mapa",
+	"setting_projection_error": "Aceptar el error de distancia de esta proyección (hasta un 4 %)",
+	"setting_projection_error_hint": "Las distancias y las áreas se miden tal como las da esta proyección. Úsalo solo para reproducir un estudio hecho en ella.",
 	"setting_report_boundaries": "Límites",
 	"setting_report_boundaries_hint": "Se dibujan en el mapa del área de estudio.",
 	"setting_report_final": "Versión final",

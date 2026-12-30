@@ -13,7 +13,7 @@ from typing import Any
 
 from ghsci.settings import (
     CountryReference,
-    CRSReference,
+    MetricCRS,
     ProjectConfig,
     ProjectSources,
     RegionFromBounds,
@@ -117,7 +117,7 @@ def make_project_config(
         "name": "test-project",
         "codename": "test",
         "region": region_obj,
-        "metric_crs": CRSReference(id="EPSG:32633"),
+        "metric_crs": MetricCRS(id="EPSG:32633"),
         "target_year": 2024,
         "country": CountryReference(code="ES"),
         "sources": sources,

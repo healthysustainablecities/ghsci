@@ -76,7 +76,7 @@ from ghsci.loaders.builtins.region import analysis_region
 from ghsci.orchestration import Orchestrator, resolve_apply_args
 from ghsci.orchestration.publication import ServingArtifactConfig
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
-from ghsci.settings import CRSReference, RegionFromWKT, StreetNetworkConfig
+from ghsci.settings import MetricCRS, RegionFromWKT, StreetNetworkConfig
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.spatial.geo import reproject_many
@@ -433,7 +433,7 @@ def run_city(
     config = make_project_config(
         codename=f"tiled-{str(project_id)[-12:]}",
         region=RegionFromWKT(wkt=REGION.wkt),
-        metric_crs=CRSReference(id="EPSG:32628"),
+        metric_crs=MetricCRS(id="EPSG:32628"),
         population=make_population_source(
             params={"source_path": str(pop), "validate_as_cog": False}
         ),

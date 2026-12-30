@@ -28,6 +28,7 @@ from ghsci.settings import DeploymentConfig, examples
 from ghsci.settings.examples import (
     LAS_PALMAS_2025_CODENAME,
     LAS_PALMAS_CODENAME,
+    las_palmas_2025_reference_template,
     las_palmas_template,
 )
 from ghsci.settings.project_config import ProjectConfig
@@ -55,6 +56,13 @@ def _one_example(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _example_hash() -> str:
     return hash_project_config(las_palmas_template())[1]
+
+
+def test_las_palmas_examples_accept_their_distortion() -> None:
+    for config in (las_palmas_template(), las_palmas_2025_reference_template()):
+        assert config.metric_crs is not None
+        assert config.metric_crs.id == "EPSG:5635"
+        assert config.metric_crs.accept_distortion is True
 
 
 def test_example_fixture_hash_ignores_immutable_release_prefix() -> None:

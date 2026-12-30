@@ -42,6 +42,7 @@ from ghsci.orchestration import resolve_apply_args, validate_static_apply_config
 from ghsci.settings import (
     CRSReference,
     DatasetMetadata,
+    MetricCRS,
     ProjectConfig,
     RegionFromBounds,
     SourceSelection,
@@ -118,7 +119,7 @@ def _project_config(raster_path: Path) -> ProjectConfig:
         aggregation=NativeGridAggregation(method="raster_pixels"),
         # The synthetic raster is at 0-0.5 degrees E: UTM zone 31. The default methodology
         # measures the region's area in this CRS, which must cover it.
-        metric_crs=CRSReference(id="EPSG:32631"),
+        metric_crs=MetricCRS(id="EPSG:32631"),
         population=make_population_source(
             params={
                 "source_path": str(raster_path),
@@ -215,7 +216,7 @@ def test_street_network_config_maps_to_network_params(
                 "validate_as_cog": False,
             },
         ),
-        metric_crs=CRSReference(id="EPSG:25830"),
+        metric_crs=MetricCRS(id="EPSG:25830"),
         # The legacy fold's own parameters are in tests/unit/test_legacy_fold_plumbing.py;
         # this test is about the knobs of the other methods.
         methodology="legacy_v0",
@@ -499,7 +500,7 @@ def test_resolver_region_file_source_crs_precedence(
         update={
             "region": RegionFromFile(path=region_path, source_crs="EPSG:3857"),
             "default_source_crs": CRSReference(id="EPSG:25830"),
-            "metric_crs": CRSReference(id="EPSG:32633"),
+            "metric_crs": MetricCRS(id="EPSG:32633"),
         }
     )
     rp = resolve_apply_args(cfg, pb).params_by_role["region"]
@@ -509,7 +510,7 @@ def test_resolver_region_file_source_crs_precedence(
         update={
             "region": RegionFromFile(path=region_path),
             "default_source_crs": CRSReference(id="EPSG:25830"),
-            "metric_crs": CRSReference(id="EPSG:32633"),
+            "metric_crs": MetricCRS(id="EPSG:32633"),
         }
     )
     rp = resolve_apply_args(cfg, pb).params_by_role["region"]

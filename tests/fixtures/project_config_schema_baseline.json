@@ -543,6 +543,28 @@
       "title": "LegacyGridAggregation",
       "type": "object"
     },
+    "MetricCRS": {
+      "additionalProperties": false,
+      "description": "The projected CRS a project measures in, and whether its distortion is accepted.",
+      "properties": {
+        "accept_distortion": {
+          "default": false,
+          "description": "Measure in this projection although its distance error on the study area is over\n0.5 %, up to 4 %: distances and areas are as the projection gives them. Only to\nreproduce a study made in it.",
+          "title": "Accept Distortion",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Authority code, e.g. 'EPSG:5635'.",
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "MetricCRS",
+      "type": "object"
+    },
     "NativeGridAggregation": {
       "additionalProperties": false,
       "description": "The population product's own pixel lattice (published GHSCI v0's parity\nmode), shown in the UI only to a project that already uses it.",
@@ -1612,7 +1634,7 @@
     "metric_crs": {
       "anyOf": [
         {
-          "$ref": "#/$defs/CRSReference"
+          "$ref": "#/$defs/MetricCRS"
         },
         {
           "type": "null"

@@ -37,8 +37,8 @@ from ghsci.orchestration.publication import ServingArtifactConfig
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.settings import (
     CountryReference,
-    CRSReference,
     DeploymentConfig,
+    MetricCRS,
     RegionFromWKT,
 )
 from ghsci.spatial.snapshots import (
@@ -98,7 +98,7 @@ def _prepare_and_compute(
         name=_NAME,
         codename=f"legacy-{str(project_id)[-12:]}",
         region=RegionFromWKT(wkt=REGION.wkt),
-        metric_crs=CRSReference(id="EPSG:32628"),
+        metric_crs=MetricCRS(id="EPSG:32628"),
         population=make_population_source(
             params={"source_path": str(pop), "validate_as_cog": False}
         ),

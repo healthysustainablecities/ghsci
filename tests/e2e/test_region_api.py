@@ -17,8 +17,8 @@ from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.settings import (
     CountryReference,
-    CRSReference,
     DeploymentConfig,
+    MetricCRS,
     ProjectConfig,
     RegionFromBounds,
     RegionFromPlace,
@@ -77,7 +77,7 @@ def _project_config() -> ProjectConfig:
         name="Atlas",
         codename="atlas",
         region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
-        metric_crs=CRSReference(id="EPSG:32631"),
+        metric_crs=MetricCRS(id="EPSG:32631"),
         target_year=2024,
         country=CountryReference(code="ES"),
     )

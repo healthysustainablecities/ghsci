@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from ghsci.settings import (
     CountryReference,
     CRSReference,
+    MetricCRS,
     ProjectConfig,
     RegionFromPlace,
     SourceSelection,
@@ -20,7 +21,7 @@ def _valid_config() -> ProjectConfig:
         name="Sydney 1000-cities",
         codename="sydney-1000",
         region=RegionFromPlace(query="Sydney, Australia"),
-        metric_crs=CRSReference(id="EPSG:7856"),
+        metric_crs=MetricCRS(id="EPSG:7856"),
         country=CountryReference(code="AU"),
         population=make_population_source(
             preset="ghs_pop_2023a", params={"year": 2020}
@@ -52,3 +53,15 @@ def test_custom_selection_requires_full_metadata() -> None:
             preset=None,
             params={"path": "./data/heat_2023.tif"},
         )
+
+
+@pytest.mark.unit
+def test_metric_crs_carries_the_exception() -> None:
+    assert MetricCRS(id="EPSG:5635", accept_distortion=True).accept_distortion is True
+    assert MetricCRS(id="EPSG:32628").accept_distortion is False
+
+
+@pytest.mark.unit
+def test_source_crs_rejects_the_exception() -> None:
+    with pytest.raises(ValidationError, match="accept_distortion"):
+        CRSReference.model_validate({"id": "EPSG:4326", "accept_distortion": True})

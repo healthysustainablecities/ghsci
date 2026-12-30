@@ -6,6 +6,7 @@
 	import SettingsGroup from '#lib/components/settings/SettingsGroup.svelte';
 	import SettingsPage from '#lib/components/settings/SettingsPage.svelte';
 	import * as m from '#lib/paraglide/messages.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 </script>
 
 <SettingsPage page="study-area">
@@ -13,7 +14,10 @@
 		<BoundarySetting />
 		<Setting id="buffer" />
 	</SettingsGroup>
-	<SettingsGroup title={m.settings_group_results()} more={['projection']}>
+	<SettingsGroup
+		title={m.settings_group_results()}
+		more={projectStore.config.metric_crs ? ['projection', 'projection-error'] : ['projection']}
+	>
 		<OwnAreasSetting />
 		<GridSetting />
 	</SettingsGroup>

@@ -46,6 +46,15 @@ class CRSReference(SettingsModel):
         return validate_authority_code(value)
 
 
+class MetricCRS(CRSReference):
+    """The projected CRS a project measures in, and whether its distortion is accepted."""
+
+    accept_distortion: bool = False
+    """Measure in this projection although its distance error on the study area is over
+    0.5 %, up to 4 %: distances and areas are as the projection gives them. Only to
+    reproduce a study made in it."""
+
+
 def source_crs_for(
     explicit: str | None, default_source_crs: CRSReference | None
 ) -> str:
@@ -103,7 +112,7 @@ class ProjectConfig(BaseModel):
     region: RegionDefinition
     # The acquisition buffer is a region property — see ``region.buffer_m``
     # (``ghsci.settings.region._RegionBase``), default 1600 m (legacy study_buffer).
-    metric_crs: CRSReference | None = None
+    metric_crs: MetricCRS | None = None
     """The projected CRS the project measures in: legacy GHSCI's 100 m population
     grid is built in it (``aggregation.method="legacy_grid"``), and the region buffer and
     the street network are projected into it. Unset (default): the local UTM

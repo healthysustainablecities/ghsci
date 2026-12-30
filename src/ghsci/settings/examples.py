@@ -48,7 +48,7 @@ from ghsci.settings.metadata import (
 )
 from ghsci.settings.project_config import (
     CountryReference,
-    CRSReference,
+    MetricCRS,
     ProjectConfig,
 )
 from ghsci.settings.region import RegionFromFile
@@ -143,7 +143,7 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
             path=bundled_data_locator(LAS_PALMAS_REGION_GEOJSON),
             buffer_m=1600.0,
         ),
-        metric_crs=CRSReference(id="EPSG:5635"),
+        metric_crs=MetricCRS(id="EPSG:5635", accept_distortion=True),
         street_network=StreetNetworkConfig(),
         sample_points=SamplePointsConfig(
             clip_to_grid_cells=True,
@@ -300,7 +300,7 @@ def las_palmas_2025_reference_template(
             # Shown by the region settings in place of the locator, digest and all.
             original_filename=LAS_PALMAS_2025_REGION_GEOJSON,
         ),
-        metric_crs=CRSReference(id="EPSG:5635"),
+        metric_crs=MetricCRS(id="EPSG:5635", accept_distortion=True),
         methodology="legacy_v4_16",
         aggregation=LegacyGridAggregation(method="legacy_grid"),
         street_network=StreetNetworkConfig(),
