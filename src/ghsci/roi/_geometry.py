@@ -576,9 +576,18 @@ class MetricCrsError(ValueError):
 
     error_code = "metric_crs_invalid"
 
-    def __init__(self, message: str, *, suggested_crs: str | None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        suggested_crs: str | None,
+        error: float | None = None,
+        limit: float | None = None,
+    ) -> None:
         super().__init__(message)
         self.suggested_crs = suggested_crs
+        self.error = error
+        self.limit = limit
 
 
 def _region_points(geom: Any) -> list[tuple[float, float]]:
@@ -675,9 +684,10 @@ def check_metric_crs(
     if error <= limit:
         return error
     utm = _auto_utm_crs(domain)
+    uncovered = error > 1.0  # includes infinity
     problem = (
         "does not cover this region"
-        if error > 1.0  # includes infinity
+        if uncovered
         else "does not measure this region true to scale: distances are up to "
         f"{error:.1%} off (limit {limit:.1%})"
     )
@@ -700,7 +710,12 @@ def check_metric_crs(
     )
     if setting != "metric_crs":
         raise ValueError(message)
-    raise MetricCrsError(message, suggested_crs=utm if zone_fits else None)
+    raise MetricCrsError(
+        message,
+        suggested_crs=utm if zone_fits else None,
+        error=None if uncovered else error,
+        limit=None if uncovered else limit,
+    )
 
 
 def region_metric_crs(

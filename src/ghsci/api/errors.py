@@ -112,6 +112,13 @@ class ProjectionRefusedError(ProblemError):
     problem_code = "metric_crs_invalid"
     problem_title = "The map projection cannot be used"
 
+    def __init__(self, message: str, *, context: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.context = context
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return self.context
+
 
 class GeocoderUnavailableError(ProblemError):
     """The geocoding provider could not be reached.

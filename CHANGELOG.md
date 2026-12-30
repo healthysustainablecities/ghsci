@@ -12,7 +12,7 @@ Add the line on the day the build ships, not later.
 
 - **A map projection is now accepted by how wrong it gets distances on the study area** (at most 0.5 %, in any direction), no longer by the area it was made for. Some projections that were refused are accepted (EPSG:25832 for Copenhagen), and some that were accepted are refused (EPSG:3978 for Toronto). A project whose projection is now refused needs another one, or, if its error is within 4 %, the setting below, and then a new run. A fishnet grid with its own projection has the same 0.5 % limit, without the exception. Every project is computed again at its next run.
 - New setting, **Accept this projection's distance error (up to 4 %)**, under **More options** in Study area once a map projection is set, for reproducing a study made in such a projection. Both Las Palmas examples use it.
-- Study area settings now say at once when a map projection is refused, under **Map projection**, instead of only when a run starts.
+- Study area settings now say at once when a map projection is refused, under **Map projection**, instead of only when a run starts. The notice is in the app's language and gives the measured error.
 - Every step of a run now measures in the same UTM zone; a city on the edge of a zone could get two.
 - A street network whose projection is missing is now an error in maps and downloads, instead of being read as web-map metres.
 - A population file in a projection that counts in feet now has its cell size read in metres.

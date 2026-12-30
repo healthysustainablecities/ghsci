@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { projectionCheckQuery, type RegionInput } from '#lib/api/queries.js';
-	import { problemMessage, problemOf } from '#lib/api/submit.js';
+	import { problemOf } from '#lib/api/submit.js';
 	import { debounced } from '#lib/async/debounced.svelte.js';
 	import GridSetting from '#lib/components/aggregation/GridSetting.svelte';
 	import OwnAreasSetting from '#lib/components/aggregation/OwnAreasSetting.svelte';
@@ -10,6 +10,7 @@
 	import SettingsPage from '#lib/components/settings/SettingsPage.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { regionPreviewable } from '#lib/region/previewable.js';
+	import { projectionRefusal } from '#lib/region/projectionRefusal.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 
 	// The server's answer on the typed projection, before a run gives it.
@@ -25,9 +26,10 @@
 	);
 	const check = projectionCheckQuery(() => typed.current);
 	// Any other failure is the boundary's, or the server's: not said here.
-	const refusal = $derived(
-		problemOf(check.error)?.code === 'metric_crs_invalid' ? problemMessage(check.error) : null
-	);
+	const refusal = $derived.by(() => {
+		const problem = problemOf(check.error);
+		return problem?.code === 'metric_crs_invalid' ? projectionRefusal(problem.context) : null;
+	});
 </script>
 
 <SettingsPage page="study-area">

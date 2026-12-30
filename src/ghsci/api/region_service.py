@@ -46,6 +46,8 @@ from ghsci.roi import (
 )
 from ghsci.roi._geometry import (
     LEGACY_STUDY_BUFFER_M,
+    METRIC_CRS_ACCEPTED_MAX_ERROR,
+    MetricCrsError,
     buffer_polygon,
     geodesic_area_km2,
     geometry_from_geojson,
@@ -481,7 +483,16 @@ def _compute_region_summary(
             ),
         )
     except ValueError as exc:
-        raise ProjectionRefusedError(str(exc)) from exc
+        context: dict[str, Any] | None = None
+        if isinstance(exc, MetricCrsError) and exc.error is not None:
+            context = {
+                "distance_error": exc.error,
+                "limit": exc.limit,
+                "accepted_limit": METRIC_CRS_ACCEPTED_MAX_ERROR,
+            }
+            if exc.suggested_crs is not None:
+                context["suggested_crs"] = exc.suggested_crs
+        raise ProjectionRefusedError(str(exc), context=context) from exc
     if (
         request.derive_country_code
         and geocoder is not None

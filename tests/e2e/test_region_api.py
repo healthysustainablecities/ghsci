@@ -800,5 +800,13 @@ def test_region_preview_names_a_refused_projection(client: TestClient) -> None:
         assert refused.status_code == 400, refused.text
         assert refused.json()["code"] == "metric_crs_invalid"
         assert code in refused.json()["detail"]
+    # The figures a client words its own sentence from; a code with no error has none.
+    measured = preview({"id": "EPSG:5635"}).json()["context"]
+    assert 0.03 < measured["distance_error"] < 0.04
+    assert measured["limit"] == 0.005
+    assert measured["accepted_limit"] == 0.04
+    assert measured["suggested_crs"].startswith("EPSG:326")
+    unknown = preview({"id": "EPSG:999999"}).json()
+    assert "distance_error" not in (unknown.get("context") or {})
     accepted = preview({"id": "EPSG:5635", "accept_distortion": True})
     assert accepted.status_code == 200, accepted.text

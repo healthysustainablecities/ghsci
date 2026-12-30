@@ -427,7 +427,7 @@ test('Restore is not undone by a boundary still being read', async () => {
 });
 
 /** The projection check answers `said`; every other request as usual. */
-const refuseProjection = (said: { code: string; detail: string }) =>
+const refuseProjection = (said: { code: string; detail: string; context?: Body }) =>
 	answer((path, body) =>
 		path === PREVIEW && body.buffer_crs
 			? { data: undefined, error: said, response: { status: 400 } }
@@ -441,9 +441,14 @@ const projected = () =>
 test("shows the server's refusal under Map projection", async () => {
 	projectStore.config.region = asRegion(TURIN);
 	projectStore.config.metric_crs = { id: 'EPSG:5635' };
-	refuseProjection({ code: 'metric_crs_invalid', detail: 'refused: 3.6% off' });
+	refuseProjection({
+		code: 'metric_crs_invalid',
+		detail: 'the server sentence',
+		context: { distance_error: 0.036, limit: 0.005, accepted_limit: 0.04 }
+	});
 	const screen = await open();
-	await expect.element(screen.getByText('refused: 3.6% off')).toBeVisible();
+	await expect.element(screen.getByText(/wrong by up to 3\.6% \(limit 0\.5%\)/)).toBeVisible();
+	expect(screen.getByText('the server sentence').query()).toBeNull();
 	await expect
 		.element(screen.getByRole('textbox', { name: 'Map projection' }))
 		.toHaveAttribute('aria-invalid', 'true');
