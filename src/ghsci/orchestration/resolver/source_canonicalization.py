@@ -275,8 +275,7 @@ def _validate(
     # would silently compute those in degrees. ``CRSReference`` only checks the
     # ``AUTHORITY:CODE`` shape, so enforce the projected requirement here. Whether
     # it is in metres and measures the region true to scale (Web Mercator does not,
-    # away from the equator) needs the region, so ``resolve_metric_crs`` checks
-    # that wherever a loader projects into it.
+    # away from the equator) needs the region: ``check_metric_crs``.
     if project_config.metric_crs is not None:
         import pyproj
 

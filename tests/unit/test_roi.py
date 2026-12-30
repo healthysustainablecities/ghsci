@@ -15,7 +15,14 @@ import geopandas as gpd
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from shapely.geometry import GeometryCollection, LineString, Point, Polygon, box
+from shapely.geometry import (
+    GeometryCollection,
+    LineString,
+    MultiPolygon,
+    Point,
+    Polygon,
+    box,
+)
 
 from ghsci.roi import (
     BoundsSpec,
@@ -29,13 +36,17 @@ from ghsci.roi import (
     resolve_roi,
 )
 from ghsci.roi._geometry import (
+    MetricCrsError,
     NoGeometryError,
     SourceCrsBoundsError,
     _auto_utm_crs,
     buffer_polygon,
+    check_metric_crs,
     coerce_to_polygonal,
+    distance_error,
     geometry_from_geojson,
     geometry_from_wkt,
+    measurement_domain,
     read_polygon_from_file_with_provenance,
     read_vector_features,
     resolve_metric_crs,
@@ -71,62 +82,126 @@ def _write_gpkg(
     )
 
 
-# ---- assert_crs_covers (metric_crs ↔ region coverage guard) ------
+# ---- the metric CRS is accepted by its measured distance error ----
 
-_TURIN = box(7.60, 45.00, 7.75, 45.10)
+_LONDON = box(-0.27, 51.42, 0.03, 51.58)
 
 
-# ---- the metric CRS measures the region true to scale ------------
+def _box(lon: float, lat: float, half: float = 0.15) -> Polygon:
+    return box(lon - half, lat - half / 2, lon + half, lat + half / 2)
 
-_LONDON = box(-0.51, 51.28, 0.33, 51.69)
-_BERGEN = box(5.20, 60.30, 5.45, 60.45)
+
+# Figures measured on these boxes on 2026-12-30.
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("crs", "lon", "lat", "error"),
+    [
+        ("EPSG:25832", 12.57, 55.68, 0.00027),  # Copenhagen
+        ("EPSG:27700", -0.12, 51.50, 0.00022),
+        ("EPSG:3978", -79.38, 43.65, 0.0246),  # Toronto
+        ("EPSG:5070", -80.19, 25.76, 0.0101),  # Miami
+        ("EPSG:3035", -9.14, 38.72, 0.0136),  # Lisbon: 0.3 % axes, 1.4 % diagonals
+        ("EPSG:32628", 7.68, 45.07, 0.0396),  # Turin in a far zone
+        ("EPSG:3857", 0.0, 0.0, 0.0067),  # equator: factors say 0, distances 0.7 %
+    ],
+)
+def test_distance_error(crs: str, lon: float, lat: float, error: float) -> None:
+    assert distance_error(crs, _box(lon, lat)) == pytest.approx(error, rel=0.05)
+
+
+@pytest.mark.unit
+def test_a_seam_is_an_enormous_error() -> None:
+    assert distance_error("EPSG:3832", box(-30.1, -0.1, -29.9, 0.1)) > 100
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("region", "utm"),
-    [(_LONDON, "EPSG:32630"), (_BERGEN, "EPSG:32631")],
-    ids=["london", "bergen"],
+    ("crs", "lon", "lat"),
+    [
+        ("EPSG:25832", 12.57, 55.68),
+        ("EPSG:25833", 10.75, 59.91),
+        ("EPSG:2193", 174.78, -41.29),
+    ],
 )
-def test_web_mercator_is_refused_where_it_stretches_distances(
-    region: Any, utm: str
-) -> None:
-    """Web Mercator is projected and in metres, so the unit check passed it, but it
-    measures London 1.61 and Bergen 2.02 times too long: the 1600 m buffer, the
-    sample-point spacing, the snapping gates and a 100 m grid all came out that much
-    smaller on the ground. The refusal names the zone to use instead, carries the code
-    the run-failure screen routes to Region on, and begins as every other refusal of
-    the map projection does."""
-    with pytest.raises(ValueError, match=f"Use the local UTM zone {utm}") as refused:
-        resolve_metric_crs(region, "EPSG:3857")
-
-    assert getattr(refused.value, "error_code", None) == "metric_crs_invalid"
-    assert getattr(refused.value, "suggested_crs", None) == utm
-    assert str(refused.value).startswith("metric_crs EPSG:3857 ")
+def test_check_accepts_accurate_crs(crs: str, lon: float, lat: float) -> None:
+    assert check_metric_crs(crs, _box(lon, lat)) <= 0.005
 
 
 @pytest.mark.unit
-def test_a_world_equal_area_crs_is_refused_for_a_city() -> None:
-    """Equal area is not equal distance. In London, Mollweide (the mildest of the world
-    equal-area projections there) measures 0.930 along a meridian and 1.076 along a
-    parallel: a buffer comes out an ellipse and a square grid cell a rectangle."""
-    with pytest.raises(ValueError, match="EPSG:32630"):
-        resolve_metric_crs(_LONDON, "ESRI:54009")
+@pytest.mark.parametrize(
+    ("crs", "lon", "lat"),
+    [
+        ("EPSG:3978", -79.38, 43.65),
+        ("EPSG:3035", -9.14, 38.72),
+        ("EPSG:3857", 0.0, 0.0),
+        ("ESRI:54009", -0.12, 51.50),  # equal area is not equal distance
+    ],
+)
+def test_check_refuses_by_measurement(crs: str, lon: float, lat: float) -> None:
+    with pytest.raises(MetricCrsError) as err:
+        check_metric_crs(crs, _box(lon, lat))
+    # diagnostics.py routes on the "metric_crs " prefix.
+    assert str(err.value).startswith(f"metric_crs {crs} ")
+    assert "does not measure this region true to scale" in str(err.value)
+    assert err.value.error_code == "metric_crs_invalid"
+    assert err.value.suggested_crs.startswith("EPSG:32")
+    assert f"Use the local UTM zone {err.value.suggested_crs}" in str(err.value)
 
 
 @pytest.mark.unit
-def test_bergen_s_norwegian_zone_measures_it_true_to_scale() -> None:
-    """Norway maps Bergen (5.3°E) in zone 32, UTM's 32V exception; the app picks zone
-    31, whose 6° band holds it. Zone 32 measures Bergen within 0.01 %, so the scale
-    check passes it. What refuses it is the older coverage check: EPSG gives
-    EPSG:32632 the area 6°E–12°E, and Bergen's centre is outside it."""
-    from ghsci.roi._geometry import scale_distortion
+def test_las_palmas_needs_the_exception() -> None:
+    region = _box(-15.43, 28.12)
+    with pytest.raises(MetricCrsError):
+        check_metric_crs("EPSG:5635", region)
+    accepted = check_metric_crs("EPSG:5635", region, accept_distortion=True)
+    assert accepted == pytest.approx(0.036, rel=0.05)
 
-    worst = scale_distortion("EPSG:32632", _BERGEN)
-    assert worst.within_tolerance
-    assert abs(worst.meridional_scale - 1.0) < 1e-3
-    with pytest.raises(ValueError, match="does not cover this region"):
-        resolve_metric_crs(_BERGEN, "EPSG:32632")
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("crs", "region", "says"),
+    [
+        ("EPSG:3857", _LONDON, "true to scale"),  # 61 %
+        ("EPSG:3832", box(-30.1, -0.1, -29.9, 0.1), "does not cover this region"),
+    ],
+    ids=["web-mercator", "seam"],
+)
+def test_exception_has_a_ceiling(crs: str, region: Polygon, says: str) -> None:
+    with pytest.raises(MetricCrsError, match=says):
+        check_metric_crs(crs, region, accept_distortion=True)
+
+
+@pytest.mark.unit
+def test_parts_holes_and_close_vertices_do_not_matter() -> None:
+    a = Polygon(
+        [(12, 55), (12 + 1e-13, 55), (12.1, 55), (12.1, 55.1), (12, 55.1)],
+        holes=[[(12.04, 55.04), (12.06, 55.04), (12.06, 55.06), (12.04, 55.06)]],
+    )
+    region = MultiPolygon([a, box(12.2, 55.0, 12.3, 55.1)])
+    assert check_metric_crs("EPSG:32633", region) <= 0.005
+
+
+@pytest.mark.unit
+def test_resolve_only_picks_and_checks_units() -> None:
+    assert resolve_metric_crs(_box(-79.38, 43.65), "EPSG:3978") == "EPSG:3978"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("crs", ["EPSG:4326", "EPSG:2263"])
+def test_units_are_refused_before_anything_is_measured(crs: str) -> None:
+    with pytest.raises(ValueError, match="metre"):
+        resolve_metric_crs(_box(-74, 40.7), crs)
+    with pytest.raises(ValueError, match="metre"):
+        check_metric_crs(crs, _box(-74, 40.7), accept_distortion=True)
+
+
+@pytest.mark.unit
+def test_domain_reaches_past_the_region() -> None:
+    region = _box(12.57, 55.68, half=0.05)
+    domain = measurement_domain(region, 3600.0)
+    assert domain.contains(region)
+    # 3.6 km is about 0.057 deg of longitude there
+    assert domain.bounds[0] < region.bounds[0] - 0.04
 
 
 @pytest.mark.unit
@@ -137,8 +212,7 @@ def test_the_picked_zone_passes_at_and_across_its_edge_on_the_equator() -> None:
     at_edge = box(5.4, -0.3, 6.0, 0.3)  # zone 31, up to 3° east of its 3°E meridian
     across = box(5.5, -0.5, 6.5, 0.5)  # centre on 6°E: zone 32, far corner 3.5° off
     for region in (at_edge, across):
-        crs = _auto_utm_crs(region)
-        assert resolve_metric_crs(region, crs) == crs
+        check_metric_crs(_auto_utm_crs(region), region)
 
 
 @pytest.mark.unit
@@ -154,36 +228,7 @@ def test_the_zone_the_app_picks_is_never_refused_for_a_city_sized_region(
     """Whatever UTM zone the app picks when ``metric_crs`` is empty is also accepted
     when a project names it, for any region up to a degree on a side."""
     region = box(lon, lat, min(lon + width, 180.0), lat + height)
-    crs = _auto_utm_crs(region)
-    assert resolve_metric_crs(region, crs) == crs
-
-
-@pytest.mark.unit
-def test_the_bundled_example_keeps_legacy_ghsci_s_projection() -> None:
-    """EPSG:5635 (REGCAN95 / LAEA Europe) is the CRS legacy GHSCI names for Las
-    Palmas, and the bundled example reproduces that study in it. It is equal-area, not
-    conformal: in Las Palmas it measures 0.985 along a meridian and 1.017 along a
-    parallel. It is accepted because EPSG publishes it for the Canary Islands and the
-    whole acquisition footprint lies inside that area: a projection made for the
-    place is the operator's choice, as legacy GHSCI took it."""
-    from ghsci.bundled_data import LAS_PALMAS_REGION_GEOJSON, bundled_data_path
-    from ghsci.settings.examples import las_palmas_template
-
-    crs = las_palmas_template().metric_crs
-    assert crs is not None
-    region = resolve_roi(
-        FileSpec(path=str(bundled_data_path(LAS_PALMAS_REGION_GEOJSON)))
-    ).geometry
-    footprint = buffer_polygon(region, 1600.0, crs=crs.id)
-
-    assert resolve_metric_crs(footprint, crs.id) == crs.id
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("crs", ["EPSG:4326", "EPSG:2263"])
-def test_resolve_metric_crs_rejects_angular_or_non_metre_units(crs: str) -> None:
-    with pytest.raises(ValueError, match="metre"):
-        resolve_metric_crs(_TURIN, crs)
+    check_metric_crs(_auto_utm_crs(region), region)
 
 
 # ---- coerce_to_polygonal -----------------------------------------
@@ -559,14 +604,6 @@ def test_buffer_polygon_explicit_crs_matches_auto_utm() -> None:
     auto = buffer_polygon(geom, 1000.0)
     explicit = buffer_polygon(geom, 1000.0, crs="EPSG:32628")
     assert auto.equals_exact(explicit, tolerance=1e-9)
-
-
-@pytest.mark.unit
-def test_buffer_polygon_rejects_non_covering_crs() -> None:
-    # Same guard as the network's target_crs: a buffer CRS that doesn't cover the
-    # region projects it to infinity. Turin + EPSG:32628 → reject, naming 32632.
-    with pytest.raises(ValueError, match="EPSG:32632"):
-        buffer_polygon(_TURIN, 1000.0, crs="EPSG:32628")
 
 
 @pytest.mark.unit

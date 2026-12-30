@@ -98,7 +98,7 @@ class OpenSpaceLoaderParams(BaseModel):
     metric_crs: str | None = None
     """Projected (metric) CRS for the legacy geometry math. ``None`` auto-picks
     the region's local UTM zone (legacy used the city's projected CRS). Must be
-    projected and cover the region — validated via ``assert_crs_covers``."""
+    projected, in metres."""
 
     source_record_ref_prefix: str = "open_space"
     """Prefix for synthesized ``source_record_ref`` values (the representative

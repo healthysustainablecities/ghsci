@@ -11,6 +11,7 @@ import math
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import combinations
 from typing import TYPE_CHECKING, Any
 
 import shapely
@@ -550,20 +551,14 @@ def _auto_utm_crs(geom: Any) -> str:
 
 
 METRIC_CRS_MAX_SCALE_ERROR: float = 0.005
-"""How far a metric CRS's scale may stray from 1 anywhere on the region: 0.5 %, along
-a meridian (|h - 1|) or a parallel (|k - 1|). UTM keeps within 0.04 % on its central
-meridian and about 0.1 % at the edge of its zone at the equator, its worst place;
-Web Mercator measures London 1.61 and Bergen 2.02 times too long."""
+"""The most a metric CRS may get a distance wrong on the study area, in any
+direction: 0.5 %. UTM keeps within 0.04 % on its central meridian and about 0.1 % at
+the edge of its zone at the equator, its worst place; Web Mercator measures London
+1.61 and Bergen 2.02 times too long."""
 
-METRIC_CRS_MAX_ANGULAR_DISTORTION_DEG: float = math.degrees(
-    2.0 * math.asin(METRIC_CRS_MAX_SCALE_ERROR)
-)
-"""How far a metric CRS may bend angles (Tissot's ω): the 0.57° that a 0.5 % stretch
-one way and a 0.5 % squeeze the other produce. A conformal CRS bends none; Equal
-Earth bends 13.5° in London, which turns a buffer into an ellipse."""
-
-_WORLD_LON_SPAN_DEG = 180.0
-"""An area of use this wide in longitude is a world CRS's, not a place's."""
+METRIC_CRS_ACCEPTED_MAX_ERROR: float = 0.04
+"""The same with the operator's explicit exception: 4 %, which holds legacy GHSCI's
+equal-area CRS for Las Palmas (EPSG:5635, 3.6 %)."""
 
 
 class MetricCrsError(ValueError):
@@ -578,30 +573,6 @@ class MetricCrsError(ValueError):
     def __init__(self, message: str, *, suggested_crs: str) -> None:
         super().__init__(message)
         self.suggested_crs = suggested_crs
-
-
-@dataclass(frozen=True)
-class ScaleDistortion:
-    """A CRS's scale at the point of a region where it strays furthest from true."""
-
-    lon: float
-    lat: float
-    meridional_scale: float
-    """h: how many projected metres one metre along the meridian becomes."""
-    parallel_scale: float
-    """k: the same along the parallel."""
-    angular_distortion_deg: float
-    """Tissot's ω: the most an angle is bent, in degrees."""
-
-    @property
-    def within_tolerance(self) -> bool:
-        """Whether distances and angles here are within the metric CRS limits. A
-        point outside the projection's domain (non-finite factors) is not."""
-        return (
-            abs(self.meridional_scale - 1.0) <= METRIC_CRS_MAX_SCALE_ERROR
-            and abs(self.parallel_scale - 1.0) <= METRIC_CRS_MAX_SCALE_ERROR
-            and self.angular_distortion_deg <= METRIC_CRS_MAX_ANGULAR_DISTORTION_DEG
-        )
 
 
 def _region_points(geom: Any) -> list[tuple[float, float]]:
@@ -620,148 +591,79 @@ def _region_points(geom: Any) -> list[tuple[float, float]]:
     ]
 
 
-def scale_distortion(crs_id: str, geom: Any) -> ScaleDistortion:
-    """``crs_id``'s scale factors where they are worst over ``geom`` (EPSG:4326),
-    measured with ``pyproj.Proj.get_factors`` at its corners and centroid."""
+def distance_error(crs_id: str, domain: Any) -> float:
+    """The largest relative error of a distance measured in ``crs_id`` over
+    ``domain`` (EPSG:4326), in any direction; ``math.inf`` where it has no finite
+    answer. The larger of two measurements at the domain's corners and centroid:
+
+    * Tissot's indicatrix, ``max(|a - 1|, |b - 1|)``: the exact worst direction at a
+      point (Snyder 1987).
+    * The distances between those points, projected against geodesic: catches what
+      point factors cannot, a seam or formulas that ignore the ellipsoid.
+    """
     import numpy as np
     import pyproj
 
-    points = _region_points(geom)
+    from ghsci.spatial.geo import transformer
+
+    points = _region_points(domain)
+    lons = np.array([lon for lon, _ in points])
+    lats = np.array([lat for _, lat in points])
     try:
         factors = pyproj.Proj(pyproj.CRS.from_user_input(crs_id)).get_factors(
-            np.array([lon for lon, _ in points]), np.array([lat for _, lat in points])
+            lons, lats
         )
     except pyproj.exceptions.ProjError:
-        # No forward projection to measure: as unusable as a point outside it.
-        lon, lat = points[-1]
-        return ScaleDistortion(lon, lat, math.nan, math.nan, math.nan)
-    measured = [
-        ScaleDistortion(
-            lon=lon,
-            lat=lat,
-            meridional_scale=float(h),
-            parallel_scale=float(k),
-            angular_distortion_deg=float(omega),
-        )
-        for (lon, lat), h, k, omega in zip(
-            points,
-            np.asarray(factors.meridional_scale, dtype=float),
-            np.asarray(factors.parallel_scale, dtype=float),
-            np.asarray(factors.angular_distortion, dtype=float),
-            strict=True,
-        )
+        return math.inf
+    errors = [
+        abs(float(scale) - 1.0)
+        for axis in (factors.tissot_semimajor, factors.tissot_semiminor)
+        for scale in np.atleast_1d(axis)
     ]
-
-    def excess(point: ScaleDistortion) -> float:
-        values = (
-            abs(point.meridional_scale - 1.0) / METRIC_CRS_MAX_SCALE_ERROR,
-            abs(point.parallel_scale - 1.0) / METRIC_CRS_MAX_SCALE_ERROR,
-            point.angular_distortion_deg / METRIC_CRS_MAX_ANGULAR_DISTORTION_DEG,
-        )
-        return math.inf if not all(math.isfinite(v) for v in values) else max(values)
-
-    return max(measured, key=excess)
+    x, y = transformer("EPSG:4326", crs_id).transform(lons, lats)
+    projected = list(zip(x.tolist(), y.tolist(), strict=True))
+    for i, j in combinations(range(len(points)), 2):
+        ground = _geod().inv(*points[i], *points[j])[2]
+        if ground >= 1.0:
+            errors.append(abs(math.dist(projected[i], projected[j]) / ground - 1.0))
+    return max(errors) if all(map(math.isfinite, errors)) else math.inf
 
 
-def _area_holds(
-    bounds: tuple[float, float, float, float], lon: float, lat: float
-) -> bool:
-    """Whether an area of use's ``(west, south, east, north)`` holds a point."""
-    west, south, east, north = bounds
-    # area_of_use bounds can wrap the antimeridian (west > east) for a CRS centred
-    # on 180° — accept lon on either side of the wrap in that case.
-    if west <= east:
-        in_lon = west <= lon <= east
-    else:
-        in_lon = lon >= west or lon <= east
-    return in_lon and south <= lat <= north
+def measurement_domain(region: Any, reach_m: float) -> Any:
+    """The EPSG:4326 box a metric CRS is measured on: the bounds of ``region``
+    buffered by ``reach_m`` metres in the region's auto UTM zone."""
+    return shapely.box(*buffer_polygon(region, reach_m).bounds)
 
 
-def _made_for(bounds: tuple[float, float, float, float], geom: Any) -> bool:
-    """Whether a CRS with this area of use is made for the place ``geom`` covers:
-    an area narrower than half the world that holds every corner of the region."""
-    west, _south, east, _north = bounds
-    lon_span = east - west if west <= east else 360.0 - (west - east)
-    return lon_span < _WORLD_LON_SPAN_DEG and all(
-        _area_holds(bounds, lon, lat) for lon, lat in _region_points(geom)[:4]
-    )
-
-
-def assert_crs_covers(crs_id: str, geom: Any) -> None:
-    """Raise :class:`MetricCrsError` unless ``crs_id`` can measure ``geom`` in true
-    metres. Two checks, each naming the region's UTM zone when it fails:
-
-    **Coverage.** The CRS's declared area of use must contain ``geom``'s centroid. A
-    metric CRS chosen for the wrong region — e.g. a far UTM zone (Turin at 7.7°E
-    projected into EPSG:32628 / UTM 28N, valid ~18°W–12°W) — pushes most of the AOI
-    outside the projection's domain, where pyproj returns **infinity**. Any consumer
-    that projects ``geom`` into ``crs_id`` (the street network's ``target_crs``, the
-    region buffer) then produces inf/NaN coordinates. Failing loudly here beats
-    silently persisting garbage geometry.
-
-    **Scale.** A CRS made for the place — a UTM zone, a national grid, the CRS legacy
-    GHSCI names for a study region, whose area of use EPSG draws around the whole
-    region — is the operator's choice and is taken as it is (legacy GHSCI's Las
-    Palmas CRS, EPSG:5635, is equal-area and measures the city 0.985 / 1.017). Any
-    other — a world CRS, whose area of use covers everything and so proves nothing,
-    or a regional one the region spills out of — must measure the region within
-    ``METRIC_CRS_MAX_SCALE_ERROR`` and bend angles by no more than
-    ``METRIC_CRS_MAX_ANGULAR_DISTORTION_DEG`` at its corners and centroid
-    (:func:`scale_distortion`). Web Mercator stretches London 1.61 times, Equal
-    Earth 0.889 / 1.125; buffers, sample-point spacing, snapping gates and metric
-    grids would all come out that much off on the ground.
-    """
+def check_metric_crs(
+    crs_id: str, domain: Any, *, accept_distortion: bool = False
+) -> float:
+    """``crs_id``'s :func:`distance_error` over ``domain``, or raise
+    :class:`MetricCrsError` (``ValueError`` for a CRS not in metres) when it is
+    above ``METRIC_CRS_MAX_SCALE_ERROR``, or with ``accept_distortion`` above
+    ``METRIC_CRS_ACCEPTED_MAX_ERROR``."""
     import pyproj
 
-    crs = pyproj.CRS.from_user_input(crs_id)
-    aou = crs.area_of_use
-    if aou is not None:
-        centroid = geom.centroid
-        lon, lat = float(centroid.x), float(centroid.y)
-        if not _area_holds(aou.bounds, lon, lat):
-            utm = _auto_utm_crs(geom)
-            raise MetricCrsError(
-                f"metric_crs {crs_id} ({aou.name}) does not cover this region "
-                f"(centroid lon={lon:.3f}°, lat={lat:.3f}°): projecting into it "
-                f"yields invalid (infinite) coordinates. Use the local UTM zone "
-                f"{utm}, or clear metric_crs to auto-pick it.",
-                suggested_crs=utm,
-            )
-        if _made_for(aou.bounds, geom):
-            return
-    worst = scale_distortion(crs_id, geom)
-    if worst.within_tolerance:
-        return
-    utm = _auto_utm_crs(geom)
-    if not all(
-        math.isfinite(v)
-        for v in (
-            worst.meridional_scale,
-            worst.parallel_scale,
-            worst.angular_distortion_deg,
-        )
-    ):
-        raise MetricCrsError(
-            f"metric_crs {crs_id} ({crs.name}) does not cover this region: it has "
-            f"no scale at lon={worst.lon:.3f}°, lat={worst.lat:.3f}°, so projecting "
-            f"into it yields invalid (infinite) coordinates. Use the local UTM zone "
-            f"{utm}, or clear metric_crs to auto-pick it.",
-            suggested_crs=utm,
-        )
-    bend = (
-        f", and angles bend by {worst.angular_distortion_deg:.1f}°"
-        if worst.angular_distortion_deg >= 0.05
-        else ""
+    validate_metric_crs(crs_id)
+    error = distance_error(crs_id, domain)
+    limit = (
+        METRIC_CRS_ACCEPTED_MAX_ERROR
+        if accept_distortion
+        else METRIC_CRS_MAX_SCALE_ERROR
+    )
+    if error <= limit:
+        return error
+    utm = _auto_utm_crs(domain)
+    problem = (
+        "does not cover this region"
+        if error > 1.0  # includes infinity
+        else "does not measure this region true to scale: distances are up to "
+        f"{error:.1%} off (limit {METRIC_CRS_MAX_SCALE_ERROR:.1%})"
     )
     raise MetricCrsError(
-        f"metric_crs {crs_id} ({crs.name}) does not measure this region true to "
-        f"scale: at lon={worst.lon:.3f}°, lat={worst.lat:.3f}° one metre on the "
-        f"ground is {worst.meridional_scale:.3f} m along the meridian and "
-        f"{worst.parallel_scale:.3f} m along the parallel{bend} (a metric CRS may "
-        f"stray {METRIC_CRS_MAX_SCALE_ERROR:.1%} and bend angles "
-        f"{METRIC_CRS_MAX_ANGULAR_DISTORTION_DEG:.2f}°). Buffers, sample-point "
-        f"spacing, snapping distances and grid cells would be off by as much. Use "
-        f"the local UTM zone {utm}, or clear metric_crs to auto-pick it.",
+        f"metric_crs {crs_id} ({pyproj.CRS.from_user_input(crs_id).name}) "
+        f"{problem}. Use the local UTM zone {utm}, or clear metric_crs to "
+        "auto-pick it.",
         suggested_crs=utm,
     )
 
@@ -775,8 +677,8 @@ def validate_metric_crs(crs_id: str) -> str:
     the requested scale rather than merely reduce precision.
 
     Metres in the CRS are not yet metres on the ground: whether the CRS measures a
-    given region true to scale is :func:`assert_crs_covers`'s question, which needs
-    the region (``resolve_metric_crs`` asks both).
+    given region true to scale is :func:`check_metric_crs`'s question, which needs
+    the region.
     """
     import pyproj
 
@@ -812,20 +714,12 @@ def resolve_metric_crs(geom: Any, configured: str | None) -> str:
     """The metric CRS to project ``geom`` into: ``configured`` when set, else an
     auto-picked UTM zone from the geometry's centroid.
 
-    When ``configured`` is set, assert it is in metres and actually covers ``geom``
-    first — a far/wrong zone (e.g. a region-specific CRS carried over to a distant
-    region) projects coordinates to infinity, and a world CRS such as Web Mercator
-    stretches distances away from the equator; ``assert_crs_covers`` guards both.
-    Fail loud with the correct local zone rather than emit garbage; an
-    auto-picked zone always fits. Folds the ``configured or _auto_utm_crs`` +
-    conditional-assert idiom shared by ``buffer_polygon``, ``NetworkLoader``'s
-    ``target_crs`` resolution, and ``OpenSpaceLoader``'s ``metric_crs``.
+    Picks only: ``configured`` is checked to be in metres, not measured over
+    ``geom`` (that is :func:`check_metric_crs`).
     """
     if configured is None:
         return _auto_utm_crs(geom)
-    validate_metric_crs(configured)
-    assert_crs_covers(configured, geom)
-    return configured
+    return validate_metric_crs(configured)
 
 
 def buffer_polygon(
@@ -1121,7 +1015,10 @@ __all__ = [
     "geodesic_polygonal_area_km2",
     "geometry_from_geojson",
     "geometry_from_wkt",
-    "METRIC_CRS_MAX_ANGULAR_DISTORTION_DEG",
+    "check_metric_crs",
+    "distance_error",
+    "measurement_domain",
+    "METRIC_CRS_ACCEPTED_MAX_ERROR",
     "METRIC_CRS_MAX_SCALE_ERROR",
     "MetricCrsError",
     "NoGeometryError",
@@ -1130,8 +1027,6 @@ __all__ = [
     "read_vector_features",
     "read_polygon_from_file_with_provenance",
     "reproject_to_4326",
-    "scale_distortion",
-    "ScaleDistortion",
     "to_4326_densified",
     "to_4326_densified_many",
     "transform_densified",
