@@ -6,7 +6,7 @@
 </script>
 
 {#if action.pending}
-	{@const { title, description, confirmLabel, requireText } = action.pending}
+	{const { title, description, confirmLabel, requireText } = $derived(action.pending)}
 	<ConfirmDialog
 		bind:open={action.open}
 		{title}

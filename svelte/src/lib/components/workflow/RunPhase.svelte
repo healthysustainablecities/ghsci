@@ -136,8 +136,8 @@
 	{#if open}
 		{#each taskGroups(tasks) as block (block.key)}
 			{#if block.family}
-				{@const summary = blockStatus(block.tasks, now, halted)}
-				{@const shown = families.has(block.key)}
+				{const summary = $derived(blockStatus(block.tasks, now, halted))}
+				{const shown = $derived(families.has(block.key))}
 				<div>
 					<button
 						type="button"
@@ -181,7 +181,7 @@
 </div>
 
 {#snippet row(task: WorkflowTaskView)}
-	{@const status = taskStatus(task, now, halted)}
+	{const status = $derived(taskStatus(task, now, halted))}
 	<li class="text-xs">
 		<div class="flex items-start gap-2">
 			{@render icon(status.icon)}
@@ -207,7 +207,7 @@
 	{#if name === 'running'}
 		<Spinner class="mt-px size-3.5 shrink-0 {conditionTextClass('busy')}" aria-hidden="true" />
 	{:else}
-		{@const Icon = ICONS[name]}
+		{const Icon = $derived(ICONS[name])}
 		<Icon
 			class="mt-px size-3.5 shrink-0 {TONES[name] ?? 'text-muted-foreground/70'}"
 			aria-hidden="true"

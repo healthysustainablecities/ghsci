@@ -93,7 +93,7 @@
 		</h3>
 		<div class="grid grid-cols-2 gap-2 lg:grid-cols-5">
 			{#each buildTiles(summary) as tile (tile.label)}
-				{@const Icon = tile.icon}
+				{const Icon = $derived(tile.icon)}
 				<button
 					type="button"
 					title={tile.hint}

@@ -56,7 +56,7 @@
 			onretry={() => void contents.refetch()}
 		>
 			{#if contents.data}
-				{@const held = contents.data}
+				{const held = $derived(contents.data)}
 				<SnapshotRerun {projectId} {snapshotId} rerun={held.rerun} />
 				<p>
 					{m.snapshots_made({ year: held.target_year, version: held.code_versions.join(', ') })}
