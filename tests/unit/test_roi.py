@@ -50,6 +50,7 @@ from ghsci.roi._geometry import (
     measurement_domain,
     read_polygon_from_file_with_provenance,
     read_vector_features,
+    region_metric_crs,
     resolve_metric_crs,
     validate_lonlat_bounds,
 )
@@ -159,6 +160,22 @@ def test_check_refuses_by_measurement(crs: str, lon: float, lat: float) -> None:
     assert err.value.error_code == "metric_crs_invalid"
     assert err.value.suggested_crs.startswith("EPSG:32")
     assert f"Use the local UTM zone {err.value.suggested_crs}" in str(err.value)
+
+
+@pytest.mark.unit
+def test_a_region_too_wide_for_one_zone_is_not_sent_back_to_it() -> None:
+    with pytest.raises(MetricCrsError) as err:
+        region_metric_crs(
+            box(0.0, 0.0, 16.0, 1.0), None, buffer_m=0.0, accept_distortion=False
+        )
+    message = str(err.value)
+    assert message.startswith("metric_crs EPSG:32632 ")  # diagnostics.py's prefix
+    assert "too wide for a single UTM zone" in message
+    assert "set metric_crs to a projection made for the area" in message
+    assert "Use the local UTM zone" not in message
+    assert "clear metric_crs" not in message
+    assert err.value.error_code == "metric_crs_invalid"
+    assert err.value.suggested_crs is None
 
 
 @pytest.mark.unit

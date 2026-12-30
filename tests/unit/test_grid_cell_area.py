@@ -160,7 +160,7 @@ def test_a_fishnet_has_its_grid_sizes_square(tmp_path: Path) -> None:
         grid_method="metric_regular",
         value_semantics="count",
         grid_size_m=100_000.0,
-        grid_crs="EPSG:3857",
+        grid_crs="EPSG:3395",
         planar_cell_area=True,
     )
     for areas in _both(

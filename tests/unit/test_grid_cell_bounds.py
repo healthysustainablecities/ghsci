@@ -156,7 +156,7 @@ def test_a_geographic_raster_and_a_fishnet_carry_no_bounds(tmp_path: Path) -> No
         grid_method="metric_regular",
         value_semantics="count",
         grid_size_m=100_000.0,
-        grid_crs="EPSG:3857",
+        grid_crs="EPSG:3395",
         exact_cell_bounds=True,
     )
     for attrs in _both(

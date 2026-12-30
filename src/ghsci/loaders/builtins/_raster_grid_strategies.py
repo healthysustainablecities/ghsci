@@ -35,7 +35,9 @@ from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.types import LoaderContext
 from ghsci.roi._geometry import (
     AnalysisRegionOverlap,
+    check_metric_crs,
     densify_segment_length_m,
+    measurement_domain,
     resolve_metric_crs,
     to_4326_densified,
 )
@@ -95,6 +97,9 @@ def emit_metric_regular_grid_columnar(
     # The fishnet's metric CRS: explicit ``grid_crs`` when set, else the local UTM zone
     # of the analysis region (never of its buffer, which can fall in another).
     grid_crs = resolve_metric_crs(analysis_polygon, params.grid_crs)
+    if params.grid_crs is not None:
+        # The region loader checks the project's CRS, not this one.
+        check_metric_crs(grid_crs, measurement_domain(analysis_polygon, 0.0))
 
     # ---- Step 1: build the fishnet in grid_crs --------
     to_metric = pyproj.Transformer.from_crs(

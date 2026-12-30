@@ -571,11 +571,12 @@ class MetricCrsError(ValueError):
 
     ``error_code`` is the subtype the run-failure screen routes to Settings › Study area ›
     Map projection on; ``suggested_crs`` is the region's UTM zone, which the message
-    offers instead and which an empty ``metric_crs`` picks."""
+    offers instead and which an empty ``metric_crs`` picks; ``None`` when that zone would
+    be refused too."""
 
     error_code = "metric_crs_invalid"
 
-    def __init__(self, message: str, *, suggested_crs: str) -> None:
+    def __init__(self, message: str, *, suggested_crs: str | None) -> None:
         super().__init__(message)
         self.suggested_crs = suggested_crs
 
@@ -671,11 +672,17 @@ def check_metric_crs(
         else "does not measure this region true to scale: distances are up to "
         f"{error:.1%} off (limit {limit:.1%})"
     )
+    zone_fits = distance_error(utm, domain) <= METRIC_CRS_MAX_SCALE_ERROR
+    advice = (
+        f"Use the local UTM zone {utm}, or clear metric_crs to auto-pick it."
+        if zone_fits
+        else "The region is too wide for a single UTM zone at this accuracy: set "
+        "metric_crs to a projection made for the area."
+    )
     raise MetricCrsError(
         f"metric_crs {crs_id} ({pyproj.CRS.from_user_input(crs_id).name}) "
-        f"{problem}. Use the local UTM zone {utm}, or clear metric_crs to "
-        "auto-pick it.",
-        suggested_crs=utm,
+        f"{problem}. {advice}",
+        suggested_crs=utm if zone_fits else None,
     )
 
 

@@ -28,7 +28,7 @@ from ghsci.loaders.builtins.raster_grid import (
 from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
-from ghsci.roi._geometry import geodesic_area_km2
+from ghsci.roi._geometry import MetricCrsError, geodesic_area_km2
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -834,7 +834,7 @@ def test_metric_regular_cells_carry_both_overlap_fractions(tmp_path: Path) -> No
         grid_method="metric_regular",
         value_semantics="count",
         grid_size_m=100_000.0,
-        grid_crs="EPSG:3857",
+        grid_crs="EPSG:3395",
     )
     ctx = _make_ctx(p.model_dump(), tmp_path)
     upstreams = {"region": _make_region_upstream(region_polygon)}
@@ -878,7 +878,7 @@ def test_metric_regular_cell_key_names_the_emitted_geometry(tmp_path: Path) -> N
         src_tif,
         pixels=np.arange(1, 17, dtype="float32").reshape(4, 4),
     )
-    grid_crs = "EPSG:3857"
+    grid_crs = "EPSG:3395"
     grid_size_m = 100_000.0
     params = RasterGridLoaderParams(
         source_path=str(src_tif),
@@ -930,7 +930,7 @@ def test_metric_regular_identity_changes_with_grid_definition(tmp_path: Path) ->
             grid_method="metric_regular",
             value_semantics="count",
             grid_size_m=size_m,
-            grid_crs="EPSG:3857",
+            grid_crs="EPSG:3395",
         )
         batch = RasterGridLoader().derive(
             _make_ctx(params.model_dump(), tmp_path), {"region": region}
@@ -962,7 +962,7 @@ def test_metric_regular_rejects_an_unbounded_candidate_lattice(
         grid_method="metric_regular",
         value_semantics="count",
         grid_size_m=100_000.0,
-        grid_crs="EPSG:3857",
+        grid_crs="EPSG:3395",
     )
     monkeypatch.setattr(strategies, "MAX_MATERIALIZED_GRID_CELLS", 1)
     with pytest.raises(ValueError, match="city-scale ceiling"):
@@ -1008,7 +1008,7 @@ def test_metric_regular_admits_a_region_whose_bbox_alone_busts_the_ceiling(
         grid_method="metric_regular",
         value_semantics="count",
         grid_size_m=10_000.0,
-        grid_crs="EPSG:3857",
+        grid_crs="EPSG:3395",
     )
     # Right triangle over ~3°×3°: bbox ≈ 34×34 ≈ 1,156 candidates, retained
     # estimate ≈ 1,020. A ceiling of 1,100 sits between the two.
@@ -1041,7 +1041,7 @@ def test_metric_regular_still_rejects_a_degenerate_bbox_scan(
         grid_method="metric_regular",
         value_semantics="count",
         grid_size_m=10_000.0,
-        grid_crs="EPSG:3857",
+        grid_crs="EPSG:3395",
     )
     monkeypatch.setattr(strategies, "MAX_MATERIALIZED_GRID_CELLS", 1)
     monkeypatch.setattr(strategies, "estimate_retained_cells", lambda *a: 0)
@@ -1141,7 +1141,7 @@ def test_metric_regular_boundary_cells_bring_the_people_their_pixels_put_inside(
         grid_method="metric_regular",
         value_semantics="count",
         grid_size_m=150_000.0,  # cells straddle lon 2 at an offset from the pixels
-        grid_crs="EPSG:3857",  # axis-aligned with lon/lat: exact edges both ways
+        grid_crs="EPSG:3395",  # axis-aligned with lon/lat: exact edges both ways
     )
     batch = RasterGridLoader().derive(
         _make_ctx(p.model_dump(), tmp_path), {"region": _make_region_upstream(region)}
@@ -2193,3 +2193,32 @@ def test_unset_resample_m_leaves_the_aggregation_dump_unchanged() -> None:
     assert NativeGridAggregation(
         method="raster_pixels", resample_m=100.0
     ).model_dump() == {"method": "raster_pixels", "resample_m": 100.0}
+
+
+@pytest.mark.unit
+def test_an_explicit_grid_crs_must_measure_the_region_true_to_scale(
+    tmp_path: Path,
+) -> None:
+    """The fishnet's own check: Web Mercator measures London 1.6 times too long."""
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src_tif, pixels=np.ones((20, 20)), origin=(-1.0, 52.0), pixel_size=0.1
+    )
+    upstream = {"region": _make_region_upstream(box(-0.5, 51.3, 0.3, 51.7))}
+
+    def grid(grid_crs: str) -> Any:
+        params = RasterGridLoaderParams(
+            source_path=str(src_tif),
+            feature_type_id=str(uuid4()),
+            grid_method="metric_regular",
+            value_semantics="count",
+            grid_size_m=10_000.0,
+            grid_crs=grid_crs,
+        )
+        return RasterGridLoader().derive(
+            _make_ctx(params.model_dump(), tmp_path), upstream
+        )
+
+    with pytest.raises(MetricCrsError):
+        grid("EPSG:3857")
+    assert grid("EPSG:32630").features
