@@ -42,22 +42,15 @@
 	import { activePhase } from '#lib/workflow/phase.js';
 	import { formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { reasonText, runCommandLabel } from '#lib/workflow/vocabulary.js';
+	import { reasonText } from '#lib/workflow/vocabulary.js';
 
 	// With results, current or out of date, the Overview is the city's profile. In
 	// every other state it is the project card: one sentence on where the project stands
 	// and the single next action. A run, its status and its progress are the top bar's:
 	// said here too, they could only repeat it or disagree with it.
 	//
-	// It holds no run CONTROL, and this page sends no request that starts work (the
-	// address lookup only reads). Two branches, whose button names a run command, ISSUE it
-	// by linking to `analysis?autorun=1`; Analysis consumes that intent exactly once and
-	// remains the only executor.
-	//
-	// The other branches stay pure navigation, deliberately. `current` would auto-fire a
-	// forced full re-run, many minutes, over results the user came to read. `failed` needs
-	// the diagnosis read before choosing retry versus rebuild. An unknown state must not
-	// name a command it cannot yet know is the right one. `running` offers nothing.
+	// It holds no run control and no run command: Run and Update are the top bar's, the
+	// same on every page. The card's action, where it has one, only navigates.
 	const projectId = () => projectStore.id;
 
 	// Warm shared settings options so setup pages open immediately.
@@ -175,8 +168,6 @@
 
 	const missing = $derived(needs(cfg));
 	const analysisHref = $derived(projectSectionHref(projectStore.id, 'analysis'));
-	// The two branches whose CTA is a genuine run verb carry the command with them.
-	const runHref = $derived(`${analysisHref}?autorun=1`);
 
 	const preparing = $derived(running && executingPhase?.phase_key === 'data_preparation');
 	// Until the indicators are done, the results that can be read are the last run's; in
@@ -485,7 +476,6 @@
 
 		if (status === 'stale' || status === 'incomplete') {
 			return {
-				action: { label: runCommandLabel(status), href: runHref },
 				title: staleTitle(
 					analysis.reasons.length ? analysis.reasons : analysis.results.reason_codes
 				)
@@ -494,7 +484,6 @@
 
 		if (status === 'failed' && projectWorkflow.data?.status === 'cancelled') {
 			return {
-				action: { label: m.run_command_update(), href: runHref },
 				title: m.run_bar_cancelled(),
 				detail: currentRun.current?.seen ?? ''
 			};
@@ -509,7 +498,6 @@
 		}
 
 		return {
-			action: { label: runCommandLabel(status), href: runHref },
 			title: m.overview_ready_title(),
 			detail: m.overview_ready_detail()
 		};
