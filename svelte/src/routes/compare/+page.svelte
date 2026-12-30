@@ -162,7 +162,7 @@
 					</tr>
 				</thead>
 				{#each sections as section (section.topic)}
-					{@const Icon = topicIcon(section.topic)}
+					{const Icon = $derived(topicIcon(section.topic))}
 					<tbody>
 						<tr class="border-t">
 							<th scope="colgroup" colspan={ids.length + 1} class="px-4 py-2 text-left">

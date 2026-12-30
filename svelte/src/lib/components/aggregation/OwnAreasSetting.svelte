@@ -179,7 +179,7 @@
 				title={problemMessage(problemOf(preview.error), m.custom_areas_preview_failed())}
 			/>
 		{:else if preview.data}
-			{@const data = preview.data}
+			{const data = $derived(preview.data)}
 			<div class="text-muted-foreground space-y-1 text-sm">
 				<p>
 					{m.custom_areas_summary({

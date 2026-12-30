@@ -48,7 +48,7 @@
 		{/snippet}
 	</Setting>
 	{#if file}
-		{@const { label, hint, ...own } = file}
+		{const { label, hint, ...own } = $derived(file)}
 		<Field id="{id}-file" {label} {hint}>
 			{#snippet children(field)}<FileField {...field} {...own} />{/snippet}
 		</Field>

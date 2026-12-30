@@ -115,7 +115,7 @@
 		{/if}
 		<div class="-mx-1 min-h-0 flex-1 overflow-y-auto">
 			{#each matched as group (group.key)}
-				{@const id = `${uid}-${group.key}`}
+				{const id = $derived(`${uid}-${group.key}`)}
 				<section aria-labelledby={id}>
 					<!-- Not an <h*>: the list sits in panels with different outlines; it
 						 names its section. -->

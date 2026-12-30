@@ -57,7 +57,7 @@
 		<LoadingState message={loadingMessage} />
 	{/if}
 {:then module}
-	{@const Implementation = module.default}
+	{const Implementation = $derived(module.default)}
 	<!-- A feature that throws while rendering fails in place, like one whose
 		 chunk failed to load: the rest of the page keeps working. -->
 	<svelte:boundary onerror={(error) => console.error(`${failureTitle}:`, error)}>
