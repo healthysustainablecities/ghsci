@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import baseline from '../../../../tests/fixtures/project_config_schema_baseline.json';
 import { applyGrid, defaultProjectDraft } from '#lib/stores/project/defaults.js';
-import { isChanged, resetValue, setValue, valueOf } from './draft.svelte.js';
+import { isChanged, resetValue, restoreDefaults, setValue, valueOf } from './draft.svelte.js';
 import { settingIds, settingOf } from './registry.js';
 import { numberRuleAt, ruleAt, unknownKeys, type JsonSchema } from './schema.js';
 
@@ -100,4 +100,18 @@ test('a name no setting has is found, wherever it is', () => {
 		'access_scores.search_limt_m',
 		'reporting.languages.en.nme'
 	]);
+});
+
+test('restoring defaults withdraws the accepted error and keeps the projection', () => {
+	const config = draft();
+	setValue('projection', config, '5635');
+	setValue('projection-error', config, true);
+	restoreDefaults(config, schema);
+	expect(config.metric_crs).toEqual({ id: 'EPSG:5635', accept_distortion: false });
+});
+
+test('restoring defaults writes no accepted error where there is no projection', () => {
+	const config = draft('canonical');
+	restoreDefaults(config, schema);
+	expect(config.metric_crs).toBeNull();
 });

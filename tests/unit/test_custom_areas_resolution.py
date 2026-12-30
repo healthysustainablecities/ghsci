@@ -98,7 +98,7 @@ def test_overlap_widths_are_measured_in_the_projects_metric_crs() -> None:
 def test_source_crs_for_falls_back_to_the_project_then_wgs84() -> None:
     from ghsci.settings.project_config import source_crs_for
 
-    project = MetricCRS(id="EPSG:3857")
+    project = CRSReference(id="EPSG:3857")
     assert source_crs_for("EPSG:25830", project) == "EPSG:25830"
     assert source_crs_for(None, project) == "EPSG:3857"
     assert source_crs_for("", project) == "EPSG:3857"

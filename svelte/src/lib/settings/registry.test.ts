@@ -39,18 +39,14 @@ test('a link leads to the row on its page', () => {
 	expect(settingLink('p1', 'buffer')).toBe('/projects/p1/settings/study-area#buffer');
 });
 
-test('a new projection drops the accepted error, and no projection is nothing', () => {
-	const { write } = settingOf('projection').stored!;
-	expect(write!('epsg:32630')).toEqual({ id: 'EPSG:32630' });
-	expect(write!('')).toBeNull();
-});
-
-test('the accepted error is a yes or no on the projection', () => {
+test('the accepted error is a yes or no, dropped with a new or cleared projection', () => {
 	const config = defaultProjectDraft();
 	setValue('projection', config, '5635');
 	expect(valueOf('projection-error', config, baseline as JsonSchema)).toBe(false);
 	setValue('projection-error', config, true);
 	expect(config.metric_crs).toEqual({ id: 'EPSG:5635', accept_distortion: true });
-	setValue('projection', config, '32630');
+	setValue('projection', config, 'epsg:32630');
 	expect(config.metric_crs).toEqual({ id: 'EPSG:32630' });
+	setValue('projection', config, '');
+	expect(config.metric_crs).toBeNull();
 });
