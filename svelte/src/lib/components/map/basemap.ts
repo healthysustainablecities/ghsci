@@ -51,6 +51,22 @@ export function defaultBasemapStyleFor(theme: 'light' | 'dark'): BasemapStyleOpt
 	return theme === 'dark' ? OPENFREEMAP_STYLES[0] : OPENFREEMAP_STYLES[1];
 }
 
+/** Context a `BaseMap` gives its children: a function saying whether the basemap it
+ *  shows is the dark one, which a reader can pick against the theme. */
+export const DARK_BASEMAP = 'dark-basemap';
+
+/** The map's neutral ink per theme: MapLibre cannot read the app's tokens. The
+ *  pin's halo keeps it apart from every class. */
+export const MAP_INK = {
+	light: { outline: '#334155', pin: '#0f172a', pinHalo: '#ffffff' },
+	dark: { outline: '#e2e8f0', pin: '#f8fafc', pinHalo: '#0f172a' }
+} as const;
+
+/** A basemap name's lettering, and the app's own for it: `nameInk` in this order. */
+export const NAME_PAINT = ['text-color', 'text-halo-color', 'text-halo-width'] as const;
+export const nameInk = (theme: 'light' | 'dark') =>
+	[MAP_INK[theme].pin, MAP_INK[theme].pinHalo, 1.5] as const;
+
 export const BASEMAP_CONFIG = {
 	initialCenter: [0, 20] as [number, number],
 	initialZoom: 1

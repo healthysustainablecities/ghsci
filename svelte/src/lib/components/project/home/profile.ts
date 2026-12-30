@@ -57,10 +57,3 @@ export const minutes = (metres: number): string =>
 		minutes:
 			metres < METRES_PER_MINUTE ? '<1' : formatNumber(Math.round(metres / METRES_PER_MINUTE))
 	});
-
-/** The map's neutral ink per theme: MapLibre cannot read the app's tokens. The
- *  pin's halo keeps it apart from every class. */
-export const MAP_INK = {
-	light: { outline: '#334155', pin: '#0f172a', pinHalo: '#ffffff' },
-	dark: { outline: '#e2e8f0', pin: '#f8fafc', pinHalo: '#0f172a' }
-} as const;

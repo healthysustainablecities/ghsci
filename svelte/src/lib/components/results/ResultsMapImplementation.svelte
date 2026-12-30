@@ -10,6 +10,7 @@
 	import StagedMap from '#lib/components/map/StagedMap.svelte';
 	import type { MapBbox } from '#lib/components/map/mapCamera.js';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
+	import BasemapNames from '#lib/components/map/BasemapNames.svelte';
 	import { mapRasters } from '#lib/choropleth/index.js';
 	import { hoverValue } from '#lib/components/layers/paint.js';
 	import { manifestHoverLayers } from '#lib/components/layers/layerCatalog.js';
@@ -212,6 +213,8 @@
 		 every line, point and result; it is placed before this mark, which is mounted
 		 first and always, so it is under all of them. -->
 	<BackgroundLayer id={UNDER_VECTORS} layout={{ visibility: 'none' }} />
+
+	<BasemapNames />
 
 	<!-- Inputs first: lower in the draw order, so the indicator surface paints on
 		 top of the context it was computed from. -->

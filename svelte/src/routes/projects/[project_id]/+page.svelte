@@ -42,12 +42,12 @@
 	import { activePhase } from '#lib/workflow/phase.js';
 	import { formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { phaseActivity, reasonText, runCommandLabel } from '#lib/workflow/vocabulary.js';
+	import { reasonText, runCommandLabel } from '#lib/workflow/vocabulary.js';
 
 	// With results, current or out of date, the Overview is the city's profile. In
 	// every other state it is the project card: one sentence on where the project stands
-	// and the single next action. Status and progress are the top bar's: said here too,
-	// they could only repeat it or disagree with it.
+	// and the single next action. A run, its status and its progress are the top bar's:
+	// said here too, they could only repeat it or disagree with it.
 	//
 	// It holds no run CONTROL, and this page sends no request that starts work (the
 	// address lookup only reads). Two branches, whose button names a run command, ISSUE it
@@ -56,8 +56,8 @@
 	//
 	// The other branches stay pure navigation, deliberately. `current` would auto-fire a
 	// forced full re-run, many minutes, over results the user came to read. `failed` needs
-	// the diagnosis read before choosing retry versus rebuild. `running` has no run to
-	// start. An unknown state must not name a command it cannot yet know is the right one.
+	// the diagnosis read before choosing retry versus rebuild. An unknown state must not
+	// name a command it cannot yet know is the right one. `running` offers nothing.
 	const projectId = () => projectStore.id;
 
 	// Warm shared settings options so setup pages open immediately.
@@ -130,7 +130,7 @@
 	);
 	const cityLine = $derived(factTexts(cityFigures));
 	const cfg = $derived(projectStore.config);
-	// Anything to say before the figures: why they are out of date, or a run.
+	// Anything to say before the figures: why they are out of date, or what a run does to them.
 	const bannered = $derived(figuresOutdated(analysis, running));
 
 	/** What the last run could not make, though it finished: no other word on the page
@@ -412,8 +412,9 @@
 
 	// --- the one state machine ------------------------------------------------
 
+	/** A run says only what it does to the results on screen: no action goes with that. */
 	type OverviewState = {
-		action: { label: string; href?: string; onclick?: () => void };
+		action?: { label: string; href?: string; onclick?: () => void };
 		title: string;
 		detail?: string;
 		note?: string;
@@ -434,7 +435,7 @@
 		return reasons ? m.overview_stale_because({ reasons }) : m.overview_stale_title();
 	}
 
-	const overview = $derived.by<OverviewState>(() => {
+	const overview = $derived.by<OverviewState | null>(() => {
 		if (missing.length) {
 			return {
 				action: {
@@ -464,15 +465,8 @@
 		const status = analysis.overall_status;
 
 		if (running) {
-			return {
-				action: { label: m.overview_follow(), href: analysisHref },
-				title: phaseActivity(executingPhase?.phase_key) || m.overview_running_title(),
-				detail: withheld
-					? m.profile_results_withheld()
-					: previousResults
-						? m.profile_previous_results()
-						: m.overview_running_detail()
-			};
+			if (withheld) return { title: m.profile_results_withheld() };
+			return previousResults ? { title: m.profile_previous_results() } : null;
 		}
 
 		if (status === 'current') {
@@ -523,12 +517,14 @@
 </script>
 
 {#snippet stateBlock()}
-	<ProjectStateBlock
-		title={overview.title}
-		detail={overview.detail}
-		note={overview.note}
-		steps={overview.steps}
-	/>
+	{#if overview}
+		<ProjectStateBlock
+			title={overview.title}
+			detail={overview.detail}
+			note={overview.note}
+			steps={overview.steps}
+		/>
+	{/if}
 {/snippet}
 
 <svelte:head>
@@ -540,9 +536,9 @@
 {:else if showProfile}
 	<div class="flex h-full flex-col">
 		<!-- One line over the map, whatever there is to say. -->
-		{#if bannered || leftOut}
+		{#if (bannered && overview) || leftOut}
 			<div class="flex items-center gap-x-3 border-b px-4 py-2 text-sm lg:px-6">
-				{#if bannered}
+				{#if bannered && overview}
 					<section data-testid="project-state" class="min-w-0 max-md:flex-1">
 						<h2 class="inline font-medium">
 							{overview.detail ? `${overview.title}.` : overview.title}
@@ -551,15 +547,17 @@
 							<p class="text-muted-foreground inline">{overview.detail}</p>
 						{/if}
 					</section>
-					<Button
-						href={overview.action.href}
-						onclick={overview.action.onclick}
-						data-role="next-action"
-						size="sm"
-					>
-						{overview.action.label}
-						<ArrowRight aria-hidden="true" />
-					</Button>
+					{#if overview.action}
+						<Button
+							href={overview.action.href}
+							onclick={overview.action.onclick}
+							data-role="next-action"
+							size="sm"
+						>
+							{overview.action.label}
+							<ArrowRight aria-hidden="true" />
+						</Button>
+					{/if}
 				{:else}
 					<TriangleAlert class="text-attention-foreground size-4 shrink-0" aria-hidden="true" />
 					<p>
@@ -613,7 +611,7 @@
 				pending={holding}
 				reports={workspace.data?.reports}
 				{analysisHref}
-				nextAction={!bannered}
+				nextAction={!bannered || !overview?.action}
 			>
 				{#snippet about()}
 					<AboutFigures
@@ -640,11 +638,11 @@
 			name={cfg.name}
 			{meta}
 			description={cfg.description ?? ''}
-			action={overview.action}
+			action={overview?.action}
 			editHref={settingLink(projectStore.id, 'boundary')}
 			{facts}
-			links={overview.links}
-			children={overview.links ? undefined : stateBlock}
+			links={overview?.links}
+			children={overview && !overview.links ? stateBlock : undefined}
 			compareId={hasProfile ? projectStore.id : null}
 			reports={workspace.data?.reports}
 		/>

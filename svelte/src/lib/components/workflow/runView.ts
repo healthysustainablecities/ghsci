@@ -9,6 +9,8 @@ type RunView = {
 	headline: string;
 	/** "11 of 58 done", or "Publishing results" once every step is. */
 	stepShort: string | null;
+	/** The running phase's steps, while some are still to do. */
+	count: { done: number; total: number } | null;
 	/** Whole percent, or null while the run has no phases to count. */
 	percent: number | null;
 };
@@ -25,12 +27,14 @@ export function runView(
 
 	let headline: string;
 	let stepShort: string | null = null;
+	let count: RunView['count'] = null;
 	if (cancelling) headline = m.run_cancelling();
 	else if (running) {
 		headline = phaseActivity(running.key);
 		const { stepsTotal: total, stepsDone: done = 0 } = info.get(running.key) ?? {};
 		if (total) {
-			stepShort = done < total ? m.run_step({ done, total }) : m.run_publishing();
+			count = done < total ? { done, total } : null;
+			stepShort = count ? m.run_step(count) : m.run_publishing();
 		}
 	} else if (next && started) headline = phaseActivity(next.key);
 	else headline = m.run_waiting();
@@ -39,6 +43,7 @@ export function runView(
 	return {
 		headline,
 		stepShort,
+		count,
 		percent: fraction === null ? null : Math.round(fraction * 100)
 	};
 }

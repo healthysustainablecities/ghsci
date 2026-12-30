@@ -6,7 +6,7 @@
 		MapSourceDataEvent,
 		StyleSpecification
 	} from 'maplibre-gl';
-	import { tick, type Snippet } from 'svelte';
+	import { setContext, tick, type Snippet } from 'svelte';
 	import { AttributionControl, MapLibre, NavigationControl } from 'svelte-maplibre-gl';
 	// MapLibre 6 runs its worker from a separate module; this points it at the
 	// bundled copy, so the CSP needs no blob: worker.
@@ -23,6 +23,7 @@
 	import {
 		BASEMAP_CONFIG,
 		BASEMAP_ORIGIN,
+		DARK_BASEMAP,
 		defaultBasemapStyleFor,
 		OPENFREEMAP_STYLES
 	} from './basemap';
@@ -116,12 +117,28 @@
 	// the last leaves the map (switched off, or replaced by a new run's).
 	let withdrawn = $state.raw<string[]>([]);
 	const banner = $derived(withdrawn.length ? m.map_layers_withdrawn() : failure?.message);
+	// The names of MapLibre's own controls, read once as the map is made: a change of
+	// language reloads the page.
+	const mapLocale = {
+		'Map.Title': m.map_title(),
+		'NavigationControl.ZoomIn': m.map_zoom_in(),
+		'NavigationControl.ZoomOut': m.map_zoom_out(),
+		'NavigationControl.ResetBearing': m.map_reset_north(),
+		'AttributionControl.ToggleAttribution': m.map_toggle_attribution()
+	};
 	// Style precedence: a pick from the style menu (session-local, never
 	// persisted) beats the theme's default basemap. So the map opens on a canvas
 	// that matches the app theme and follows it live, but a user who chose a style
 	// keeps it across theme flips.
 	let userStyle = $state<string | null>(null);
 	const activeStyle = $derived(userStyle ?? defaultBasemapStyleFor(themeStore.resolved).url);
+	// For the children: which basemap they draw on is the reader's to pick.
+	const shownStyle = $derived(
+		userStyle
+			? OPENFREEMAP_STYLES.find((style) => style.url === userStyle)
+			: defaultBasemapStyleFor(themeStore.resolved)
+	);
+	setContext(DARK_BASEMAP, () => shownStyle?.id === 'dark');
 	// Asked for again by way of an empty one: MapLibre applies only what differs, so the
 	// same style alone would fetch nothing. The app's layers stay through both.
 	const NO_BASEMAP: StyleSpecification = { version: 8, sources: {}, layers: [] };
@@ -335,6 +352,7 @@
 		center={BASEMAP_CONFIG.initialCenter}
 		zoom={BASEMAP_CONFIG.initialZoom}
 		{interactive}
+		locale={mapLocale}
 		autoloadGlobalCss={false}
 		attributionControl={false}
 		onerror={onMapError}

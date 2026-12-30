@@ -5,6 +5,8 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { AJAXError, type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import { afterEach, expect, test, vi } from 'vitest';
+import * as m from '#lib/paraglide/messages.js';
+import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
 import { expectConsoleOutput } from '#lib/test/consoleGuard.js';
 
 vi.mock('#lib/components/map/basemap.js', async (importOriginal) => {
@@ -19,6 +21,7 @@ vi.mock('#lib/components/map/basemap.js', async (importOriginal) => {
 	};
 });
 
+import BaseMap from './BaseMap.svelte';
 import BaseMapHarness from './BaseMapHarness.svelte';
 
 let target: HTMLDivElement | undefined;
@@ -159,4 +162,26 @@ test('a basemap that failed is fetched again on Try again', async () => {
 	await page.getByRole('button', { name: 'Try again' }).click();
 	await expect.element(page.getByText('The basemap could not be loaded.')).not.toBeInTheDocument();
 	await expect.poll(() => styles.mock.calls.length).toBe(2);
+});
+
+test("MapLibre's own controls are named in the user's language", async () => {
+	const locale = getLocale();
+	overwriteGetLocale(() => 'es');
+	try {
+		target = document.createElement('div');
+		target.style.cssText = 'width: 400px; height: 320px';
+		document.body.append(target);
+		await render(BaseMap, { target, props: { showNavigationControl: true } });
+		await expect.element(page.getByRole('region', { name: m.map_title() })).toBeVisible();
+		for (const name of [
+			m.map_zoom_in(),
+			m.map_zoom_out(),
+			m.map_reset_north(),
+			m.map_toggle_attribution()
+		]) {
+			await expect.element(page.getByLabelText(name, { exact: true })).toBeInTheDocument();
+		}
+	} finally {
+		overwriteGetLocale(() => locale);
+	}
 });

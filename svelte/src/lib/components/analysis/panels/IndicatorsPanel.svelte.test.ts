@@ -105,6 +105,18 @@ test('a run still preparing the data says the indicators come next', async () =>
 	expect(screen.getByRole('searchbox').query()).toBeNull();
 });
 
+test('a run preparing the data again keeps the list of the results already there', async () => {
+	const screen = await render(IndicatorsPanel, {
+		workspace: workspace({
+			metrics: [metric('Walkability index', 'walkability')],
+			runActive: true,
+			pendingPhases: ['indicator_computation', 'report_generation']
+		})
+	});
+	await expect.element(screen.getByRole('button', { name: 'Walkability 1' })).toBeVisible();
+	expect(screen.getByText('Preparing data').query()).toBeNull();
+});
+
 test('during a recomputation the published list remains usable', async () => {
 	const screen = await render(IndicatorsPanel, {
 		workspace: workspace({

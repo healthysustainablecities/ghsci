@@ -9,12 +9,12 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { mapRasters } from '#lib/choropleth/index.js';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
+	import { MAP_INK, NAME_PAINT, nameInk } from '#lib/components/map/basemap.js';
 	import { fitMapToBbox } from '#lib/components/map/mapCamera.js';
 	import StagedMap from '#lib/components/map/StagedMap.svelte';
 	import ValueRasterLayer from '#lib/components/map/ValueRasterLayer.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
-	import { MAP_INK } from './profile.js';
 	import type { MapFrame } from './profileMap.js';
 
 	let {
@@ -186,9 +186,8 @@
 	$effect(() => {
 		if (!map) return;
 		const on = map;
-		const { pin: lettering, pinHalo: halo } = ink;
+		const lettering = nameInk(themeStore.resolved);
 		const typeOf = (id: string) => on.getLayer(id)?.type;
-		const LETTERING = ['text-color', 'text-halo-color', 'text-halo-width'] as const;
 		/** The names moved: the basemap layer each was under, and its own lettering. */
 		let names: { id: string; under?: string; paint: (string | number | undefined)[] }[] = [];
 		const arrange = () => {
@@ -210,13 +209,13 @@
 				names.push({
 					id,
 					under: base[base.indexOf(id) + 1],
-					paint: LETTERING.map(
+					paint: NAME_PAINT.map(
 						(property) => on.getPaintProperty(id, property) as string | number | undefined
 					)
 				});
 				on.moveLayer(id, on.getLayer(PIN) ? PIN : undefined);
 				// The dark basemap's own lettering is too dim to read on the colours.
-				[lettering, halo, 1.5].forEach((value, i) => on.setPaintProperty(id, LETTERING[i], value));
+				lettering.forEach((value, i) => on.setPaintProperty(id, NAME_PAINT[i], value));
 			}
 		};
 		arrange();
@@ -227,9 +226,9 @@
 			// The last first: each goes under one that is already back.
 			for (const { id, under, paint } of names.reverse()) {
 				// Another basemap can have a layer of the same name, which is as it should be.
-				if (!on.getLayer(id) || on.getPaintProperty(id, LETTERING[0]) !== lettering) continue;
+				if (!on.getLayer(id) || on.getPaintProperty(id, NAME_PAINT[0]) !== lettering[0]) continue;
 				on.moveLayer(id, under && on.getLayer(under) ? under : undefined);
-				paint.forEach((value, i) => on.setPaintProperty(id, LETTERING[i], value));
+				paint.forEach((value, i) => on.setPaintProperty(id, NAME_PAINT[i], value));
 			}
 		};
 	});
