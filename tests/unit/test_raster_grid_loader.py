@@ -46,11 +46,14 @@ def _make_synthetic_raster(
     *,
     pixels: np.ndarray,
     origin: tuple[float, float] = (0.0, 4.0),
-    pixel_size: float = 1.0,
+    pixel_size: float | tuple[float, float] = 1.0,
     crs: str = "EPSG:4326",
     nodata: float | None = None,
 ) -> None:
-    transform = from_origin(origin[0], origin[1], pixel_size, pixel_size)
+    width, height = (
+        pixel_size if isinstance(pixel_size, tuple) else (pixel_size, pixel_size)
+    )
+    transform = from_origin(origin[0], origin[1], width, height)
     profile: dict[str, Any] = {
         "driver": "GTiff",
         "height": pixels.shape[0],
@@ -2222,3 +2225,40 @@ def test_an_explicit_grid_crs_must_measure_the_region_true_to_scale(
     with pytest.raises(MetricCrsError):
         grid("EPSG:3857")
     assert grid("EPSG:32630").features
+
+
+def _lattice_cell_size_of(
+    path: Path, *, crs: str, pixel_size: tuple[float, float]
+) -> tuple[float, float] | None:
+    _make_synthetic_raster(
+        path,
+        pixels=np.ones((2, 2), dtype="float32"),
+        pixel_size=pixel_size,
+        crs=crs,
+    )
+    params = RasterGridLoaderParams(
+        source_path=str(path),
+        feature_type_id=str(uuid4()),
+        attribute_key="population_total",
+        unit="people",
+        nodata_policy="zero",
+    )
+    return RasterGridLoader._lattice_cell_size(params, box(0, 0, 1, 1))  # noqa: SLF001
+
+
+@pytest.mark.unit
+def test_lattice_cell_size_converts_feet(tmp_path: Path) -> None:
+    # EPSG:2263 is in US survey feet (1200/3937 m); the pixels are not square.
+    size = _lattice_cell_size_of(
+        tmp_path / "feet.tif", crs="EPSG:2263", pixel_size=(100.0, 50.0)
+    )
+    foot = 1200.0 / 3937.0
+    assert size == pytest.approx((100.0 * foot, 50.0 * foot), rel=1e-9)
+
+
+@pytest.mark.unit
+def test_lattice_cell_size_keeps_metres(tmp_path: Path) -> None:
+    size = _lattice_cell_size_of(
+        tmp_path / "metres.tif", crs="EPSG:32618", pixel_size=(100.0, 100.0)
+    )
+    assert size == (100.0, 100.0)

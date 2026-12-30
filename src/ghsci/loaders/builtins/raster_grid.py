@@ -1248,6 +1248,7 @@ class RasterGridLoader:
         """The ``(width, height)`` in metres of the grid's cells, or ``None`` when they are
         not metric boxes (a geographic raster's pixels)."""
         import rasterio
+        from pyproj import CRS
 
         grid = RasterGridLoader._grid_definition(params, analysis_polygon_4326)
         if grid is not None:
@@ -1257,8 +1258,13 @@ class RasterGridLoader:
         if params.source_path is not None:
             with rasterio.open(params.source_path) as src:
                 if src.crs is not None and src.crs.is_projected:
+                    # ``res`` is in the CRS's own unit, which may be feet.
+                    x, y = CRS.from_user_input(src.crs).axis_info[:2]
                     width, height = src.res
-                    return (float(width), float(height))
+                    return (
+                        width * x.unit_conversion_factor,
+                        height * y.unit_conversion_factor,
+                    )
         return None
 
     @staticmethod
@@ -1296,7 +1302,7 @@ class RasterGridLoader:
         lattice: Lattice,
     ) -> None:
         """``cell_bounds_m`` of every raster pixel cell from its projected lattice, in
-        place."""
+        place. The bounds are in the raster's own CRS units."""
         from pyproj import CRS
 
         if (
