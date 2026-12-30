@@ -66,7 +66,7 @@
 					class={cn(
 						'flex items-center justify-between gap-2 rounded-md px-3 py-2 text-sm transition-colors max-lg:min-h-11',
 						active
-							? 'bg-primary text-primary-foreground font-medium'
+							? 'bg-accent text-accent-foreground font-medium'
 							: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
 					)}
 				>
@@ -79,7 +79,7 @@
 							aria-hidden="true"
 							class={cn(
 								'shrink-0 rounded-full px-1.5 text-2xs font-medium',
-								active ? 'text-primary-foreground/80' : 'bg-attention/15 text-attention-foreground'
+								active ? 'text-accent-foreground/80' : 'bg-attention/15 text-attention-foreground'
 							)}
 						>
 							{section.status}

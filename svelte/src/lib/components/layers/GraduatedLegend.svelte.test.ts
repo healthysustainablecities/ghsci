@@ -86,17 +86,21 @@ test.each([375, 1280])(
 			fullName: 'Walkability',
 			notes
 		});
-		const button = screen.getByRole('button', { name: 'Show classes' });
+		const button = screen.getByRole('button', { name: 'Classes' });
 		await expect.element(button).toHaveAttribute('aria-expanded', 'false');
 		const table = screen.getByRole('table', { name: 'Walkability by class' });
 		await expect.element(table.getByRole('rowheader').nth(1)).toHaveAccessibleName('34 to 67');
 		expect(table.element().closest('.sr-only')).not.toBeNull();
 		expect(screen.getByText(notes[0]).query()).toBeNull();
 
+		// A word under the ramp, not an icon beside the title.
+		expect(button.element().textContent!.trim()).toBe('Classes');
+		expect(button.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+			screen.getByTestId('legend-bar').element().getBoundingClientRect().bottom
+		);
+
 		await button.click();
-		await expect
-			.element(screen.getByRole('button', { name: 'Hide classes' }))
-			.toHaveAttribute('aria-expanded', 'true');
+		await expect.element(button).toHaveAttribute('aria-expanded', 'true');
 		expect(table.element().closest('.sr-only')).toBeNull();
 		await expect.element(screen.getByText(notes[0])).toBeVisible();
 		// The title says the name already.
@@ -104,7 +108,7 @@ test.each([375, 1280])(
 		// The bar stays.
 		expect(texts(screen, '[data-legend-limit]')).toEqual(['1', '34', '67', '100']);
 
-		await screen.getByRole('button', { name: 'Hide classes' }).click();
+		await screen.getByRole('button', { name: 'Classes' }).click();
 		expect(screen.getByText(notes[0]).query()).toBeNull();
 	}
 );
@@ -120,7 +124,7 @@ test('a walking distance: its limits in km, the rest beyond the last, and both s
 	expect(texts(screen, '[data-legend-limit]')).toEqual(['0', '0.25', '0.5', '1', '1.5', '2', '>2']);
 	expect(screen.getByText(WALK.fullName).query()).toBeNull();
 
-	await screen.getByRole('button', { name: 'Show classes' }).click();
+	await screen.getByRole('button', { name: 'Classes' }).click();
 	await expect.element(screen.getByText(WALK.fullName)).toBeVisible();
 	expect(texts(screen, 'tbody th [aria-hidden]:not(:empty)')).toEqual([
 		'0–0.25 km',
@@ -179,7 +183,7 @@ const scaleOf = () =>
 	);
 const ABOUT = { summary: 'Measures walkability.', detail: 'Unit x.', basis: 'Basis y.' };
 
-test('closed: name, info, eye, opacity, classes; no definition text', async () => {
+test('closed: name, info, eye and opacity icons, Classes in words; no definition text', async () => {
 	const screen = await render(GraduatedLegend, {
 		scale: scaleOf(),
 		...NAMED,
@@ -192,7 +196,12 @@ test('closed: name, info, eye, opacity, classes; no definition text', async () =
 	await expect.element(screen.getByRole('button', { name: 'About Walkability' })).toBeVisible();
 	await expect.element(screen.getByRole('button', { name: 'Hide indicator layer' })).toBeVisible();
 	await expect.element(screen.getByRole('button', { name: 'Layer opacity' })).toBeVisible();
-	await expect.element(screen.getByRole('button', { name: 'Show classes' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Classes' })).toBeVisible();
+	const icons = screen
+		.getByRole('button')
+		.elements()
+		.filter((one) => !one.textContent!.trim());
+	expect(icons).toHaveLength(3);
 	await expect.element(screen.getByText('Measures walkability.')).not.toBeInTheDocument();
 });
 
@@ -246,4 +255,8 @@ test('marks a benchmark where it falls among the classes, and names it', async (
 	// Halfway into the third of five classes.
 	const mark = screen.getByTestId('legend-benchmark').element() as HTMLElement;
 	expect(parseFloat(mark.style.left)).toBeCloseTo(50, 0);
+	// Named next to the bar: Classes then sits on the table it opens.
+	const named = screen.getByText('Benchmark 50').element();
+	const classes = screen.getByRole('button', { name: 'Classes' }).element();
+	expect(named.compareDocumentPosition(classes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
