@@ -85,9 +85,9 @@
 </script>
 
 {#each causes as steps (steps[0].task_id)}
-	{@const shown = failurePresentation(steps[0])}
-	{@const heading = title(steps, shown)}
-	{@const details = detailsOf(steps)}
+	{const shown = $derived(failurePresentation(steps[0]))}
+	{const heading = $derived(title(steps, shown))}
+	{const details = $derived(detailsOf(steps))}
 	<div
 		data-testid="run-problem"
 		class={[

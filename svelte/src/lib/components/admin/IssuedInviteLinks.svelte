@@ -79,7 +79,7 @@
 
 			<ul class="divide-y">
 				{#each issuedInvites.list as entry (entry.id)}
-					{@const delivery = DELIVERY[entry.delivery]}
+					{const delivery = $derived(DELIVERY[entry.delivery])}
 					<li class="space-y-1.5 py-2 first:pt-0 last:pb-0">
 						<div class="flex flex-wrap items-center gap-2 text-sm">
 							<span class="font-medium">{entry.email}</span>

@@ -152,8 +152,8 @@
 			{#key topic?.id}
 				<div role="group" aria-label={topic?.title} class="rows -mx-4 lg:-mx-5">
 					{#each rows as row, index (row.slug)}
-						{@const chosen = row === measure}
-						{@const walk = walkOf(row)}
+						{const chosen = $derived(row === measure)}
+						{const walk = $derived(walkOf(row))}
 						{#if row.heading && row.heading !== rows[index - 1]?.heading}
 							<h2 class={cn('heading', BAND, 'px-4 lg:px-5')}>
 								{row.heading}

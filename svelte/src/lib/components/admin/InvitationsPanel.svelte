@@ -265,12 +265,12 @@
 				</thead>
 				<tbody>
 					{#each visible as invite (invite.id)}
-						{@const state = inviteState(invite)}
-						{@const delivery = DELIVERY[deliveryState(invite)]}
-						{@const StateIcon = STATE_ICONS[state]}
-						{@const DeliveryIcon = DELIVERY_ICONS[delivery.variant]}
-						{@const deleted = isDeletedAccount(invite)}
-						{@const capped = beyondExtension[invite.id] === true}
+						{const state = $derived(inviteState(invite))}
+						{const delivery = $derived(DELIVERY[deliveryState(invite)])}
+						{const StateIcon = $derived(STATE_ICONS[state])}
+						{const DeliveryIcon = $derived(DELIVERY_ICONS[delivery.variant])}
+						{const deleted = $derived(isDeletedAccount(invite))}
+						{const capped = $derived(beyondExtension[invite.id] === true)}
 						<tr class="hover:bg-accent border-t transition-colors">
 							<td class={['px-2.5 py-2', deleted && 'text-muted-foreground']}>
 								{emailLabel(invite)}

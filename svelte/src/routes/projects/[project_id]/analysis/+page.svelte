@@ -540,8 +540,8 @@
 			{#if areaFrame}
 				<!-- No colours to key when the areas overlap: the map draws outlines. -->
 				{#if !areaFrame.summary.file_overlaps}
-					{@const { label, unitLabel } = areaFrame.measure}
-					{@const words = access.legend ?? wordsOf(label, unitLabel)}
+					{const { label, unitLabel } = $derived(areaFrame.measure)}
+					{const words = $derived(access.legend ?? wordsOf(label, unitLabel))}
 					<div
 						data-testid="areas-legend"
 						class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md"

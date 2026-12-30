@@ -309,7 +309,7 @@
 						class="bg-muted list-decimal space-y-0.5 rounded py-1 pr-2 pl-7 font-mono text-xs"
 					>
 						{#each recoveryCodes as recovery (recovery)}
-							{@const groups = recovery.split('-')}
+							{const groups = $derived(recovery.split('-'))}
 							<li>
 								{#each groups as group, i (i)}<span class="inline-block">
 										{group}{i < groups.length - 1 ? '-' : ''}

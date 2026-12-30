@@ -7,7 +7,9 @@
 </script>
 
 <SettingsPage page="data-sources" wide>
-	<SettingsGroup><PopulationSetting /></SettingsGroup>
-	<SettingsGroup><StreetsSetting /></SettingsGroup>
+	<div class="max-w-2xl space-y-6">
+		<SettingsGroup><PopulationSetting /></SettingsGroup>
+		<SettingsGroup><StreetsSetting /></SettingsGroup>
+	</div>
 	<TimetableSettings />
 </SettingsPage>

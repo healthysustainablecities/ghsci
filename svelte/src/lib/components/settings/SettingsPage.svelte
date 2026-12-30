@@ -20,7 +20,7 @@
 		children
 	}: {
 		page: PageSlug;
-		/** Room for a list or a map. */
+		/** Room for a list or a map. The page's plain fields then keep `max-w-2xl` themselves. */
 		wide?: boolean;
 		children: Snippet;
 	} = $props();
@@ -66,7 +66,9 @@
 	>
 		<div class="space-y-6" {@attach reveal}>
 			{@render children()}
-			{#if fromFile.length}<SettingsGroup settings={fromFile} />{/if}
+			{#if fromFile.length}
+				<div class="max-w-2xl"><SettingsGroup settings={fromFile} /></div>
+			{/if}
 		</div>
 	</QueryState>
 </SectionPage>
