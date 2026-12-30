@@ -64,12 +64,13 @@ export type ArtifactScenario = {
 	/** The workspace's rendered reports; none by default. */
 	reports?: { status: 'absent' | 'available' | 'updating' | 'stale' | 'failed'; items: unknown[] };
 	/** How the project card states the condition: the state block's title, or for
-	 *  a project that is up to date, the pill alone. */
-	expectedState: RegExp;
+	 *  a project that is up to date, the pill alone. Null during a run, which only the
+	 *  top bar tells, unless it holds back results: then the line over the profile. */
+	expectedState: RegExp | null;
 };
 
 const artifactScenario = (
-	expectedState: RegExp,
+	expectedState: RegExp | null,
 	overrides: Partial<Omit<ArtifactScenario, 'expectedState'>> = {}
 ): ArtifactScenario => ({
 	configured: true,
@@ -88,7 +89,7 @@ const artifactScenario = (
 export const ARTIFACT_SCENARIOS = {
 	unconfigured: artifactScenario(/set up the project/i, { configured: false }),
 	ready_to_run: artifactScenario(/ready to run/i),
-	preparation_running: artifactScenario(/running the workflow/i, {
+	preparation_running: artifactScenario(null, {
 		overall: 'running',
 		mapLayers: 'running'
 	}),
@@ -98,7 +99,7 @@ export const ARTIFACT_SCENARIOS = {
 		reasons: ['missing_indicator_results'],
 		hasLayers: true
 	}),
-	indicator_computation_running: artifactScenario(/running the workflow/i, {
+	indicator_computation_running: artifactScenario(null, {
 		overall: 'running',
 		mapLayers: 'current',
 		indicators: 'running',
@@ -163,7 +164,7 @@ export const ARTIFACT_SCENARIOS = {
 		reasons: ['previous_run_failed'],
 		hasLayers: true
 	}),
-	replacement_running: artifactScenario(/running the workflow/i, {
+	replacement_running: artifactScenario(/results come back here/i, {
 		overall: 'running',
 		mapLayers: 'current',
 		indicators: 'running',

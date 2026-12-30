@@ -60,3 +60,33 @@ test('sections are named, and controls in a row are reached with Tab', async () 
 	await userEvent.keyboard('{Tab}');
 	await expect.element(page.getByRole('button', { name: 'Open Dense' })).toHaveFocus();
 });
+
+test('chips are one height and the selected one takes the tint', async () => {
+	await render(Harness, {});
+	const chip = page.getByRole('button', { name: 'Walkability' });
+	await chip.click();
+	await expect.element(chip).toHaveClass('bg-accent');
+	await expect.element(chip).not.toHaveClass('bg-primary');
+	for (const name of ['All', 'Access', 'Walkability'])
+		await expect.element(page.getByRole('button', { name })).toHaveClass('h-7');
+});
+
+test('the chip row is marked for its fade only while more lies to the right', async () => {
+	await render(Harness, {});
+	const row = page.getByRole('button', { name: 'All' }).element().parentElement!;
+	let width = 300;
+	Object.defineProperties(row, {
+		clientWidth: { get: () => 100 },
+		scrollWidth: { get: () => width },
+		scrollLeft: { get: () => 0, configurable: true }
+	});
+	const scrolled = () => row.dispatchEvent(new Event('scroll'));
+	scrolled();
+	await expect.element(row).toHaveAttribute('data-more');
+	Object.defineProperty(row, 'scrollLeft', { get: () => 200 });
+	scrolled();
+	await expect.element(row).not.toHaveAttribute('data-more');
+	width = 400;
+	scrolled();
+	await expect.element(row).toHaveAttribute('data-more');
+});

@@ -250,8 +250,10 @@
 	/>
 {/if}
 
-<SettingsGroup>
-	<Setting id="timetable-days">
-		<DayAndHours {feeds} days={days.data} error={days.error} onchange={write} />
-	</Setting>
-</SettingsGroup>
+<div class="max-w-2xl">
+	<SettingsGroup>
+		<Setting id="timetable-days">
+			<DayAndHours {feeds} days={days.data} error={days.error} onchange={write} />
+		</Setting>
+	</SettingsGroup>
+</div>

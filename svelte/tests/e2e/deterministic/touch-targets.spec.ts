@@ -155,10 +155,7 @@ async function buttonsStayFree(page: Page, width: number, height: number) {
 	await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
 	const legend = page.getByTestId('results-legend');
 	await expect(legend.getByText('Walking distance (km)', { exact: true })).toBeVisible();
-	if (width < 640) {
-		await legend.getByRole('button', { name: 'Layer' }).click();
-		await page.getByRole('menuitem', { name: 'Show classes' }).click();
-	} else await legend.getByRole('button', { name: 'Show classes' }).click();
+	await legend.getByRole('button', { name: 'Classes' }).click();
 	await expect(legend.getByRole('row')).toHaveCount(7);
 	await expect(legend.getByText(/the search limit/)).toBeVisible();
 	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
@@ -348,12 +345,7 @@ test.describe('on a 375 px phone', () => {
 		const legend = page.getByTestId('results-legend');
 		await legend.getByRole('button', { name: 'Layer' }).tap();
 		const menu = page.getByRole('menu');
-		for (const name of [
-			'Show explanation',
-			'Hide indicator layer',
-			'Show layer opacity',
-			'Show classes'
-		])
+		for (const name of ['Show explanation', 'Hide indicator layer', 'Show layer opacity'])
 			await expect(menu.getByRole('menuitem', { name })).toBeVisible();
 		await menu.getByRole('menuitem', { name: 'Show explanation' }).tap();
 		await expect(legend.getByTestId('legend-about')).toBeVisible();
@@ -482,11 +474,12 @@ for (const [width, height] of [
 			await expect(sentence).toHaveAttribute('aria-busy', 'false');
 			await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
 			await page.waitForLoadState('networkidle');
-			for (const name of ['Show explanation', 'Show layer opacity', 'Show classes']) {
+			for (const name of ['Show explanation', 'Show layer opacity']) {
 				await legend.getByRole('button', { name: 'Layer' }).tap();
 				await page.getByRole('menuitem', { name }).tap();
 				await expect(page.getByRole('menu')).toHaveCount(0);
 			}
+			await legend.getByRole('button', { name: 'Classes' }).tap();
 			// The next distance is held, then refused.
 			let refuse = () => {};
 			const held = new Promise<void>((done) => (refuse = done));

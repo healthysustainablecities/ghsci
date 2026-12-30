@@ -66,7 +66,9 @@
 		// undefined = not yet resolved (initial load / key change): keep what we
 		// have rather than blanking the app-wide signal. null = the server said
 		// "no workflow", which IS a real answer.
-		if (projectWorkflow.data !== undefined) workflowActivity.state = projectWorkflow.data;
+		// With no project open there is no run to show: the tab's ring and title go too.
+		if (!projectStore.id) workflowActivity.clear();
+		else if (projectWorkflow.data !== undefined) workflowActivity.state = projectWorkflow.data;
 	});
 	refreshAfterPhases(
 		() => projectStore.id || null,
@@ -81,6 +83,7 @@
 	const shownTabs = $derived(projectTabs.filter(({ id }) => id !== 'data' || hasData !== false));
 
 	const activeSection = $derived(activeProjectSection(page.url.pathname, route.projectId));
+	const inPreferences = $derived(page.url.pathname.startsWith('/preferences'));
 	const tabsBeside = new MediaQuery('min-width: 64rem', true);
 	// The run's signals load the first time a run is seen, and they stay: they
 	// have to see the run end. Every page's first download carries this bar, and
@@ -131,7 +134,7 @@
 					size="sm"
 					aria-label={m.topbar_switch_project_from({ name: projectName })}
 					title={m.topbar_switch_project()}
-					class="text-foreground hover:bg-accent data-[state=open]:bg-accent focus-visible:ring-ring touch-area max-sm:after:inset-y-0 min-w-0 shrink rounded-md text-sm font-medium outline-hidden focus-visible:ring-2"
+					class="text-foreground hover:bg-accent data-[state=open]:bg-accent focus-visible:ring-ring touch-area max-sm:after:inset-y-0 min-w-6 shrink-[999] rounded-md text-sm font-medium outline-hidden focus-visible:ring-2"
 				>
 					<span class="max-w-[14rem] truncate">{projectName}</span>
 					<ChevronDown class="text-muted-foreground size-3.5 shrink-0" />
@@ -168,18 +171,16 @@
 			{#if tabsBeside.current}{@render tabs()}{/if}
 
 			{#if currentRun.current}
-				<div class="flex min-w-0 max-sm:shrink-0" data-tour={TOUR_ANCHORS.run}>
+				<div class="flex min-w-0" data-tour={TOUR_ANCHORS.run}>
 					{#await import('#lib/components/workflow/RunStatusControl.svelte') then { default: RunStatusControl }}
 						{#key currentRun.current}
 							{#if currentRun.current}
-								<RunStatusControl
-									run={currentRun.current}
-									commands={activeSection !== 'overview'}
-								/>
+								<RunStatusControl run={currentRun.current} />
 							{/if}
 						{/key}
 					{:catch}
-						<!-- The page's own status still says how the run stands. -->
+						<!-- No page says it instead, so the bar says that it cannot. -->
+						<span class="text-muted-foreground truncate text-sm">{m.run_status_failed()}</span>
 					{/await}
 				</div>
 			{/if}
@@ -188,18 +189,21 @@
 		<!-- Right cluster: global utilities. Page-level commands stay with the
 		 surface that owns them. -->
 		<div
-			class="max-sm:pointer-coarse:gap-0 max-sm:pointer-coarse:-mr-2 ml-auto flex items-center gap-3"
+			class="max-sm:pointer-coarse:gap-0 max-sm:pointer-coarse:-mr-2 ml-auto flex shrink-0 items-center gap-3"
 			data-testid="utility-actions"
 		>
 			{#if projectStore.id}
 				<Button
-					variant={activeSection === 'settings' ? 'default' : 'ghost'}
+					variant="ghost"
 					size="icon-sm"
 					href={projectSectionHref(projectStore.id, 'settings')}
 					aria-label={m.topbar_settings()}
 					title={m.topbar_project_settings()}
 					aria-current={activeSection === 'settings' ? 'page' : undefined}
-					class={[UTILITY, activeSection !== 'settings' && 'text-muted-foreground']}
+					class={[
+						UTILITY,
+						activeSection === 'settings' ? 'bg-accent text-foreground' : 'text-muted-foreground'
+					]}
 				>
 					<Settings />
 				</Button>
@@ -214,8 +218,8 @@
 					href="/preferences"
 					aria-label={m.preferences_title()}
 					title={m.preferences_title()}
-					aria-current={page.url.pathname.startsWith('/preferences') ? 'page' : undefined}
-					class={[UTILITY, 'text-muted-foreground']}
+					aria-current={inPreferences ? 'page' : undefined}
+					class={[UTILITY, inPreferences ? 'bg-accent text-foreground' : 'text-muted-foreground']}
 				>
 					<SlidersHorizontal />
 				</Button>

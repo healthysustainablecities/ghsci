@@ -143,7 +143,7 @@
 {/snippet}
 
 {#snippet photo(which: Photo, label: string)}
-	{@const image = saved?.[which]}
+	{const image = $derived(saved?.[which])}
 	{#snippet about()}
 		<TextField
 			label={m.report_settings_photo_description()}
@@ -170,7 +170,7 @@
 {/snippet}
 
 {#snippet layer(kind: BoundaryLayerKind, label: string)}
-	{@const current = saved?.boundary_layers?.[kind]}
+	{const current = $derived(saved?.boundary_layers?.[kind])}
 	{#snippet about()}
 		<TextField
 			label={m.report_settings_layer_source()}
@@ -210,7 +210,7 @@
 			<Setting id="report-languages">
 				<ul class="grid gap-1 sm:grid-cols-2" aria-labelledby="report-languages-label">
 					{#each REPORT_LANGUAGES as tag (tag)}
-						{@const on = selected.includes(tag)}
+						{const on = $derived(selected.includes(tag))}
 						<li>
 							<Checkbox
 								checked={on}

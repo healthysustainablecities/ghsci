@@ -107,11 +107,15 @@ async function touchScreen() {
 	await expect.poll(() => matchMedia('(pointer: coarse)').matches).toBe(true);
 }
 
-test('on a touch screen the two buttons of the Overview stay beside a short title', async () => {
+test('on a touch screen the Overview’s button stays beside a short title, Classes under the bar', async () => {
 	await touchScreen();
 	const screen = await open('Walking distance (km)', {});
-	const buttons = screen.getByRole('button').elements().map(box);
-	expect(buttons).toHaveLength(2);
+	const classes = box(screen.getByRole('button', { name: 'Classes' }).element());
+	expect(classes.height).toBeGreaterThanOrEqual(43.9);
+	expect(classes.top).toBeGreaterThanOrEqual(
+		box(screen.getByTestId('legend-bar').element()).bottom
+	);
+	const buttons = [box(screen.getByRole('button', { name: /^About/ }).element())];
 	const title = box(screen.getByText('Walking distance (km)', { exact: true }).element());
 	for (const one of buttons) {
 		expect(one.height).toBeGreaterThanOrEqual(43.9);
@@ -126,7 +130,8 @@ test('on a touch screen a layer’s buttons are one Layer menu, and the title ke
 	await touchScreen();
 	const screen = await open('Residents within 1,500 m (%)');
 	const buttons = screen.getByRole('button').elements();
-	expect(buttons.map((one) => one.textContent!.trim())).toEqual(['Layer']);
+	// The classes open from their word under the bar, on every screen.
+	expect(buttons.map((one) => one.textContent!.trim())).toEqual(['Layer', 'Classes']);
 	expect(box(buttons[0]).width).toBeGreaterThanOrEqual(43.9);
 	expect(box(buttons[0]).height).toBeGreaterThanOrEqual(43.9);
 	expect(box(buttons[0]).right).toBeLessThanOrEqual(box(screen.container).right);
@@ -134,5 +139,5 @@ test('on a touch screen a layer’s buttons are one Layer menu, and the title ke
 	// At most two lines, which add nothing to the button's height.
 	expect(box(title).height).toBeLessThan(44);
 	await screen.getByRole('button', { name: 'Layer' }).click();
-	expect(page.getByRole('menuitem').elements()).toHaveLength(4);
+	expect(page.getByRole('menuitem').elements()).toHaveLength(3);
 });

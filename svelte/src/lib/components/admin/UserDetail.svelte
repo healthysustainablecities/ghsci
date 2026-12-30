@@ -298,7 +298,7 @@
 
 		<dl class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
 			{#each stats as stat (stat.label)}
-				{@const Icon = stat.icon}
+				{const Icon = $derived(stat.icon)}
 				<div class="bg-card rounded-lg border px-3 py-2.5" title={stat.hint}>
 					<dt class="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
 						<Icon class="size-3.5" aria-hidden="true" />

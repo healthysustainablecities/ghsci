@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Analysis: the map, full height, with the indicator list in a fixed side
 	// panel (Downloads and the user's areas drill in at its foot), the layers in
-	// the map's control group and a minimal legend. The run is the project layout's
+	// the map's control group and a minimal legend. The run is the root layout's
 	// (`currentRun`): its state is in the top bar, its details in the panel beside.
 	//
 	// Shows COMPUTED INDICATORS only (no raw-count fallback): the first renderable
@@ -92,7 +92,7 @@
 		() => projectStore.config?.region ?? null
 	);
 	const analysisState = analysisStateQuery(projectId);
-	/** Null until its host, which the project layout loads, is there. */
+	/** Null until its host, which the root layout loads, is there. */
 	const run = $derived(currentRun.current);
 	const incomplete = $derived(needs(projectStore.config).length > 0);
 	const workspaceFailure = lastFailure(projectWorkspace);
@@ -584,8 +584,8 @@
 			{#if areaFrame}
 				<!-- No colours to key when the areas overlap: the map draws outlines. -->
 				{#if !areaFrame.summary.file_overlaps}
-					{@const { label, unitLabel } = areaFrame.measure}
-					{@const words = access.legend ?? wordsOf(label, unitLabel)}
+					{const { label, unitLabel } = $derived(areaFrame.measure)}
+					{const words = $derived(access.legend ?? wordsOf(label, unitLabel))}
 					<div
 						data-testid="areas-legend"
 						class={[

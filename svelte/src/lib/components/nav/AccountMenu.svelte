@@ -95,7 +95,7 @@
 					{m.theme_title()}
 				</DropdownMenu.GroupHeading>
 				{#each THEMES as theme (theme.value)}
-					{@const Icon = theme.icon}
+					{const Icon = $derived(theme.icon)}
 					<DropdownMenu.RadioItem
 						value={theme.value}
 						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm"

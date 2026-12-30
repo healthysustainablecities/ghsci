@@ -124,6 +124,10 @@ test('project settings links to the settings workspace and highlights every sett
 	await expect
 		.element(screen.getByRole('link', { name: 'Settings' }))
 		.toHaveAttribute('aria-current', 'page');
+	await expect.element(screen.getByRole('link', { name: 'Settings' })).toHaveClass('bg-accent');
+	await expect
+		.element(screen.getByRole('link', { name: 'Settings' }))
+		.not.toHaveClass('bg-primary');
 });
 
 test('marks the global preferences destination current on every Preferences page', async () => {
@@ -133,6 +137,9 @@ test('marks the global preferences destination current on every Preferences page
 	await expect
 		.element(screen.getByRole('link', { name: 'Preferences' }))
 		.toHaveAttribute('aria-current', 'page');
+	await expect.element(screen.getByRole('link', { name: 'Preferences' })).toHaveClass('bg-accent');
+	// Off a settings route the gear has no tint.
+	await expect.element(screen.getByRole('link', { name: 'Settings' })).not.toHaveClass('bg-accent');
 });
 
 test('the project’s pages are always in the bar, and the current one is marked', async () => {
@@ -300,13 +307,13 @@ test('on Settings with no run the chip shows the rest state', async () => {
 	await expect.element(screen.getByRole('button', { name: 'Update analysis' })).toBeInTheDocument();
 });
 
-test('on the Overview it says how the run stands, and gives no command', async () => {
+test('on the Overview a running workflow offers Cancel too', async () => {
 	await page.viewport(1280, 800);
 	pageState.url.pathname = '/projects/p1';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
-	expect(screen.getByRole('button', { name: 'Cancel' }).query()).toBeNull();
+	await expect.element(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
 });
 
 test('its action starts the run from any page, with no move to another', async () => {

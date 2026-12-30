@@ -89,7 +89,7 @@
 {/snippet}
 
 {#snippet fact(label: string, values: (string | null | undefined | false)[])}
-	{@const known = values.filter(Boolean)}
+	{const known = $derived(values.filter(Boolean))}
 	{#if known.length}
 		<dt class="text-muted-foreground">{label}</dt>
 		<dd class="min-w-0 break-words">
@@ -219,7 +219,7 @@
 					</div>
 				</div>
 				{#each sources as source, index (index)}
-					{@const shown = open.has(index)}
+					{const shown = $derived(open.has(index))}
 					<div role="rowgroup" class={cn('border-t', index === 0 && 'max-md:border-t-0')}>
 						<!-- The button covers its row, so all of it opens the row. -->
 						<div role="row" class={cn(COLUMNS, 'hover:bg-accent/50 relative py-3')}>
