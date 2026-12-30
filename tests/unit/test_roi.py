@@ -8,6 +8,7 @@ geojson). ``place`` uses an injected fake geocoder — no network.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +99,7 @@ def _box(lon: float, lat: float, half: float = 0.15) -> Polygon:
     [
         ("EPSG:25832", 12.57, 55.68, 0.00027),  # Copenhagen
         ("EPSG:27700", -0.12, 51.50, 0.00022),
+        ("EPSG:2065", 14.42, 50.08, 0.0001),  # Ferro prime meridian
         ("EPSG:3978", -79.38, 43.65, 0.0246),  # Toronto
         ("EPSG:5070", -80.19, 25.76, 0.0101),  # Miami
         ("EPSG:3035", -9.14, 38.72, 0.0136),  # Lisbon: 0.3 % axes, 1.4 % diagonals
@@ -107,6 +109,16 @@ def _box(lon: float, lat: float, half: float = 0.15) -> Polygon:
 )
 def test_distance_error(crs: str, lon: float, lat: float, error: float) -> None:
     assert distance_error(crs, _box(lon, lat)) == pytest.approx(error, rel=0.05)
+
+
+@pytest.mark.unit
+def test_a_crs_with_its_own_prime_meridian_is_accepted() -> None:
+    assert check_metric_crs("EPSG:2065", _box(14.42, 50.08)) <= 0.005
+
+
+@pytest.mark.unit
+def test_a_point_the_projection_cannot_reach_is_an_infinite_error() -> None:
+    assert distance_error("EPSG:32633", _box(105, 0)) == math.inf
 
 
 @pytest.mark.unit
@@ -143,6 +155,7 @@ def test_check_refuses_by_measurement(crs: str, lon: float, lat: float) -> None:
     # diagnostics.py routes on the "metric_crs " prefix.
     assert str(err.value).startswith(f"metric_crs {crs} ")
     assert "does not measure this region true to scale" in str(err.value)
+    assert "(limit 0.5%)" in str(err.value)
     assert err.value.error_code == "metric_crs_invalid"
     assert err.value.suggested_crs.startswith("EPSG:32")
     assert f"Use the local UTM zone {err.value.suggested_crs}" in str(err.value)
@@ -167,8 +180,10 @@ def test_las_palmas_needs_the_exception() -> None:
     ids=["web-mercator", "seam"],
 )
 def test_exception_has_a_ceiling(crs: str, region: Polygon, says: str) -> None:
-    with pytest.raises(MetricCrsError, match=says):
+    with pytest.raises(MetricCrsError, match=says) as err:
         check_metric_crs(crs, region, accept_distortion=True)
+    if says == "true to scale":
+        assert "(limit 4.0%)" in str(err.value)
 
 
 @pytest.mark.unit

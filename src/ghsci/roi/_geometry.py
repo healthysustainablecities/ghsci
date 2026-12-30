@@ -610,9 +610,15 @@ def distance_error(crs_id: str, domain: Any) -> float:
     lons = np.array([lon for lon, _ in points])
     lats = np.array([lat for _, lat in points])
     try:
-        factors = pyproj.Proj(pyproj.CRS.from_user_input(crs_id)).get_factors(
-            lons, lats
+        crs = pyproj.CRS.from_user_input(crs_id)
+        # get_factors counts longitude from the CRS's own prime meridian (Ferro,
+        # Lisbon, Rome), the transformer below from Greenwich.
+        meridian = crs.prime_meridian
+        assert meridian is not None  # every projected CRS names one
+        offset = math.degrees(
+            float(meridian.longitude) * float(meridian.unit_conversion_factor)
         )
+        factors = pyproj.Proj(crs).get_factors(lons - offset, lats)
     except pyproj.exceptions.ProjError:
         return math.inf
     errors = [
@@ -658,7 +664,7 @@ def check_metric_crs(
         "does not cover this region"
         if error > 1.0  # includes infinity
         else "does not measure this region true to scale: distances are up to "
-        f"{error:.1%} off (limit {METRIC_CRS_MAX_SCALE_ERROR:.1%})"
+        f"{error:.1%} off (limit {limit:.1%})"
     )
     raise MetricCrsError(
         f"metric_crs {crs_id} ({pyproj.CRS.from_user_input(crs_id).name}) "
