@@ -18,7 +18,7 @@
 	<AfterPhases />
 	<RunHost projectId={projectStore.id} />
 	{#if currentRun.current}
-		<div data-testid="top-bar-run"><RunStatusControl run={currentRun.current} commands /></div>
+		<div data-testid="top-bar-run"><RunStatusControl run={currentRun.current} /></div>
 	{/if}
 	<div class="relative h-[600px]" data-testid="analysis-page">
 		<Page />

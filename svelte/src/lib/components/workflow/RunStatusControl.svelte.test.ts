@@ -17,7 +17,7 @@ const KEYS = ['data_preparation', 'indicator_computation', 'report_generation'];
 const all = (over: object) =>
 	KEYS.map((key) => ({ key, label: key, status: 'succeeded', freshness: 'current', ...over }));
 
-function props(over: Partial<RunStatusInput> = {}, commands = true) {
+function props(over: Partial<RunStatusInput> = {}) {
 	const input: RunStatusInput = {
 		phases: all({}),
 		running: false,
@@ -28,7 +28,7 @@ function props(over: Partial<RunStatusInput> = {}, commands = true) {
 		...over
 	};
 	const run = $state({ status: runStatus(input), running: input.running, act });
-	return { run: run as unknown as ProjectRun, commands };
+	return { run: run as unknown as ProjectRun };
 }
 /** The same run, further on: a project keeps its run object. */
 const becomes = (shown: ReturnType<typeof props>, over: Partial<RunStatusInput> = {}) =>
@@ -53,6 +53,33 @@ test('its button carries the state in words, and opens and closes the panel', as
 	expect(currentRun.panelOpen).toBe(false);
 });
 
+test('short of room the pill gives way: its words end in an ellipsis, kept whole in a title', async () => {
+	const screen = await render(RunStatusControl, props(RUNNING));
+	const headline = screen.getByText('Computing indicators', { exact: true }).last().element();
+	expect(headline.classList).toContain('truncate');
+	expect(headline.getAttribute('title')).toBe(headline.textContent);
+	expect(details().element().parentElement!.classList).not.toContain('shrink-0');
+});
+
+test('on a phone a run with no count says its words; with a count, the count stands for them', async () => {
+	await page.viewport(375, 800);
+	const headline = () => details().element().querySelector('span[title]')!;
+	const shown = props({ ...RUNNING, notice: { kind: 'capacity', text: 'No free slot' } });
+	await render(RunStatusControl, shown);
+	expect(headline().classList).not.toContain('max-sm:sr-only');
+	becomes(shown, RUNNING);
+	await expect.poll(() => headline().classList.contains('max-sm:sr-only')).toBe(true);
+	becomes(shown);
+	await expect.element(details()).toHaveAccessibleName(/Up to date/);
+	expect(headline().classList).toContain('max-sm:sr-only');
+});
+
+test('Cancel is in the pill on wide screens only; the panel has it below that', async () => {
+	await render(RunStatusControl, props(RUNNING));
+	const cancel = page.getByRole('button', { name: 'Cancel', exact: true }).element();
+	expect(cancel.classList).toContain('max-xl:hidden');
+});
+
 test('the state’s one action is beside it, and does what it says', async () => {
 	await render(RunStatusControl, props({ phases: all({ freshness: 'stale' }) }));
 	await page.getByRole('button', { name: 'Update analysis' }).click();
@@ -66,13 +93,9 @@ test('setup’s action is a link to the first missing setting', async () => {
 		.toHaveAttribute('href', '/settings#region');
 });
 
-test('no command where the page gives none, nor when nothing is asked for', async () => {
-	const shown = props({ phases: all({ freshness: 'stale' }) }, false);
-	const screen = await render(RunStatusControl, shown);
+test('nothing beside it when nothing is asked for', async () => {
+	const screen = await render(RunStatusControl, props());
 	await expect.element(details()).toBeVisible();
-	expect(screen.container.querySelectorAll('button')).toHaveLength(1);
-	becomes(shown);
-	await screen.rerender({ commands: true });
 	expect(screen.container.querySelectorAll('button')).toHaveLength(1);
 });
 

@@ -5,14 +5,15 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import type { WorkflowState } from '#lib/api/workflow.js';
-	import { wholePercent } from '#lib/components/layers/shareText.js';
 	import { formatElapsed } from '#lib/components/workflow/model.js';
+	import { runView } from '#lib/components/workflow/runView.js';
 	import { projectSectionHref } from '#lib/nav/sections.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 	import { runNotify } from '#lib/workflow/notify.svelte.js';
+	import { fromSummary, type RunProgress } from '#lib/workflow/progress.js';
 
 	/** `partial`: it finished and left something out. */
 	type Ended = { ok: boolean; partial: boolean; took: string };
@@ -31,6 +32,18 @@
 				: document.title;
 		applied = prefix;
 		if (document.title !== prefix + base) document.title = prefix + base;
+	}
+
+	/** The pill's words for a run going: its phase and that phase's count. */
+	function runPrefix(progress: RunProgress): string {
+		// Before its phases are listed there is none to name.
+		if (progress.fraction === null) return `(${m.run_tab_running()}) `;
+		const state = workflowActivity.state;
+		const phases = (state?.phases ?? []).map(fromSummary);
+		const cancelling = state?.status === 'cancelling';
+		if (state?.waiting_reason && !cancelling) return `${m.run_bar_queued()} · `;
+		const { headline, count } = runView(progress, phases, { cancelling });
+		return count ? m.run_tab_prefix({ phase: headline, ...count }) : `${headline} · `;
 	}
 
 	const FAVICON_TRACK = '#9AA3AD';
@@ -69,15 +82,7 @@
 			originalIcon ??= link.href;
 			link.href = progress ? ringIcon(progress.fraction) : ended ? endIcon(ended.ok) : originalIcon;
 		}
-		prefixTitle(
-			progress
-				? `(${progress.fraction === null ? m.run_tab_running() : wholePercent(progress.fraction)}) `
-				: ended
-					? ended.ok
-						? '✓ '
-						: '✕ '
-					: ''
-		);
+		prefixTitle(progress ? runPrefix(progress) : ended ? (ended.ok ? '✓ ' : '✕ ') : '');
 	});
 
 	function took(state: WorkflowState): string {
@@ -95,7 +100,8 @@
 	}
 
 	function tell(ended: Ended, away: boolean): void {
-		// Outside the project's pages the panel comes with one of them.
+		// While no run is open here (none yet, or another project's address), the
+		// Analysis page opens it.
 		const onClick = () =>
 			currentRun.current
 				? currentRun.open()

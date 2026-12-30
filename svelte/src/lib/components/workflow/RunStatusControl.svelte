@@ -1,8 +1,9 @@
 <script lang="ts">
 	// How the run stands, on every project page: an icon and a few words, with the Details
-	// button that opens the run panel, and the one action the state asks for. On a phone, the
-	// icon and Details: the words and the action are in the panel. The Overview gives no
-	// command (its own banner does). The end-of-run message is RunSignals'.
+	// button that opens the run panel, and the one action the state asks for. Short of room,
+	// the project's name gives way first; then the words end in an ellipsis. Below 1280 px
+	// Cancel is in the panel, below 1024 px the count goes, and on a phone only the icon and
+	// the count stay, or the words of a run that has no count. The end-of-run message is RunSignals'.
 	import { Play, Square } from '@lucide/svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
@@ -11,13 +12,13 @@
 	import { untrack } from 'svelte';
 	import ConditionIcon from './ConditionIcon.svelte';
 
-	let { run: given, commands }: { run: ProjectRun; commands: boolean } = $props();
+	let { run: given }: { run: ProjectRun } = $props();
 	// One run for as long as this stands (the caller keys it): in the flush that takes a
 	// project's run away, what is already queued here must not read an empty one.
 	const run = untrack(() => given);
 
 	const status = $derived(run.status);
-	const ask = $derived(commands ? status.ask : null);
+	const ask = $derived(status.ask);
 
 	// The live region says the phase as it changes, then how a run watched here ended,
 	// held for a while (not cleared by the clock's ticks). A cancelled one was a choice.
@@ -57,15 +58,21 @@
 		id={RUN_DETAILS}
 		aria-expanded={currentRun.panelOpen}
 		onclick={() => (currentRun.panelOpen ? currentRun.close() : currentRun.open())}
-		class="hover:bg-accent aria-expanded:bg-accent focus-visible:ring-ring touch-area flex h-full min-w-0 items-center gap-2 rounded-full px-3 outline-hidden focus-visible:ring-2"
+		class="hover:bg-accent aria-expanded:bg-accent focus-visible:ring-ring touch-area flex h-full min-w-0 items-center gap-2 rounded-full px-3 whitespace-nowrap outline-hidden focus-visible:ring-2"
 	>
 		<ConditionIcon condition={status.condition} icon={status.icon} />
-		<span class="truncate font-medium max-sm:sr-only">{status.headline}</span>
+		<!-- On a phone the count stands for the words; a run without one still says them. -->
+		<span
+			class={['truncate font-medium', (status.detail || !run.running) && 'max-sm:sr-only']}
+			title={status.headline}
+		>
+			{status.headline}
+		</span>
 		{#if status.detail}
-			<span class="text-muted-foreground truncate tabular-nums max-lg:hidden">{status.detail}</span>
+			<span class="text-muted-foreground tabular-nums sm:max-lg:hidden">{status.detail}</span>
 		{/if}
 		<span class="bg-border h-4 w-px shrink-0 max-sm:hidden" aria-hidden="true"></span>
-		<span class="shrink-0 font-medium">{m.run_details()}</span>
+		<span class="font-medium max-sm:sr-only">{m.run_details()}</span>
 	</button>
 	{#if ask?.kind === 'link'}
 		<a
@@ -80,10 +87,10 @@
 			disabled={ask.disabled}
 			onclick={() => void run.act(ask.kind)}
 			class={cn(
-				'touch-area mr-0.5 flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium disabled:opacity-50 max-sm:hidden',
+				'touch-area mr-0.5 flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium disabled:opacity-50',
 				ask.kind === 'cancel'
-					? 'text-muted-foreground hover:bg-accent hover:text-foreground'
-					: 'bg-primary text-primary-foreground hover:bg-primary/90'
+					? 'text-muted-foreground hover:bg-accent hover:text-foreground max-xl:hidden'
+					: 'bg-primary text-primary-foreground hover:bg-primary/90 max-sm:hidden'
 			)}
 		>
 			{#if ask.kind === 'cancel'}

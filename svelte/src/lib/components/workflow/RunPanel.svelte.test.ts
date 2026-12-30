@@ -176,11 +176,27 @@ test('while it runs: what is running now, Cancel, and no other command', async (
 	});
 	await expect.element(heading()).toHaveTextContent('Computing indicators');
 	await expect.element(page.getByText('Population density')).toBeVisible();
+	await expect.element(page.getByText(/It goes on if you close this page\./)).toBeVisible();
 	expect(page.getByText('Street density').query()).toBeNull();
 	expect(page.getByRole('button', { name: 'Run Prepare data' }).query()).toBeNull();
 	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();
 	await page.getByRole('button', { name: 'Cancel run' }).click();
 	expect(act).toHaveBeenCalledWith('cancel');
+});
+
+test('once cancelled or finished, nothing says that it goes on', async () => {
+	const goesOn = () => page.getByText(/It goes on if you close this page\./).query();
+	const cancelling = await open({
+		running: true,
+		action: { label: 'Cancelling…', kind: 'cancel', disabled: true },
+		phases: views({ indicator_computation: { status: 'running', completedAt: null } })
+	});
+	await expect.element(heading()).toBeVisible();
+	expect(goesOn()).toBeNull();
+	await cancelling.unmount();
+	await open();
+	await expect.element(heading()).toBeVisible();
+	expect(goesOn()).toBeNull();
 });
 
 test('says why the results are out of date and which ones are seen', async () => {
@@ -269,6 +285,14 @@ test('on the Overview it explains the run and leads to Analysis, where the comma
 		.toHaveAttribute('href', '/projects/p1/analysis');
 	expect(page.getByRole('button', { name: /^Run / }).query()).toBeNull();
 	expect(page.getByRole('button', { name: 'Get newer data and update' }).query()).toBeNull();
+});
+
+test('a run going can be cancelled from the Overview too', async () => {
+	pageState.url.pathname = '/projects/p1';
+	await open({ running: true, action: { label: 'Cancel', kind: 'cancel' } });
+	await page.getByRole('button', { name: 'Cancel run' }).click();
+	expect(act).toHaveBeenCalledExactlyOnceWith('cancel');
+	await expect.element(page.getByRole('link', { name: 'Open Analysis' })).toBeVisible();
 });
 
 test('a run between two phases has not stopped', async () => {

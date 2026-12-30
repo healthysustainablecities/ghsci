@@ -66,25 +66,24 @@ test('seven pages, and the one with something to give says so', async () => {
 	await expect.element(screen.getByRole('link', { name: 'Project', exact: true })).toBeVisible();
 });
 
-test('the bottom line leads to what is needed, then says how the results stand', async () => {
-	const act = vi.fn();
+test('the bottom line leads to what is needed, and leaves the run to the top bar', async () => {
 	currentRun.current = {
 		status: {
 			headline: 'Results need an update',
 			ask: { kind: 'update', label: 'Update results' }
-		},
-		act
+		}
 	} as never;
 	const screen = await open();
 	await expect
 		.element(screen.getByRole('link', { name: 'Boundary is needed' }))
 		.toHaveAttribute('href', '/projects/p1/settings/study-area#boundary');
-	expect(screen.getByRole('button', { name: 'Update results' }).query()).toBeNull();
 
 	projectStore.config.region = REGION;
-	await expect.element(screen.getByText('Results need an update')).toBeVisible();
-	await screen.getByRole('button', { name: 'Update results' }).click();
-	expect(act).toHaveBeenCalledWith('update');
+	await expect
+		.poll(() => screen.getByRole('link', { name: 'Boundary is needed' }).query())
+		.toBeNull();
+	expect(screen.getByText('Results need an update').query()).toBeNull();
+	expect(screen.getByRole('button', { name: 'Update results' }).query()).toBeNull();
 });
 
 test('a value that was not saved comes first, and is asked about before it is lost', async () => {

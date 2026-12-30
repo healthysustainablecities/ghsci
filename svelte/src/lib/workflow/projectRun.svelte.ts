@@ -68,7 +68,7 @@ export type ProjectRun = ReturnType<typeof createProjectRun>;
 const UNSTARTED = new Set(['pending', 'blocked']);
 
 /** The run of one project: its state, and the sole place that starts, repeats, cancels and
- *  rebuilds it. `RunHost` makes it, and reads it out to every page of the project. */
+ *  rebuilds it. `RunHost` makes it, and reads it out to every page, those outside the project too. */
 export function createProjectRun(projectId: string) {
 	const id = () => projectId;
 	const queryClient = useQueryClient();

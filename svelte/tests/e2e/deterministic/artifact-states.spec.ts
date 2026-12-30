@@ -23,19 +23,23 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
 
 		await expect(page.getByRole('heading', { name: 'Deterministic City' })).toBeVisible();
-		await expect(page.locator('[data-role="next-action"]')).toHaveCount(1);
-		// Whole-city results are read on the Overview, as the city's profile; while a run
-		// replaces results, the page keeps the profile's place and says so above it. Every
-		// other state is the project card, which names it.
+		// Whole-city results are read on the Overview, as the city's profile; a run keeps
+		// the profile's place. Every other state is the project card, which names it, except
+		// during a run: that is the top bar's to tell, and the card offers no action.
+		const running = scenario.overall === 'running';
+		const replacing = running && scenario.hasRenderableResults;
+		await expect(page.locator('[data-role="next-action"]')).toHaveCount(
+			running && !replacing ? 0 : 1
+		);
 		const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
 		await expect(page.getByTestId('statement')).toHaveCount(city ? 1 : 0);
 		if (!city) {
 			const card = page.getByRole('article', { name: 'Deterministic City' });
-			const replacing = scenario.overall === 'running' && scenario.hasRenderableResults;
 			await expect(card).toHaveCount(replacing ? 0 : 1);
-			// The banner is what holds the way forward.
-			const banner = page.locator('div:has(> [data-role="next-action"])');
-			await expect((replacing ? banner : card).getByText(scenario.expectedState)).toBeVisible();
+			const state = page.getByTestId('project-state');
+			if (scenario.expectedState)
+				await expect((replacing ? state : card).getByText(scenario.expectedState)).toBeVisible();
+			else await expect(state).toHaveCount(0);
 		}
 
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
@@ -1010,11 +1014,15 @@ test('the Study area page applies a searched place with no save step', async ({ 
 
 test('the way out of Settings, its pages and what is next stay on screen', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	// Something still to give, so that the bar at the bottom has its line.
+	await page.route('**/api/v1/projects/*/draft', (route) =>
+		route.fulfill({ json: { name: 'No boundary', codename: 'none', country: { code: 'ES' } } })
+	);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/data-sources`);
 	const kept = [
 		page.getByTestId('settings-breadcrumb-back'),
 		page.getByRole('navigation', { name: 'Settings sections' }),
-		page.getByRole('main').getByRole('status').getByRole('button')
+		page.getByRole('main').getByRole('status').getByRole('link')
 	];
 	for (const one of kept) await expect(one).toBeInViewport();
 	await page.locator('main').evaluate((el) => el.scrollTo(0, el.scrollHeight));

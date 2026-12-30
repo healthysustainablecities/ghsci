@@ -126,8 +126,7 @@ const BRANCHES: { status: string; label: RegExp; autorun: boolean }[] = [
 	{ status: 'incomplete', label: /^update analysis$/i, autorun: true },
 	// Not a run verb: this one would fire a forced full re-run over results the
 	// user came to read.
-	{ status: 'current', label: /^explore results$/i, autorun: false },
-	{ status: 'running', label: /^follow progress$/i, autorun: false }
+	{ status: 'current', label: /^explore results$/i, autorun: false }
 ];
 
 function wireIndicatorCounts(overallStatus: string) {
@@ -166,6 +165,18 @@ for (const branch of BRANCHES) {
 		expect(new URL(href, 'http://localhost').searchParams.has('autorun')).toBe(branch.autorun);
 	});
 }
+
+// The run is the top bar's to tell: the card adds neither a sentence nor a button.
+test('a run in progress: no run sentence and no button of its own', async () => {
+	wireGet('running');
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByRole('link', { name: 'Edit region' })).toBeInTheDocument();
+	await expect.poll(() => screen.getByTestId('project-state').query()).toBeNull();
+	expect(screen.getByText('Running the workflow').query()).toBeNull();
+	expect(screen.getByRole('link', { name: /follow progress/i }).query()).toBeNull();
+	expect(cta()).toBeNull();
+});
 
 test('an unconfigured project points at setup and never at a run', async () => {
 	// Back to the draft defaults, i.e. 2 of 4 required sections.
@@ -662,7 +673,6 @@ test('a re-run withholds the results during data preparation, then shows the pre
 		)
 		.toBeInTheDocument();
 	expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
-	expect(cta()?.textContent?.trim()).toMatch(/^follow progress$/i);
 	expectOneWayForward();
 	// The database is held: nothing asks for what it cannot answer.
 	expect(asked('/city-summary') + asked('/view') + asked('/geojson')).toBe(0);
@@ -757,7 +767,7 @@ test('while the reports are written, the new figures are not called the previous
 	await expect.poll(() => client.getQueryData(['city-summary', 'p1', 'rs-2'])).toBeTruthy();
 	await expect.element(screen.getByText('65%').first()).toBeInTheDocument();
 	expect(screen.getByText(/figures below are from the previous/).query()).toBeNull();
-	await expect.element(screen.getByText(/goes on if you close this page/)).toBeInTheDocument();
+	expect(screen.getByTestId('project-state').query()).toBeNull();
 	expectOneWayForward();
 });
 
@@ -820,11 +830,11 @@ test('a first run is told on the project card: it has no results to bring back',
 	const screen = await render(Harness, { client: strictClient() });
 
 	await expect.element(screen.getByRole('link', { name: 'Edit region' })).toBeInTheDocument();
-	await expect.element(screen.getByRole('link', { name: /follow progress/i })).toBeInTheDocument();
 	page.stop();
 	expect(page.seen.some((text) => text.includes('results come back here'))).toBe(false);
 	expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0);
-	expectOneWayForward();
+	expect(screen.getByTestId('project-state').query()).toBeNull();
+	expect(cta()).toBeNull();
 });
 
 test('a map is asked for again on each visit, and stands through a run that refuses it', async () => {
