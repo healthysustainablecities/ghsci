@@ -10,7 +10,7 @@
 	// With nothing computed yet, the page prompts to compute indicators.
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ChevronDown, Layers, TriangleAlert } from '@lucide/svelte';
+	import { Layers, TriangleAlert } from '@lucide/svelte';
 	import { MediaQuery, SvelteURL } from 'svelte/reactivity';
 	import {
 		createAnalysisResultsController,
@@ -24,6 +24,7 @@
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
+	import PickerBar from '#lib/components/map/PickerBar.svelte';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { indicatorMarks } from '#lib/analysis/indicatorMarks.js';
 	import { surfaceOpacity } from '#lib/analysis/surfaceOpacity.svelte.js';
@@ -591,21 +592,13 @@
 				<!-- Phone: the painted indicator, which opens the list's sheet. With no side
 					 panel and the sheet closed, it stands in for the tour's panel steps. -->
 				<div class="absolute top-3 right-3 left-3 z-20">
-					<div class="bg-card flex h-11.5 w-full items-center rounded-xl border shadow-md">
-						<div class="flex h-full min-w-0 flex-1" data-tour={TOUR_ANCHORS.rail}>
-							<button
-								type="button"
-								onclick={() => (pickerOpen = true)}
-								data-tour={TOUR_ANCHORS.indicator}
-								class="flex h-full min-w-0 flex-1 items-center gap-2.5 px-3.5 text-left text-sm font-medium"
-							>
-								<span class="min-w-0 flex-1 truncate">
-									{areaFrame?.measure.label || squares.label || msg.analysis_choose_indicator()}
-								</span>
-								<ChevronDown class="text-muted-foreground size-4" aria-hidden="true" />
-							</button>
-						</div>
-					</div>
+					<PickerBar
+						frame={{ 'data-tour': TOUR_ANCHORS.rail }}
+						data-tour={TOUR_ANCHORS.indicator}
+						onclick={() => (pickerOpen = true)}
+					>
+						{areaFrame?.measure.label || squares.label || msg.analysis_choose_indicator()}
+					</PickerBar>
 				</div>
 				<Sheet.Root bind:open={pickerOpen}>
 					<Sheet.Content>
