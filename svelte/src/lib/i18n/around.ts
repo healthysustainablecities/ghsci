@@ -2,7 +2,7 @@
 // stays one message, so its translator can move each placeholder where their
 // language puts it; the page renders the text between them.
 //
-//   {@const [before, after] = around((slot) => m.note({ region: slot }))}
+//   {const [before, after] = $derived(around((slot) => m.note({ region: slot })))}
 //   {before}<a href={…}>{m.region()}</a>{after}
 //
 // `npm run i18n` refuses a translation that drops a placeholder.

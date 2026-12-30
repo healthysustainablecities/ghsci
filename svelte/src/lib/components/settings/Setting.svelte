@@ -99,7 +99,7 @@
 		<p class="text-attention-foreground text-xs font-medium">{m.setting_needed()}</p>
 	{/if}
 	{#if changed}
-		{@const before = inWords(defaultOf(id, projectStore.config, schema))}
+		{const before = $derived(inWords(defaultOf(id, projectStore.config, schema)))}
 		<div class="text-muted-foreground text-xs">
 			<p class="flex flex-wrap items-center gap-x-2">
 				{#if before}{m.setting_default({ value: before })}{/if}
@@ -144,7 +144,7 @@
 				onproblem={say}
 			/>
 		{:else if control.kind === 'text'}
-			{@const Control = control.rows ? Textarea : Input}
+			{const Control = $derived(control.rows ? Textarea : Input)}
 			<Control
 				{...field}
 				rows={control.rows}

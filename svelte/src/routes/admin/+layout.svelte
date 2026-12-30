@@ -23,8 +23,8 @@
 		<nav class="overflow-x-auto border-b" aria-label={m.admin_sections_label()}>
 			<ul class="-mb-px flex items-center gap-1">
 				{#each adminSections as section (section.slug)}
-					{@const href = adminHref(section.slug)}
-					{@const active = isAdminSectionActive(section, page.url.pathname)}
+					{const href = $derived(adminHref(section.slug))}
+					{const active = $derived(isAdminSectionActive(section, page.url.pathname))}
 					<li>
 						<a
 							{href}

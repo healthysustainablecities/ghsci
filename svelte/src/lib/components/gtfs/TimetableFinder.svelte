@@ -171,7 +171,7 @@
 {/snippet}
 
 {#snippet row(candidate: Candidate)}
-	{@const check = checkOf.get(candidate.feed_id)}
+	{const check = $derived(checkOf.get(candidate.feed_id))}
 	<TimetableRow
 		{candidate}
 		check={{

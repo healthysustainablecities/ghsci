@@ -131,7 +131,7 @@
 >
 	{#snippet row(row)}
 		{#if row.kind === 'report'}
-			{@const language = languageName(row.report.language)}
+			{const language = $derived(languageName(row.report.language))}
 			<span class="min-w-0 flex-1 truncate">{language}</span>
 			<a
 				href={row.report.view_url}

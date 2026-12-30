@@ -54,7 +54,7 @@
 {#snippet list()}
 	<ul class="space-y-1">
 		{#each sections as section (section.label)}
-			{@const active = section === current}
+			{const active = $derived(section === current)}
 			<li>
 				<a
 					href={section.href}

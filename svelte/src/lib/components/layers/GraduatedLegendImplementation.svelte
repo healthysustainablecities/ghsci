@@ -240,7 +240,7 @@
 			</thead>
 			<tbody>
 				{#each rows as row, index (index)}
-					{@const high = formatUnit(row.high)}
+					{const high = $derived(formatUnit(row.high))}
 					<tr>
 						<th scope="row" class="py-px text-left font-normal whitespace-nowrap">
 							<span class="flex items-center gap-1.5">
@@ -253,13 +253,13 @@
 									<span aria-hidden="true">&lt;{high}</span>
 									<span class="sr-only">{m.distribution_under({ value: high })}</span>
 								{:else if row.open}
-									{@const value = formatUnit(row.low)}
+									{const value = $derived(formatUnit(row.low))}
 									<span aria-hidden="true">&gt;{value}</span>
 									<span class="sr-only">{m.distribution_from({ value })}</span>
 								{:else if formatUnit(row.low) === high}
 									{high}
 								{:else}
-									{@const low = format(row.low)}
+									{const low = $derived(format(row.low))}
 									<span aria-hidden="true">{low}–{high}</span>
 									<span class="sr-only">{m.legend_range({ low, high })}</span>
 								{/if}
