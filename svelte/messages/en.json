@@ -1683,7 +1683,7 @@
 	"run_failure_osm_title": "The OpenStreetMap data cannot be used for this study area",
 	"run_failure_population_message": "This project has no population data yet, or its population raster does not cover the study area or cannot be used with the chosen grid. Under Data sources, upload a raster that covers your study area or choose a dataset to download, then run the analysis again.",
 	"run_failure_population_title": "The population data cannot be used",
-	"run_failure_projection_message": "The map projection set under Study area cannot measure this study area in metres: it is in degrees or feet, made for another part of the world, or stretches distances there, as Web Mercator does away from the equator. Choose a projection made for your area, or leave it empty to use your area's UTM zone, then run the analysis again.",
+	"run_failure_projection_message": "The map projection cannot measure this study area: it is in degrees or feet, or it gets distances here wrong by more than 0.5 %. In Study area settings, choose another projection or leave it empty for the automatic one. If its error is within 4 % and you need this projection, turn on “Accept this projection's distance error (up to 4 %)” under More options. Then run the analysis again.",
 	"run_failure_projection_title": "The map projection does not fit this study area",
 	"run_failure_region_message": "The study area could not be read: its file is missing, too large or in an unsupported format, or the place was chosen without its OpenStreetMap boundary. Under Study area, set the boundary again, then run the analysis again.",
 	"run_failure_region_title": "The study area cannot be used",

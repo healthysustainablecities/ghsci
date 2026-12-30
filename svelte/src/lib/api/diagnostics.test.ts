@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import * as m from '#lib/paraglide/messages.js';
 import {
 	failurePresentation,
 	runScopedStep,
@@ -101,3 +102,12 @@ test('a run Earth Engine stopped has its own title and keeps retry', () => {
 	expect(shown.action).toBe('retry');
 	expect(shown.showRetry).toBe(true);
 });
+
+test.each(['en', 'es'] as const)(
+	'a refused projection names the switch that keeps it, by its label (%s)',
+	(locale) => {
+		expect(m.run_failure_projection_message({}, { locale })).toContain(
+			m.setting_projection_error({}, { locale })
+		);
+	}
+);
