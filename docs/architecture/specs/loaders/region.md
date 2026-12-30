@@ -165,8 +165,13 @@ same feature-emission tail:
    bounding box of the region buffered by `buffer_m` + 2 km, refuses one above
    0.5 % (4 % with `accept_distortion`) with `MetricCrsError`
    (`metric_crs_invalid`), and records `metric_crs` and `metric_crs_error` on the
-   feature. Every other loader without a configured CRS reads it there
-   (`_upstreams.run_metric_crs`); none picks a zone from a buffered shape.
+   feature, the error rounded to six decimals. Without a configured CRS, the network,
+   open space, places of interest, vegetation (`ndvi_year`) and custom areas loaders
+   read it there (`_upstreams.run_metric_crs`). The population grid
+   (`raster_grid`, where its method needs one) and heat (`heat_season`) do not read it:
+   they resolve theirs from the same plain region by the same rule
+   (`resolve_metric_crs`), so it is the same zone. None picks a zone from a buffered
+   shape.
 4. When `buffer_m > 0`, also emit a second `region` `FeatureWrite`
    whose geometry is the analysis polygon buffered by `buffer_m`
    metres (in the run's metric CRS) via

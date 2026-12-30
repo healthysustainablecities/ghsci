@@ -443,6 +443,8 @@ def test_region_keeps_a_distorted_crs_only_with_the_exception(tmp_path: Path) ->
     )[REGION_SOURCE_RECORD_REF].attributes_json
     assert attrs["metric_crs"] == "EPSG:5635"
     assert 0.03 < attrs["metric_crs_error"] < 0.04
+    # Part of the region's identity: no float noise in it.
+    assert attrs["metric_crs_error"] == round(attrs["metric_crs_error"], 6)
 
 
 @pytest.mark.unit

@@ -33,6 +33,7 @@ from ghsci.reports.context import ReportBasemap
 from ghsci.roi._where import WhereError
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.examples import las_palmas_template
+from ghsci.settings.project_config import MetricCRS
 from ghsci.storage.duckdb.geoparquet import write_geoparquet
 from ghsci.storage.duckdb.spatial_session import spatial_session
 
@@ -865,6 +866,20 @@ def test_grid_report_unchanged(tmp_path: Path) -> None:
     assert report_settings_identity(_by_areas(False)) == report_settings_identity(
         las_palmas_template()
     )
+
+
+def test_the_report_identity_names_an_accepted_distortion_only_when_on() -> None:
+    project = las_palmas_template()
+
+    def of(metric_crs: MetricCRS) -> object:
+        changed = project.model_copy(update={"metric_crs": metric_crs})
+        return report_settings_identity(changed)["metric_crs"]
+
+    assert of(MetricCRS(id="EPSG:32628")) == {"id": "EPSG:32628"}
+    assert of(MetricCRS(id="EPSG:5635", accept_distortion=True)) == {
+        "id": "EPSG:5635",
+        "accept_distortion": True,
+    }
 
 
 def test_one_predicate_decides_a_report_by_areas(

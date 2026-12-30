@@ -49,7 +49,12 @@ class CRSReference(SettingsModel):
 class MetricCRS(CRSReference):
     """The projected CRS a project measures in, and whether its distortion is accepted."""
 
-    accept_distortion: bool = False
+    accept_distortion: bool = Field(
+        default=False,
+        # Left out of every dump while off, so the drafts, snapshots and identities of a
+        # project that never used it stay byte-identical.
+        exclude_if=lambda value: not value,
+    )
     """Measure in this projection although its distance error on the study area is over
     0.5 %, up to 4 %: distances and areas are as the projection gives them. Only to
     reproduce a study made in it."""

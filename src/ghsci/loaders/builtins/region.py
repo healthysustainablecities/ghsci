@@ -192,7 +192,9 @@ class RegionLoaderParams(BaseModel):
     """The project's ``metric_crs``, which the resolver always passes when it is set.
     ``None`` → the UTM zone of the plain (unbuffered) region. Checked on the study area
     (``region_metric_crs``), used for the buffer and the planar area, and written on the
-    analysis region as ``metric_crs``, where every other loader reads it."""
+    analysis region as ``metric_crs``, where the network, open space, places of interest,
+    vegetation and custom areas read it. The population grid and heat resolve theirs
+    from the same plain region, by the same rule (``resolve_metric_crs``)."""
 
     accept_distortion: bool = Field(
         default=False,
@@ -469,15 +471,17 @@ class RegionLoader:
                 valid_from=ctx.started_at,
             )
 
-        # The run's one metric CRS: picked and checked here, read by every other loader
-        # (``_upstreams.run_metric_crs``).
-        crs, attrs["metric_crs_error"] = region_metric_crs(
+        # The run's one metric CRS: picked and checked here, read by the loaders that
+        # ``buffer_crs`` lists (``_upstreams.run_metric_crs``).
+        crs, error = region_metric_crs(
             roi.geometry,
             params.buffer_crs,
             buffer_m=params.buffer_m,
             accept_distortion=params.accept_distortion,
         )
         attrs["metric_crs"] = crs
+        # Rounded: an attribute is part of the region's identity.
+        attrs["metric_crs_error"] = round(error, 6)
         if params.planar_area:
             attrs["planar_area_km2"], attrs["planar_area_crs"] = planar_area_km2(
                 roi.geometry, crs

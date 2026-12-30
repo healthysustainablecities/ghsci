@@ -1,4 +1,5 @@
-"""One metric CRS per run: the region loader picks it, every loader reads it.
+"""One metric CRS per run: the region loader picks it, the network reads it, and the grid
+picks the same one from the same plain region.
 
 A region on the edge of two UTM zones, whose own centroid is in one zone and whose
 buffer's is in the other, applied twice: the second apply reuses the stored region.
@@ -32,7 +33,9 @@ from tests.unit.test_network_loader import (
 
 @pytest.mark.integration
 @pytest.mark.usefixtures("patched_loader")
-def test_every_loader_uses_the_plain_regions_zone_on_both_runs(tmp_path: Path) -> None:
+def test_region_network_and_grid_use_the_plain_regions_zone_on_both_runs(
+    tmp_path: Path,
+) -> None:
     project_id = ProjectId(uuid4())
     raster = write_population_raster(
         tmp_path / "pop.tif", shape=(20, 20), origin=(-0.1, 50.15), pixel=0.01
