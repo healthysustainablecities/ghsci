@@ -380,8 +380,12 @@
 		aria-expanded={expanded}
 		onclick={toggle}
 	>
-		<span class="text-muted-foreground min-w-0 truncate text-xs">{@render name()}</span>
-		{@render line()}
+		<!-- Open, the full bar is under the row: the colours are not shown twice. -->
+		{const barBelow = $derived(expanded && !answers)}
+		<span class={['text-muted-foreground min-w-0 truncate text-xs', barBelow && 'flex-1']}>
+			{@render name()}
+		</span>
+		{#if !barBelow}{@render line()}{/if}
 		<ChevronDown
 			class={['text-muted-foreground size-4 shrink-0', expanded && 'rotate-180']}
 			aria-hidden="true"

@@ -183,7 +183,10 @@ test('on a phone the legend is one line under the map, before and after it is re
 	await expect.element(row).toHaveAttribute('aria-expanded', 'false');
 	expect(high()).toBe(45);
 	expect(legend.getByRole('button').elements()).toHaveLength(1);
+	await expect.element(legend.getByTestId('legend-line')).toBeVisible();
 	await row.click();
+	// Open, the full bar is under the row: the colours once.
+	await expect.element(legend.getByTestId('legend-line')).not.toBeInTheDocument();
 	await expect.element(legend.getByText('Walk to the nearest food market')).toBeVisible();
 	await expect.element(legend.getByText(/The middle walking distance/)).toBeVisible();
 	expect(high()).toBeGreaterThan(200);
