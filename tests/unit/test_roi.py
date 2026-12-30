@@ -123,6 +123,12 @@ def test_a_point_the_projection_cannot_reach_is_an_infinite_error() -> None:
 
 
 @pytest.mark.unit
+def test_a_crs_the_earth_cannot_be_transformed_to_is_an_infinite_error() -> None:
+    # The Moon's: its point factors are finite, the transformer cannot be built.
+    assert distance_error("ESRI:103878", _LONDON) == math.inf
+
+
+@pytest.mark.unit
 def test_a_seam_is_an_enormous_error() -> None:
     assert distance_error("EPSG:3832", box(-30.1, -0.1, -29.9, 0.1)) > 100
 
@@ -159,7 +165,9 @@ def test_check_refuses_by_measurement(crs: str, lon: float, lat: float) -> None:
     assert "(limit 0.5%)" in str(err.value)
     assert err.value.error_code == "metric_crs_invalid"
     assert err.value.suggested_crs.startswith("EPSG:32")
-    assert f"Use the local UTM zone {err.value.suggested_crs}" in str(err.value)
+    assert (
+        f"Use the local UTM zone {err.value.suggested_crs}, or remove metric_crs"
+    ) in str(err.value)
 
 
 @pytest.mark.unit
@@ -173,9 +181,33 @@ def test_a_region_too_wide_for_one_zone_is_not_sent_back_to_it() -> None:
     assert "too wide for a single UTM zone" in message
     assert "set metric_crs to a projection made for the area" in message
     assert "Use the local UTM zone" not in message
-    assert "clear metric_crs" not in message
+    assert "remove metric_crs" not in message
     assert err.value.error_code == "metric_crs_invalid"
     assert err.value.suggested_crs is None
+
+
+@pytest.mark.unit
+def test_a_refused_automatic_zone_never_says_to_remove_a_setting_that_is_unset() -> (
+    None
+):
+    # most of its area in zone 31, the middle of its box in zone 32
+    region = box(3.2, 0.0, 4.2, 1.0).union(box(4.2, 0.0, 9.4, 0.05))
+    with pytest.raises(MetricCrsError) as err:
+        region_metric_crs(region, None, buffer_m=0.0, accept_distortion=False)
+    message = str(err.value)
+    assert message.startswith("metric_crs EPSG:32631 ")
+    assert "Set metric_crs to the local UTM zone EPSG:32632." in message
+    assert "remove" not in message
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("crs", ["EPSG:3857", "EPSG:2263"], ids=["distorted", "feet"])
+def test_a_refusal_names_the_setting_that_holds_the_crs(crs: str) -> None:
+    with pytest.raises(ValueError, match=r"^aggregation\.grid_crs ") as err:
+        check_metric_crs(crs, _LONDON, setting="aggregation.grid_crs")
+    assert "metric_crs" not in str(err.value)
+    # the code that sends the reader to Map projection
+    assert getattr(err.value, "error_code", None) is None
 
 
 @pytest.mark.unit
@@ -644,7 +676,6 @@ def test_resolve_roi_buffer_m_enlarges_and_records_provenance() -> None:
     buffered = resolve_roi(BoundsSpec(bbox=(-15.5, 28.0, -15.3, 28.2)), buffer_m=1600.0)
     assert buffered.geometry.area > base.geometry.area
     assert buffered.provenance["buffer_m"] == 1600.0
-    assert buffered.provenance["buffer_crs"] is None
 
 
 @pytest.mark.unit

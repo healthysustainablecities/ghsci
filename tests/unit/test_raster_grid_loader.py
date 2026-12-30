@@ -2222,8 +2222,11 @@ def test_an_explicit_grid_crs_must_measure_the_region_true_to_scale(
             _make_ctx(params.model_dump(), tmp_path), upstream
         )
 
-    with pytest.raises(MetricCrsError):
-        grid("EPSG:3857")
+    for refused in ("EPSG:3857", "EPSG:2263"):  # distorted; in feet
+        with pytest.raises(ValueError, match=r"^aggregation\.grid_crs ") as err:
+            grid(refused)
+        # not sent to Map projection, which this setting is not
+        assert not isinstance(err.value, MetricCrsError)
     assert grid("EPSG:32630").features
 
 

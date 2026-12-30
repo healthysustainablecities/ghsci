@@ -78,15 +78,14 @@ def resolve_roi(
     *,
     geocoder: GeocodingService | None = None,
     buffer_m: float | None = None,
-    buffer_crs: str | None = None,
 ) -> ROI:
     """Resolve a ``spec`` into a :class:`ROI` — one EPSG:4326 polygon plus
     provenance.
 
     ``geocoder`` (a ``GeocodingService``) is **required** for a ``PlaceSpec``
     and ignored otherwise. When ``buffer_m`` is set the resolved polygon is
-    buffered by that many metres (in ``buffer_crs``, or an auto-picked UTM zone)
-    — the standard edge-effect-mitigation buffer.
+    buffered by that many metres (in an auto-picked UTM zone) — the standard
+    edge-effect-mitigation buffer.
     """
     import shapely
     import shapely.geometry
@@ -169,8 +168,8 @@ def resolve_roi(
         provenance = {**provenance, "repaired": "make_valid"}
 
     if buffer_m:
-        geom = g.buffer_polygon(geom, buffer_m, crs=buffer_crs)
-        provenance = {**provenance, "buffer_m": buffer_m, "buffer_crs": buffer_crs}
+        geom = g.buffer_polygon(geom, buffer_m)
+        provenance = {**provenance, "buffer_m": buffer_m}
 
     return ROI(geometry=geom, crs="EPSG:4326", provenance=provenance, raw_bytes=raw)
 

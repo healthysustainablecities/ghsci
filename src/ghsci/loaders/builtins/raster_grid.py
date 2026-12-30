@@ -334,7 +334,9 @@ class RasterGridLoaderParams(BaseModel):
     """Metric CRS the ``metric_regular`` fishnet is built in (ignored otherwise).
     Optional: when unset, the analysis region's auto-picked local UTM zone is used
     (``resolve_metric_crs``), never the project's ``metric_crs``.
-    Set an equal-area / near-equal-area projection to override. (Distinct from
+    An explicit one is refused when its distances on the region are more than 0.5 %
+    off (equal area is not equal distance); the default canonical grid is not checked.
+    (Distinct from
     ``SamplePointLoaderParams.grid_crs``, which is the CRS the cells are *stored*
     in.)"""
 

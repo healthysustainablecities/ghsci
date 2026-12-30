@@ -625,6 +625,7 @@ def distance_error(crs_id: str, domain: Any) -> float:
             float(meridian.longitude) * float(meridian.unit_conversion_factor)
         )
         factors = pyproj.Proj(crs).get_factors(lons - offset, lats)
+        x, y = transformer("EPSG:4326", crs_id).transform(lons, lats)
     except pyproj.exceptions.ProjError:
         return math.inf
     errors = [
@@ -632,7 +633,6 @@ def distance_error(crs_id: str, domain: Any) -> float:
         for axis in (factors.tissot_semimajor, factors.tissot_semiminor)
         for scale in np.atleast_1d(axis)
     ]
-    x, y = transformer("EPSG:4326", crs_id).transform(lons, lats)
     projected = list(zip(x.tolist(), y.tolist(), strict=True))
     for i, j in combinations(range(len(points)), 2):
         ground = _geod().inv(*points[i], *points[j])[2]
@@ -648,15 +648,24 @@ def measurement_domain(region: Any, reach_m: float) -> Any:
 
 
 def check_metric_crs(
-    crs_id: str, domain: Any, *, accept_distortion: bool = False
+    crs_id: str,
+    domain: Any,
+    *,
+    accept_distortion: bool = False,
+    setting: str = "metric_crs",
+    auto_picked: bool = False,
 ) -> float:
     """``crs_id``'s :func:`distance_error` over ``domain``, or raise
     :class:`MetricCrsError` (``ValueError`` for a CRS not in metres) when it is
     above ``METRIC_CRS_MAX_SCALE_ERROR``, or with ``accept_distortion`` above
-    ``METRIC_CRS_ACCEPTED_MAX_ERROR``."""
+    ``METRIC_CRS_ACCEPTED_MAX_ERROR``.
+
+    ``setting`` is the setting that holds ``crs_id``, which the message names. Another
+    than ``metric_crs`` raises a plain ``ValueError``: the error's code opens Map
+    projection. ``auto_picked``: no setting holds it, so there is none to remove."""
     import pyproj
 
-    validate_metric_crs(crs_id)
+    validate_metric_crs(crs_id, setting=setting)
     error = distance_error(crs_id, domain)
     limit = (
         METRIC_CRS_ACCEPTED_MAX_ERROR
@@ -673,17 +682,25 @@ def check_metric_crs(
         f"{error:.1%} off (limit {limit:.1%})"
     )
     zone_fits = distance_error(utm, domain) <= METRIC_CRS_MAX_SCALE_ERROR
-    advice = (
-        f"Use the local UTM zone {utm}, or clear metric_crs to auto-pick it."
-        if zone_fits
-        else "The region is too wide for a single UTM zone at this accuracy: set "
-        "metric_crs to a projection made for the area."
+    if not zone_fits:
+        advice = (
+            "The region is too wide for a single UTM zone at this accuracy: set "
+            f"{setting} to a projection made for the area."
+        )
+    elif auto_picked:
+        advice = f"Set {setting} to the local UTM zone {utm}."
+    else:
+        advice = (
+            f"Use the local UTM zone {utm}, or remove {setting} to pick the zone "
+            "automatically."
+        )
+    message = (
+        f"{setting} {crs_id} ({pyproj.CRS.from_user_input(crs_id).name}) "
+        f"{problem}. {advice}"
     )
-    raise MetricCrsError(
-        f"metric_crs {crs_id} ({pyproj.CRS.from_user_input(crs_id).name}) "
-        f"{problem}. {advice}",
-        suggested_crs=utm if zone_fits else None,
-    )
+    if setting != "metric_crs":
+        raise ValueError(message)
+    raise MetricCrsError(message, suggested_crs=utm if zone_fits else None)
 
 
 def region_metric_crs(
@@ -699,11 +716,13 @@ def region_metric_crs(
         crs,
         measurement_domain(region, buffer_m + METRIC_CRS_REACH_M),
         accept_distortion=accept_distortion and configured is not None,
+        auto_picked=configured is None,
     )
 
 
-def validate_metric_crs(crs_id: str) -> str:
-    """Return ``crs_id`` after proving its horizontal coordinates are metres.
+def validate_metric_crs(crs_id: str, *, setting: str = "metric_crs") -> str:
+    """Return ``crs_id`` after proving its horizontal coordinates are metres; the
+    error names ``setting``, which holds it.
 
     A projected CRS is not necessarily metric: many national systems use feet, and a
     geographic CRS uses degrees. Callers pass distances named ``*_m`` and perform
@@ -719,10 +738,10 @@ def validate_metric_crs(crs_id: str) -> str:
     try:
         crs = pyproj.CRS.from_user_input(crs_id)
     except pyproj.exceptions.CRSError as exc:
-        raise ValueError(f"metric_crs {crs_id!r} is not a valid CRS.") from exc
+        raise ValueError(f"{setting} {crs_id!r} is not a valid CRS.") from exc
     if not crs.is_projected:
         raise ValueError(
-            f"metric_crs {crs_id!r} must be a projected CRS with metre units; "
+            f"{setting} {crs_id!r} must be a projected CRS with metre units; "
             "geographic longitude/latitude coordinates are angular."
         )
     horizontal_axes = crs.axis_info[:2]
@@ -738,7 +757,7 @@ def validate_metric_crs(crs_id: str) -> str:
     ):
         units = [axis.unit_name for axis in horizontal_axes]
         raise ValueError(
-            f"metric_crs {crs_id!r} must use metres on both horizontal axes; "
+            f"{setting} {crs_id!r} must use metres on both horizontal axes; "
             f"got units {units!r}."
         )
     return crs_id
