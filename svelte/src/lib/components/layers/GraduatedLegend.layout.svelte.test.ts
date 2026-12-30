@@ -107,11 +107,15 @@ async function touchScreen() {
 	await expect.poll(() => matchMedia('(pointer: coarse)').matches).toBe(true);
 }
 
-test('on a touch screen the two buttons of the Overview stay beside a short title', async () => {
+test('on a touch screen the Overview’s button stays beside a short title, Classes under the bar', async () => {
 	await touchScreen();
 	const screen = await open('Walking distance (km)', {});
-	const buttons = screen.getByRole('button').elements().map(box);
-	expect(buttons).toHaveLength(2);
+	const classes = box(screen.getByRole('button', { name: 'Classes' }).element());
+	expect(classes.height).toBeGreaterThanOrEqual(43.9);
+	expect(classes.top).toBeGreaterThanOrEqual(
+		box(screen.getByTestId('legend-bar').element()).bottom
+	);
+	const buttons = [box(screen.getByRole('button', { name: /^About/ }).element())];
 	const title = box(screen.getByText('Walking distance (km)', { exact: true }).element());
 	for (const one of buttons) {
 		expect(one.height).toBeGreaterThanOrEqual(43.9);

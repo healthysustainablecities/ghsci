@@ -158,7 +158,7 @@ test('draws the walk in the classes of Analysis, and one past the search in the 
 		['1.5–2 km', '10%', '5%'],
 		['>2 km', '10%', '5%']
 	]);
-	await legend.getByRole('button', { name: 'Show classes' }).click();
+	await legend.getByRole('button', { name: 'Classes' }).click();
 	await expect.element(legend.getByText('Walk to the nearest food market')).toBeVisible();
 	await expect
 		.element(legend.getByText('Uncoloured squares have no street points to measure from.'))
@@ -171,7 +171,7 @@ test('draws the walk in the classes of Analysis, and one past the search in the 
 test('a search past the last limit is said with the classes', async () => {
 	const raster = known(url('distance'), { own: walkTo(3000) });
 	const screen = await mount({ raster });
-	await screen.getByRole('button', { name: 'Show classes' }).click();
+	await screen.getByRole('button', { name: 'Classes' }).click();
 	await expect
 		.element(screen.getByText('>2 km includes squares farther than 3 km, the search limit.'))
 		.toBeVisible();
@@ -183,12 +183,12 @@ test('open over a short map, the classes scroll under the address search', async
 	document.body.style.cssText = 'margin:0;position:relative;height:288px';
 	try {
 		const screen = await mount({});
-		await screen.getByRole('button', { name: 'Show classes' }).click();
+		await screen.getByRole('button', { name: 'Classes' }).click();
 		const legend = screen.getByTestId('profile-legend').element();
 		// The search is 40 px high, 12 px from the top.
 		expect(legend.getBoundingClientRect().top).toBeGreaterThanOrEqual(52);
 		expect(legend.scrollHeight).toBeGreaterThan(legend.clientHeight);
-		await screen.getByRole('button', { name: 'Hide classes' }).click();
+		await screen.getByRole('button', { name: 'Classes' }).click();
 		expect(legend.scrollHeight).toBe(legend.clientHeight);
 	} finally {
 		document.body.style.cssText = '';
@@ -215,7 +215,7 @@ test('temperature is classed by the values of its own raster', async () => {
 	// An input layer: nothing is counted, and no column stands empty.
 	await expect.poll(columns).toEqual(['Value']);
 	expect(table()[0]).toEqual(['30.0–32.0']);
-	await screen.getByRole('button', { name: 'Show classes' }).click();
+	await screen.getByRole('button', { name: 'Classes' }).click();
 	expect(screen.getByText(/no street/).query()).toBeNull();
 });
 
@@ -247,7 +247,7 @@ test('a grid result has its squares and residents counted at the limits of its m
 	expect(asked[0].pathname).toBe('/api/v1/projects/p1/indicator-results/rs-1/values');
 	expect(asked[0].searchParams.getAll('breaks')).toEqual(['32', '34', '36', '38']);
 	await expect.element(screen.getByText('Benchmark 5,700: no square reaches it')).toBeVisible();
-	await screen.getByRole('button', { name: 'Show classes' }).click();
+	await screen.getByRole('button', { name: 'Classes' }).click();
 	await expect.element(screen.getByText(/no street points/)).toBeVisible();
 });
 
