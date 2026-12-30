@@ -11,7 +11,9 @@ const base = {
 	format: (v: number) => `${v} m · ${Math.round(v / 80)} min`,
 	readout: '26.5 %',
 	explanation: 'Text <b>26.5 %</b> of <b>600 m</b> & <img src=x onerror=alert(1)>',
-	ariaLabel: 'Walking distance'
+	ariaLabel: 'Walking distance',
+	lessLabel: 'Less',
+	moreLabel: 'More'
 };
 
 const setup = async (over: Partial<typeof base> = {}) => {
@@ -41,6 +43,18 @@ const release = (root: HTMLElement, at: number) => pointer('pointerup', document
 afterEach(() => vi.useRealTimers());
 
 describe('MapRangeControl', () => {
+	it('keeps focus on a step button at the end, and sends nothing from there', async () => {
+		const { onCommit } = await setup({ value: 150 });
+		const less = document.querySelector<HTMLButtonElement>('[aria-label="Less"]')!;
+		less.focus();
+		less.click();
+		await expect.poll(() => less.getAttribute('aria-disabled')).toBe('true');
+		expect(less.disabled).toBe(false);
+		expect(document.activeElement).toBe(less);
+		less.click();
+		expect(onCommit.mock.calls).toEqual([[100]]);
+	});
+
 	it('snaps to a stop released within 80 m', async () => {
 		const { onCommit, root, thumb } = await setup({ step: 10 });
 		drag(root, [830]);
@@ -129,7 +143,8 @@ describe('MapRangeControl', () => {
 		await setup({ explanation: '' });
 		expect(document.querySelector('[data-slot="popover-trigger"]')).toBeNull();
 		const control = document.querySelector<HTMLElement>('[data-slot="map-range-control"]')!;
-		expect(control.querySelector('button')).toBeNull();
+		// The phone's step buttons are not shown here.
+		expect(control.querySelector('button:not([data-slot="button"])')).toBeNull();
 		expect(control.textContent).toContain('26.5 %');
 	});
 
@@ -137,7 +152,7 @@ describe('MapRangeControl', () => {
 		await setup();
 		const control = document.querySelector<HTMLElement>('[data-slot="map-range-control"]')!;
 		expect(control.textContent!.replace(/\s+/g, ' ').trim()).toBe('600 m · 8 min 26.5 %');
-		expect(control.querySelector('svg, img')).toBeNull();
+		expect(control.querySelector('svg:not(button svg), img')).toBeNull();
 		// Track children: the slider plus one dot per stop, nothing else.
 		const dots = control.querySelectorAll('[data-stop]');
 		expect(dots).toHaveLength(5);

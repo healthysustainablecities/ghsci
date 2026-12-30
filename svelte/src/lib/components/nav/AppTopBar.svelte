@@ -21,7 +21,7 @@
 		projectTabs
 	} from '#lib/nav/sections.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import { cn } from '#lib/utils.js';
+	import { cn, WIDE_SCREEN } from '#lib/utils.js';
 	import { currentRun } from '#lib/workflow/currentRun.svelte.js';
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -31,8 +31,12 @@
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 
-	/** On touch, drawn as small as with a mouse: the bar has no room for more. */
-	const UTILITY = 'touch-area pointer-coarse:min-h-7 pointer-coarse:min-w-7';
+	/** On a tablet, drawn as small as with a mouse, and a touch reaches around it. A phone
+	 *  has fewer icons, each the full 44 px. */
+	const UTILITY =
+		'sm:touch-area pointer-coarse:min-h-7 pointer-coarse:min-w-7 max-sm:pointer-coarse:size-11';
+	// A phone's bar has no room for every utility: two are in the "More" menu.
+	const wide = new MediaQuery(WIDE_SCREEN, true);
 
 	const projects = projectsQuery();
 	const projectName = $derived(projectStore.config.name || m.project_unnamed());
@@ -130,7 +134,7 @@
 					size="sm"
 					aria-label={m.topbar_switch_project_from({ name: projectName })}
 					title={m.topbar_switch_project()}
-					class="text-foreground hover:bg-accent data-[state=open]:bg-accent focus-visible:ring-ring touch-area min-w-6 shrink-[999] rounded-md text-sm font-medium outline-hidden focus-visible:ring-2"
+					class="text-foreground hover:bg-accent data-[state=open]:bg-accent focus-visible:ring-ring touch-area max-sm:after:inset-y-0 min-w-6 shrink-[999] rounded-md text-sm font-medium outline-hidden focus-visible:ring-2"
 				>
 					<span class="max-w-[14rem] truncate">{projectName}</span>
 					<ChevronDown class="text-muted-foreground size-3.5 shrink-0" />
@@ -184,7 +188,10 @@
 
 		<!-- Right cluster: global utilities. Page-level commands stay with the
 		 surface that owns them. -->
-		<div class="ml-auto flex shrink-0 items-center gap-3" data-testid="utility-actions">
+		<div
+			class="max-sm:pointer-coarse:gap-0 max-sm:pointer-coarse:-mr-2 ml-auto flex shrink-0 items-center gap-3"
+			data-testid="utility-actions"
+		>
 			{#if projectStore.id}
 				<Button
 					variant="ghost"
@@ -204,22 +211,32 @@
 			<!-- Outside the project guard: preferences are app/device settings (theme,
 			 map display), so they must stay reachable with no project open — in a
 			 disabled-auth deployment this is the only route to the theme switcher. -->
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				href="/preferences"
-				aria-label={m.preferences_title()}
-				title={m.preferences_title()}
-				aria-current={inPreferences ? 'page' : undefined}
-				class={[UTILITY, inPreferences ? 'bg-accent text-foreground' : 'text-muted-foreground']}
-			>
-				<SlidersHorizontal />
-			</Button>
-			<HelpMenu />
+			{#if wide.current}
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					href="/preferences"
+					aria-label={m.preferences_title()}
+					title={m.preferences_title()}
+					aria-current={inPreferences ? 'page' : undefined}
+					class={[UTILITY, inPreferences ? 'bg-accent text-foreground' : 'text-muted-foreground']}
+				>
+					<SlidersHorizontal />
+				</Button>
+				<HelpMenu />
+			{:else}
+				<HelpMenu more />
+			{/if}
 			<AccountMenu />
 		</div>
 	</div>
-	{#if projectStore.id && !tabsBeside.current}{@render tabs()}{/if}
+	{#if projectStore.id && !tabsBeside.current}
+		{@render tabs()}
+	{:else if route.projectId && !tabsBeside.current}
+		<!-- A project's page keeps the tabs' room until the project is read: the page
+			 under the bar would move down when they come. -->
+		<div class="h-[calc(--spacing(11)+1px)] border-t" aria-hidden="true"></div>
+	{/if}
 	{#if navigating.to}
 		<!-- The next page is being read; this one stays until it is ready. -->
 		<Progress

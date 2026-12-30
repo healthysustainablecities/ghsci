@@ -7,19 +7,20 @@
 		StyleSpecification
 	} from 'maplibre-gl';
 	import { setContext, tick, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { AttributionControl, MapLibre, NavigationControl } from 'svelte-maplibre-gl';
 	// MapLibre 6 runs its worker from a separate module; this points it at the
 	// bundled copy, so the CSP needs no blob: worker.
 	import 'svelte-maplibre-gl/vite';
 	// MapLibre's stylesheet, which only a page with a map loads.
 	import './maplibreStyles';
-	import { Check, Crosshair, Map as MapIcon } from '@lucide/svelte';
+	import { Check, Crosshair, Map as MapIcon, Minus, Plus } from '@lucide/svelte';
 	import { applyAuthStatus } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { MapNotice } from '#lib/components/ui/map-notice/index.js';
-	import { cn } from '#lib/utils.js';
+	import { cn, PHONE_LAYOUT } from '#lib/utils.js';
 	import {
 		BASEMAP_CONFIG,
 		BASEMAP_ORIGIN,
@@ -110,6 +111,9 @@
 		class?: string;
 		children?: Snippet;
 	} = $props();
+
+	// Two fingers zoom a phone's map; they rotate it too, so the compass stays.
+	const phone = new MediaQuery(PHONE_LAYOUT, false);
 
 	// What the banner over the map says, and whether the next basemap load clears it.
 	let failure = $state<{ message: string; basemap?: boolean; sourceId?: string } | null>(null);
@@ -323,7 +327,7 @@
 			{#each options as option (option.value)}
 				<DropdownMenu.RadioItem
 					value={option.value}
-					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-sm"
+					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-sm pointer-coarse:min-h-11"
 				>
 					{#snippet children({ checked })}
 						<span>{option.label}</span>
@@ -363,7 +367,10 @@
 		<AttributionControl compact position={attributionPosition} customAttribution={credits} />
 		<!-- Added after the credit, so it stacks above it, and is tabbed to first. -->
 		{#if showNavigationControl && interactive}
-			<NavigationControl position={attributionPosition} />
+			<!-- MapLibre reads its options once. -->
+			{#key phone.current}
+				<NavigationControl position={attributionPosition} showZoom={!phone.current} />
+			{/key}
 		{/if}
 		{@render children?.()}
 	</MapLibre>
@@ -423,6 +430,18 @@
 							<MapIcon />
 						</DropdownMenu.Trigger>
 						<DropdownMenu.Content side="right" align="center" sideOffset={8}>
+							<!-- A phone has no zoom buttons: one finger, or a keyboard, zooms here. -->
+							{#if showNavigationControl && interactive && phone.current}
+								<DropdownMenu.Item closeOnSelect={false} onSelect={() => map?.zoomIn()}>
+									<Plus />
+									{m.map_zoom_in()}
+								</DropdownMenu.Item>
+								<DropdownMenu.Item closeOnSelect={false} onSelect={() => map?.zoomOut()}>
+									<Minus />
+									{m.map_zoom_out()}
+								</DropdownMenu.Item>
+								<DropdownMenu.Separator />
+							{/if}
 							{#if viewControl}
 								{@render choice(
 									m.map_view(),

@@ -11,8 +11,10 @@
 	//
 	// It is also where the painted layer is explained and switched off, as in Felt
 	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
-	// hides the surface while the legend stays, so it can be shown again.
+	// hides the surface while the legend stays, so it can be shown again. On a phone
+	// those buttons are one "Layer" menu, and what they open is in the card.
 	import { Blend, ChevronDown, ChevronUp, Eye, EyeOff } from '@lucide/svelte';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
@@ -97,6 +99,15 @@
 	const mark = $derived(benchmark === null ? null : benchmarkMark(benchmark, scale));
 	const along = (at: number) => `${(at / rows.length) * 100}%`;
 	let expanded = $state(false);
+	// What the phone's menu has opened in the card.
+	let aboutShown = $state(false);
+	let opacityShown = $state(false);
+	const adjustable = $derived(opacity !== null && !!onOpacity);
+	/** Only a legend that changes its layer has the menu: the others' buttons fit. */
+	const menu = $derived(!!onToggleVisible || adjustable);
+	const aboutLines = $derived(
+		about ? [about.detail, about.basis, stale && m.legend_stale_note()].filter(Boolean) : []
+	);
 	/** A map of yes and no is its two rows: always open, with no bar of limits, the
 	 *  "yes" row first. */
 	const answers = $derived(scale.answers);
@@ -104,12 +115,25 @@
 	const listed = $derived(answers ? rows.toReversed() : rows);
 </script>
 
+{#snippet opacityControl(set: (value: number) => void, value: number)}
+	<div class="mb-2 flex items-center text-xs font-medium">
+		{m.legend_opacity()}
+		<span class="text-muted-foreground ml-auto tabular-nums">{wholePercent(value)}</span>
+	</div>
+	<Slider
+		value={Math.round(value * 100)}
+		min={10}
+		onValueChange={(v) => set(v / 100)}
+		ariaLabel={m.legend_opacity()}
+	/>
+{/snippet}
+
 {#snippet classesToggle()}
 	<!-- Pulled left by its padding, so the word lines up with the title and the bar. -->
 	<Button
 		variant="ghost"
 		size="xs"
-		class="-ml-2"
+		class="touch-area pointer-coarse:after:-inset-y-2.5 -ml-2"
 		aria-expanded={expanded}
 		onclick={() => (expanded = !expanded)}
 	>
@@ -130,14 +154,41 @@
 				/>
 			{/if}{title}
 		</div>
-		<div class="ml-auto flex shrink-0 gap-0.5">
+		{#if menu}
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger
+					size="xs"
+					class="phone:inline-flex phone:min-h-11 phone:min-w-11 text-muted-foreground ml-auto hidden"
+				>
+					{m.legend_layer_menu()}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content side="top" align="end">
+					{#if about}
+						<DropdownMenu.Item onSelect={() => (aboutShown = !aboutShown)}>
+							{aboutShown ? m.legend_about_hide() : m.legend_about_show()}
+						</DropdownMenu.Item>
+					{/if}
+					{#if onToggleVisible}
+						<DropdownMenu.Item onSelect={onToggleVisible}>
+							{visible ? m.legend_hide() : m.legend_show()}
+						</DropdownMenu.Item>
+					{/if}
+					{#if adjustable}
+						<DropdownMenu.Item onSelect={() => (opacityShown = !opacityShown)}>
+							{opacityShown ? m.legend_opacity_hide() : m.legend_opacity_show()}
+						</DropdownMenu.Item>
+					{/if}
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+		{/if}
+		<div class={['ml-auto flex shrink-0 gap-0.5', menu && 'phone:hidden']}>
 			{#if about}
 				<HelpHint
 					label={m.legend_about({ label: fullName })}
 					title={fullName}
 					content={about.summary}
 				>
-					{#each [about.detail, about.basis, stale && m.legend_stale_note()].filter(Boolean) as line (line)}
+					{#each aboutLines as line (line)}
 						<p class="text-muted-foreground text-xs">{line}</p>
 					{/each}
 				</HelpHint>
@@ -169,23 +220,25 @@
 						<Blend class="size-3.5" />
 					</Popover.Trigger>
 					<Popover.Content side="top" align="end" class="w-56 p-3">
-						<div class="mb-2 flex items-center text-xs font-medium">
-							{m.legend_opacity()}
-							<span class="text-muted-foreground ml-auto tabular-nums">
-								{wholePercent(opacity)}
-							</span>
-						</div>
-						<Slider
-							value={Math.round(opacity * 100)}
-							min={10}
-							onValueChange={(v) => onOpacity(v / 100)}
-							ariaLabel={m.legend_opacity()}
-						/>
+						{@render opacityControl(onOpacity, opacity)}
 					</Popover.Content>
 				</Popover.Root>
 			{/if}
 		</div>
 	</div>
+	{#if aboutShown && about}
+		<div class="phone:block text-muted-foreground hidden text-xs" data-testid="legend-about">
+			<p>{about.summary}</p>
+			{#each aboutLines as line (line)}
+				<p>{line}</p>
+			{/each}
+		</div>
+	{/if}
+	{#if opacityShown && opacity !== null && onOpacity}
+		<div class="phone:block hidden [&_[data-slot=slider]]:h-11">
+			{@render opacityControl(onOpacity, opacity)}
+		</div>
+	{/if}
 	{#if !answers}
 		<!-- Class colours, in order — identical to the map's `step` ramp. Faded while
 			 the layer is hidden, when they key nothing on screen. Outlined, as the palest

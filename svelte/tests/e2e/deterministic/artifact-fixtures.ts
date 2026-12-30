@@ -1185,7 +1185,8 @@ export async function installArtifactFixture(
 				exploratory: byDistance,
 				horizon_m: scenario.searchLimit ?? 2000,
 				area_files: [],
-				groups: [],
+				// The city's share, which the control and, on a phone, the legend say.
+				groups: [{ feature_id: 'region', name: null, value: 36.1 }],
 				raster_key: keyOf(HEALTHCARE.resultSetId),
 				distance_raster_key: WALK_KEY,
 				no_result_raster_key: NO_RESULT_KEY,

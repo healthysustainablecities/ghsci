@@ -3088,6 +3088,19 @@ async function paintsWalk(screen: Screen) {
 	await expect.element(map).toHaveAttribute('data-raster-url', WALK);
 }
 
+// Which of the two shows, by width and pointer, is the touch-targets spec's to say.
+test('the headline figure is said in the legend too, for the phone layout', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByTestId('results-legend').getByTestId('legend-headline'))
+		.toHaveTextContent(
+			'50.0% of residents live within 500 m (about 6 min on foot) of the nearest bar, walking along streets.'
+		);
+	await choice(screen, 'Distance').click();
+	await expect.element(screen.getByTestId('legend-headline')).not.toBeInTheDocument();
+});
+
 test('choosing Distance paints the walking distance, and the address says so', async () => {
 	setUrl('/projects/p1/analysis?metric=sp_access_bar_score');
 	wireAccess();

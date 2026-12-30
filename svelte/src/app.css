@@ -10,6 +10,12 @@
 @source "./routes/projects/\[project_id\]";
 
 @custom-variant dark (&:is(.dark *));
+/* A phone's layout: a narrow screen, or a finger on any screen. */
+@custom-variant phone {
+	@media (width < 40rem), (pointer: coarse) {
+		@slot;
+	}
+}
 
 :root {
 	/* Steady-state fallback for the UA-painted chrome (canvas, scrollbars, native

@@ -167,6 +167,9 @@ test('a basemap that failed is fetched again on Try again', async () => {
 test("MapLibre's own controls are named in the user's language", async () => {
 	const locale = getLocale();
 	overwriteGetLocale(() => 'es');
+	// Wide: a phone's map has no zoom buttons.
+	const [width, height] = [window.innerWidth, window.innerHeight];
+	await page.viewport(1280, 720);
 	try {
 		target = document.createElement('div');
 		target.style.cssText = 'width: 400px; height: 320px';
@@ -183,5 +186,6 @@ test("MapLibre's own controls are named in the user's language", async () => {
 		}
 	} finally {
 		overwriteGetLocale(() => locale);
+		await page.viewport(width, height);
 	}
 });

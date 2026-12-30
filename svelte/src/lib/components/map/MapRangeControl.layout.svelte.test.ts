@@ -21,7 +21,9 @@ const base = {
 	widestReadout: '100.0 %',
 	explanation: null,
 	onCommit: () => {},
-	ariaLabel: 'Walking distance'
+	ariaLabel: 'Walking distance',
+	lessLabel: 'Less',
+	moreLabel: 'More'
 };
 
 test('the slider keeps its width whatever the distance and the share read', async () => {

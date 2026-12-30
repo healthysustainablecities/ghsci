@@ -35,7 +35,10 @@
 	import AnalysisSidePanel, {
 		type SideView
 	} from '#lib/components/analysis/AnalysisSidePanel.svelte';
-	import AccessDistanceControl from '#lib/components/analysis/AccessDistanceControl.svelte';
+	import AccessDistanceControl, {
+		accessSentence
+	} from '#lib/components/analysis/AccessDistanceControl.svelte';
+	import { headlinePercent } from '#lib/components/layers/shareText.js';
 	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 	import * as msg from '#lib/paraglide/messages.js';
 	import GraduatedLegend from '#lib/components/layers/GraduatedLegend.svelte';
@@ -299,6 +302,30 @@
 		results.selectedFamilyKey ? marks.get(results.selectedFamilyKey) : undefined
 	);
 	const selectedFailed = $derived(selectedMark === 'failed');
+	/** On a phone the legend says the share within the chosen distance, and the control no
+	 *  longer does. Null without a legend card to say it in: the control keeps it. */
+	const accessHeadline = $derived.by(() => {
+		const legend = areaFrame ? !areaFrame.summary.file_overlaps : !!picture && !selectedFailed;
+		if (!legend || !showAccessControl || accessMode !== 'within') return null;
+		const answer = access.answer;
+		const share = answer?.mode === 'within' ? answer.view.groups[0]?.value : undefined;
+		// Its room is kept until it is read: the card would move when it comes.
+		if (!answer || answer.mode !== 'within' || typeof share !== 'number')
+			return { text: '', reading: true };
+		return {
+			text: accessSentence(headlinePercent(share), answer.threshold, answer.view.destination),
+			// The last one stays, dimmed, while the next is read.
+			reading: access.current === null
+		};
+	});
+	// On a phone an opened legend scrolls, and leaves free the access bar (11rem with
+	// the card's own margin) and the notices under it. A short screen has no such room:
+	// there it keeps 9.5rem, enough for its colour key from about 375 px of height (not at 330 px, where the card scrolls to it), as far as that stays under the
+	// bar (7.5rem).
+	const phoneLegend =
+		'phone:max-h-[max(100%-11rem-var(--notices),min(9.5rem,100%-7.5rem))] phone:overflow-y-auto';
+	let noticesHeight = $state(0);
+	const noticesRoom = $derived(noticesHeight ? `${noticesHeight + 8}px` : '0px');
 	/** The painted metric's distribution is on the map, where the access control
 	 *  goes: the server gives an access metric none, so they never meet. */
 	const distribution = $derived(
@@ -365,6 +392,18 @@
 	/>
 {/snippet}
 
+{#snippet headlineSentence()}
+	{#if accessHeadline}
+		<p
+			data-testid="legend-headline"
+			class={['phone:block mb-1.5 hidden min-h-12 text-xs', accessHeadline.reading && 'dim-late']}
+			aria-busy={accessHeadline.reading}
+		>
+			{accessHeadline.text}
+		</p>
+	{/if}
+{/snippet}
+
 {#snippet layersControl()}
 	{#if workspace.layers.length}
 		<Popover.Root bind:open={layersOpen}>
@@ -421,7 +460,7 @@
 				<!-- Phone: the painted indicator, which opens the list's sheet. With no side
 					 panel and the sheet closed, it stands in for the tour's panel steps. -->
 				<div class="absolute top-3 right-14 left-3 z-20">
-					<div class="bg-card flex h-11 w-full items-center rounded-xl border shadow-md">
+					<div class="bg-card flex h-11.5 w-full items-center rounded-xl border shadow-md">
 						<div class="flex h-full min-w-0 flex-1" data-tour={TOUR_ANCHORS.rail}>
 							<button
 								type="button"
@@ -486,6 +525,7 @@
 					}}
 					view={(accessMode === 'within' && access.answer?.view) || controlled.view}
 					tally={controlled.mode === 'distance' ? controlled.view.classes : null}
+					figureInLegend={!!accessHeadline}
 					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
 				/>
 			{/if}
@@ -514,11 +554,16 @@
 				 and below the bar at the top while one is shown, so it never covers
 				 them and they never cover each other. -->
 			<div
+				bind:clientHeight={noticesHeight}
 				class={[
 					'pointer-events-none absolute inset-x-3 z-10 flex flex-col items-center gap-2',
 					showAccessControl || distribution ? 'top-16' : 'top-4',
 					// On a phone the access bar has two lines (AccessDistanceControl).
-					showAccessControl ? 'max-sm:top-36' : distribution ? 'max-sm:top-28' : 'max-sm:top-16'
+					showAccessControl
+						? 'max-sm:top-40 sm:pointer-coarse:top-28'
+						: distribution
+							? 'max-sm:top-28'
+							: 'max-sm:top-16'
 				]}
 			>
 				<!-- First in the stack, where the distribution's chart goes otherwise. -->
@@ -575,8 +620,13 @@
 					{const words = $derived(access.legend ?? wordsOf(label, unitLabel))}
 					<div
 						data-testid="areas-legend"
-						class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md"
+						class={[
+							'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md',
+							phoneLegend
+						]}
+						style:--notices={noticesRoom}
 					>
+						{@render headlineSentence()}
 						<GraduatedLegend
 							scale={areaFrame.scale}
 							classes={areaTally(areas.rows, areaFrame.scale)}
@@ -614,9 +664,12 @@
 					data-testid="results-legend"
 					class={[
 						'bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity',
+						phoneLegend,
 						squares.switching && 'dim-late'
 					]}
+					style:--notices={noticesRoom}
 				>
+					{@render headlineSentence()}
 					<GraduatedLegend
 						{...picture.legend}
 						scale={picture.paint.scale}

@@ -1,4 +1,23 @@
 <script module lang="ts">
+	import * as msg from '#lib/paraglide/messages.js';
+	import { formatNumber } from '#lib/utils.js';
+
+	/** The headline figure as a sentence: in the control's details, and on a phone in the
+	 *  legend. `mark` wraps the two figures. */
+	export const accessSentence = (
+		share: string,
+		distance: number,
+		destination: string,
+		mark = (figure: string) => figure
+	) =>
+		msg.access_threshold_explanation({
+			share: mark(share),
+			distance: mark(`${formatNumber(distance)} m`),
+			minutes: walkMinutes(distance),
+			destination
+		});
+	const walkMinutes = (distance: number) => Math.round(distance / 80);
+
 	// Declared once, so that the chart is in place at once the next time.
 	const loadChart = () => import('#lib/components/results/DistributionChart.svelte');
 </script>
@@ -28,8 +47,7 @@
 	import MapControlBar from '#lib/components/map/MapControlBar.svelte';
 	import MapRangeControl from '#lib/components/map/MapRangeControl.svelte';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
-	import * as msg from '#lib/paraglide/messages.js';
-	import { cn, formatNumber } from '#lib/utils.js';
+	import { cn } from '#lib/utils.js';
 
 	let {
 		access,
@@ -37,6 +55,7 @@
 		onMode,
 		view,
 		tally,
+		figureInLegend = false,
 		class: className
 	}: {
 		access: AccessController;
@@ -48,6 +67,8 @@
 		view: AccessAnswer['view'];
 		/** The residents per bar of the walking map on screen; null while it is another. */
 		tally: ClassTally | null;
+		/** The legend says the figure wherever the phone layout applies. */
+		figureInLegend?: boolean;
 		class?: string;
 	} = $props();
 
@@ -58,7 +79,6 @@
 
 	const share = $derived(access.current?.view.groups[0]?.value);
 	const metres = (distance: number) => `${formatNumber(distance)} m`;
-	const minutes = (distance: number) => Math.round(distance / 80);
 
 	const title = $derived(msg.access_chart_title({ destination: view.destination }));
 	/** Undefined while it is read, null when there are no residents to count. */
@@ -77,11 +97,13 @@
 		group?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
 	}
 
-	// On a phone the switch has a line of its own at the top of the bar (`views`), and the
-	// slider or the chart the whole width under it: a finger needs the longer track.
+	// On a phone the switch and the readout have a line of their own at the top of the
+	// bar, and the slider or the chart the whole width under it: a finger needs the
+	// longer track, and 44 px to land on.
 	const bar = $derived(
 		cn(
-			'gap-2 px-3 max-sm:h-18 max-sm:rounded-2xl max-sm:pt-7 max-sm:text-xs lg:w-[32rem] lg:gap-3 lg:px-4',
+			'gap-2 px-3 phone:h-22 phone:rounded-2xl phone:pt-10 max-sm:text-xs lg:w-[32rem] lg:gap-3 lg:px-4',
+			'phone:[&>:last-child]:absolute phone:[&>:last-child]:top-2 phone:[&>:last-child]:right-3 phone:[&>:last-child]:border-l-0',
 			className
 		)
 	);
@@ -94,7 +116,7 @@
 		onValueChange={(next) => void choose(next as AccessMode)}
 		orientation="horizontal"
 		aria-label={msg.access_view_show()}
-		class="flex gap-2.5 border-r pr-2 max-sm:absolute max-sm:top-0.5 max-sm:border-r-0 lg:pr-3"
+		class="phone:absolute phone:top-1 phone:left-3 phone:gap-3 phone:border-r-0 flex gap-2.5 border-r pr-2 lg:pr-3"
 	>
 		{#each [{ value: 'within', label: msg.access_view_within() }, { value: 'distance', label: msg.access_view_distance() }] as option (option.value)}
 			<RadioGroup.Item value={option.value}>
@@ -143,20 +165,26 @@
 		max={view.horizon_m}
 		step={ACCESS_STEP_M}
 		stops={[400, 800, 1200, 1600, 2000]}
-		format={(v) => (roomy.current ? `${metres(v)} · ${minutes(v)} min` : metres(v))}
+		format={(v) => (roomy.current ? `${metres(v)} · ${walkMinutes(v)} min` : metres(v))}
 		readout={share === undefined ? null : share === null ? '—' : headlinePercent(share)}
 		widestReadout={headlinePercent(100)}
 		explanation={share == null
 			? null
-			: msg.access_threshold_explanation({
-					share: `<b>${headlinePercent(share)}</b>`,
-					distance: `<b>${metres(value)}</b>`,
-					minutes: minutes(value),
-					destination: view.destination
-				})}
+			: accessSentence(
+					headlinePercent(share),
+					value,
+					view.destination,
+					(figure) => `<b>${figure}</b>`
+				)}
 		onCommit={(v) => access.set(v)}
-		class={bar}
+		class={cn(
+			bar,
+			'phone:gap-0.5 phone:pr-2 phone:pl-1',
+			figureInLegend && 'phone:[&>:last-child]:hidden'
+		)}
 		ariaLabel={msg.access_view_threshold({ distance: formatNumber(value) })}
+		lessLabel={msg.access_step_less({ metres: formatNumber(ACCESS_STEP_M) })}
+		moreLabel={msg.access_step_more({ metres: formatNumber(ACCESS_STEP_M) })}
 	/>
 {:else}
 	<MapControlBar
@@ -169,7 +197,7 @@
 	>
 		{@render views()}
 		<!-- On a phone, room for the half of the last limit that hangs over the chart's end. -->
-		<div class="min-w-12 flex-1 max-sm:pr-2">
+		<div class="phone:pr-2 min-w-12 flex-1">
 			{#if bars}{@render chart(bars, 'small')}{/if}
 		</div>
 	</MapControlBar>
