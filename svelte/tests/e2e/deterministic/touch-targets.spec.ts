@@ -94,11 +94,20 @@ test("the access map's switch and its legend's buttons are big enough to touch",
 	for (const view of ['Within', 'Distance']) {
 		await show.getByRole('radio', { name: view }).tap();
 		await expect(show.getByRole('radio', { name: view })).toBeChecked();
-		// One menu for about, hide, opacity and the classes.
-		await expect(legend.getByRole('button')).toHaveCount(1);
+		// One menu for about, hide and opacity, and the word that opens the classes.
+		await expect(legend.getByRole('button')).toHaveCount(2);
+		// The word keeps its size: a touch reaches above and below it.
+		const reach = await legend
+			.getByRole('button', { name: 'Classes' })
+			.evaluate(
+				(word) =>
+					word.getBoundingClientRect().height -
+					2 * parseFloat(getComputedStyle(word, '::after').top)
+			);
+		expect(reach).toBeGreaterThanOrEqual(44);
 		await legend.getByRole('button', { name: 'Layer' }).tap();
 		const items = page.getByRole('menu').getByRole('menuitem');
-		await expect(items).toHaveCount(4);
+		await expect(items).toHaveCount(3);
 		expect(await tooSmall(items)).toEqual([]);
 		await page.keyboard.press('Escape');
 		await expect(items).toHaveCount(0);

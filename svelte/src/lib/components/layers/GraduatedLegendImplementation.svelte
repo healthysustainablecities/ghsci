@@ -123,7 +123,7 @@
 	<Button
 		variant="ghost"
 		size="xs"
-		class="touch-area -ml-2"
+		class="touch-area pointer-coarse:after:-inset-y-2.5 -ml-2"
 		aria-expanded={expanded}
 		onclick={() => (expanded = !expanded)}
 	>
