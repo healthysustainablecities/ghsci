@@ -10,9 +10,11 @@ error that might carry them, in a message.
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from collections.abc import Callable, Sequence
+from time import monotonic
 from typing import Any
 
 import ee
@@ -28,12 +30,21 @@ from ghsci.settings.deployment import DeploymentConfig
 #: What an image holds where it has no value, once unmasked for export.
 NO_DATA = -9999.0
 
+#: How long one request may stay silent. Earth Engine itself ends an interactive
+#: request after five minutes, so this cuts only one that will never be answered.
+REQUEST_LIMIT_SECONDS = 6 * 60.0
+
 #: Whole requests are retried: a quota blip or a dropped connection would otherwise
-#: fail a city-year that the next attempt serves.
-EE_RETRY = RetryPolicy(max_attempts=5, initial_delay_seconds=5.0)
+#: fail a city-year that the next attempt serves. This is the only retrying: the
+#: library's own is turned off, or each attempt here would be six waits.
+EE_RETRY = RetryPolicy(max_attempts=9, initial_delay_seconds=5.0)
+
+#: No new attempt once a request has been tried for this long: nine quick refusals
+#: are a few minutes, nine silent requests would be an hour.
+_RETRY_SECONDS = 20 * 60.0
 
 _TRANSIENT = re.compile(
-    r"\b(429|500|502|503|504)\b|quota|too many requests|timed? ?out|try again|"
+    r"\b(429|500|502|503|504)\b|quota|rate limit|too many requests|timed? ?out|try again|"
     r"internal error|connection",
     re.IGNORECASE,
 )
@@ -45,6 +56,7 @@ _MAX_LISTED = 5000
 #: Earth Engine's metres per degree, to give a scale for a grid in degrees.
 _M_PER_DEGREE = 111319.49079327357
 
+_log = logging.getLogger(__name__)
 _lock = threading.Lock()
 _connected = False
 
@@ -55,6 +67,10 @@ class EarthEngineUnavailable(RuntimeError):
 
 class _Transient(Exception):
     """An Earth Engine failure worth another attempt."""
+
+
+class _Exhausted(Exception):
+    """A transient failure with no time left for another attempt."""
 
 
 def connect() -> None:
@@ -86,10 +102,14 @@ def connect() -> None:
             )
         try:
             credentials = ee.ServiceAccountCredentials(None, key_file=str(key_file))
+            # Set before the session starts, whose own requests need the limit too.
+            # ``ee.data.setDeadline`` works only on a started one.
+            ee.data._get_state().deadline_ms = int(REQUEST_LIMIT_SECONDS * 1000)
+            ee.data.setMaxRetries(0)
             _retried(lambda: ee.Initialize(credentials=credentials, project=project))
         except Exception as exc:
             # The cause is left out of the message and the chain: it may quote the key.
-            cause = exc.__cause__ if isinstance(exc, _Transient) else exc
+            cause = exc.__cause__ if isinstance(exc, (_Transient, _Exhausted)) else exc
             raise EarthEngineUnavailable(
                 f"Could not start Earth Engine with key file {key_file} for project "
                 f"{project} ({type(cause).__name__})."
@@ -99,28 +119,48 @@ def connect() -> None:
 
 def _retried[T](call: Callable[[], T]) -> T:
     """Run ``call``, retrying transient failures; the last one is raised as
-    ``_Transient`` (its cause the failure), anything else as it came."""
+    ``_Transient`` or ``_Exhausted`` (its cause the failure), anything else as it
+    came."""
+    started = monotonic()
+
+    def failed(message: str) -> Exception:
+        spent = monotonic() - started >= _RETRY_SECONDS
+        return (_Exhausted if spent else _Transient)(message)
 
     def attempt() -> T:
         try:
             return call()
         except ee.EEException as exc:
-            if _TRANSIENT.search(str(exc)):
-                raise _Transient(str(exc)) from exc
+            # The message leaves out the HTTP status of the error it translates.
+            status = getattr(exc.__context__, "status_code", 0)
+            if status == 429 or status >= 500 or _TRANSIENT.search(str(exc)):
+                raise failed(str(exc)) from exc
             raise
         except (OSError, httplib2.HttpLib2Error) as exc:
             # ee.data translates only HTTP errors; a dropped connection or a timeout
             # reaches here as the transport raised it.
-            raise _Transient(f"{type(exc).__name__}: {exc}") from exc
+            raise failed(f"{type(exc).__name__}: {exc}") from exc
 
-    return retry_transient(attempt, policy=EE_RETRY, retry_on=_Transient)
+    return retry_transient(
+        attempt,
+        policy=EE_RETRY,
+        retry_on=_Transient,
+        # The failure's type only: its text may quote the key.
+        on_retry=lambda number, exc, delay: _log.warning(
+            "Earth Engine request failed (%s), attempt %d of %d; next in %.0f s",
+            type(exc.__cause__).__name__,
+            number,
+            EE_RETRY.max_attempts,
+            delay,
+        ),
+    )
 
 
 def _request[T](call: Callable[[], T]) -> T:
     """Run an Earth Engine call, retrying transient failures, naming refusals."""
     try:
         return _retried(call)
-    except (_Transient, ee.EEException) as exc:
+    except (_Transient, _Exhausted, ee.EEException) as exc:
         raise EarthEngineUnavailable(str(exc)) from exc
 
 
