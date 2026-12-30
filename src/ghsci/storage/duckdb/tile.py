@@ -25,6 +25,7 @@ from typing import Any
 import duckdb
 
 from ghsci.spatial.layer_registry import TILE_ATTRIBUTES
+from ghsci.spatial.network_io import require_target_crs
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.duckdb._shared import quote_literal
 from ghsci.storage.duckdb.connection import _load_spatial
@@ -198,12 +199,11 @@ def network_edges(attrs: Mapping[str, Any]) -> tuple[Path, str]:
             f"network edges artifact missing on disk: {edges_path}",
             context={"edges_path": str(edges_path)},
         )
-    if not attrs.get("target_crs"):
-        raise NotFoundError(
-            f"network edges have no target_crs: {edges_path}",
-            context={"edges_path": str(edges_path)},
-        )
-    return edges_path, str(attrs["target_crs"])
+    try:
+        target_crs = require_target_crs(dict(attrs))
+    except ValueError as exc:
+        raise NotFoundError(str(exc), context={"edges_path": str(edges_path)}) from exc
+    return edges_path, target_crs
 
 
 def check_geoparquet_export(

@@ -583,9 +583,9 @@ def test_a_network_without_target_crs_is_an_error(
         ]
     )
 
-    with pytest.raises(NotFoundError, match="target_crs"):
+    with pytest.raises(NotFoundError, match="Re-apply the project"):
         backend.feature.read_layer_tile(type_slug="network", z=12, x=1872, y=1714)
-    with pytest.raises(NotFoundError, match="target_crs"):
+    with pytest.raises(NotFoundError, match="Re-apply the project"):
         backend.feature.export_layer_flatgeobuf(
             type_slug="network", output_path=tmp_path / "network.fgb"
         )
