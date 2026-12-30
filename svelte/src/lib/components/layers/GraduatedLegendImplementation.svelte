@@ -12,7 +12,7 @@
 	// It is also where the painted layer is explained and switched off, as in Felt
 	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
 	// hides the surface while the legend stays, so it can be shown again.
-	import { Blend, Eye, EyeOff, List } from '@lucide/svelte';
+	import { Blend, ChevronDown, ChevronUp, Eye, EyeOff } from '@lucide/svelte';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
@@ -104,6 +104,20 @@
 	const listed = $derived(answers ? rows.toReversed() : rows);
 </script>
 
+{#snippet classesToggle()}
+	<!-- Pulled left by its padding, so the word lines up with the title and the bar. -->
+	<Button
+		variant="ghost"
+		size="xs"
+		class="-ml-2"
+		aria-expanded={expanded}
+		onclick={() => (expanded = !expanded)}
+	>
+		{m.legend_classes()}
+		{#if expanded}<ChevronUp />{:else}<ChevronDown />{/if}
+	</Button>
+{/snippet}
+
 <div class="space-y-1">
 	<!-- On a touch screen the buttons take a line of their own where the title needs the room. -->
 	<div class="flex items-start gap-0.5 pointer-coarse:flex-wrap pointer-coarse:items-center">
@@ -170,19 +184,6 @@
 					</Popover.Content>
 				</Popover.Root>
 			{/if}
-			{#if !answers}
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					class="text-muted-foreground"
-					aria-expanded={expanded}
-					aria-label={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
-					title={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
-					onclick={() => (expanded = !expanded)}
-				>
-					<List class="size-3.5" />
-				</Button>
-			{/if}
 		</div>
 	</div>
 	{#if !answers}
@@ -226,6 +227,12 @@
 			</div>
 		</div>
 	{/if}
+	{#if mark}
+		<p class="text-muted-foreground text-2xs tabular-nums">{mark.label}</p>
+	{/if}
+	{#if reference}
+		<p class="text-muted-foreground text-2xs tabular-nums">{reference}</p>
+	{/if}
 	{#if rule}
 		<p class="text-muted-foreground text-2xs">
 			{rule.method === 'equal'
@@ -237,6 +244,9 @@
 	{/if}
 	{#if gridNote}
 		<p class="text-muted-foreground text-2xs">{gridNote}</p>
+	{/if}
+	{#if !answers}
+		{@render classesToggle()}
 	{/if}
 	{#if open && !title.startsWith(fullName)}
 		<p class="text-muted-foreground text-2xs">{fullName}</p>
@@ -268,7 +278,7 @@
 			</thead>
 			<tbody>
 				{#each listed as row, index (index)}
-					{@const high = formatUnit(row.high)}
+					{const high = $derived(formatUnit(row.high))}
 					<tr>
 						<th scope="row" class="py-px text-left font-normal whitespace-nowrap">
 							<span class="flex items-center gap-1.5">
@@ -285,13 +295,13 @@
 									<span aria-hidden="true">&lt;{high}</span>
 									<span class="sr-only">{m.distribution_under({ value: high })}</span>
 								{:else if row.open}
-									{@const value = formatUnit(row.low)}
+									{const value = $derived(formatUnit(row.low))}
 									<span aria-hidden="true">&gt;{value}</span>
 									<span class="sr-only">{m.distribution_from({ value })}</span>
 								{:else if formatUnit(row.low) === high}
 									{high}
 								{:else}
-									{@const low = format(row.low)}
+									{const low = $derived(format(row.low))}
 									<span aria-hidden="true">{low}–{high}</span>
 									<span class="sr-only">{m.legend_range({ low, high })}</span>
 								{/if}
@@ -318,11 +328,5 @@
 		{#each notes as note (note)}
 			<p class="text-muted-foreground text-2xs">{note}</p>
 		{/each}
-	{/if}
-	{#if mark}
-		<p class="text-muted-foreground text-2xs tabular-nums">{mark.label}</p>
-	{/if}
-	{#if reference}
-		<p class="text-muted-foreground text-2xs tabular-nums">{reference}</p>
 	{/if}
 </div>

@@ -525,8 +525,8 @@
 						</tr>
 					{:else}
 						{#each visible as user (user.id)}
-							{@const isSelf = user.id === authStore.user?.id}
-							{@const isAdmin = user.role === 'admin'}
+							{const isSelf = $derived(user.id === authStore.user?.id)}
+							{const isAdmin = $derived(user.role === 'admin')}
 							<tr class="hover:bg-accent border-t transition-colors">
 								<th scope="row" class="px-2.5 py-2 text-left font-normal">
 									<div class="flex items-center gap-1.5">

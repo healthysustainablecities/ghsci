@@ -2532,7 +2532,7 @@ test('the legend starts folded, its opacity is the surface’s', async () => {
 	const screen = await render(Harness, { client: new QueryClient() });
 	const legend = screen.getByTestId('results-legend');
 	await expect
-		.element(legend.getByRole('button', { name: 'Show classes' }))
+		.element(legend.getByRole('button', { name: 'Classes' }))
 		.toHaveAttribute('aria-expanded', 'false');
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-opacity', '0.85');
 });
@@ -2987,7 +2987,7 @@ test('the legend within a distance: its title, its limits, and what a square’s
 
 	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
 	await expect.element(legend.getByText('Residents within 800 m (%)')).toBeVisible();
-	await legend.getByRole('button', { name: 'Show classes' }).click();
+	await legend.getByRole('button', { name: 'Classes' }).click();
 	await expect.element(legend.getByText('Residents within 800 m of a bar')).toBeVisible();
 	await expect.element(legend.getByText('20–40%')).toBeVisible();
 	await expect
@@ -3293,7 +3293,7 @@ test('from the areas to the squares under Distance, the ones within 500 m are no
 		.toBeVisible();
 	// It counts areas, and says nothing of squares.
 	const areasLegend = screen.getByTestId('areas-legend');
-	await areasLegend.getByRole('button', { name: 'Show classes' }).click();
+	await areasLegend.getByRole('button', { name: 'Classes' }).click();
 	await expect.element(areasLegend.getByRole('columnheader', { name: 'Areas' })).toBeVisible();
 	expect(areasLegend.getByText(/squares/i).query()).toBeNull();
 	const walks = holdWalks();

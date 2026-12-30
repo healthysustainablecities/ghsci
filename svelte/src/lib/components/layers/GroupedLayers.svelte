@@ -65,11 +65,11 @@
 	keywords={(layer) => [layerDisplayName(layer), layer.id]}
 >
 	{#snippet row(layer)}
-		{@const style = resolveLayerStyle(layer.id, layer.color, prefs, layer.surface)}
-		{@const label = layerDisplayName(layer)}
-		{@const raster = layer.transport === 'raster'}
-		{@const covered = isCovered(layer, layers, resultAbove)}
-		{@const renderAs = CATALOG_BY_ID[layer.id]?.renderAs ?? (raster ? 'fill' : 'circle')}
+		{const style = $derived(resolveLayerStyle(layer.id, layer.color, prefs, layer.surface))}
+		{const label = $derived(layerDisplayName(layer))}
+		{const raster = $derived(layer.transport === 'raster')}
+		{const covered = $derived(isCovered(layer, layers, resultAbove))}
+		{const renderAs = $derived(CATALOG_BY_ID[layer.id]?.renderAs ?? (raster ? 'fill' : 'circle'))}
 		<div class="group flex min-w-0 flex-1 flex-col" data-testid={`layer-row-${layer.id}`}>
 			<div class="flex items-center gap-3">
 				<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
