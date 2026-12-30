@@ -101,7 +101,7 @@
 {/snippet}
 
 {#snippet progress()}
-	{@const { filename, share, stop } = sending!}
+	{const { filename, share, stop } = $derived(sending!)}
 	{#snippet cancel()}
 		<Button id="{uid}-cancel" variant="ghost" size="sm" onclick={() => stop.abort()}>
 			{m.upload_cancel()}

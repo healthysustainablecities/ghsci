@@ -138,9 +138,9 @@
 			class="min-h-0 flex-1 scroll-pt-11 overflow-y-auto pb-3"
 		>
 			{#each topics as { topic, label, groups } (topic)}
-				{@const id = `${uid}-${topic}`}
-				{@const items = groups.flatMap((group) => group.items)}
-				{@const unfolded = searching || open.has(topic)}
+				{const id = $derived(`${uid}-${topic}`)}
+				{const items = $derived(groups.flatMap((group) => group.items))}
+				{const unfolded = $derived(searching || open.has(topic))}
 				<section class="border-b" aria-labelledby={id}>
 					<h2 class="bg-card sticky top-0 z-[1] text-sm font-semibold">
 						{#if searching}
@@ -176,7 +176,7 @@
 							{/if}
 							<ul aria-labelledby={group.label ? `${id}-${group.group}` : id}>
 								{#each group.items as metric (metric.key)}
-									{@const selected = metric === chosen}
+									{const selected = $derived(metric === chosen)}
 									<li>
 										<button
 											type="button"

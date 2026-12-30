@@ -53,7 +53,7 @@
 					)}
 				>
 					{#if option.icon}
-						{@const Icon = option.icon}
+						{const Icon = $derived(option.icon)}
 						<Icon class="size-4" aria-hidden="true" />
 					{/if}
 					{option.label}

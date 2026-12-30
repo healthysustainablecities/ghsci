@@ -124,6 +124,10 @@ test('project settings links to the settings workspace and highlights every sett
 	await expect
 		.element(screen.getByRole('link', { name: 'Settings' }))
 		.toHaveAttribute('aria-current', 'page');
+	await expect.element(screen.getByRole('link', { name: 'Settings' })).toHaveClass('bg-accent');
+	await expect
+		.element(screen.getByRole('link', { name: 'Settings' }))
+		.not.toHaveClass('bg-primary');
 });
 
 test('marks the global preferences destination current on every Preferences page', async () => {
@@ -132,6 +136,9 @@ test('marks the global preferences destination current on every Preferences page
 	await expect
 		.element(screen.getByRole('link', { name: 'Preferences' }))
 		.toHaveAttribute('aria-current', 'page');
+	await expect.element(screen.getByRole('link', { name: 'Preferences' })).toHaveClass('bg-accent');
+	// Off a settings route the gear has no tint.
+	await expect.element(screen.getByRole('link', { name: 'Settings' })).not.toHaveClass('bg-accent');
 });
 
 test('the project’s pages are always in the bar, and the current one is marked', async () => {

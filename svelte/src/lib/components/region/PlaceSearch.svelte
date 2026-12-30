@@ -161,7 +161,7 @@
 			<Command.Viewport class={searched ? 'p-1' : ''}>
 				{#if searched}
 					{#each candidates as candidate (`${candidate.osm_type}/${candidate.osm_id}`)}
-						{@const parts = splitName(candidate.display_name)}
+						{const parts = $derived(splitName(candidate.display_name))}
 						<Command.Item
 							value={`${candidate.osm_type}/${candidate.osm_id}`}
 							keywords={[candidate.display_name]}

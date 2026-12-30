@@ -295,9 +295,9 @@
 			</div>
 			<ul data-testid="earlier-runs">
 				{#each others as one (one.workflow_run_id)}
-					{@const own = ownPhases(one)}
-					{@const span = runSpan(own)}
-					{@const outcome = runOutcome(one.status, own)}
+					{const own = $derived(ownPhases(one))}
+					{const span = $derived(runSpan(own))}
+					{const outcome = $derived(runOutcome(one.status, own))}
 					<li>
 						<button
 							type="button"

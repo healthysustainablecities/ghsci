@@ -72,7 +72,7 @@
 		class={size === 'small' ? 'mt-1 h-5 w-full' : 'border-border h-28 w-full border-b'}
 	>
 		{#each bars as bar, index (index)}
-			{@const height = (bar.share / tallest) * HEIGHT}
+			{const height = $derived((bar.share / tallest) * HEIGHT)}
 			<!-- Outlined, so the darkest class still shows on a dark card. -->
 			<rect
 				data-bar

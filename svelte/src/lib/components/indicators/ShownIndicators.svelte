@@ -57,8 +57,8 @@
 	>
 		<SearchField bind:value={search} label={m.indicator_list_search()} />
 		{#each topics as { topic, label, groups } (topic)}
-			{@const own = groups.flatMap(({ items }) => items.map(({ metric }) => metric))}
-			{@const on = own.filter(isShown).length}
+			{const own = $derived(groups.flatMap(({ items }) => items.map(({ metric }) => metric)))}
+			{const on = $derived(own.filter(isShown).length)}
 			<fieldset class="space-y-1 pt-3">
 				<legend class="sr-only">{label}</legend>
 				<div class="flex items-center justify-between gap-3 border-b pb-1 font-medium">

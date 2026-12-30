@@ -79,6 +79,7 @@
 	const shownTabs = $derived(projectTabs.filter(({ id }) => id !== 'data' || hasData !== false));
 
 	const activeSection = $derived(activeProjectSection(page.url.pathname, route.projectId));
+	const inPreferences = $derived(page.url.pathname.startsWith('/preferences'));
 	const tabsBeside = new MediaQuery('min-width: 64rem', true);
 	// The run's signals load the first time a run is seen, and they stay: they
 	// have to see the run end. Every page's first download carries this bar, and
@@ -186,13 +187,16 @@
 		<div class="ml-auto flex shrink-0 items-center gap-3" data-testid="utility-actions">
 			{#if projectStore.id}
 				<Button
-					variant={activeSection === 'settings' ? 'default' : 'ghost'}
+					variant="ghost"
 					size="icon-sm"
 					href={projectSectionHref(projectStore.id, 'settings')}
 					aria-label={m.topbar_settings()}
 					title={m.topbar_project_settings()}
 					aria-current={activeSection === 'settings' ? 'page' : undefined}
-					class={[UTILITY, activeSection !== 'settings' && 'text-muted-foreground']}
+					class={[
+						UTILITY,
+						activeSection === 'settings' ? 'bg-accent text-foreground' : 'text-muted-foreground'
+					]}
 				>
 					<Settings />
 				</Button>
@@ -206,8 +210,8 @@
 				href="/preferences"
 				aria-label={m.preferences_title()}
 				title={m.preferences_title()}
-				aria-current={page.url.pathname.startsWith('/preferences') ? 'page' : undefined}
-				class={[UTILITY, 'text-muted-foreground']}
+				aria-current={inPreferences ? 'page' : undefined}
+				class={[UTILITY, inPreferences ? 'bg-accent text-foreground' : 'text-muted-foreground']}
 			>
 				<SlidersHorizontal />
 			</Button>
