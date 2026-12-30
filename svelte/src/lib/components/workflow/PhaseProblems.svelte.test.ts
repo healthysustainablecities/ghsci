@@ -222,6 +222,47 @@ test('steps that failed for one reason are one block, named as the phase’s row
 	await expect.element(page.getByText('Steps: Population density, Street density')).toBeVisible();
 });
 
+const satellite = (task_id: string, node_ref: string): FailedStep => ({
+	...step(null, 'earth_engine_unavailable'),
+	task_id,
+	incident_id: task_id,
+	node_ref,
+	user_message:
+		'Satellite images could not be read from Google Earth Engine, so the green space or heat results that depend on it were not measured. Ask whoever runs the server to check the Earth Engine account and its quota, then run again.',
+	technical_summary: `EarthEngineError: ${node_ref}`
+});
+
+test('steps stopped by Earth Engine are one block under its own title, each error kept', async () => {
+	const screen = await show([satellite('t1', 'a'), satellite('t2', 'b')], null, {
+		tasks: [
+			{ key: 'a', label: 'Green space', status: 'failed' },
+			{ key: 'b', label: 'Heat', status: 'failed' }
+		]
+	});
+	expect(screen.container.querySelectorAll('[data-testid="run-problem"]')).toHaveLength(1);
+	await expect
+		.element(page.getByText('Satellite images could not be read', { exact: true }))
+		.toBeVisible();
+	await expect.element(page.getByText(/from Google Earth Engine/)).toBeVisible();
+	await expect.element(page.getByText('Steps: Green space, Heat')).toBeVisible();
+	await page.getByText('Technical details').click();
+	await expect.element(page.getByText('Detail: EarthEngineError: a')).toBeVisible();
+	await expect.element(page.getByText('Detail: EarthEngineError: b')).toBeVisible();
+	await expect.element(page.getByText('Step: b', { exact: true })).toBeVisible();
+	await expect.element(page.getByText('Incident: t1', { exact: true })).toBeVisible();
+	await expect.element(page.getByText('Incident: t2', { exact: true })).toBeVisible();
+});
+
+test('one step stopped by Earth Engine has the same title and is still named', async () => {
+	await show([satellite('t1', 'a')], null, {
+		tasks: [{ key: 'a', label: 'Green space', status: 'failed' }]
+	});
+	await expect
+		.element(page.getByText('Satellite images could not be read', { exact: true }))
+		.toBeVisible();
+	await expect.element(page.getByText('Steps: Green space')).toBeVisible();
+});
+
 test('the raw error is folded away, with a way to pass it on', async () => {
 	await show([step(null, 'db_locked')]);
 	const raw = page.getByText(/ExpectationSuiteFailed/);

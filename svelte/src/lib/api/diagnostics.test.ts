@@ -89,3 +89,15 @@ test('a refused timetable points to its settings, while an interruption keeps re
 	);
 	expect(failurePresentation({ ...source, error_subtype: null }).message).toBe(source.user_message);
 });
+
+test('a run Earth Engine stopped has its own title and keeps retry', () => {
+	const shown = failurePresentation({
+		...step,
+		node_ref: 'loader.urban_heat.execute',
+		error_code: 'earth_engine_unavailable',
+		error_subtype: null
+	});
+	expect(shown.title).toBe('Satellite images could not be read');
+	expect(shown.action).toBe('retry');
+	expect(shown.showRetry).toBe(true);
+});

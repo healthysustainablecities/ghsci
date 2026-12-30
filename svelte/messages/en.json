@@ -1702,6 +1702,7 @@
 	"run_notify_stopped_title": "{project}: the analysis stopped",
 	"run_open_analysis": "Open Analysis",
 	"run_phase_of": "Phase {index} of {total}",
+	"run_problem_satellite_title": "Satellite images could not be read",
 	"run_publishing": "Publishing results",
 	"run_purpose_compute": "Indicators only",
 	"run_purpose_full": "Full run",
