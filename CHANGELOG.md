@@ -10,6 +10,11 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- **A map projection is now accepted by how wrong it gets distances on the study area** (at most 0.5 %, in any direction), no longer by the area it was made for. Some projections that were refused are accepted (EPSG:25832 for Copenhagen), and some that were accepted are refused (EPSG:3978 for Toronto). A project whose projection is now refused needs another one, or the setting below, and a new run. A fishnet grid with its own projection (`grid_crs`) has the same 0.5 % limit, without the exception. Every project is computed again at its next run.
+- New setting, **Accept this projection's distance error (up to 4 %)**, under **More options** in Study area once a map projection is set, for reproducing a study made in such a projection. Both Las Palmas examples use it.
+- Every step of a run now measures in the same UTM zone; a city on the edge of a zone could get two.
+- A street network whose projection is missing is now an error in maps and downloads, instead of being read as web-map metres.
+- A population file in a projection that counts in feet now has its cell size read in metres.
 - On phones and touch screens the maps show only their colour key. In Analysis one sheet at the foot of the map has **Within** and **Distance**, the walking distance with its − and + buttons, and the colours; **Details** opens the slider, the share of residents, the classes, the explanation, the opacity and the switch that hides the layer. The city is framed above the sheet. On the Overview the legend is one line under the map; tap it to open it.
 - The map's own buttons (zoom, north, credits) are named in your language (Spanish as drafts).
 - Settings and Preferences: the selected page in the list, and the Settings and Preferences icons in the top bar, have a light tint instead of a dark block. Projects is as wide as the other pages; on Data sources the fields keep the same width as on the other Settings pages, and only the timetables and their search run wider. In the map legend, the table of classes opens with the word "Classes" under the colour bar instead of an icon. The filter chips above the lists of layers and downloads are one height, mark the chosen one with the same tint, and fade at the right edge when more follow.
