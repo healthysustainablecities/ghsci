@@ -80,6 +80,31 @@ export function regionGridEstimateQuery(
 	}));
 }
 
+/** Whether the run would refuse this projection for this region: the preview again,
+ *  with the projection. Apart from the shared preview, so a refusal blanks no map. */
+export function projectionCheckQuery(
+	input: () => {
+		region: RegionInput;
+		projection: { id: string; accept_distortion?: boolean };
+	} | null
+) {
+	return createQuery(() => ({
+		queryKey: queryKeys.projectionCheck(input()?.region ?? null, input()?.projection ?? null),
+		enabled: input() != null,
+		staleTime: Infinity,
+		retry: false,
+		queryFn: () => {
+			const { region, projection } = input()!;
+			return previewRegion(region, {
+				include_geometry: false,
+				derive_country_code: false,
+				// The generated type requires the fields the server defaults.
+				buffer_crs: projection as PreviewRequest['buffer_crs']
+			});
+		}
+	}));
+}
+
 /** Ranked areal candidates for a free-text place query — the picker's read.
  *
  *  Distinct from `resolvePlace` on purpose: this runs per keystroke and must not

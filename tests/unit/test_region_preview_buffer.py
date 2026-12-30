@@ -12,11 +12,8 @@ from pathlib import Path
 import pytest
 import shapely.geometry
 
-from ghsci.api.region_service import (
-    RegionPreviewRequest,
-    RegionResolutionError,
-    preview_region,
-)
+from ghsci.api.errors import ProjectionRefusedError
+from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.loaders.builtins._grid_allocation import MAX_MATERIALIZED_GRID_CELLS
 from ghsci.settings.deployment import DeploymentConfig
 
@@ -88,7 +85,7 @@ def _projected(
 @pytest.mark.unit
 def test_preview_refuses_a_projection_the_run_would_refuse() -> None:
     toronto = _projected([-79.6, 43.6, -79.2, 43.85], {"id": "EPSG:3978"})
-    with pytest.raises(RegionResolutionError, match="true to scale"):
+    with pytest.raises(ProjectionRefusedError, match="true to scale"):
         preview_region(toronto, geocoder=None, deployment=None)
 
 
@@ -100,7 +97,7 @@ def test_preview_keeps_an_accepted_distortion(tmp_path: Path) -> None:
     accepted = _projected(bbox, {"id": "EPSG:5635", "accept_distortion": True})
     summary = preview_region(accepted, geocoder=None, deployment=deployment)
     assert summary.buffer_geojson is not None
-    with pytest.raises(RegionResolutionError, match="true to scale"):
+    with pytest.raises(ProjectionRefusedError, match="true to scale"):
         preview_region(
             _projected(bbox, {"id": "EPSG:5635"}), geocoder=None, deployment=deployment
         )

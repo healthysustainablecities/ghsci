@@ -63,6 +63,8 @@ export const queryKeys = {
 	// grid_size_m into the shared key would churn every plain-preview call site.
 	regionGridEstimate: (region: RegionInput | null, gridSizeM: number | null) =>
 		['region-grid-estimate', region, gridSizeM] as const,
+	projectionCheck: (region: RegionInput | null, projection: unknown) =>
+		['region-projection-check', region, projection] as const,
 
 	layers: (projectId: string) => ['layers', projectId] as const,
 	layersAll: () => ['layers'] as const,

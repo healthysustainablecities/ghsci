@@ -425,3 +425,70 @@ test('Restore is not undone by a boundary still being read', async () => {
 	await new Promise((resolve) => setTimeout(resolve, 50));
 	expect(region()).toEqual(asRegion(TURIN));
 });
+
+/** The projection check answers `said`; every other request as usual. */
+const refuseProjection = (said: { code: string; detail: string }) =>
+	answer((path, body) =>
+		path === PREVIEW && body.buffer_crs
+			? { data: undefined, error: said, response: { status: 400 } }
+			: null
+	);
+const projected = () =>
+	calls(PREVIEW)
+		.map(([, init]) => init.body as Body)
+		.filter((body) => body.buffer_crs != null);
+
+test("shows the server's refusal under Map projection", async () => {
+	projectStore.config.region = asRegion(TURIN);
+	projectStore.config.metric_crs = { id: 'EPSG:5635' };
+	refuseProjection({ code: 'metric_crs_invalid', detail: 'refused: 3.6% off' });
+	const screen = await open();
+	await expect.element(screen.getByText('refused: 3.6% off')).toBeVisible();
+	await expect
+		.element(screen.getByRole('textbox', { name: 'Map projection' }))
+		.toHaveAttribute('aria-invalid', 'true');
+});
+
+test('sends the exception with the projection', async () => {
+	projectStore.config.region = asRegion(TURIN);
+	projectStore.config.metric_crs = { id: 'EPSG:5635', accept_distortion: true };
+	await open();
+	await expect
+		.poll(() => projected().at(-1)?.buffer_crs)
+		.toEqual({ id: 'EPSG:5635', accept_distortion: true });
+});
+
+test('asks nothing when the projection is automatic', async () => {
+	projectStore.config.region = asRegion(TURIN);
+	projectStore.config.metric_crs = null;
+	await open();
+	await expect.poll(() => calls(PREVIEW).length).toBeGreaterThan(0);
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	expect(projected()).toHaveLength(0);
+});
+
+test('the outline preview never carries the projection', async () => {
+	projectStore.config.region = asRegion(TURIN);
+	projectStore.config.metric_crs = { id: 'EPSG:5635' };
+	await open();
+	await expect.poll(() => projected().length).toBeGreaterThan(0);
+	const outlines = calls(PREVIEW)
+		.map(([, init]) => init.body as Body)
+		.filter((body) => body.include_geometry);
+	expect(outlines.length).toBeGreaterThan(0);
+	for (const body of outlines) expect(body.buffer_crs).toBeUndefined();
+});
+
+test('a boundary problem is not shown as a projection problem', async () => {
+	projectStore.config.region = asRegion(TURIN);
+	projectStore.config.metric_crs = { id: 'EPSG:5635' };
+	refuseProjection({ code: 'region_resolution_failed', detail: 'bad file' });
+	const screen = await open();
+	await expect.poll(() => projected().length).toBeGreaterThan(0);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	await screen.getByText(/^More options/).click();
+	await expect
+		.element(screen.getByRole('textbox', { name: 'Map projection' }))
+		.not.toHaveAttribute('aria-invalid', 'true');
+	expect(screen.getByText('bad file').query()).toBeNull();
+});

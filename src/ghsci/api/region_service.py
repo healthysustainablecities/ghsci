@@ -19,7 +19,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
 from ghsci._hashing import canonical_digest
-from ghsci.api.errors import GeocoderUnavailableError, RegionResolutionError
+from ghsci.api.errors import (
+    GeocoderUnavailableError,
+    ProjectionRefusedError,
+    RegionResolutionError,
+)
 from ghsci.api.upload_staging import cached_preview, staged_vector_upload
 from ghsci.api.vocabulary import number, translate
 from ghsci.geocoding import (
@@ -467,14 +471,17 @@ def _compute_region_summary(
         geocoder=geocoder if isinstance(spec, PlaceSpec) else None,
         buffer_m=0,
     )
-    crs, _ = region_metric_crs(
-        roi.geometry,
-        crs_id(request.buffer_crs),
-        buffer_m=request.region.buffer_m,
-        accept_distortion=bool(
-            request.buffer_crs and request.buffer_crs.accept_distortion
-        ),
-    )
+    try:
+        crs, _ = region_metric_crs(
+            roi.geometry,
+            crs_id(request.buffer_crs),
+            buffer_m=request.region.buffer_m,
+            accept_distortion=bool(
+                request.buffer_crs and request.buffer_crs.accept_distortion
+            ),
+        )
+    except ValueError as exc:
+        raise ProjectionRefusedError(str(exc)) from exc
     if (
         request.derive_country_code
         and geocoder is not None

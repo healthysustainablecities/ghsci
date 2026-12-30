@@ -782,3 +782,23 @@ def test_region_preview_of_a_file_with_no_geometry_is_400(
     assert response.status_code == 400, response.text
     assert response.json()["code"] == "region_resolution_failed"
     assert "no geometry" in response.json()["detail"]
+
+
+@pytest.mark.e2e
+def test_region_preview_names_a_refused_projection(client: TestClient) -> None:
+    """Its own code, so the Study area page can tell it from a bad boundary."""
+    region = {"kind": "bounds", "bbox": [-15.5, 28.0, -15.3, 28.2]}
+
+    def preview(metric_crs: dict[str, Any]) -> Any:
+        return client.post(
+            "/api/v1/regions/preview",
+            json={"region": region, "buffer_crs": metric_crs},
+        )
+
+    for code in ("EPSG:5635", "EPSG:999999"):
+        refused = preview({"id": code})
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["code"] == "metric_crs_invalid"
+        assert code in refused.json()["detail"]
+    accepted = preview({"id": "EPSG:5635", "accept_distortion": True})
+    assert accepted.status_code == 200, accepted.text
