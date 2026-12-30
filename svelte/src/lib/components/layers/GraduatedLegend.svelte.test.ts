@@ -7,7 +7,8 @@ import {
 	fixedScaleFor,
 	kilometres,
 	kilometresText,
-	walkingScale
+	walkingScale,
+	yesNoScale
 } from '#lib/choropleth/index.js';
 
 const RAMP = ['#440154', '#3b518b', '#21918c', '#5ec962', '#fde725'];
@@ -259,4 +260,66 @@ test('marks a benchmark where it falls among the classes, and names it', async (
 	const named = screen.getByText('Benchmark 50').element();
 	const classes = screen.getByRole('button', { name: 'Classes' }).element();
 	expect(named.compareDocumentPosition(classes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+const RULE = /^\s*Classes:/;
+
+test('says how the classes were cut: equal steps, or equal counts', async () => {
+	const pct = fixedScaleFor('percent')!;
+	const equal = await render(GraduatedLegend, {
+		scale: choroplethScale([], pct.classification, RAMP, pct.domain),
+		...NAMED
+	});
+	await expect.element(equal.getByText('Classes: equal steps of 20.')).toBeVisible();
+	await equal.unmount();
+
+	const values = Array.from({ length: 100 }, (_, i) => i + 1);
+	const counts = await render(GraduatedLegend, {
+		scale: choroplethScale(values, { method: 'quantile', classes: 5 }, RAMP),
+		...NAMED
+	});
+	await expect
+		.element(counts.getByText('Classes: the same number of squares in each.'))
+		.toBeVisible();
+});
+
+test('writes a long step in full', async () => {
+	const scale = choroplethScale([0, 6250], { method: 'equal', classes: 5 }, RAMP);
+	const screen = await render(GraduatedLegend, { ...NAMED, scale });
+	await expect.element(screen.getByText('Classes: equal steps of 1,250.')).toBeVisible();
+});
+
+test('says nothing of a walk, whose classes are set distances', async () => {
+	const screen = await render(GraduatedLegend, WALK);
+	await expect.element(screen.getByTestId('legend-bar')).toBeInTheDocument();
+	await expect.element(screen.getByText(RULE)).not.toBeInTheDocument();
+});
+
+test('a map of yes and no has its two rows, both where none is yes, and no bar', async () => {
+	const screen = await render(GraduatedLegend, {
+		scale: yesNoScale(() => RAMP, { yes: 'Most vulnerable', no: 'Other areas' }),
+		...NAMED,
+		classes: { breaks: [50], cells: [8, 0], population: [90, 0] }
+	});
+	const rows = screen.getByRole('table', { name: 'Walkability by class' }).getByRole('row');
+	expect(texts(screen, 'thead th')).toEqual(['Area', 'Squares', 'Residents']);
+	await expect.element(rows.nth(1)).toHaveAccessibleName('Most vulnerable 0% 0%');
+	await expect.element(rows.nth(2)).toHaveAccessibleName('Other areas 100% 100%');
+	expect(screen.container.querySelector('[data-testid="legend-bar"]')).toBeNull();
+	expect(screen.container.querySelector('.sr-only table')).toBeNull();
+	expect(screen.container.textContent).not.toContain('Classes:');
+	expect(screen.getByRole('button', { name: 'Show classes' }).query()).toBeNull();
+});
+
+test('a map of yes and no without words of its own says Yes and No', async () => {
+	const screen = await render(GraduatedLegend, { scale: yesNoScale(() => RAMP, {}), ...NAMED });
+	expect(texts(screen, 'tbody th')).toEqual(['Yes', 'No']);
+});
+
+test('names the grid a map is measured on, without being opened', async () => {
+	const gridNote =
+		'Measured on the grid of the method: neighbouring map squares can share a value.';
+	const scale = walkingScale(2000);
+	const screen = await render(GraduatedLegend, { ...NAMED, scale, gridNote });
+	await expect.element(screen.getByText(gridNote)).toBeVisible();
 });

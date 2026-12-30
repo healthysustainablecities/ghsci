@@ -38,14 +38,15 @@ const SHARE_SCALE: ChoroplethScale = {
 	breaks: [...PERCENT_BREAKS],
 	colors: scaleColours('access', CLASSES),
 	min: 0,
-	max: 100
+	max: 100,
+	method: 'equal'
 };
 
 /** What the legend says of the squares: the short title with its unit, what a value is,
  *  and what the colours, or their absence, leave unsaid. */
 export type LegendWords = Pick<
 	ComponentProps<typeof GraduatedLegend>,
-	'title' | 'fullName' | 'about' | 'notes' | 'format' | 'formatUnit'
+	'title' | 'fullName' | 'about' | 'notes' | 'format' | 'formatUnit' | 'gridNote'
 >;
 
 export interface AccessController {

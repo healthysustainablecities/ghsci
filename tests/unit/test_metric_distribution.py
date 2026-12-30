@@ -7,7 +7,11 @@ from uuid import uuid4
 import pytest
 
 from ghsci.api.indicator_service import IndicatorListItem
-from ghsci.api.metric_distribution import DistributionTarget, metric_distributions
+from ghsci.api.metric_distribution import (
+    DistributionTarget,
+    metric_distributions,
+    yes_no_slugs,
+)
 from ghsci.api.workspace import _distribution, _indicator_descriptor
 from ghsci.distributions import class_totals
 from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
@@ -92,3 +96,16 @@ def test_the_workspace_descriptor_carries_it(slug: str, city_slug: str | None) -
         item, default_network_mode="walking", raster_url=None
     ).distribution
     assert (found.city_slug if found else None) == city_slug
+
+
+def test_the_metrics_whose_squares_are_yes_or_no() -> None:
+    """The whole list, so one the catalog adds or drops is noticed. The access
+    scores are not in it: a square's is the average of its street points."""
+    assert yes_no_slugs() == {
+        "all_cities_walkability_above_median",
+        "all_cities_walkability_below_median",
+        "local_nh_intersection_density_meets_threshold",
+        "local_nh_population_density_meets_threshold",
+        "pct_urban_heat_guhvi_class_5_most_vulnerable",
+        "pct_urban_heat_guhvi_measured",
+    }

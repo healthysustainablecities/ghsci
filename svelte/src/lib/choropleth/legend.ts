@@ -2,6 +2,7 @@
 // spans and, once counted (`format=classes`), its cells and its shares of the squares
 // and of the people; and the limits written under its bar. Pure, like the scale: the
 // legend component only lays them out.
+import { formatNumber } from '#lib/utils.js';
 import type { ChoroplethScale } from './scale';
 
 /** Each class's cells and people, for the breaks they were counted at. */
@@ -56,6 +57,24 @@ export function legendClasses(scale: ChoroplethScale, tally: ClassTally | null):
 	}));
 }
 
+/** What the legend can say of how its classes were cut, or null where neither holds, or
+ *  where each class is one whole value and there is nothing to explain. */
+export function legendRule({
+	breaks,
+	min,
+	max,
+	method,
+	uneven,
+	whole
+}: ChoroplethScale): { method: 'quantile' } | { method: 'equal'; step: number } | null {
+	if (!method || breaks.length === 0) return null;
+	if (method === 'quantile') return uneven ? null : { method };
+	const edges = [min, ...breaks, max];
+	const step = edges[1] - min;
+	const even = edges.slice(1).every((edge, i) => Math.abs(edge - edges[i] - step) < step / 1e6);
+	return even && !(whole && step === 1) ? { method, step } : null;
+}
+
 /** What is written under the legend's bar; `at` is counted in classes along it. */
 interface LegendLimit {
 	at: number;
@@ -77,6 +96,11 @@ export function legendLimits(
 	format: (value: number) => string
 ): LegendLimit[] {
 	const rows = legendClasses(scale, null);
+	format = telling(
+		rows.flatMap(({ low, high }) => [low, high]),
+		format,
+		scale.method === 'quantile'
+	);
 	const count = rows.length;
 	const [first, last] = [rows[0], rows[count - 1]];
 	if (scale.whole || (count === 1 && first.low === first.high))
@@ -97,6 +121,32 @@ export function legendLimits(
 		],
 		count
 	);
+}
+
+/** The writer of the limits: the first that writes no two of `values` alike and none
+ *  but zero as zero. `format`, rounded first to two decimals where `short`; failing
+ *  that, as many significant digits as it takes. */
+function telling(
+	values: number[],
+	format: (value: number) => string,
+	short: boolean
+): (value: number) => string {
+	const different = [...new Set(values)];
+	const tells = (write: (value: number) => string) => {
+		const zeros = [write(0), write(-0)];
+		return (
+			new Set(different.map((value) => write(value))).size === different.length &&
+			different.every((value) => value === 0 || !zeros.includes(write(value)))
+		);
+	};
+	const writers = [
+		...(short ? [(value: number) => format(Math.round(value * 100) / 100)] : []),
+		format,
+		...[4, 6, 10].map(
+			(digits) => (value: number) => formatNumber(value, { maximumSignificantDigits: digits })
+		)
+	];
+	return writers.find(tells) ?? format;
 }
 
 /** Both ends, and from left to right each limit that touches neither the last one kept

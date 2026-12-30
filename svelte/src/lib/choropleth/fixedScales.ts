@@ -80,6 +80,17 @@ export function fixedScaleFor(
 	return FIXED_SCALES[unit] ?? null;
 }
 
+/** The scale of squares that hold 100 (yes) or 0 (no): two classes, in the first
+ *  and last colour of the map's ramp. A block of squares seen from afar, which holds
+ *  the share of its residents in a yes square, is painted yes from half. */
+export function yesNoScale(
+	ramp: (classes: number) => readonly string[],
+	answers: NonNullable<ChoroplethScale['answers']>
+): ChoroplethScale {
+	const colors = ramp(CLASSES);
+	return { breaks: [50], colors: [colors[0], colors.at(-1)!], min: 0, max: 100, answers };
+}
+
 /** The scale of a map: by its `fixed` ruler, or else by its own `values`, divided as
  *  `fallback` says. `ramp` gives the colours of so many classes; `whole` as in
  *  `choroplethScale`. */
