@@ -306,11 +306,12 @@
 	 *  longer does. Null without a legend card to say it in: the control keeps it. */
 	const accessHeadline = $derived.by(() => {
 		const legend = areaFrame ? !areaFrame.summary.file_overlaps : !!picture && !selectedFailed;
+		if (!legend || !showAccessControl || accessMode !== 'within') return null;
 		const answer = access.answer;
-		if (!legend || !showAccessControl || accessMode !== 'within' || answer?.mode !== 'within')
-			return null;
-		const share = answer.view.groups[0]?.value;
-		if (typeof share !== 'number') return null;
+		const share = answer?.mode === 'within' ? answer.view.groups[0]?.value : undefined;
+		// Its room is kept until it is read: the card would move when it comes.
+		if (!answer || answer.mode !== 'within' || typeof share !== 'number')
+			return { text: '', reading: true };
 		return {
 			text: accessSentence(headlinePercent(share), answer.threshold, answer.view.destination),
 			// The last one stays, dimmed, while the next is read.
@@ -395,7 +396,7 @@
 	{#if accessHeadline}
 		<p
 			data-testid="legend-headline"
-			class={['phone:block mb-1.5 hidden text-xs', accessHeadline.reading && 'dim-late']}
+			class={['phone:block mb-1.5 hidden min-h-12 text-xs', accessHeadline.reading && 'dim-late']}
 			aria-busy={accessHeadline.reading}
 		>
 			{accessHeadline.text}
