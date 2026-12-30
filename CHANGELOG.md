@@ -10,6 +10,8 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- **Overview on a phone**: the map fills the screen, as in Analysis. A bar over it names the figure on the map and opens the others in a sheet, which closes when one is chosen; the page no longer has to be scrolled between the figures and the map.
+- Settings and Preferences on a phone or tablet: a page's name shows once, in the bar that chooses the page.
 - On phones and touch screens the maps show only their colour key. In Analysis one sheet at the foot of the map has **Within** and **Distance**, the walking distance with its − and + buttons, and the colours; **Details** opens the slider, the share of residents, the classes, the explanation, the opacity and the switch that hides the layer. The city is framed above the sheet. On the Overview the legend is one line under the map; tap it to open it.
 - The map's own buttons (zoom, north, credits) are named in your language (Spanish as drafts).
 - Settings and Preferences: the selected page in the list, and the Settings and Preferences icons in the top bar, have a light tint instead of a dark block. Projects is as wide as the other pages; on Data sources the fields keep the same width as on the other Settings pages, and only the timetables and their search run wider. In the map legend, the table of classes opens with the word "Classes" under the colour bar instead of an icon. The filter chips above the lists of layers and downloads are one height, mark the chosen one with the same tint, and fade at the right edge when more follow.

@@ -128,7 +128,7 @@
 
 <div
 	bind:this={root}
-	class="bg-card text-card-foreground has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-ring absolute inset-x-3 top-3 z-10 overflow-hidden rounded-[1.25rem] border shadow-sm has-[input:focus-visible]:ring-2 md:right-auto md:left-3.5 md:w-76 lg:w-82"
+	class="bg-card text-card-foreground has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-ring absolute inset-x-3 top-16.5 z-10 md:top-3 overflow-hidden rounded-[1.25rem] border shadow-sm has-[input:focus-visible]:ring-2 md:right-auto md:left-3.5 md:w-76 lg:w-82"
 >
 	<form role="search" onsubmit={submit} class="flex h-10 items-center pr-1 pl-4">
 		<label for="address-lookup" class="sr-only">{m.address_label()}</label>

@@ -123,8 +123,8 @@
 	});
 </script>
 
-<div class="md:absolute md:inset-0">
-	<div class="relative h-[min(26rem,52svh)] md:absolute md:inset-0 md:h-auto">
+<div class="absolute inset-0 flex flex-col">
+	<div class="relative min-h-0 flex-1 md:absolute md:inset-0">
 		<DeferredComponent
 			load={loadMap}
 			props={{

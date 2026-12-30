@@ -281,7 +281,7 @@ for (const [width, height] of [
 		expect(Math.max(...heights)).toBeLessThan((await sheet.boundingBox())!.y);
 	});
 
-test('the Overview has its legend on one line under the map, and opens it in place', async ({
+test('the Overview has its legend on one line under the map, and opens it on the screen', async ({
 	page
 }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
@@ -297,7 +297,10 @@ test('the Overview has its legend on one line under the map, and opens it in pla
 	await expect(row).toHaveAttribute('aria-expanded', 'true');
 	await expect(legend.getByTestId('legend-bar')).toBeVisible();
 	expect((await legend.getByRole('table').boundingBox())!.height).toBeGreaterThan(44);
-	expect((await row.boundingBox())!.y).toBe(line.y);
+	// The map fills the screen, so the legend grows up from its foot and stays in view.
+	const open = (await legend.boundingBox())!;
+	expect(open.y + open.height).toBe(box.y + box.height);
+	expect((await row.boundingBox())!.y).toBeGreaterThan(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(
 		0
 	);

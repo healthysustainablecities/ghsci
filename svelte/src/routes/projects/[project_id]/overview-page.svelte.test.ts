@@ -1,5 +1,5 @@
 import { render } from 'vitest-browser-svelte';
-import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { page as screenPage, userEvent } from 'vitest/browser';
 import '../../../app.css';
 import { QueryClient } from '@tanstack/svelte-query';
@@ -938,6 +938,30 @@ test('each measure chosen draws its own raster, on the one map', async () => {
 	expect(map.element()).toBe(element);
 	expect(document.querySelectorAll('h1')).toHaveLength(1);
 	expectOneWayForward();
+});
+
+test('phone: the map takes the screen, and a bar names its figure and opens the others', async () => {
+	await screenPage.viewport(375, 812);
+	onTestFinished(() => screenPage.viewport(1280, 800));
+	wirePublished('current', { results: 'current', figures: { [DENSITY]: 88 } });
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByTestId('profile-map'))
+		.toHaveAttribute('data-title', 'Walking distance (km)');
+	// The figures wait behind the bar; the page keeps its name.
+	expect(screen.getByTestId('statement').query()).toBeNull();
+	expect(document.querySelectorAll('h1')).toHaveLength(1);
+
+	await screen.getByRole('button', { name: /65%/ }).click();
+	const sheet = screen.getByRole('dialog', { name: 'Test City' });
+	// Another topic keeps the sheet open, over the map of its first figure.
+	await sheet.getByRole('button', { name: 'Walkability' }).click();
+	await expect.poll(mapSources).toEqual(['/density-rs-1.json']);
+	await expect.element(sheet).toBeVisible();
+	// A figure chosen closes it.
+	await sheet.getByRole('button', { name: /88%/ }).click();
+	await expect.poll(() => screen.getByRole('dialog').query()).toBeNull();
+	await expect.element(screen.getByRole('button', { name: /88%/ })).toBeVisible();
 });
 
 /** The page's notes are behind the information button. */

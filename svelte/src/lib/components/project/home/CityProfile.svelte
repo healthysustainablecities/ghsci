@@ -27,6 +27,7 @@
 		reports = null,
 		analysisHref,
 		nextAction = true,
+		onpick,
 		about
 	}: {
 		name: string;
@@ -42,6 +43,8 @@
 		analysisHref: string;
 		/** Analysis is the page's one next action, unless a banner carries another. */
 		nextAction?: boolean;
+		/** A figure was chosen from the list: not a topic, which only changes the list. */
+		onpick?: () => void;
 		/** What opens the page's notes. */
 		about?: Snippet;
 	} = $props();
@@ -78,7 +81,7 @@
 
 <section
 	aria-labelledby="city-profile-title"
-	class="bg-card text-card-foreground flex min-w-0 flex-col border-t px-4 pb-3 md:absolute md:top-3.5 md:right-3.5 md:z-10 md:h-[min(37rem,calc(100%-1.75rem))] md:w-86 md:overflow-y-auto md:rounded-xl md:border md:pt-4 md:shadow-lg lg:w-102 lg:px-5"
+	class="bg-card text-card-foreground flex min-w-0 flex-col px-4 pb-3 max-md:flex-1 md:absolute md:top-3.5 md:right-3.5 md:z-10 md:h-[min(37rem,calc(100%-1.75rem))] md:w-86 md:overflow-y-auto md:rounded-xl md:border md:pt-4 md:shadow-lg lg:w-102 lg:px-5"
 >
 	<h1
 		id="city-profile-title"
@@ -166,7 +169,10 @@
 								'row hover:bg-accent focus-visible:ring-ring w-full px-4 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-inset lg:px-5',
 								chosen && CHOSEN
 							)}
-							onclick={() => (selected = row.slug)}
+							onclick={() => {
+								selected = row.slug;
+								onpick?.();
+							}}
 						>
 							<row.icon
 								class={cn('size-4.5', chosen ? ACCENT : 'text-muted-foreground')}
