@@ -6,9 +6,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import shapely
+from shapely.affinity import translate
+
 from ghsci.loaders.decorator import LoaderSpec
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch
+from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.storage.ids import DataSourceId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import ingestion_run
@@ -18,6 +22,13 @@ from tests._support.backends import ingestion_run
 # ST_AsMVTGeom rejects; MVT validates rings, so this layer suite needs a
 # geometrically valid polygon.)
 POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
+
+_L_SHAPE = shapely.Polygon(
+    [(0, 50), (0.1, 50), (0.1, 50.02), (0.02, 50.02), (0.02, 50.1), (0, 50.1)]
+)
+#: A region on the edge of two UTM zones: its own centroid is in zone 30, that of its
+#: 1,600 m buffer in zone 31.
+ZONE_EDGE_REGION = translate(_L_SHAPE, xoff=-_L_SHAPE.centroid.x - 0.0002)
 
 
 def register_type(backend: Any, *, slug: str) -> FeatureTypeId:
@@ -167,6 +178,11 @@ def make_region_upstream(backend: Any, aoi_wkb_hex: str) -> LoaderRunResult:
                 ingestion_run_id=ingestion_run(backend),
                 geometry_wkb_hex=aoi_wkb_hex,
                 source_record_ref="project_region",
+                attributes_json={
+                    "metric_crs": resolve_metric_crs(
+                        shapely.from_wkb(bytes.fromhex(aoi_wkb_hex)), None
+                    )
+                },
                 valid_from=datetime.now(UTC),
             )
         ]

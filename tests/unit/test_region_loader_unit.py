@@ -17,17 +17,24 @@ import geopandas as gpd
 import pytest
 import shapely.wkb
 from pydantic import ValidationError
-from shapely.geometry import box
+from shapely.geometry import box, mapping
 
-from ghsci.loaders.builtins.region import RegionLoader, RegionLoaderParams
+from ghsci.loaders.builtins.region import (
+    REGION_BUFFERED_SOURCE_RECORD_REF,
+    REGION_SOURCE_RECORD_REF,
+    RegionLoader,
+    RegionLoaderParams,
+)
 from ghsci.loaders.types import LoaderContext
 from ghsci.roi import BoundsSpec, FileSpec, GeoJSONSpec, WKTSpec
+from ghsci.roi._geometry import MetricCrsError, buffer_polygon
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
     IngestionRunId,
     ProjectId,
 )
+from tests._support.feature_seed import ZONE_EDGE_REGION
 
 
 def _make_ctx(params_dict: dict[str, Any], tmp_path: Path) -> LoaderContext:
@@ -129,8 +136,6 @@ def test_bounds_rejects_non_4326_crs() -> None:
 
 @pytest.mark.unit
 def test_derive_bounds_emits_4326_wkb_with_fixed_record_ref(tmp_path: Path) -> None:
-    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
-
     bbox = (-15.5, 28.0, -15.3, 28.2)
     p = RegionLoaderParams(bounds=BoundsSpec(bbox=bbox), feature_type_id=str(uuid4()))
     feat = _derive(p, tmp_path)
@@ -139,6 +144,8 @@ def test_derive_bounds_emits_4326_wkb_with_fixed_record_ref(tmp_path: Path) -> N
         "kind": "bounds",
         "bbox": [-15.5, 28.0, -15.3, 28.2],
         "crs": "EPSG:4326",
+        "metric_crs": "EPSG:32628",
+        "metric_crs_error": pytest.approx(0.0004, abs=2e-4),
     }
     geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
     assert geom.equals(box(*bbox))
@@ -146,11 +153,6 @@ def test_derive_bounds_emits_4326_wkb_with_fixed_record_ref(tmp_path: Path) -> N
 
 @pytest.mark.unit
 def test_derive_with_buffer_emits_buffered_acquisition_feature(tmp_path: Path) -> None:
-    from ghsci.loaders.builtins.region import (
-        REGION_BUFFERED_SOURCE_RECORD_REF,
-        REGION_SOURCE_RECORD_REF,
-    )
-
     bbox = (-15.5, 28.0, -15.3, 28.2)
     p = RegionLoaderParams(
         bounds=BoundsSpec(bbox=bbox),
@@ -321,7 +323,12 @@ def test_derive_wkt_emits_region(tmp_path: Path) -> None:
     assert geom.equals(box(0.0, 0.0, 2.0, 2.0))
     # The full WKT string is NOT stored (geometry is in geometry_wkb_hex); a
     # default-4326 source CRS records nothing extra.
-    assert feat.attributes_json == {"kind": "wkt", "crs": "EPSG:4326"}
+    assert feat.attributes_json == {
+        "kind": "wkt",
+        "crs": "EPSG:4326",
+        "metric_crs": "EPSG:32631",
+        "metric_crs_error": pytest.approx(0.001, abs=1e-4),
+    }
 
 
 @pytest.mark.unit
@@ -350,6 +357,8 @@ def test_derive_geojson_emits_region(tmp_path: Path) -> None:
         "kind": "geojson",
         "crs": "EPSG:4326",
         "geojson_type": "Polygon",
+        "metric_crs": "EPSG:32631",
+        "metric_crs_error": pytest.approx(0.001, abs=1e-4),
     }
 
 
@@ -382,3 +391,76 @@ def test_external_file_reports_only_for_kind_file() -> None:
         )
         == []
     )
+
+
+# ---- the run's metric CRS ----------------------------------------
+
+
+_COPENHAGEN = box(12.45, 55.6, 12.65, 55.75)
+_TORONTO = box(-79.6, 43.6, -79.2, 43.85)
+_LAS_PALMAS = box(-15.5, 28.0, -15.3, 28.2)
+
+
+def _run_region(tmp_path: Path, region: Any, **params: Any) -> dict[str, Any]:
+    """The region loader's features for a GeoJSON ``region``, by record ref."""
+    p = RegionLoaderParams(
+        kind="geojson",
+        geojson=GeoJSONSpec(geojson=mapping(region)),
+        feature_type_id=str(uuid4()),
+        **params,
+    )
+    batch = RegionLoader().derive(_make_ctx(p.model_dump(), tmp_path), upstreams={})
+    return {f.source_record_ref: f for f in batch.features}
+
+
+@pytest.mark.unit
+def test_region_carries_the_run_metric_crs(tmp_path: Path) -> None:
+    attrs = _run_region(tmp_path, _COPENHAGEN)[REGION_SOURCE_RECORD_REF].attributes_json
+    assert attrs["metric_crs"] == "EPSG:32633"
+    assert 0 < attrs["metric_crs_error"] < 0.005
+
+
+@pytest.mark.unit
+def test_region_without_buffer_still_gets_the_configured_crs(tmp_path: Path) -> None:
+    [feature] = _run_region(
+        tmp_path, _COPENHAGEN, buffer_m=0.0, buffer_crs="EPSG:25832"
+    ).values()
+    assert feature.attributes_json["metric_crs"] == "EPSG:25832"
+
+
+@pytest.mark.unit
+def test_region_refuses_a_distorted_crs(tmp_path: Path) -> None:
+    with pytest.raises(MetricCrsError):
+        _run_region(tmp_path, _TORONTO, buffer_crs="EPSG:3978")
+
+
+@pytest.mark.unit
+def test_region_keeps_a_distorted_crs_only_with_the_exception(tmp_path: Path) -> None:
+    with pytest.raises(MetricCrsError):
+        _run_region(tmp_path, _LAS_PALMAS, buffer_crs="EPSG:5635")
+    attrs = _run_region(
+        tmp_path, _LAS_PALMAS, buffer_crs="EPSG:5635", accept_distortion=True
+    )[REGION_SOURCE_RECORD_REF].attributes_json
+    assert attrs["metric_crs"] == "EPSG:5635"
+    assert 0.03 < attrs["metric_crs_error"] < 0.04
+
+
+@pytest.mark.unit
+def test_the_exception_never_applies_to_an_auto_picked_zone(tmp_path: Path) -> None:
+    # 16 degrees wide: its UTM zone is about 1 % off at the edges.
+    with pytest.raises(MetricCrsError):
+        _run_region(tmp_path, box(0.0, 0.0, 16.0, 1.0), accept_distortion=True)
+
+
+@pytest.mark.unit
+def test_buffer_is_built_in_the_plain_regions_zone(tmp_path: Path) -> None:
+    # The region's own centroid is in zone 30, its buffer's in zone 31.
+    features = _run_region(tmp_path, ZONE_EDGE_REGION, buffer_m=1600.0)
+    stored = shapely.wkb.loads(
+        bytes.fromhex(features[REGION_BUFFERED_SOURCE_RECORD_REF].geometry_wkb_hex)
+    )
+    assert stored.centroid.x > 0 > ZONE_EDGE_REGION.centroid.x
+    attrs = features[REGION_SOURCE_RECORD_REF].attributes_json
+    assert attrs["metric_crs"] == "EPSG:32630"
+    expected = buffer_polygon(ZONE_EDGE_REGION, 1600.0, crs="EPSG:32630")
+    assert stored.equals_exact(expected, 1e-9)

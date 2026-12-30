@@ -13,6 +13,7 @@ produces_observation_keys: []
 parameters_model: RegionLoaderParams
 parameters_fields:
   [
+    accept_distortion,
     bounds,
     buffer_crs,
     buffer_m,
@@ -92,9 +93,10 @@ described here but are not yet on the model or in the front matter.
 | `file` | `ghsci.roi.FileSpec \| None` | `None` | `kind="file"` | Implemented | Polygon read from disk — `path`, optional `layer`, optional `where` row filter (`ghsci.roi._where`: comparisons combined with and/or/not, evaluated as pandas' `eval` did), optional `source_crs` fallback for files without embedded CRS metadata. Production uploads mode accepts single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`); convert Shapefile sidecar datasets to GeoPackage before upload. To reproduce legacy urban-intersection, point this at the urban-centre polygon with a `where` filter. |
 | `feature_type_id` | `str` | — | always | Implemented | The pre-registered `feature_type.id` for `region`, stamped on the feature row. |
 | `buffer_m` | `float` | `1600.0` | optional | Implemented | Edge-effect-mitigation buffer (metres) for **data acquisition** (default `1600`, the legacy `study_buffer`; `0` disables). The resolver sets this from `ProjectConfig.region.buffer_m`. `0` emits only the analysis `project_region`. When `> 0`, `derive` also emits a second `project_region_buffered` feature — the analysis region buffered by this distance in `buffer_crs` — which acquisition loaders (network / POIs / open-space / sample-points) select via their `region_record_ref`. The analysis region (population grid, indicators, area, reporting) stays unbuffered. |
-| `buffer_crs` | `str \| None` | `None` | optional | Implemented | Metric CRS the buffer is computed in (the resolver passes the project's `metric_crs`). `None` auto-picks the UTM zone from the region centroid. |
+| `buffer_crs` | `str \| None` | `None` | optional | Implemented | The project's `metric_crs`, which the resolver passes whenever it is set, buffer or not. `None` picks the UTM zone of the analysis region's centroid, never the buffer's. Checked on the study area (§4), used for the buffer and the planar area, and written on the analysis region as `metric_crs`. |
+| `accept_distortion` | `bool` | `False` | optional | Implemented | The project keeps `buffer_crs` over the 0.5 % distance error, up to 4 % (`metric_crs.accept_distortion`). Never applies to an auto-picked zone. Left out of the dump and the fingerprint while it is off. |
 | `buffer_quad_segs` | `int` | `16` | optional | Implemented | Segments per quarter circle of the buffer's rounded corners (`>= 1`). 16 is shapely's default. The `legacy_v4_16` methodology has the resolver pass 8, which is how PostGIS's `ST_Buffer` (legacy GHSCI's) draws them. Left out of the dump while it is the default. |
-| `planar_area` | `bool` | `False` | optional | Implemented | Stamp the analysis region with its area in the metric CRS (`buffer_crs`, else an auto-picked UTM zone): `planar_area_km2` and `planar_area_crs`, the area legacy GHSCI takes of its study region (`ST_Area(geom) / 10^6`). The `legacy_v4_16` methodology has the resolver set it (`region_area`). Left out of the dump, the fingerprint and the feature while it is off. |
+| `planar_area` | `bool` | `False` | optional | Implemented | Stamp the analysis region with its area in the metric CRS (`buffer_crs`, else the region's UTM zone): `planar_area_km2` and `planar_area_crs`, the area legacy GHSCI takes of its study region (`ST_Area(geom) / 10^6`). The `legacy_v4_16` methodology has the resolver set it (`region_area`). Left out of the dump, the fingerprint and the feature while it is off. |
 | `place` | `ghsci.roi.PlaceSpec \| None` | `None` | `kind="place"` | Implemented | The geocoding request: a `query` place-name string, optional `country_code` (ISO 3166-1 alpha-2 bias), `which_result` (1-based disambiguation index, osmnx convention — **ignored when a pin is present**, since `/lookup` returns one row), and `osm_type` + `osm_id` (pin an exact OSM boundary for reproducible re-resolution — both or neither). The web picker always resolves through the pin, so a region it saves never depends on ranking. |
 | `wkt` | `ghsci.roi.WKTSpec \| None` | `None` | `kind="wkt"` | Implemented | Inline WKT geometry (`wkt`) with optional source `crs` (default `EPSG:4326`); resolved and reprojected to EPSG:4326. |
 | `geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | `kind="geojson"` | Implemented | Inline GeoJSON geometry, Feature, or FeatureCollection. GeoJSON is interpreted as EPSG:4326 per RFC 7946. |
@@ -157,9 +159,17 @@ same feature-emission tail:
    fixed `source_record_ref` `"project_region"` (the module constant
    `REGION_SOURCE_RECORD_REF` — downstream loaders join to the region on
    this value; v1 has one region per project so it is not configurable).
+   The loader also decides the run's **one metric CRS** here
+   (`ghsci.roi._geometry.region_metric_crs`): `buffer_crs` when set, else the UTM
+   zone of this unbuffered polygon. It measures the CRS's distance error over the
+   bounding box of the region buffered by `buffer_m` + 2 km, refuses one above
+   0.5 % (4 % with `accept_distortion`) with `MetricCrsError`
+   (`metric_crs_invalid`), and records `metric_crs` and `metric_crs_error` on the
+   feature. Every other loader without a configured CRS reads it there
+   (`_upstreams.run_metric_crs`); none picks a zone from a buffered shape.
 4. When `buffer_m > 0`, also emit a second `region` `FeatureWrite`
    whose geometry is the analysis polygon buffered by `buffer_m`
-   metres (in `buffer_crs`, or an auto-picked UTM zone) via
+   metres (in the run's metric CRS) via
    `ghsci.roi.buffer_polygon`, stamped with `source_record_ref`
    `"project_region_buffered"` (the constant `REGION_BUFFERED_SOURCE_RECORD_REF`)
    and an `attributes_json` recording `buffered_from`, `buffer_m`, and
@@ -345,7 +355,8 @@ contract: a missing file raises rather than collapsing the idempotency key to
 params-only.
 
 Every kind also folds `buffer_m` + `buffer_crs` into the hashed
-material (and `buffer_quad_segs` when it is not the default 16), so changing the
+material (and `buffer_quad_segs` when it is not the default 16, and
+`accept_distortion` when it is on), so changing the
 buffer invalidates the prior ingestion (the buffered feature it emits changes)
 rather than silently reusing a stale run.
 

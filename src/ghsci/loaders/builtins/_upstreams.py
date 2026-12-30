@@ -69,6 +69,22 @@ def region_polygon(
     return decode_wkb_hex(feat.geometry_wkb_hex)
 
 
+def run_metric_crs(region_result: LoaderRunResult, *, loader_name: str) -> str:
+    """The run's metric CRS, which RegionLoader picked from the plain region, checked
+    and wrote on it (``metric_crs``)."""
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    region = region_feature(
+        region_result, REGION_SOURCE_RECORD_REF, loader_name=loader_name
+    )
+    crs = (region.attributes_json or {}).get("metric_crs")
+    if crs is None:
+        raise ValueError(
+            f"{loader_name}: the upstream region feature carries no 'metric_crs'"
+        )
+    return str(crs)
+
+
 def grid_cells(grid_result: LoaderRunResult) -> list[Any]:
     """The project grid's cells, in the grid's order."""
     return [
@@ -234,4 +250,5 @@ __all__ = [
     "region_feature",
     "region_polygon",
     "require_osm_asset",
+    "run_metric_crs",
 ]

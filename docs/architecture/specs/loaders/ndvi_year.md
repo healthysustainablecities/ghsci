@@ -65,7 +65,7 @@ from the `green_space` section.
 | ----- | ---- | ------- | ------------- | --------- |
 | `feature_type_id` | `UUID` | — | always | The `ndvi_year` feature type, created by provisioning. |
 | `method` | `reviewed` \| `legacy_ee` \| `legacy_ee_scl` | — | always | Who builds the composite. Resolver: `green_space.method` (default `legacy_ee`). |
-| `metric_crs` | `str` \| `None` | `None` | — | The Earth Engine methods: the CRS of the 50 m grid, or the local UTM zone. Resolver: the project's `metric_crs`, passed for them only. Legacy's lattice needs legacy's `crs_srid` here. |
+| `metric_crs` | `str` \| `None` | `None` | — | The Earth Engine methods: the CRS of the 50 m grid; `None` reads the run's from the region. Resolver: the project's `metric_crs`, passed for them only. Legacy's lattice needs legacy's `crs_srid` here. |
 | `year` | `int` (2017-2100) | — | always | The calendar year of the scenes. Resolver: `green_space.year`, else the project's target year, else (target year not ended) the last complete year. |
 | `acquisition_region_record_ref` | `str` | `project_region` | — | The region the composite covers. For `reviewed` the resolver passes the buffered region when a buffer is set, so open spaces at the edge are seen; for the Earth Engine methods the unbuffered region, as legacy. |
 | `acquisition_bounds` | 4 `float`s \| `None` | `None` | — | The bounds (EPSG:4326) of the scene search, injected by `resolve_runtime_params`: that region's, or under Earth Engine the region's 1,600 m buffer (legacy's, fixed), over which Earth Engine is asked for both the scene list and the pixels. Not a setting. |
@@ -220,7 +220,7 @@ without a file.
   or a scene carries no `proj:transform` or `proj:shape` (`ValueError` naming the file or
   the scene; not retried).
 - `resolution_m` is not 10, 20 or 40 (`ValidationError`).
-- `metric_crs` is not metric or does not cover the region (`resolve_metric_crs`).
+- The region carries no `metric_crs` and none is configured (`_upstreams.run_metric_crs`).
 - An abort request stops the composite between scenes (`raise_if_aborted`).
 
 ## 7. Status & roadmap

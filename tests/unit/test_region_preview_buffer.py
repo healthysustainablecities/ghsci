@@ -7,11 +7,18 @@ halo (or ``None`` when no buffer). A bounds region is deterministic — no netwo
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import shapely.geometry
 
-from ghsci.api.region_service import RegionPreviewRequest, preview_region
+from ghsci.api.region_service import (
+    RegionPreviewRequest,
+    RegionResolutionError,
+    preview_region,
+)
 from ghsci.loaders.builtins._grid_allocation import MAX_MATERIALIZED_GRID_CELLS
+from ghsci.settings.deployment import DeploymentConfig
 
 
 def _request(buffer_m: float) -> RegionPreviewRequest:
@@ -68,3 +75,32 @@ def test_preview_warns_when_the_grain_would_bust_the_ceiling() -> None:
     # test_region_grid_warning.py).
     assert summary.grid_cell_warning.startswith("At 5 m, this region would have about")
     assert f"The limit is {MAX_MATERIALIZED_GRID_CELLS:,}" in summary.grid_cell_warning
+
+
+def _projected(
+    bbox: list[float], metric_crs: dict[str, object]
+) -> RegionPreviewRequest:
+    return RegionPreviewRequest.model_validate(
+        {"region": {"kind": "bounds", "bbox": bbox}, "buffer_crs": metric_crs}
+    )
+
+
+@pytest.mark.unit
+def test_preview_refuses_a_projection_the_run_would_refuse() -> None:
+    toronto = _projected([-79.6, 43.6, -79.2, 43.85], {"id": "EPSG:3978"})
+    with pytest.raises(RegionResolutionError, match="true to scale"):
+        preview_region(toronto, geocoder=None, deployment=None)
+
+
+@pytest.mark.unit
+def test_preview_keeps_an_accepted_distortion(tmp_path: Path) -> None:
+    """The cached answer of one is never the other's."""
+    deployment = DeploymentConfig(cache={"dir": str(tmp_path / "cache")})
+    bbox = [-15.5, 28.0, -15.3, 28.2]
+    accepted = _projected(bbox, {"id": "EPSG:5635", "accept_distortion": True})
+    summary = preview_region(accepted, geocoder=None, deployment=deployment)
+    assert summary.buffer_geojson is not None
+    with pytest.raises(RegionResolutionError, match="true to scale"):
+        preview_region(
+            _projected(bbox, {"id": "EPSG:5635"}), geocoder=None, deployment=deployment
+        )

@@ -100,7 +100,7 @@ class CustomAreasLoaderParams(BaseModel):
 
     metric_crs: str | None = None
     """The project's metric CRS, which the overlap widths and ``planar_area`` are
-    measured in, as the preview measures them; ``None`` is an auto-picked UTM zone."""
+    measured in, as the preview measures them; ``None`` reads the run's from the region."""
 
     population_border_cells: Literal["share", "whole"]
     """The methodology's ``population_border_cells``: under ``"share"`` each area stores
@@ -282,6 +282,10 @@ class CustomAreasLoader:
             region_result, params.region_record_ref, loader_name="CustomAreasLoader"
         )
 
+        metric_crs = params.metric_crs or _upstreams.run_metric_crs(
+            region_result, loader_name="CustomAreasLoader"
+        )
+
         try:
             checked = check_area_file(
                 params.source_path,
@@ -290,7 +294,7 @@ class CustomAreasLoader:
                 layer=params.layer,
                 where=params.where,
                 source_crs=params.source_crs,
-                metric_crs=params.metric_crs,
+                metric_crs=metric_crs,
             )
         except ValueError as exc:
             raise ValueError(f"CustomAreasLoader: {lower_first(str(exc))}") from exc
@@ -312,7 +316,7 @@ class CustomAreasLoader:
             }
             if params.planar_area:
                 attributes["planar_area_km2"], attributes["planar_area_crs"] = (
-                    planar_area_km2(clipped, params.metric_crs)
+                    planar_area_km2(clipped, metric_crs)
                 )
             if shares is not None:
                 (

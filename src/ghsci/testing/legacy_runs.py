@@ -190,7 +190,7 @@ def _run(
                 )
             ),
             osm=make_osm_source(),
-            metric_crs=MetricCRS(id=where.metric_crs),
+            metric_crs=MetricCRS(id=where.metric_crs, accept_distortion=True),
             urban_heat=UrbanHeatConfig(method=method, year=where.year),
         )
         # the control-plane row the source pins refer to: the app's apply writes it

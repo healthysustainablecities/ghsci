@@ -25,6 +25,7 @@ from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.loaders.builtins._custom_area_file import AREA_FILE_RULES_VERSION
 from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.settings.deployment import DeploymentConfig
 
 pytestmark = pytest.mark.unit
@@ -214,6 +215,7 @@ def _loader_batch(path: str, **params: Any) -> Any:
                 SimpleNamespace(
                     source_record_ref=REGION_SOURCE_RECORD_REF,
                     geometry_wkb_hex=shapely.to_wkb(REGION, hex=True),
+                    attributes_json={"metric_crs": resolve_metric_crs(REGION, None)},
                 )
             ]
         }

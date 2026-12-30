@@ -192,12 +192,12 @@ def test_the_resolver_forwards_the_corner_shape_only_where_a_methodology_sets_it
 ) -> None:
     """``legacy_v0`` hands the region loader the params they always did;
     ``legacy_v4_16`` adds the corner shape, and only when there is a buffer to draw, and
-    asks for the region's planar area (S4.3), which needs the metric CRS buffer or not."""
+    asks for the region's planar area (S4.3). The metric CRS goes with every one."""
     metric: dict[str, Any] = {"buffer_crs": _METRIC_CRS}
     planar = {**metric, "planar_area": True}
     for methodology, buffer_m, extra in (
         ("legacy_v0", 1600.0, metric),
-        ("legacy_v0", 0.0, {}),
+        ("legacy_v0", 0.0, metric),
         ("legacy_v4_16", 1600.0, {**planar, "buffer_quad_segs": 8}),
         ("legacy_v4_16", 0.0, planar),
     ):

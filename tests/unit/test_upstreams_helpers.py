@@ -107,3 +107,16 @@ def test_population_by_cell_leaves_out_missing() -> None:
     layers = {"population_total": {"a": 800.0, "b": None}, "x": {"a": 9.0}}
     grid = SimpleNamespace(applied={"grid_layers": layers})
     assert _upstreams.population_by_cell(grid) == {"a": 800.0}  # type: ignore[arg-type]
+
+
+def test_run_metric_crs_reads_the_plain_region() -> None:
+    def result(**attributes: object) -> SimpleNamespace:
+        region = SimpleNamespace(
+            source_record_ref="project_region", attributes_json=attributes
+        )
+        return SimpleNamespace(applied={"features": [region]})
+
+    crs = _upstreams.run_metric_crs(result(metric_crs="EPSG:32630"), loader_name="X")  # type: ignore[arg-type]
+    assert crs == "EPSG:32630"
+    with pytest.raises(ValueError, match="X: .*metric_crs"):
+        _upstreams.run_metric_crs(result(), loader_name="X")  # type: ignore[arg-type]

@@ -92,9 +92,9 @@ def emit_metric_regular_grid_columnar(
     analysis_id = region_id if analysis_region_id is None else analysis_region_id
     overlap = AnalysisRegionOverlap(analysis_polygon)
 
-    # The fishnet's metric CRS: explicit ``grid_crs`` when set, else the region's
-    # auto-picked local UTM zone (same resolution every derived layer uses).
-    grid_crs = resolve_metric_crs(region_polygon_4326, params.grid_crs)
+    # The fishnet's metric CRS: explicit ``grid_crs`` when set, else the local UTM zone
+    # of the analysis region (never of its buffer, which can fall in another).
+    grid_crs = resolve_metric_crs(analysis_polygon, params.grid_crs)
 
     # ---- Step 1: build the fishnet in grid_crs --------
     to_metric = pyproj.Transformer.from_crs(

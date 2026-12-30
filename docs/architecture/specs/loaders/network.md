@@ -82,7 +82,7 @@ is absent, malformed, or insufficient.
 | `profile` | `ghsci_pedestrian \| walking \| cycling \| driving` | `ghsci_pedestrian` | Versioned tag and direction profile. |
 | `retain_all` | `bool` | `false` | Keep every weak component; otherwise keep the largest. |
 | `connection_threshold` | `PositiveInt \| null` | `null` | Remove weak components smaller than this many nodes. |
-| `target_crs` | `str \| null` | `null` | Resolver-selected metric CRS; inferred when omitted. |
+| `target_crs` | `str \| null` | `null` | The project's metric CRS; `null` reads the run's from the region (`metric_crs`). |
 | `apply_osmnx_simplify` | `bool` | `true` | Apply OSMnx topological simplification. |
 | `legacy_fold` | `LegacyFoldSpec \| null` | `null` | Build the network the way legacy GHSCI does: a directed read folded into an undirected graph, then short dead ends dropped (`dangle_prune_m`). Resolver-owned from the methodology. It takes any profile, simplification and component threshold (legacy's own network is the fold with the defaults). Left out of the dump while unset. |
 

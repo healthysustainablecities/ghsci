@@ -69,7 +69,7 @@ them from the `custom_areas` section and the methodology.
 | `feature_type_id` | `str` | — | always | The provisioned `custom_area` feature type. |
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region the areas are clipped to. |
 | `planar_area` | `bool` | `false` | — | Stamp `planar_area_km2` and `planar_area_crs` on each area, as `RegionLoader` stamps the region. Set under a methodology whose `region_area` is `planar`. |
-| `metric_crs` | `str \| None` | `None` | always (set by the resolver) | The project's metric CRS, in which the overlap widths (`file_overlaps`) and `planar_area` are measured, as the preview measures them; `None` (no metric CRS in the project) is an auto-picked UTM zone. |
+| `metric_crs` | `str \| None` | `None` | always (set by the resolver) | The project's metric CRS, in which the overlap widths (`file_overlaps`) and `planar_area` are measured, as the preview measures them; `None` (no metric CRS in the project) reads the run's from the region (`metric_crs`). |
 | `population_border_cells` | `"share" \| "whole"` | — | always (set by the resolver) | The methodology's `population_border_cells`. Under `share` each area stores its cells' shares (step 6); under `whole` it stores none, since the kernels share cells by planar area. |
 | `population_sha256` | `str \| None` | `None` | — | Under `share`, the digest of the raster the grid read in this apply, copied by `resolve_runtime_params` from the grid's run result (`source_content_sha256`); nothing is fetched or hashed. A param, so it is in the reuse key: the grid can store identical rows from a raster whose bytes changed. |
 
@@ -104,7 +104,7 @@ The single `derive` step:
 
 `file_overlaps` (`FILE_OVERLAPS_ATTRIBUTE`) is true on every area when some pair of the
 clipped areas overlaps (`overlapping_areas`): the polygonal part of the pair's intersection,
-projected to the metric CRS (`resolve_metric_crs`), has an area and a mean width
+projected to the metric CRS, has an area and a mean width
 `2 × area ÷ perimeter` (holes included) above `OVERLAP_MIN_WIDTH_M` (10 m). Pairs that
 only touch never count. A pair of identical areas (`shapely.equals`) always counts,
 however thin: geometry cannot tell them apart, so the seeded draw would depend on row

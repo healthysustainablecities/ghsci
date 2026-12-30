@@ -561,6 +561,11 @@ METRIC_CRS_ACCEPTED_MAX_ERROR: float = 0.04
 equal-area CRS for Las Palmas (EPSG:5635, 3.6 %)."""
 
 
+METRIC_CRS_REACH_M: float = 2000.0
+"""How far past the buffered region a metric CRS is measured: it covers the margins the
+steps add (the 500 m network guard, a 1 km heat cell, the 1.6 km vegetation search)."""
+
+
 class MetricCrsError(ValueError):
     """A configured metric CRS that cannot measure the region in true metres.
 
@@ -671,6 +676,22 @@ def check_metric_crs(
         f"{problem}. Use the local UTM zone {utm}, or clear metric_crs to "
         "auto-pick it.",
         suggested_crs=utm,
+    )
+
+
+def region_metric_crs(
+    region: Any, configured: str | None, *, buffer_m: float, accept_distortion: bool
+) -> tuple[str, float]:
+    """The run's metric CRS and its measured error: picked from the plain ``region``
+    (``resolve_metric_crs``), checked over the area the run computes on, the region with
+    its buffer and ``METRIC_CRS_REACH_M``. ``accept_distortion`` never applies to an
+    auto-picked zone. The region loader and the region preview both ask here, so they
+    refuse the same projections."""
+    crs = resolve_metric_crs(region, configured)
+    return crs, check_metric_crs(
+        crs,
+        measurement_domain(region, buffer_m + METRIC_CRS_REACH_M),
+        accept_distortion=accept_distortion and configured is not None,
     )
 
 
@@ -1037,6 +1058,7 @@ __all__ = [
     "to_4326_densified_many",
     "transform_densified",
     "VectorFeatures",
+    "region_metric_crs",
     "validate_metric_crs",
     "validate_lonlat_bounds",
 ]

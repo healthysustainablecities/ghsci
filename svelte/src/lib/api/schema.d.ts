@@ -4971,6 +4971,25 @@ export interface components {
             /** Password */
             password: string;
         };
+        /**
+         * MetricCRS
+         * @description The projected CRS a project measures in, and whether its distortion is accepted.
+         */
+        MetricCRS: {
+            /**
+             * Id
+             * @description Authority code, e.g. 'EPSG:5635'.
+             */
+            id: string;
+            /**
+             * Accept Distortion
+             * @description Measure in this projection although its distance error on the study area is over
+             *     0.5 %, up to 4 %: distances and areas are as the projection gives them. Only to
+             *     reproduce a study made in it.
+             * @default false
+             */
+            accept_distortion: boolean;
+        };
         /** MetricDistribution */
         MetricDistribution: {
             /** City Slug */
@@ -5944,7 +5963,7 @@ export interface components {
             /** Region */
             region: components["schemas"]["RegionFromFile"] | components["schemas"]["RegionFromPlace"] | components["schemas"]["RegionFromWKT"] | components["schemas"]["RegionFromGeoJSON"] | components["schemas"]["RegionFromBounds"];
             default_source_crs?: components["schemas"]["CRSReference"] | null;
-            buffer_crs?: components["schemas"]["CRSReference"] | null;
+            buffer_crs?: components["schemas"]["MetricCRS"] | null;
             /**
              * Derive Country Code
              * @default false
