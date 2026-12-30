@@ -467,6 +467,13 @@ test('asks nothing when the projection is automatic', async () => {
 	expect(projected()).toHaveLength(0);
 });
 
+test('asks nothing while there is no boundary', async () => {
+	projectStore.config.metric_crs = { id: 'EPSG:5635' };
+	await open();
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	expect(projected()).toHaveLength(0);
+});
+
 test('the outline preview never carries the projection', async () => {
 	projectStore.config.region = asRegion(TURIN);
 	projectStore.config.metric_crs = { id: 'EPSG:5635' };
