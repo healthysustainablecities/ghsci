@@ -6,7 +6,7 @@
 		MapSourceDataEvent,
 		StyleSpecification
 	} from 'maplibre-gl';
-	import { tick, type Snippet } from 'svelte';
+	import { setContext, tick, type Snippet } from 'svelte';
 	import { AttributionControl, MapLibre, NavigationControl } from 'svelte-maplibre-gl';
 	// MapLibre 6 runs its worker from a separate module; this points it at the
 	// bundled copy, so the CSP needs no blob: worker.
@@ -23,6 +23,7 @@
 	import {
 		BASEMAP_CONFIG,
 		BASEMAP_ORIGIN,
+		DARK_BASEMAP,
 		defaultBasemapStyleFor,
 		OPENFREEMAP_STYLES
 	} from './basemap';
@@ -131,6 +132,13 @@
 	// keeps it across theme flips.
 	let userStyle = $state<string | null>(null);
 	const activeStyle = $derived(userStyle ?? defaultBasemapStyleFor(themeStore.resolved).url);
+	// For the children: which basemap they draw on is the reader's to pick.
+	const shownStyle = $derived(
+		userStyle
+			? OPENFREEMAP_STYLES.find((style) => style.url === userStyle)
+			: defaultBasemapStyleFor(themeStore.resolved)
+	);
+	setContext(DARK_BASEMAP, () => shownStyle?.id === 'dark');
 	// Asked for again by way of an empty one: MapLibre applies only what differs, so the
 	// same style alone would fetch nothing. The app's layers stay through both.
 	const NO_BASEMAP: StyleSpecification = { version: 8, sources: {}, layers: [] };
