@@ -60,6 +60,7 @@
 		showFitControl = false,
 		onFit,
 		controlsSide = 'left',
+		controlsTop = null,
 		showStyleControl = false,
 		showNavigationControl = false,
 		viewControl = true,
@@ -99,6 +100,8 @@
 		onFit?: () => void;
 		/** The edge the control group stands at, clear of anything over the map. */
 		controlsSide?: 'left' | 'right';
+		/** How far down that edge, in px, on a map whose foot is covered; null: the middle. */
+		controlsTop?: number | null;
 		showStyleControl?: boolean;
 		/** MapLibre's zoom and compass buttons, beside the credit. An interactive map
 		 *  only; its keyboard handler (arrows pan, + and − zoom) is on either way. */
@@ -400,13 +403,19 @@
 	{#if showFitControl || showMapDisplay || controls}
 		<div
 			class={cn(
-				'absolute top-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-y-1/2 items-center gap-2 sm:max-w-none',
+				'absolute z-10 flex max-w-[calc(100%-1.5rem)] items-center gap-2 sm:max-w-none',
+				controlsTop === null && 'top-1/2 -translate-y-1/2',
 				controlsSide === 'left' ? 'left-3' : 'right-3'
 			)}
+			style:top={controlsTop === null ? undefined : `${controlsTop}px`}
 			aria-label={m.map_controls()}
 		>
 			<div
-				class="border-border bg-popover/95 text-popover-foreground flex flex-col items-center gap-1 rounded-lg border p-1 shadow-xl shadow-black/30 backdrop-blur"
+				class={[
+					'border-border bg-popover/95 text-popover-foreground flex flex-col items-center gap-1 rounded-lg border p-1 shadow-xl shadow-black/30 backdrop-blur',
+					// A phone on its side has no height for a column over a covered foot.
+					controlsTop !== null && '[@media(height<30rem)_and_(width>=30rem)]:flex-row'
+				]}
 			>
 				{#if showFitControl}
 					<Button

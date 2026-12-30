@@ -1,3 +1,4 @@
+import { createRawSnippet } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import { afterAll, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -322,4 +323,89 @@ test('names the grid a map is measured on, without being opened', async () => {
 	const scale = walkingScale(2000);
 	const screen = await render(GraduatedLegend, { ...NAMED, scale, gridNote });
 	await expect.element(screen.getByText(gridNote)).toBeVisible();
+});
+
+const PHONE = {
+	about: ABOUT,
+	opacity: 0.8,
+	gridNote: 'Measured on the grid of the method.',
+	reference: 'Whole city: 50',
+	benchmark: 50
+};
+
+test('a phone’s sheet: the colour key alone, and Details opens the rest under it', async () => {
+	const [onOpacity, onToggleVisible, onExpanded] = [vi.fn(), vi.fn(), vi.fn()];
+	const lead = createRawSnippet(() => ({ render: () => '<p>Half of residents.</p>' }));
+	const given = { scale: scaleOf(), ...NAMED, ...PHONE, layout: 'sheet' as const, lead };
+	const screen = await render(GraduatedLegend, {
+		...given,
+		onOpacity,
+		onToggleVisible,
+		onExpanded
+	});
+	await expect.element(screen.getByText('Walkability', { exact: true })).toBeVisible();
+	expect(texts(screen, '[data-legend-limit]').length).toBeGreaterThan(2);
+	expect(texts(screen, 'button')).toEqual(['Details']);
+	const rest = [
+		'Half of residents.',
+		RULE,
+		PHONE.gridNote,
+		PHONE.reference,
+		/^Benchmark/,
+		/^Unit x/
+	];
+	for (const text of rest) expect(screen.getByText(text).query()).toBeNull();
+	// Closed, a screen reader still reads the classes.
+	const table = screen.getByRole('table', { name: 'Walkability by class' });
+	expect(table.element().closest('.sr-only')).not.toBeNull();
+
+	const details = screen.getByRole('button', { name: 'Details' });
+	await expect.element(details).toHaveAttribute('aria-expanded', 'false');
+	await details.click();
+	expect(onExpanded).toHaveBeenCalledExactlyOnceWith(true);
+	const close = screen.getByRole('button', { name: 'Close' });
+	await expect.element(close).toHaveAttribute('aria-expanded', 'true');
+	for (const text of rest) await expect.element(screen.getByText(text)).toBeVisible();
+	expect(table.element().closest('.sr-only')).toBeNull();
+	await expect.element(screen.getByRole('slider', { name: 'Layer opacity' })).toBeInTheDocument();
+	const shown = screen.getByRole('switch', { name: 'Show on the map' });
+	await expect.element(shown).toBeChecked();
+	await shown.click();
+	expect(onToggleVisible).toHaveBeenCalledOnce();
+
+	await close.click();
+	expect(onExpanded).toHaveBeenLastCalledWith(false);
+	expect(screen.getByText(RULE).query()).toBeNull();
+});
+
+test('a phone’s row: the title, the bar and its two end limits; it opens the whole legend', async () => {
+	const screen = await render(GraduatedLegend, { ...WALK, about: ABOUT, layout: 'row' });
+	const row = screen.getByRole('button', { name: WALK.title });
+	await expect.element(row).toHaveAttribute('aria-expanded', 'false');
+	expect(row.element().textContent!.replace(/\s+/g, ' ').trim()).toBe(`${WALK.title} 0 >2`);
+	expect(texts(screen, '[data-legend-limit]')).toEqual([]);
+	const table = screen.getByRole('table', { name: 'Walk to the nearest bar by class' });
+	expect(table.element().closest('.sr-only')).not.toBeNull();
+
+	await row.click();
+	await expect.element(row).toHaveAttribute('aria-expanded', 'true');
+	expect(texts(screen, '[data-legend-limit]')).toEqual(['0', '0.25', '0.5', '1', '1.5', '2', '>2']);
+	expect(table.element().closest('.sr-only')).toBeNull();
+	await expect.element(screen.getByText(ABOUT.summary)).toBeVisible();
+	// It cannot switch a layer it was given no say over.
+	expect(screen.getByRole('switch').query()).toBeNull();
+});
+
+test('a map of yes and no keeps its two words as the key on a phone', async () => {
+	const scale = yesNoScale(() => RAMP, { yes: 'Most vulnerable', no: 'Other areas' });
+	const screen = await render(GraduatedLegend, { scale, ...NAMED, layout: 'sheet' });
+	expect(texts(screen, 'span.truncate')).toEqual(['Most vulnerable', 'Other areas']);
+	const table = screen.getByRole('table', { name: 'Walkability by class' });
+	expect(table.element().closest('.sr-only')).not.toBeNull();
+	await screen.getByRole('button', { name: 'Details' }).click();
+	expect(table.element().closest('.sr-only')).toBeNull();
+	await screen.rerender({ layout: 'row' });
+	expect(texts(screen, 'button')[0].replace(/\s+/g, ' ')).toBe(
+		'Walkability Other areas Most vulnerable'
+	);
 });

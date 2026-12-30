@@ -8,6 +8,7 @@
 	// on the page. A raster that is not to be had is a line of text in the legend's place.
 	import type { Geometry } from 'geojson';
 	import type { PaddingOptions } from 'maplibre-gl';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { lastFailure } from '#lib/api/lastFailure.svelte.js';
 	import { useRasterTileJson } from '#lib/api/layers.js';
 	import { resultClassesQuery } from '#lib/api/results.js';
@@ -16,7 +17,7 @@
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { formatHeadline } from '#lib/utils.js';
+	import { formatHeadline, PHONE_LAYOUT } from '#lib/utils.js';
 	import type { MapFrame, MapRaster } from './profileMap.js';
 	import { formatOf, scaleFor, type MeasureMap } from './topics.js';
 
@@ -50,6 +51,10 @@
 		/** The profile's card is beside the legend, not under the map. */
 		wide?: boolean;
 	} = $props();
+
+	const phone = new MediaQuery(PHONE_LAYOUT, false);
+	/** On a phone the legend is one line under the map, and opens in place. */
+	const row = $derived(phone.current && !wide);
 
 	// A city where no point reached the destination has only its no-result squares.
 	// One kept from an earlier visit waits for the server to say it still stands.
@@ -149,12 +154,28 @@
 			 under the address search however short the map is. -->
 		<div
 			data-testid="profile-legend"
-			class="bg-card text-card-foreground border-t px-4 py-2 md:absolute md:bottom-3.5 md:left-14 md:z-10 md:max-h-[calc(100%-4.25rem)] md:w-60 md:overflow-y-auto md:rounded-lg md:border md:p-2.5 md:shadow-sm"
+			class={[
+				'bg-card text-card-foreground border-t px-4',
+				!row && 'py-2',
+				'md:absolute md:bottom-3.5 md:left-14 md:z-10 md:max-h-[calc(100%-4.25rem)] md:w-60 md:overflow-y-auto md:rounded-lg md:border md:p-2.5 md:shadow-sm'
+			]}
 		>
 			{#if missing}
-				<p class="text-muted-foreground text-xs">{missing}</p>
+				<p class={['text-muted-foreground text-xs', row && 'flex min-h-11 items-center']}>
+					{missing}
+				</p>
 			{:else if shown}
-				<GraduatedLegend {...shown.legend} scale={shown.scale} {...counted} />
+				<GraduatedLegend
+					{...shown.legend}
+					scale={shown.scale}
+					{...counted}
+					layout={row ? 'row' : 'card'}
+				/>
+			{:else if row}
+				<div class="flex h-11 items-center gap-2.5">
+					<p class="text-muted-foreground min-w-0 truncate text-xs">{measure.title}</p>
+					<Skeleton class="h-2 min-w-28 flex-1" />
+				</div>
 			{:else}
 				<p class="text-xs font-semibold">{measure.title}</p>
 				<Skeleton class="mt-1.5 h-6" />

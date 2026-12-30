@@ -14,5 +14,13 @@
 </script>
 
 <DeferredComponent load={loadLegend} {props} failureTitle={m.legend_load_failed()}>
-	{#snippet pending()}<Skeleton class="h-16 w-full rounded-md" />{/snippet}
+	<!-- On a phone, as high as the closed legend: what stands above it stays. -->
+	{#snippet pending()}
+		<Skeleton
+			class={[
+				'w-full rounded-md',
+				{ card: 'h-16', sheet: 'h-19.5', row: 'h-11' }[props.layout ?? 'card']
+			]}
+		/>
+	{/snippet}
 </DeferredComponent>

@@ -47,6 +47,7 @@
 		manifestVersion = null,
 		areas = null,
 		layerOpacity = 1,
+		cover = null,
 		controls
 	}: {
 		projectId: string;
@@ -86,9 +87,25 @@
 		areas?: AreaFrame | null;
 		/** The reader's opacity for the indicator surface, 0.1–1 (the legend's ◐). */
 		layerOpacity?: number;
+		/** On a phone, how much of the map the page covers at the top and the foot, in px:
+		 *  the study area is framed between them. Null: nothing. */
+		cover?: { top: number; bottom: number } | null;
 		/** Extra buttons in the map's control group (the layers control). */
 		controls?: Snippet;
 	} = $props();
+
+	/** Room around the study area on a phone; a wider map has the camera's own. */
+	const PHONE_MARGIN = 24;
+	const framing = $derived(
+		cover && {
+			padding: {
+				top: cover.top + PHONE_MARGIN,
+				bottom: cover.bottom + PHONE_MARGIN,
+				left: PHONE_MARGIN,
+				right: PHONE_MARGIN
+			}
+		}
+	);
 
 	// The key the tooltip reads the hovered value from.
 	const ATTR = 'v';
@@ -206,6 +223,10 @@
 	showStyleControl
 	showNavigationControl
 	controlsSide="right"
+	controlsTop={cover && cover.top + 8}
+	attributionPosition={cover ? 'bottom-left' : 'bottom-right'}
+	autoFitOptions={framing ?? undefined}
+	fitOptions={framing ?? undefined}
 	{controls}
 >
 	<!-- Where a raster input goes in the draw order. A layer switched on later is

@@ -121,43 +121,50 @@ test('the arrow keys change the view and keep the focus on the choice', async ()
 	await expect.element(screen.getByRole('radio', { name: 'Within' })).toHaveFocus();
 });
 
-test('on a phone the switch stands above the slider or the chart, in a bar of one height', async () => {
+test('in a phone’s sheet: the switch and the stepper on one row, the slider with the details', async () => {
 	await page.viewport(375, 812);
-	const given = {
-		...props('within'),
-		access: { ...answered('within'), value: 2000 },
-		// Where the page puts it: clear of the map's buttons.
-		class: 'max-sm:top-16 max-sm:right-14 max-sm:left-3'
-	};
+	const given = { ...props('within'), access: { ...answered('within'), value: 2000 }, sheet: true };
 	const screen = await render(AccessDistanceControl, given);
+	(screen.container as HTMLElement).style.width = '347px';
 	const box = (selector: string) =>
 		document.querySelector<HTMLElement>(selector)!.getBoundingClientRect();
-	/** The bar's height, and where the switch stands in it, above `content`. */
-	async function measured(content: string) {
-		await expect.element(screen.getByRole('radio', { name: 'Distance' })).toBeVisible();
-		await expect.poll(() => document.querySelector(content)).not.toBeNull();
-		const bar = document.querySelector<HTMLElement>('[data-slot]')!;
-		const show = box('[role="radiogroup"]');
-		expect.soft(show.bottom).toBeLessThanOrEqual(box(content).top);
-		expect.soft(bar.getBoundingClientRect().right).toBeLessThanOrEqual(375 - 56);
-		expect.soft(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
-		expect.soft(bar.scrollHeight).toBeLessThanOrEqual(bar.clientHeight);
-		return { height: bar.getBoundingClientRect().height, left: show.left, top: show.top };
-	}
-	const within = await measured('[data-slot="slider"]');
-	// 38 steps of 50 m: about 4 px each, for a finger.
-	expect.soft(box('[data-slot="slider"]').width).toBeGreaterThanOrEqual(150);
-	await expect.element(screen.getByText('2,000 m', { exact: true })).toBeVisible();
-	await expect.element(screen.getByRole('button', { name: '80.5%' })).toBeVisible();
+	const show = screen.getByRole('radiogroup', { name: 'Show' });
+	await expect.element(show.getByRole('radio', { name: 'Within' })).toBeChecked();
+	const stepper = screen.getByRole('group', { name: 'Walking distance: 2,000 m' });
+	await expect.element(stepper.getByText('2,000 m', { exact: true })).toBeVisible();
+	const [within, distance] = show
+		.getByRole('radio')
+		.elements()
+		.map((one) => one.getBoundingClientRect());
+	expect(within.height).toBeGreaterThanOrEqual(44);
+	expect(within.width).toBeCloseTo(distance.width, 0);
+	expect(stepper.element().getBoundingClientRect().top).toBeCloseTo(within.top, 0);
+	expect(stepper.element().getBoundingClientRect().right).toBeLessThanOrEqual(347);
+	expect(document.querySelector('[data-slot="map-range-control"]')!.clientHeight).toBe(44);
+	// The sheet says the figure.
+	expect(screen.getByText('80.5%').query()).toBeNull();
+	expect(screen.getByRole('slider').query()).toBeNull();
 
-	await screen.rerender({ ...given, ...props('distance') });
-	expect.soft(await measured('[role="img"]')).toEqual(within);
-	// The last limit under the bars stays inside the bar.
-	const ends = [...document.querySelectorAll('[data-end]')];
-	expect(ends).toHaveLength(2);
-	expect
-		.soft(ends[1].getBoundingClientRect().right)
-		.toBeLessThan(box('[data-slot="access-distance"]').right);
+	await screen.rerender({ open: true });
+	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '2000');
+	expect(box('[data-slot="slider"]').height).toBeGreaterThanOrEqual(44);
+	expect(box('[data-slot="slider"]').top).toBeGreaterThanOrEqual(within.bottom);
+	// At its end the thumb stays in the sheet.
+	expect(box('[role="slider"]').right).toBeLessThanOrEqual(347);
+});
+
+test('in a phone’s sheet Distance keeps the row’s height, and its chart comes with the details', async () => {
+	await page.viewport(375, 812);
+	const screen = await render(AccessDistanceControl, { ...props('distance'), sheet: true });
+	await expect.element(screen.getByRole('radio', { name: 'Distance' })).toBeChecked();
+	expect(document.querySelector('[data-slot="access-distance"]')!.clientHeight).toBe(44);
+	expect(screen.getByRole('button').elements()).toEqual([]);
+	expect(document.querySelector('[data-bar]')).toBeNull();
+	await screen.rerender({ open: true });
+	await expect
+		.element(screen.getByRole('table', { name: 'Walk to the nearest bar' }))
+		.toBeInTheDocument();
+	expect(document.querySelectorAll('[data-bar]')).toHaveLength(17);
 });
 
 test('from 640 px up the bar is one line', async () => {
@@ -174,9 +181,9 @@ test('from 640 px up the bar is one line', async () => {
 	}
 });
 
-test('on a phone, a button moves the distance one step', async () => {
+test('in a phone’s sheet a button moves the distance one step, and the slider with it', async () => {
 	await page.viewport(375, 812);
-	const given = props('within');
+	const given = { ...props('within'), sheet: true, open: true };
 	const screen = await render(AccessDistanceControl, given);
 	await screen.getByRole('button', { name: '50 m more' }).click();
 	expect(given.access.set).toHaveBeenLastCalledWith(550);
@@ -189,6 +196,7 @@ test('the step buttons stop at the ends of the slider', async () => {
 	await page.viewport(375, 812);
 	const at = (value: number) => ({
 		...props('within'),
+		sheet: true,
 		access: { ...answered('within'), value } as AccessController
 	});
 	const screen = await render(AccessDistanceControl, at(100));

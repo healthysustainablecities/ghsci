@@ -4,9 +4,9 @@ import '../../../app.css';
 import type { ComponentProps } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import { expect, onTestFinished, test } from 'vitest';
-import { cdp, page } from 'vitest/browser';
+import { cdp } from 'vitest/browser';
 import GraduatedLegend from './GraduatedLegend.svelte';
-import { kilometres, kilometresText, walkingScale } from '#lib/choropleth/index.js';
+import { kilometres, kilometresText, walkingScale, yesNoScale } from '#lib/choropleth/index.js';
 
 /** The legend with every button it can have, in the analysis page's card. */
 async function open(
@@ -126,18 +126,31 @@ test('on a touch screen the Overview’s button stays beside a short title, Clas
 	}
 });
 
-test('on a touch screen a layer’s buttons are one Layer menu, and the title keeps its room', async () => {
-	await touchScreen();
-	const screen = await open('Residents within 1,500 m (%)');
-	const buttons = screen.getByRole('button').elements();
-	// The classes open from their word under the bar, on every screen.
-	expect(buttons.map((one) => one.textContent!.trim())).toEqual(['Layer', 'Classes']);
-	expect(box(buttons[0]).width).toBeGreaterThanOrEqual(43.9);
-	expect(box(buttons[0]).height).toBeGreaterThanOrEqual(43.9);
-	expect(box(buttons[0]).right).toBeLessThanOrEqual(box(screen.container).right);
-	const title = screen.getByText('Residents within 1,500 m (%)', { exact: true }).element();
-	// At most two lines, which add nothing to the button's height.
-	expect(box(title).height).toBeLessThan(44);
-	await screen.getByRole('button', { name: 'Layer' }).click();
-	expect(page.getByRole('menuitem').elements()).toHaveLength(3);
+test.each([
+	['its key over its title and one button', 'sheet', 78],
+	['one line', 'row', 44]
+] as const)('on a phone the closed legend is %s, and opens in place', async (_, layout, height) => {
+	const title = 'Neighbourhood population density relative to 25 cities (relative score)';
+	const screen = await open(title, { layout, onToggleVisible: () => {} });
+	const root = screen.container as HTMLElement;
+	root.className = 'relative w-94 overflow-x-auto px-3.5';
+	expect(box(root).height).toBe(height);
+	expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth);
+	const button = screen.getByRole('button').element();
+	expect(screen.getByRole('button').elements()).toHaveLength(1);
+	expect(box(button).height).toBeGreaterThanOrEqual(44);
+	const at = box(button).top;
+	await screen.getByRole('button').click();
+	await expect.element(screen.getByTestId('legend-about')).toBeVisible();
+	expect(box(button).top).toBe(at);
+	expect(box(root).height).toBeGreaterThan(height + 100);
+	expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth);
+});
+
+test('on a phone a map of yes and no is as high as one with a bar', async () => {
+	const scale = yesNoScale(() => ['#111111', '#eeeeee'], { yes: 'Most vulnerable', no: 'Other' });
+	const screen = await open('Heat vulnerability', { layout: 'sheet', scale });
+	(screen.container as HTMLElement).className = 'w-87';
+	expect(box(screen.container).height).toBe(78);
+	await expect.element(screen.getByText('Most vulnerable').first()).toBeVisible();
 });

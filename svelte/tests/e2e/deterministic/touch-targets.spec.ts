@@ -5,6 +5,7 @@ import {
 	installArtifactFixture
 } from './artifact-fixtures';
 import { expect, test } from './fixtures';
+import { pixelsAt, preserveDrawing } from './painted-map';
 
 // On a touch screen every button is at least 44 px each way (ui/button), and the page
 // still fits the phone. A link in a sentence keeps the sentence's height.
@@ -80,58 +81,26 @@ test('the run panel is big enough to touch, and fits the phone', async ({ page }
 	);
 });
 
-test("the access map's switch and its legend's buttons are big enough to touch", async ({
-	page
-}) => {
+/** The Analysis page with a walk on the map, settled. */
+async function openWalk(page: Page, query = '') {
 	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
-	await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
-	const legend = page.getByTestId('results-legend');
-	const show = page.getByRole('radiogroup', { name: 'Show' });
-	// The system's font decides how wide the words are: a narrow one leaves the least room.
-	await page.addStyleTag({
-		content: '* { font-family: "Arial Narrow", Arial, sans-serif !important }'
-	});
+	await page.goto(`${PROJECT}/analysis?metric=healthcare_access${query}`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+	await page.waitForLoadState('networkidle');
+	return page.getByTestId('analysis-sheet');
+}
+
+test("the sheet's row of the distance is big enough to touch, in both views", async ({ page }) => {
+	const sheet = await openWalk(page);
+	const show = sheet.getByRole('radiogroup', { name: 'Show' });
 	for (const view of ['Within', 'Distance']) {
 		await show.getByRole('radio', { name: view }).tap();
 		await expect(show.getByRole('radio', { name: view })).toBeChecked();
-		// One menu for about, hide and opacity, and the word that opens the classes.
-		await expect(legend.getByRole('button')).toHaveCount(2);
-		// The word keeps its size: a touch reaches above and below it.
-		const reach = await legend
-			.getByRole('button', { name: 'Classes' })
-			.evaluate(
-				(word) =>
-					word.getBoundingClientRect().height -
-					2 * parseFloat(getComputedStyle(word, '::after').top)
-			);
-		expect(reach).toBeGreaterThanOrEqual(44);
-		await legend.getByRole('button', { name: 'Layer' }).tap();
-		const items = page.getByRole('menu').getByRole('menuitem');
-		await expect(items).toHaveCount(3);
-		expect(await tooSmall(items)).toEqual([]);
-		await page.keyboard.press('Escape');
-		await expect(items).toHaveCount(0);
-		// The two words keep their size: a touch reaches around them instead.
-		const reached = await show.getByRole('radio').evaluateAll((words) =>
-			words.map((word) => {
-				const { x, y, width, height } = word.getBoundingClientRect();
-				const [cx, cy] = [x + width / 2, y + height / 2];
-				/** How far from the centre a touch still lands on the word. */
-				const reach = (dx: number, dy: number) => {
-					let far = 0;
-					const at = (d: number) => document.elementFromPoint(cx + dx * d, cy + dy * d);
-					while (word.contains(at(far + 0.5))) far += 0.5;
-					return far;
-				};
-				return {
-					word: word.textContent!.trim(),
-					width: reach(-1, 0) + reach(1, 0),
-					height: reach(0, -1) + reach(0, 1)
-				};
-			})
-		);
-		expect(reached).toHaveLength(2);
-		expect(reached.filter(({ width, height }) => width < 43.9 || height < 43.9)).toEqual([]);
+		expect(await tooSmall(show.getByRole('radio'))).toEqual([]);
+		const buttons = sheet.getByRole('button');
+		await expect(buttons).toHaveCount(view === 'Within' ? 3 : 1);
+		expect(await tooSmall(buttons)).toEqual([]);
 	}
 });
 
@@ -151,144 +120,123 @@ test('the lines of the indicator list are big enough to touch, and fit the phone
 	expect(wide).toEqual([]);
 });
 
-/** With the legend's classes open, the map's buttons can be pressed, touch no other
- *  control, and open what they open whole. */
-async function buttonsStayFree(page: Page, width: number, height: number) {
-	// Searched past the last limit: the legend then has its longest notes.
-	await installArtifactFixture(page, {
-		...ARTIFACT_SCENARIOS.current,
-		walkingAccess: true,
-		searchLimit: 3000
-	});
-	await page.setViewportSize({ width, height });
-	await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
-	const legend = page.getByTestId('results-legend');
-	await expect(legend.getByText('Walking distance (km)', { exact: true })).toBeVisible();
-	await legend.getByRole('button', { name: 'Classes' }).click();
-	await expect(legend.getByRole('row')).toHaveCount(7);
-	await expect(legend.getByText(/the search limit/)).toBeVisible();
-	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
-
-	const group = page.locator('[aria-label="Map controls"]');
-	await expect(group.getByRole('button')).toHaveCount(3);
-	const covered = await group.getByRole('button').evaluateAll((all) =>
-		all.flatMap((one) => {
-			const { x, y, width, height } = one.getBoundingClientRect();
-			const hit = document.elementFromPoint(x + width / 2, y + height / 2);
-			return one.contains(hit) ? [] : [one.getAttribute('aria-label')];
-		})
-	);
-	expect(covered).toEqual([]);
-
-	const at = (await group.boundingBox())!;
-	const zoom = page.locator('.maplibregl-ctrl-group');
-	for (const other of [zoom, page.locator('[data-slot="access-distance"]')]) {
-		const box = (await other.boundingBox())!;
-		const apart =
-			at.x + at.width < box.x ||
-			box.x + box.width < at.x ||
-			at.y + at.height < box.y ||
-			box.y + box.height < at.y;
-		expect(apart, `${JSON.stringify(at)} and ${JSON.stringify(box)}`).toBe(true);
-	}
-
-	await group.getByRole('button', { name: 'Input layers' }).click();
-	const layers = page.locator('[data-slot="popover-content"]');
-	await expect(layers.getByRole('checkbox').first()).toBeVisible();
-	await expect(layers).toBeInViewport({ ratio: 1 });
-	await page.keyboard.press('Escape');
-	await expect(layers).toHaveCount(0);
-	await group.getByRole('button', { name: 'Map display' }).click();
-	await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
-}
+const apart = (a: Box, b: Box) =>
+	a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+type Box = { x: number; y: number; width: number; height: number };
 
 for (const [width, height] of [
 	[375, 667],
-	[320, 667]
+	[320, 568],
+	[768, 700],
+	[812, 375]
 ])
-	test(`the map's buttons stay free of the open legend: ${width} px wide`, async ({ page }) => {
-		await buttonsStayFree(page, width, height);
+	test(`at rest the sheet, the map's buttons and its credits stand apart: ${width} x ${height}`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width, height });
+		const sheet = await openWalk(page);
+		const parts = {
+			sheet,
+			buttons: page.locator('[aria-label="Map controls"] > div'),
+			compass: page.getByRole('button', { name: /reset north/ }),
+			credits: page.locator('.maplibregl-ctrl-attrib-button')
+		};
+		const boxes: [string, Box][] = [];
+		for (const [name, one] of Object.entries(parts)) {
+			await expect(one).toBeInViewport({ ratio: 1 });
+			boxes.push([name, (await one.boundingBox())!]);
+		}
+		for (const [i, [name, box]] of boxes.entries())
+			for (const [other, second] of boxes.slice(i + 1))
+				expect(apart(box, second), `${name} and ${other}`).toBe(true);
+		// The key shows whole, with nothing over it.
+		await expect(sheet.getByTestId('legend-bar')).toBeInViewport({ ratio: 1 });
+		expect(await tooSmall(sheet.locator('button:visible'))).toEqual([]);
+
+		const group = page.locator('[aria-label="Map controls"]');
+		await group.getByRole('button', { name: 'Input layers' }).click();
+		const layers = page.locator('[data-slot="popover-content"]');
+		await expect(layers.getByRole('checkbox').first()).toBeVisible();
+		await expect(layers).toBeInViewport({ ratio: 1 });
+		await page.keyboard.press('Escape');
+		await expect(layers).toHaveCount(0);
+		await group.getByRole('button', { name: 'Map display' }).click();
+		await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
 	});
 
 test.describe('with a mouse', () => {
-	test.use({ hasTouch: false, isMobile: false });
+	test.use({ hasTouch: false, isMobile: false, viewport: { width: 1280, height: 720 } });
 	test("the map's buttons stay free of the open legend: 1280 x 720", async ({ page }) => {
-		await buttonsStayFree(page, 1280, 720);
+		// Searched past the last limit: the legend then has its longest notes.
+		await installArtifactFixture(page, {
+			...ARTIFACT_SCENARIOS.current,
+			walkingAccess: true,
+			searchLimit: 3000
+		});
+		await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
+		const legend = page.getByTestId('results-legend');
+		await expect(legend.getByText('Walking distance (km)', { exact: true })).toBeVisible();
+		await legend.getByRole('button', { name: 'Classes' }).click();
+		await expect(legend.getByRole('row')).toHaveCount(7);
+		await expect(legend.getByText(/the search limit/)).toBeVisible();
+		await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+		await expect(page.getByTestId('analysis-sheet')).toHaveCount(0);
+
+		const group = (await page.locator('[aria-label="Map controls"]').boundingBox())!;
+		for (const other of [
+			legend,
+			page.locator('.maplibregl-ctrl-group'),
+			page.locator('[data-slot="access-distance"]')
+		])
+			expect(apart(group, (await other.boundingBox())!)).toBe(true);
+	});
+
+	test('the small chart of the walks leaves room above its tallest bar', async ({ page }) => {
+		await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+		await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
+		const pill = page.locator('[data-slot="access-distance"]');
+		await expect(pill.locator('[data-bar]').first()).toBeAttached();
+		const { room, height } = await pill.evaluate((bar) => {
+			const { top, height } = bar.getBoundingClientRect();
+			const tops = [...bar.querySelectorAll('[data-bar]')].map(
+				(one) => one.getBoundingClientRect().top
+			);
+			return { room: Math.min(...tops) - top, height };
+		});
+		expect(height).toBe(40);
+		expect(room).toBeGreaterThanOrEqual(4);
 	});
 });
 
-test('the small chart of the walks leaves room above its tallest bar', async ({ page }) => {
-	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
-	await page.goto(`${PROJECT}/analysis?metric=healthcare_access&view=distance`);
-	const pill = page.locator('[data-slot="access-distance"]');
-	await expect(pill.locator('[data-bar]').first()).toBeAttached();
-	const { room, height } = await pill.evaluate((bar) => {
-		const { top, height } = bar.getBoundingClientRect();
-		const tops = [...bar.querySelectorAll('[data-bar]')].map(
-			(one) => one.getBoundingClientRect().top
-		);
-		return { room: Math.min(...tops) - top, height };
-	});
-	// On a phone the switch has a line of its own above the chart.
-	expect(height).toBe(88);
-	expect(room).toBeGreaterThanOrEqual(4);
-});
-
-test('the walking distance has a 28 px thumb in a 44 px row, between two buttons', async ({
-	page
-}) => {
-	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
-	await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
-	const bar = page.locator('[data-slot="map-range-control"]');
-	const thumb = (await bar.getByRole('slider').boundingBox())!;
-	expect(thumb.width).toBeGreaterThanOrEqual(28);
-	expect(thumb.height).toBeGreaterThanOrEqual(28);
-	const row = (await bar.locator('[data-slot="slider"]').boundingBox())!;
-	expect(row.height).toBeGreaterThanOrEqual(44);
-	const steps = bar.getByRole('button', { name: /^50 m (less|more)$/ });
-	await expect(steps).toHaveCount(2);
-	expect(await tooSmall(steps)).toEqual([]);
-});
-
-test('a touch screen wider than a phone has the step buttons too', async ({ page }) => {
-	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
-	await page.setViewportSize({ width: 768, height: 700 });
-	await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
-	const bar = page.locator('[data-slot="map-range-control"]');
-	const steps = bar.getByRole('button', { name: /^50 m (less|more)$/ });
-	await expect(steps).toHaveCount(2);
-	expect(await tooSmall(steps)).toEqual([]);
-	expect((await bar.getByRole('slider').boundingBox())!.width).toBeGreaterThanOrEqual(28);
-});
-
-for (const [width, height, touch, inLegend] of [
-	[375, 667, true, true],
-	[768, 700, true, true],
-	[375, 667, false, true],
-	[1280, 720, false, false]
+for (const [width, height, touch] of [
+	[375, 667, true],
+	[768, 700, true],
+	[375, 667, false],
+	[1280, 720, false]
 ] as const)
 	test.describe(`${width} px, ${touch ? 'touch' : 'mouse'}`, () => {
 		test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
-		test('says the headline figure once', async ({ page }) => {
+		const phone = touch || width < 640;
+		test('says the headline figure once: on a phone with the details', async ({ page }) => {
 			await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
 			await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
-			const sentence = page.getByTestId('results-legend').getByTestId('legend-headline');
-			await expect(sentence).toHaveText(/% of residents live within/);
+			await expect(page.getByTestId('results-legend')).toBeVisible();
+			await expect(page.getByTestId('analysis-sheet')).toHaveCount(phone ? 1 : 0);
+			const sentence = page.getByTestId('legend-headline');
 			const figure = page
 				.locator('[data-slot="map-range-control"]')
 				.getByRole('button', { name: /^[\d.]+%$/ });
-			await expect(sentence).toBeVisible({ visible: inLegend });
-			await expect(figure).toBeVisible({ visible: !inLegend });
+			if (!phone) await expect(figure).toBeVisible();
+			else await page.getByRole('button', { name: 'Details', exact: true }).click();
+			await expect(sentence).toHaveCount(phone ? 1 : 0);
+			await expect(figure).toHaveCount(phone ? 0 : 1);
+			if (phone) await expect(sentence).toHaveText(/% of residents live within/);
 		});
 	});
 
-test("what the map says stands below the access map's bar", async ({ page }) => {
-	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
+test('what the map says stands clear of its buttons and of the sheet', async ({ page }) => {
 	await page.setViewportSize({ width: 375, height: 667 });
-	await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
-	const slider = page.getByRole('slider', { name: /^Walking distance/ });
-	await expect(slider).toBeVisible();
-	await page.waitForLoadState('networkidle');
+	const sheet = await openWalk(page);
 	// Another distance, whose raster is not written yet.
 	const answer = await page.evaluate(
 		async (address) => (await fetch(address)).json(),
@@ -297,10 +245,62 @@ test("what the map says stands below the access map's bar", async ({ page }) => 
 	await page.route(/\/access\/healthcare\/view/, (route) =>
 		route.fulfill({ json: { ...answer, exploratory: true, raster_key: null } })
 	);
-	await slider.press('ArrowRight');
+	await sheet.getByRole('button', { name: '50 m more' }).tap();
 	const said = (await page.getByTestId('map-blocked').boundingBox())!;
-	const bar = (await page.locator('[data-slot="map-range-control"]').boundingBox())!;
-	expect(said.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+	for (const other of [sheet, page.locator('[aria-label="Map controls"] > div')])
+		expect(apart(said, (await other.boundingBox())!)).toBe(true);
+	const picker = page.getByRole('button', { name: 'Access to healthcare', exact: true });
+	expect(apart(said, (await picker.boundingBox())!)).toBe(true);
+});
+
+for (const [width, height] of [
+	[390, 844],
+	[375, 667]
+])
+	test(`the city is framed between the picker and the sheet: ${width} x ${height}`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width, height });
+		await preserveDrawing(page);
+		const sheet = await openWalk(page);
+		const canvas = (await page.locator('canvas.maplibregl-canvas').boundingBox())!;
+		const rows = Array.from({ length: Math.floor(canvas.height / 4) }, (_, i) => canvas.y + 4 * i);
+		const columns = Array.from({ length: 9 }, (_, i) => canvas.x + ((i + 0.5) * canvas.width) / 9);
+		/** The heights at which the map has painted anything: the basemap here is empty. */
+		const painted = async () => {
+			const points = rows.flatMap((y) => columns.map((x) => ({ x, y })));
+			const pixels = await pixelsAt(page, points);
+			return points.filter((_, i) => pixels[i][3] > 0).map(({ y }) => y);
+		};
+		await expect.poll(async () => (await painted()).length).toBeGreaterThan(0);
+		const heights = await painted();
+		const picker = (await page
+			.getByRole('button', { name: 'Access to healthcare', exact: true })
+			.boundingBox())!;
+		expect(Math.min(...heights)).toBeGreaterThan(picker.y + picker.height);
+		expect(Math.max(...heights)).toBeLessThan((await sheet.boundingBox())!.y);
+	});
+
+test('the Overview has its legend on one line under the map, and opens it in place', async ({
+	page
+}) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
+	await page.goto(PROJECT);
+	const legend = page.getByTestId('profile-legend');
+	const row = legend.getByRole('button');
+	await expect(row).toHaveCount(1);
+	await expect(row).toHaveAttribute('aria-expanded', 'false');
+	const [box, line] = [(await legend.boundingBox())!, (await row.boundingBox())!];
+	expect(line.height).toBe(44);
+	expect(box.height).toBeLessThanOrEqual(45);
+	await row.tap();
+	await expect(row).toHaveAttribute('aria-expanded', 'true');
+	await expect(legend.getByTestId('legend-bar')).toBeVisible();
+	expect((await legend.getByRole('table').boundingBox())!.height).toBeGreaterThan(44);
+	expect((await row.boundingBox())!.y).toBe(line.y);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(
+		0
+	);
 });
 
 /** The controls a finger misses. One that is drawn 44 px each way has only to be free of
@@ -346,25 +346,55 @@ test.describe('on a 375 px phone', () => {
 			expect(await unreachable(page)).toEqual([]);
 		});
 
-	test('the legend has one Layer menu, the top bar a More menu, the map no zoom buttons', async ({
+	test('at rest the sheet has the colour key alone, and Details opens the rest', async ({
 		page
 	}) => {
-		await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
-		await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
-		const legend = page.getByTestId('results-legend');
-		await legend.getByRole('button', { name: 'Layer' }).tap();
-		const menu = page.getByRole('menu');
-		for (const name of ['Show explanation', 'Hide indicator layer', 'Show layer opacity'])
-			await expect(menu.getByRole('menuitem', { name })).toBeVisible();
-		await menu.getByRole('menuitem', { name: 'Show explanation' }).tap();
-		await expect(legend.getByTestId('legend-about')).toBeVisible();
-		await legend.getByRole('button', { name: 'Layer' }).tap();
-		await menu.getByRole('menuitem', { name: 'Show layer opacity' }).tap();
-		await expect(legend.getByRole('slider', { name: 'Layer opacity' })).toBeVisible();
-		await expect(menu).toHaveCount(0);
-		// The closing menu gives the page its pointer back a moment later.
-		await expect.poll(() => unreachable(page)).toEqual([]);
+		const sheet = await openWalk(page);
+		await expect(sheet.getByTestId('legend-bar')).toBeVisible();
+		await expect(sheet.getByTestId('legend-headline')).toHaveCount(0);
+		await expect(sheet.getByText(/^\s*Classes/)).toHaveCount(0);
+		await expect(sheet.getByRole('button', { name: 'Layer' })).toHaveCount(0);
+		await expect(sheet.getByRole('slider')).toHaveCount(0);
 
+		const details = sheet.getByRole('button', { name: 'Details' });
+		await expect(details).toHaveAttribute('aria-expanded', 'false');
+		await details.tap();
+		const close = sheet.getByRole('button', { name: 'Close' });
+		await expect(close).toHaveAttribute('aria-expanded', 'true');
+		await expect(sheet.getByTestId('legend-headline')).toHaveText(/% of residents live within/);
+		await expect(sheet.getByText('Classes: equal steps of 20.')).toBeVisible();
+		await expect(sheet.getByTestId('legend-about')).toBeVisible();
+		const slider = sheet.getByRole('slider', { name: /^Walking distance/ });
+		const thumb = (await slider.boundingBox())!;
+		expect(Math.min(thumb.width, thumb.height)).toBeGreaterThanOrEqual(28);
+		const track = sheet.locator('[data-slot="slider"]').first();
+		expect((await track.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		// Taller than its room, it scrolls inside itself, under the indicator's button.
+		const picker = page.getByRole('button', { name: 'Access to healthcare', exact: true });
+		expect(apart((await picker.boundingBox())!, (await sheet.boundingBox())!)).toBe(true);
+		expect(await sheet.evaluate((one) => one.scrollWidth - one.clientWidth)).toBe(0);
+
+		const shown = sheet.getByRole('switch', { name: 'Show on the map' });
+		await sheet.evaluate((one) => one.scrollTo(0, one.scrollHeight));
+		await expect(sheet.getByRole('slider', { name: 'Layer opacity' })).toBeInViewport();
+		const reach = await shown.evaluate((one) => {
+			const { x, y, width, height } = one.getBoundingClientRect();
+			const at = (dy: number) => document.elementFromPoint(x + width / 2, y + height / 2 + dy);
+			return one.contains(at(-21)) && one.contains(at(21));
+		});
+		expect(reach).toBe(true);
+		await shown.tap();
+		await expect(shown).not.toBeChecked();
+		// Without its layer there is no distance to choose.
+		await expect(sheet.getByRole('radiogroup')).toHaveCount(0);
+		await shown.tap();
+		await expect(sheet.getByRole('radiogroup')).toBeVisible();
+		await close.tap();
+		await expect(sheet.getByTestId('legend-headline')).toHaveCount(0);
+	});
+
+	test('the top bar has a More menu, the map no zoom buttons', async ({ page }) => {
+		await openWalk(page);
 		await expect(page.getByRole('button', { name: /^Zoom (in|out)$/ })).toHaveCount(0);
 		// Two fingers rotate the map, so the way back to north stays.
 		await expect(page.getByRole('button', { name: /reset north/ })).toBeVisible();
@@ -436,59 +466,17 @@ test.describe('on a 375 px phone', () => {
 	});
 });
 
-/** The legend's colour bar lies in the part of the card that shows, and nothing lies
- *  over it. Also where the card and the access bar stand. */
-const keyInView = (page: Page) =>
-	page.evaluate(() => {
-		const card = document.querySelector('[data-testid="results-legend"]')!;
-		const bar = card.querySelector('[data-testid="legend-bar"]')!;
-		const access = document.querySelector('[data-slot="map-range-control"]')!;
-		const [c, b, a] = [card, bar, access].map((one) => one.getBoundingClientRect());
-		return {
-			card: [c.top, c.bottom, c.left, c.right],
-			bar: [b.top, b.bottom],
-			access: [a.top, a.bottom, a.left, a.right],
-			inside: b.top >= c.top && b.bottom <= c.bottom,
-			free: card.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2))
-		};
-	});
-
-// At 667 x 330 the room under the access bar is 116 px, and the key ends 127 px down.
-test.describe('landscape 812 x 375', () => {
-	test.use({ viewport: { width: 812, height: 375 } });
-	test('the legend keeps its colour key in view, under the access bar', async ({ page }) => {
-		await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
-		await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
-		await expect(page.getByTestId('legend-headline')).toBeVisible();
-		await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
-		await page.waitForLoadState('networkidle');
-		const seen = await keyInView(page);
-		expect(seen.inside).toBe(true);
-		expect(seen.free).toBe(true);
-		expect(seen.card[0]).toBeGreaterThanOrEqual(seen.access[1]);
-	});
-});
-
 for (const [width, height] of [
 	[375, 667],
 	[320, 568]
 ])
 	test.describe(`${width} x ${height}`, () => {
 		test.use({ viewport: { width, height } });
-		test('an opened legend leaves the notices clear, and says when it reads', async ({ page }) => {
-			await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, walkingAccess: true });
-			await page.goto(`${PROJECT}/analysis?metric=healthcare_access`);
-			const legend = page.getByTestId('results-legend');
-			const sentence = legend.getByTestId('legend-headline');
+		test('the open sheet leaves the notices clear, and says when it reads', async ({ page }) => {
+			const sheet = await openWalk(page);
+			await sheet.getByRole('button', { name: 'Details' }).tap();
+			const sentence = sheet.getByTestId('legend-headline');
 			await expect(sentence).toHaveAttribute('aria-busy', 'false');
-			await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
-			await page.waitForLoadState('networkidle');
-			for (const name of ['Show explanation', 'Show layer opacity']) {
-				await legend.getByRole('button', { name: 'Layer' }).tap();
-				await page.getByRole('menuitem', { name }).tap();
-				await expect(page.getByRole('menu')).toHaveCount(0);
-			}
-			await legend.getByRole('button', { name: 'Classes' }).tap();
 			// The next distance is held, then refused.
 			let refuse = () => {};
 			const held = new Promise<void>((done) => (refuse = done));
@@ -497,7 +485,7 @@ for (const [width, height] of [
 				// Unreadable rather than refused: the browser writes nothing about it.
 				await route.fulfill({ contentType: 'application/json', body: '<' });
 			});
-			await page.getByRole('slider', { name: /^Walking distance/ }).press('ArrowRight');
+			await sheet.getByRole('slider', { name: /^Walking distance/ }).press('ArrowRight');
 			await expect(sentence).toHaveAttribute('aria-busy', 'true');
 			refuse();
 			const notice = page.getByTestId('access-failed');
@@ -505,10 +493,9 @@ for (const [width, height] of [
 			await expect
 				.poll(async () => {
 					const said = (await notice.boundingBox())!;
-					return (await legend.boundingBox())!.y - (said.y + said.height);
+					return (await sheet.boundingBox())!.y - (said.y + said.height);
 				})
 				.toBeGreaterThanOrEqual(0);
-			// Read again: the notice goes (at 320 px it lies over the map's buttons).
 			await page.unroute(/\/access\/healthcare\/view/);
 			await notice.getByRole('button', { name: 'Try again' }).tap();
 			await expect(notice).toHaveCount(0);
