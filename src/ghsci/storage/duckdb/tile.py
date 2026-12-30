@@ -198,7 +198,12 @@ def network_edges(attrs: Mapping[str, Any]) -> tuple[Path, str]:
             f"network edges artifact missing on disk: {edges_path}",
             context={"edges_path": str(edges_path)},
         )
-    return edges_path, str(attrs.get("target_crs") or "EPSG:3857")
+    if not attrs.get("target_crs"):
+        raise NotFoundError(
+            f"network edges have no target_crs: {edges_path}",
+            context={"edges_path": str(edges_path)},
+        )
+    return edges_path, str(attrs["target_crs"])
 
 
 def check_geoparquet_export(
