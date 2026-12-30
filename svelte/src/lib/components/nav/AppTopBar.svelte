@@ -230,7 +230,13 @@
 			<AccountMenu />
 		</div>
 	</div>
-	{#if projectStore.id && !tabsBeside.current}{@render tabs()}{/if}
+	{#if projectStore.id && !tabsBeside.current}
+		{@render tabs()}
+	{:else if route.projectId && !tabsBeside.current}
+		<!-- A project's page keeps the tabs' room until the project is read: the page
+			 under the bar would move down when they come. -->
+		<div class="h-[calc(--spacing(11)+1px)] border-t" aria-hidden="true"></div>
+	{/if}
 	{#if navigating.to}
 		<!-- The next page is being read; this one stays until it is ready. -->
 		<Progress
