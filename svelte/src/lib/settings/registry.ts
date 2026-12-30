@@ -150,7 +150,10 @@ export const SETTINGS = {
 		),
 		stored: {
 			read: (stored) => (stored as { id: string } | null | undefined)?.id ?? '',
-			write: (shown) => (shown ? { id: crsCode(shown as string) } : null)
+			write: (shown) => {
+				const id = crsCode((shown as string) ?? '');
+				return id ? { id } : null;
+			}
 		}
 	},
 	'projection-error': {

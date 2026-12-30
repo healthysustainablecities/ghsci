@@ -115,3 +115,9 @@ test('restoring defaults writes no accepted error where there is no projection',
 	restoreDefaults(config, schema);
 	expect(config.metric_crs).toBeNull();
 });
+
+test('a blank projection is no projection', () => {
+	const config = draft();
+	setValue('projection', config, '  ');
+	expect(config.metric_crs).toBeNull();
+});
