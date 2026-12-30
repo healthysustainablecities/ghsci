@@ -1,5 +1,5 @@
-// The grey under the data in the dark theme on the dark basemap, on a real MapLibre
-// map: a style made here, with no tiles to ask for.
+// The basemap's names in the dark theme on the dark basemap, on a real MapLibre map:
+// a style made here, with no tiles to ask for.
 import { Map as MlMap, type StyleSpecification } from 'maplibre-gl';
 import 'svelte-maplibre-gl/vite';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -7,7 +7,6 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 // The map's height comes from Tailwind.
 import '../../../app.css';
-import { STUDY_AREA_GROUND_DARK } from '#lib/colours/index.js';
 import { DARK_BASEMAP, OPENFREEMAP_STYLES } from '#lib/components/map/basemap.js';
 import { themeStore } from '#lib/stores/theme.svelte.js';
 
@@ -19,7 +18,7 @@ vi.mock('svelte-maplibre-gl', async (importOriginal) => {
 });
 
 import BaseMapHarness from './BaseMapHarness.svelte';
-import StudyAreaGround from './StudyAreaGround.svelte';
+import BasemapNames from './BasemapNames.svelte';
 
 const tiles = { source: 'base', minzoom: 22 } as const;
 const BASEMAP: StyleSpecification = {
@@ -42,27 +41,6 @@ const BASEMAP: StyleSpecification = {
 		}
 	]
 };
-const area = {
-	type: 'FeatureCollection' as const,
-	features: [
-		{
-			type: 'Feature' as const,
-			properties: {},
-			geometry: {
-				type: 'Polygon' as const,
-				coordinates: [
-					[
-						[0, 0],
-						[1, 0],
-						[1, 1],
-						[0, 0]
-					]
-				]
-			}
-		}
-	]
-};
-
 let map: MlMap;
 let container: HTMLDivElement;
 beforeEach(async () => {
@@ -79,65 +57,47 @@ afterEach(() => {
 	container.remove();
 });
 
-const order = () => map.getLayersOrder();
-const WITHOUT = ['background', 'water', 'park', 'waterway', 'building', 'road', 'place'];
-const WITH_GROUND = WITHOUT.toSpliced(1, 0, 'study-area-ground');
 /** Drawn inside a `BaseMap` whose basemap is the dark one, or another. */
-const ground = (props: { brightNames?: boolean } = {}, dark = true) =>
-	render(StudyAreaGround, {
-		props: { area, ...props },
-		context: new Map([[DARK_BASEMAP, () => dark]])
-	});
+const names = (dark = true) =>
+	render(BasemapNames, { context: new Map([[DARK_BASEMAP, () => dark]]) });
 const lettering = () => map.getPaintProperty('place', 'text-color');
 
-test('dark: a grey just over the background, under the water, the parks and the rest', async () => {
-	themeStore.setMode('dark');
-	await ground();
-	await vi.waitFor(() => expect(map.getLayer('study-area-ground')).toBeDefined());
-	map.addLayer({ id: 'data', type: 'background' });
-	expect(order()).toEqual([...WITH_GROUND, 'data']);
-	expect(map.getPaintProperty('study-area-ground', 'fill-color')).toBe(STUDY_AREA_GROUND_DARK);
-	// Names are left to a map that letters them itself.
+test("light: the names are the basemap's own", async () => {
+	await names();
 	expect(lettering()).toBe('#656565');
 });
 
-test('light: nothing is added', async () => {
-	await ground({ brightNames: true });
-	expect(order()).toEqual(WITHOUT);
-	expect(lettering()).toBe('#656565');
-});
-
-test('dark theme on another basemap: nothing is added, and the names are its own', async () => {
+test('dark theme on another basemap: the names are its own', async () => {
 	themeStore.setMode('dark');
-	await ground({ brightNames: true }, false);
-	expect(order()).toEqual(WITHOUT);
+	await names(false);
 	expect(lettering()).toBe('#656565');
 });
 
 test('the names are brighter in the dark, and as they were after it', async () => {
 	themeStore.setMode('dark');
 	const paint = vi.spyOn(map, 'setPaintProperty');
-	await ground({ brightNames: true });
+	const layers = map.getLayersOrder();
+	await names();
 	await vi.waitFor(() => expect(lettering()).toBe('#f8fafc'));
-	// Of the names alone.
+	// Of the names alone, and no layer added.
 	expect(new Set(paint.mock.calls.map(([id]) => id))).toEqual(new Set(['place']));
+	expect(map.getLayersOrder()).toEqual(layers);
 
 	themeStore.setMode('light');
-	await vi.waitFor(() => expect(map.getLayer('study-area-ground')).toBeUndefined());
-	expect(lettering()).toBe('#656565');
+	await vi.waitFor(() => expect(lettering()).toBe('#656565'));
 });
 
-test('a basemap loaded again gets the ground again, without the whole style read', async () => {
+test('a basemap loaded again gets its names brighter again, without the whole style read', async () => {
 	themeStore.setMode('dark');
 	const read = vi.spyOn(map, 'getStyle');
-	await ground();
-	await vi.waitFor(() => expect(map.getLayer('study-area-ground')).toBeDefined());
+	await names();
+	await vi.waitFor(() => expect(lettering()).toBe('#f8fafc'));
 	map.setStyle(BASEMAP, { diff: false });
-	await vi.waitFor(() => expect(order()).toEqual(WITH_GROUND));
+	await vi.waitFor(() => expect(lettering()).toBe('#f8fafc'));
 	expect(read).not.toHaveBeenCalled();
 });
 
-test('a basemap picked from the menu takes the ground away, and the dark one brings it back', async () => {
+test('a basemap picked from the menu gives the names back, and the dark one brightens them', async () => {
 	context.map = null;
 	themeStore.setMode('dark');
 	// Every basemap is the style of this file, on a background of its own.
@@ -163,27 +123,23 @@ test('a basemap picked from the menu takes the ground away, and the dark one bri
 	let shown: MlMap | undefined;
 	const screen = await render(BaseMapHarness, {
 		target,
-		props: { area, onmap: (given: MlMap) => (shown = given) }
+		props: { names: true, onmap: (given: MlMap) => (shown = given) }
 	});
 	const pick = async (name: string) => {
 		await page.getByRole('button', { name: 'Map display' }).click();
 		await page.getByRole('menuitemradio', { name, exact: true }).click();
 	};
-	const has = () => shown?.getLayer('study-area-ground') !== undefined;
 	const name = () => shown?.getPaintProperty('place', 'text-color');
 
 	const background = () => shown?.getPaintProperty('background', 'background-color');
 
-	await expect.poll(has).toBe(true);
 	await expect.poll(name).toBe('#f8fafc');
 	await pick('Positron');
 	await expect.poll(background).toBe('#ffffff');
 	await new Promise((resolve) => shown!.once('idle', resolve));
-	expect(has()).toBe(false);
 	expect(name()).toBe('#656565');
 	await pick('Dark');
 	await expect.poll(background).toBe('#000000');
-	await expect.poll(has).toBe(true);
 	await expect.poll(name).toBe('#f8fafc');
 
 	await screen.unmount();

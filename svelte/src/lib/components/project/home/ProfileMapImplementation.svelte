@@ -12,7 +12,6 @@
 	import { MAP_INK, NAME_PAINT, nameInk } from '#lib/components/map/basemap.js';
 	import { fitMapToBbox } from '#lib/components/map/mapCamera.js';
 	import StagedMap from '#lib/components/map/StagedMap.svelte';
-	import StudyAreaGround from '#lib/components/map/StudyAreaGround.svelte';
 	import ValueRasterLayer from '#lib/components/map/ValueRasterLayer.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
@@ -257,7 +256,6 @@
 	reveal
 	class="absolute inset-0"
 >
-	<StudyAreaGround area={outline} />
 	<GeoJSONSource id="profile-region" data={outline}>
 		<LineLayer id={CASING} paint={{ 'line-color': ink.pinHalo, 'line-width': 3.5 }} />
 		<LineLayer id={OUTLINE} paint={{ 'line-color': ink.outline, 'line-width': 1.5 }} />

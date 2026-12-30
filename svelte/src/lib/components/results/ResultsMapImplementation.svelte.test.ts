@@ -32,7 +32,7 @@ vi.mock('#lib/components/map/StagedMap.svelte', () => ({
 		props.children(anchor)
 }));
 // Tested on its own, on a real map.
-vi.mock('#lib/components/map/StudyAreaGround.svelte', () => ({ default: () => {} }));
+vi.mock('#lib/components/map/BasemapNames.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/map/ValueRasterLayer.svelte', async () => ({
 	default: (await import('#lib/test/ValueRasterStub.svelte')).default
 }));

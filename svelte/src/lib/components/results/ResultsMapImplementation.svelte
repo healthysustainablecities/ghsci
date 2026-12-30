@@ -10,9 +10,7 @@
 	import StagedMap from '#lib/components/map/StagedMap.svelte';
 	import type { MapBbox } from '#lib/components/map/mapCamera.js';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
-	import StudyAreaGround from '#lib/components/map/StudyAreaGround.svelte';
-	import { geometryCollection } from '#lib/components/map/aoi.js';
-	import { layerGeojsonQuery } from '#lib/api/layers.js';
+	import BasemapNames from '#lib/components/map/BasemapNames.svelte';
 	import { mapRasters } from '#lib/choropleth/index.js';
 	import { hoverValue } from '#lib/components/layers/paint.js';
 	import { manifestHoverLayers } from '#lib/components/layers/layerCatalog.js';
@@ -135,16 +133,6 @@
 			.map((raster) => ({ ...raster, shown: false }))
 	]);
 
-	// The study area, for the ground under the data: the published region, the draft's
-	// while that cannot be had. Its own read, as the region's layer can be off.
-	const region = layerGeojsonQuery(
-		() => projectId,
-		() => 'region',
-		() => regionFetchable,
-		() => manifestVersion
-	);
-	const studyArea = $derived(region.data ?? geometryCollection(regionFallbackGeometry));
-
 	// The hovered cell's card: the raster reports a painted cell's value as `v`. The
 	// unit is read with the title, not in `format`: a pinned card keeps its descriptor
 	// while the next metric's raster comes.
@@ -226,7 +214,7 @@
 		 first and always, so it is under all of them. -->
 	<BackgroundLayer id={UNDER_VECTORS} layout={{ visibility: 'none' }} />
 
-	<StudyAreaGround area={studyArea} brightNames />
+	<BasemapNames />
 
 	<!-- Inputs first: lower in the draw order, so the indicator surface paints on
 		 top of the context it was computed from. -->

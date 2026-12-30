@@ -59,7 +59,7 @@ test('a map that cannot be made says so, and can be asked for again', async () =
 	await idle();
 });
 
-test('the ground stays from page to page, and the names are as each page has them', async () => {
+test('the names are as each page has them', async () => {
 	basemap.id = 'dark';
 	basemap.url = {
 		version: 8,
@@ -71,18 +71,14 @@ test('the ground stays from page to page, and the names are as each page has the
 		]
 	};
 	themeStore.setMode('dark');
-	const area = { type: 'FeatureCollection' as const, features: [] };
 	let map: MlMap | undefined;
 	const onmap = (given: MlMap) => (map = given);
-	const screen = await render(Harness, { page: 'overview', place: 'a', area, onmap });
-	const state = () => [
-		map?.getLayersOrder().indexOf('study-area-ground'),
-		map?.getPaintProperty('name', 'text-color')
-	];
-	await expect.poll(state).toEqual([1, '#656565']);
+	const screen = await render(Harness, { page: 'overview', place: 'a', onmap });
+	const state = () => map?.getPaintProperty('name', 'text-color');
+	await expect.poll(state).toBe('#656565');
 	await screen.rerender({ page: 'analysis', place: 'a' });
-	await expect.poll(state).toEqual([1, '#f8fafc']);
+	await expect.poll(state).toBe('#f8fafc');
 	await screen.rerender({ page: 'overview', place: 'a' });
-	await expect.poll(state).toEqual([1, '#656565']);
+	await expect.poll(state).toBe('#656565');
 	themeStore.setMode('light');
 });

@@ -18,7 +18,6 @@ declare global {
 		metrics: Record<string, { scale: import('#lib/colours').ScaleName; range?: [number, number] }>;
 		layers: Record<string, import('#lib/colours').ScaleName>;
 		study_area: string;
-		study_area_ground_dark: string;
 	};
 
 	namespace App {

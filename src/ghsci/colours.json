@@ -41,6 +41,5 @@
     "heat_hdi_deprivation": "heat",
     "heat_infant_mortality": "heat"
   },
-  "study_area": "#0ea5e9",
-  "study_area_ground_dark": "#2c2e30"
+  "study_area": "#0ea5e9"
 }
