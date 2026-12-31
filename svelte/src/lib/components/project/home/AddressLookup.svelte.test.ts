@@ -347,7 +347,7 @@ describe('phone', () => {
 		await expect.element(opener(screen)).not.toBeInTheDocument();
 		await look(screen, 'Via Roma 1');
 		await expect.element(bar(screen)).toHaveTextContent(FOUND.label!);
-		await expect.element(bar(screen)).toHaveAccessibleDescription(FOUND.label!);
+		await expect.element(bar(screen)).toHaveAccessibleName(`${FOUND.label}, Change address`);
 		await expect.element(field(screen)).not.toBeInTheDocument();
 		expect(sheet(screen).getByRole('listitem').elements()).toHaveLength(5);
 		// The address is said once, and the answer read out from its first row.

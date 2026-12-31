@@ -242,12 +242,13 @@
 			{/if}
 			<ul>
 				{#each shown as { row, of }, index (of.slug)}
-					{#if all && of.heading && of.heading !== shown[index - 1]?.of.heading}
-						<li role="presentation" class="text-muted-foreground border-t px-4 pt-2.5 pb-1 text-xs">
-							{of.heading}
-						</li>
-					{/if}
+					{const group = $derived(
+						all && of.heading !== shown[index - 1]?.of.heading ? of.heading : null
+					)}
 					<li class="border-t first:border-t-0">
+						{#if group}
+							<p class="text-muted-foreground border-b px-4 pt-2.5 pb-1 text-xs">{group}</p>
+						{/if}
 						<button
 							type="button"
 							aria-pressed={of.slug === chosen}
@@ -345,13 +346,12 @@
 			>
 				<button
 					type="button"
-					aria-label={m.address_change()}
-					aria-describedby="address-shown"
+					aria-label={`${result?.label || address}, ${m.address_change()}`}
 					class="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3.5 text-left text-sm font-medium outline-hidden focus-visible:ring-2"
 					onclick={search}
 				>
 					<MapPin class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-					<span id="address-shown" class="min-w-0 flex-1 truncate">{result?.label || address}</span>
+					<span class="min-w-0 flex-1 truncate">{result?.label || address}</span>
 				</button>
 				<Button
 					variant="ghost"
