@@ -27,7 +27,7 @@ from ghsci.loaders.builtins.region import (
 )
 from ghsci.loaders.types import LoaderContext
 from ghsci.roi import BoundsSpec, FileSpec, GeoJSONSpec, WKTSpec
-from ghsci.roi._geometry import MetricCrsError, buffer_polygon
+from ghsci.roi._geometry import MetricCrsError, buffer_polygon, densify_region
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -236,7 +236,7 @@ def test_derive_file_reads_polygon_and_records_crs_lineage(tmp_path: Path) -> No
     )
     feat = _derive(p, tmp_path)
     geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-    assert geom.equals(triangle)
+    assert geom.equals(densify_region(triangle))
     assert feat.attributes_json["kind"] == "file"
     # The resolver stages every upload to a fresh random path, so a path on the
     # feature made identical bytes a different feature on every apply.
@@ -288,7 +288,7 @@ def test_derive_file_with_where_filter(tmp_path: Path) -> None:
     )
     feat = _derive(p, tmp_path)
     geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-    assert geom.equals(tri_b)
+    assert geom.equals(densify_region(tri_b))
     assert feat.attributes_json["where"] == 'name == "beta"'
 
 
@@ -429,6 +429,13 @@ def test_region_without_buffer_still_gets_the_configured_crs(tmp_path: Path) -> 
 
 
 @pytest.mark.unit
+def test_region_stores_the_normal_form_of_the_configured_crs(tmp_path: Path) -> None:
+    features = _run_region(tmp_path, _LAS_PALMAS, buffer_crs=" epsg:32628 ")
+    attrs = features[REGION_SOURCE_RECORD_REF].attributes_json
+    assert attrs["metric_crs"] == "EPSG:32628"
+
+
+@pytest.mark.unit
 def test_region_refuses_a_distorted_crs(tmp_path: Path) -> None:
     with pytest.raises(MetricCrsError):
         _run_region(tmp_path, _TORONTO, buffer_crs="EPSG:3978")
@@ -464,5 +471,7 @@ def test_buffer_is_built_in_the_plain_regions_zone(tmp_path: Path) -> None:
     assert stored.centroid.x > 0 > ZONE_EDGE_REGION.centroid.x
     attrs = features[REGION_SOURCE_RECORD_REF].attributes_json
     assert attrs["metric_crs"] == "EPSG:32630"
-    expected = buffer_polygon(ZONE_EDGE_REGION, 1600.0, crs="EPSG:32630")
+    expected = buffer_polygon(
+        densify_region(ZONE_EDGE_REGION), 1600.0, crs="EPSG:32630"
+    )
     assert stored.equals_exact(expected, 1e-9)

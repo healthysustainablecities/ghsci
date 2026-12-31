@@ -3,6 +3,7 @@
 import re
 from typing import Any
 
+from ghsci.storage._crs_agreement import first_sample_point, require_engine_agreement
 from ghsci.storage.ids import ProjectId
 
 
@@ -24,3 +25,26 @@ def crs_srid(crs: str) -> int:
     if match is None:
         raise ValueError(f"unsupported CRS for tiling: {crs!r}")
     return int(match.group(1))
+
+
+def require_readable_sample_points(
+    conn: Any, project_id: ProjectId, batch: Any
+) -> None:
+    """Refuse a batch whose sample points PostGIS would read back somewhere else."""
+    from psycopg.errors import InternalError_
+
+    xy = first_sample_point(batch)
+    if xy is None:
+        return
+    crs = layer_geometry_crs(conn, project_id, "sample_point")
+    if crs == "EPSG:4326":  # a project with no network: nothing is converted
+        return
+    try:
+        lonlat = conn.execute(
+            "SELECT ST_X(p), ST_Y(p) FROM (SELECT ST_Transform("
+            "ST_SetSRID(ST_MakePoint(%s, %s), %s::int), 4326) AS p) AS t",
+            (*xy, crs_srid(crs)),
+        ).fetchone()
+    except InternalError_:  # "Cannot find SRID (n) in spatial_ref_sys"
+        lonlat = None
+    require_engine_agreement(crs, xy, lonlat)

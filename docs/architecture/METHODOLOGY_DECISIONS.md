@@ -2553,3 +2553,51 @@ profile is what reproduces legacy's figures.
 
 **What would change our mind.** A share that orders cells better against observed heat harm, or a city where 0.5 leaves too
 few cells to set a range.
+
+## What the 0.5 % projection rule covers
+
+**What we do.** A run measures in one projection, `metric_crs` or the local UTM zone. It is accepted when its distance
+error on the study area is at most 0.5 %, or 4 % with `accept_distortion` (`check_metric_crs`; the `metric_crs` row of
+[`CONFIGURATION_REFERENCE.md`](CONFIGURATION_REFERENCE.md) defines the error). The rule is about the projection only:
+- point-to-street offsets, buffers and the spacing of sample points are in the projection's metres, so the rule covers
+  them;
+- street lengths are not. They are great-circle distances on a sphere of radius 6,371,009 m, as OSMnx and legacy GHSCI
+  compute them, and have an error of their own, which no projection changes;
+- a walk adds the two, offsets in the projection's metres to street lengths on the sphere, and nothing rescales one to
+  the other. Under the 4 % exception they no longer agree to within the rule;
+- a file in a local datum is placed with the transformation PROJ has built in. `ghsci/__init__.py` turns PROJ's network
+  off, so no finer grid is fetched and every machine places the file alike.
+
+The error is read at five points, the corners and the centroid of the box. That is a sample, not a bound.
+
+A projection must also be read alike by the program that stores the points. Sample points are computed with pyproj and
+taken back to longitude and latitude by DuckDB or PostGIS, each with its own PROJ. When the database does not know the
+code, or places the first point more than 1 cm from where pyproj does, the write of the sample points is refused
+(`metric_crs_not_stored`).
+
+**Why.** Spherical street lengths continue the legacy series, and their error depends on latitude and bearing, not on
+the project's settings. Decided 2026-12-31 (Rossano): they stay. The five points are cheap, and on the cases measured
+they led to the same verdict as a dense sample.
+
+**The alternative.** Measure street lengths on the WGS84 ellipsoid: closer to the ground, but every walking distance
+moves away from legacy's. Fetch PROJ's grids: a file in a local datum is placed more closely, but the result then
+depends on what a machine could download.
+
+**Evidence.**
+- Street lengths against the WGS84 ellipsoid, by latitude and bearing: from −0.41 % (−0.406 %, east to west at 69.65°N)
+  to +0.56 % (+0.561 %, north to south at the equator), for places up to 69.65° of latitude.
+- Placement of a local datum: 1.5 to 9 m by datum. These are PROJ's stated accuracy of the transformation it selects
+  with no grids, not field measurements. Read with pyproj 3.7.2 (PROJ 9.5.1), network off, from the metadata of the
+  operation used to reach EPSG:4326 (`Transformer.get_last_used_operation().accuracy`), at one point each: 1.5 m for
+  ED50 (EPSG:23030, Madrid), 2.0 m for OSGB36 (EPSG:27700, London), 3.0 m for DHDN (EPSG:31467, Frankfurt), 4.0 m for
+  NZGD49 (EPSG:27200, Wellington), and for NAD27 (EPSG:4267) 7.0 m in Texas (Austin, Houston) and 9.0 m in Toronto.
+- The five points against a dense sample (200 m steps in 16 bearings from a lattice over the box), measured on
+  2026-12-31: 0.934 % for 0.972 % (Lambert conic with parallels 38° and 54°, a box 10° tall) and 1.403 % for 1.507 %
+  (Mollweide, Madrid).
+- 4,294 metric EPSG codes read by pyproj 3.7.2 (PROJ 9.5.1) and by the databases: DuckDB 2.0.1 (PROJ 9.1.1) disagrees
+  with or cannot create 119 of them. PostGIS 3.5.6 (PROJ 9.5.1) does so for 598, nearly all missing from
+  `spatial_ref_sys`. That count is of one local test server's table: another server's can hold other codes. Other
+  versions were not measured.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for spherical lengths. A projection
+accepted at five points whose dense error is far over the limit would argue for a denser sample.

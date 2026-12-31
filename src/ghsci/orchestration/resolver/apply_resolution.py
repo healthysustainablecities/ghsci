@@ -302,6 +302,7 @@ def _shape_apply_args(
 ) -> ResolvedApplyArgs:
     """Pure: ``(config, provisioned ids, canonical params) → ResolvedApplyArgs``."""
     from ghsci.indicators.methodology import resolve_methodology
+    from ghsci.roi._geometry import validate_metric_crs
     from ghsci.settings.region import RegionFromFile as _RegionFromFile
     from ghsci.settings.region import RegionFromGeoJSON as _RegionFromGeoJSON
     from ghsci.settings.region import RegionFromPlace as _RegionFromPlace
@@ -317,6 +318,13 @@ def _shape_apply_args(
         | _RegionFromWKT
         | _RegionFromGeoJSON,
     )
+
+    # Every loader gets the normal form of the code, however it was typed.
+    if (metric_crs := project_config.metric_crs) is not None:
+        code = validate_metric_crs(metric_crs.id)
+        project_config = project_config.model_copy(
+            update={"metric_crs": metric_crs.model_copy(update={"id": code})}
+        )
 
     ft = provisioned.feature_type_ids
     # The project's science version, resolved once for the whole chain: the region's

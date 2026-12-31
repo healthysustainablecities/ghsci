@@ -151,6 +151,13 @@ same feature-emission tail:
    - **`geojson`** — parse `geojson` through `ghsci.roi.GeoJSONSpec`;
      GeoJSON is treated as EPSG:4326 and the GeoJSON `type` is retained in
      feature attributes for lineage.
+   Whatever the `kind`, the polygon is then repaired if invalid (`make_valid`), refused
+   with `ROIError` if it comes within 0.5° of the 180° meridian or its bounds span more
+   than 180° of longitude (`refuse_antimeridian`), and its
+   edges are cut to at most 0.01° (`densify_region`), so that they are the same line in
+   every CRS. A boundary whose edges are all shorter keeps its vertices. A file or WKT in
+   a projected CRS is reprojected by its vertices before this, so an edge that is long
+   there becomes a chord in EPSG:4326.
 3. WKB-encode the polygon and emit one `region` `FeatureWrite` with
    `valid_from = ctx.started_at`, an `attributes_json` recording `crs`,
    `kind`, and the bbox / file / place / WKT / GeoJSON provenance (for a

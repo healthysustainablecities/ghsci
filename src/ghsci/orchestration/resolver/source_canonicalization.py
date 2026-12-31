@@ -243,6 +243,7 @@ def _validate(
 
     Raises ``UnresolvableConfigError`` on any v1-unsupported config
     shape or sandbox violation."""
+    from ghsci.roi._geometry import validate_metric_crs
     from ghsci.settings.region import (
         RegionFromFile,
         RegionFromGeoJSON,
@@ -269,41 +270,23 @@ def _validate(
     # (``ResolvedApplyArgs.network_mode``), so cycling/driving results are
     # self-describing and coexist with walking — no longer mislabeled.)
 
-    # Optional ``metric_crs`` must be a PROJECTED (metric) CRS: it is the network's
-    # ``target_crs`` (graph projection + consolidation tolerances measured in
-    # metres) and the region-buffer CRS. A geographic CRS (e.g. EPSG:4326)
-    # would silently compute those in degrees. ``CRSReference`` only checks the
-    # ``AUTHORITY:CODE`` shape, so enforce the projected requirement here. Whether
-    # it is in metres and measures the region true to scale (Web Mercator does not,
-    # away from the equator) needs the region: ``check_metric_crs``.
+    # Refuse an unusable ``metric_crs`` before anything is downloaded, by the rule the
+    # loaders apply. Whether it measures the region true to scale (Web Mercator does
+    # not, away from the equator) needs the region: ``check_metric_crs``.
     if project_config.metric_crs is not None:
-        import pyproj
-
         try:
-            _metric_crs = pyproj.CRS(project_config.metric_crs.id)
-        except pyproj.exceptions.CRSError as exc:
-            raise UnresolvableConfigError(
-                f"metric_crs {project_config.metric_crs.id!r} is not a resolvable "
-                f"CRS ({exc})."
-            ) from exc
-        if not _metric_crs.is_projected:
+            validate_metric_crs(project_config.metric_crs.id)
+        except ValueError as exc:
             utm = _region_utm_crs(project_config.region)
+            zone = f"UTM zone, {utm}," if utm is not None else "UTM zone,"
             raise UnresolvableConfigError(
-                f"metric_crs must be a projected (metric) CRS — the street network is "
-                f"built and consolidated in metres and the region buffer is metric. "
-                f"Got {project_config.metric_crs.id!r} (geographic). "
-                + (
-                    f"Use the study area's UTM zone, {utm}, or leave metric_crs "
-                    f"empty to pick it automatically."
-                    if utm is not None
-                    else "Use the study area's UTM zone, or leave metric_crs empty "
-                    "to pick it automatically."
-                ),
+                f"{exc} Use the study area's {zone} or leave metric_crs empty to pick "
+                "it automatically.",
                 context={
                     "error_code": "metric_crs_invalid",
                     **({"suggested_crs": utm} if utm is not None else {}),
                 },
-            )
+            ) from exc
 
     # Note: antimeridian-crossing bboxes (west > east) are rejected
     # at ProjectConfig construction time by RegionFromBounds's

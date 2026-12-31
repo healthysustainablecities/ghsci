@@ -364,6 +364,7 @@ class DuckdbProjectBackend:
             apply_row_batch,
             writes_grid,
         )
+        from ghsci.storage.duckdb._layer_crs import require_readable_sample_points
         from ghsci.storage.duckdb.columnar_apply import apply_columnar_batch
         from ghsci.storage.duckdb.transactions import atomic
 
@@ -372,6 +373,7 @@ class DuckdbProjectBackend:
         # the same reentrant atomic() as the columnar apply, so the cell check
         # below rolls back with the write it refuses, and the grid's part with both.
         with atomic(self._con):
+            require_readable_sample_points(self._con, batch)
             applied = (
                 apply_columnar_batch(self._con, batch)
                 if columnar

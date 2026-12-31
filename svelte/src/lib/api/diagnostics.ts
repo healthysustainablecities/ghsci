@@ -77,6 +77,12 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 		setting: 'projection',
 		label: m.run_failure_edit_projection
 	},
+	metric_crs_not_stored: {
+		title: m.run_failure_projection_storage_title,
+		message: m.run_failure_projection_storage_message,
+		setting: 'projection',
+		label: m.run_failure_edit_projection
+	},
 	region_source_invalid: {
 		title: m.run_failure_region_title,
 		message: m.run_failure_region_message,

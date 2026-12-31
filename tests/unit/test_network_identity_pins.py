@@ -164,7 +164,7 @@ def test_network_artifact_key_is_pinned() -> None:
     }
     assert (
         fingerprint
-        == "a035de3c95e8d459001e248ac083deac88db77075ded17b1758c9a66b7fde0bb"
+        == "74bc4407d758d3291da51d2759f02586687856c138d43bc4c77430d76b5106e5"
     )
 
 

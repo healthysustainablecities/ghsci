@@ -21,6 +21,8 @@ from ghsci.roi._geometry import (
     SourceCrsBoundsError,
     attribute_columns,
     coerce_to_polygonal,
+    densify_region,
+    ground_area_km2,
     read_vector_features,
     resolve_metric_crs,
 )
@@ -58,9 +60,10 @@ class KeptArea:
     whole: Any
     """The polygonal part of the row, as uploaded."""
     clipped: Any
-    """``whole`` clipped to the region."""
+    """``whole`` clipped to the region, its edges cut as the region's are
+    (``_on_region_line``)."""
     analysed_share: float
-    """``min(1, clipped.area / whole.area)``."""
+    """The geodesic area of ``clipped`` over that of ``whole``, at most 1."""
 
 
 SkipReason = Literal["no_polygon", "outside_region"]
@@ -108,6 +111,29 @@ def _polygonal(geom: Any) -> Any | None:
         return coerce_to_polygonal(shapely.make_valid(geom), context="custom area")
     except ValueError:
         return None
+
+
+_ON_LINE_DEG = 1e-9
+"""How near a region's vertex lies to an area's edge to be on it, in degrees: about
+0.1 mm, the rounding of coordinates, not a distance between two outlines."""
+
+
+def _on_region_line(clipped: Any, region_vertices: shapely.STRtree) -> Any:
+    """``clipped`` with the region's vertices that lie on its edges, and its other long
+    edges cut by ``densify_region``.
+
+    A straight edge is another line in each CRS, so an area that meets the region's side
+    with other vertices leaves a strip inside the region and in no area. The region's
+    vertices go in first: the pieces between them are short, so none is cut again."""
+    near = region_vertices.geometries[
+        region_vertices.query(clipped, predicate="dwithin", distance=_ON_LINE_DEG)
+    ]
+    own = set(map(tuple, shapely.get_coordinates(clipped).tolist()))
+    missing = [p for p in shapely.get_coordinates(near).tolist() if tuple(p) not in own]
+    if missing:
+        snapped = shapely.snap(clipped, shapely.MultiPoint(missing), _ON_LINE_DEG)
+        clipped = _polygonal(snapped) or clipped
+    return densify_region(clipped)
 
 
 def overlapping_areas(
@@ -166,7 +192,7 @@ _POLYGONAL_TYPE_IDS = (
 )
 
 
-AREA_FILE_RULES_VERSION = 9
+AREA_FILE_RULES_VERSION = 11
 """The version of the rules ``check_area_file`` applies, in the preview's cache key:
 bump it with any change to what a file's check returns, so no preview keeps an old
 answer."""
@@ -313,6 +339,9 @@ def check_area_file(
             region, [shape for *_, shape in wholes if shape is not None]
         ).tolist()
     )
+    region_vertices = shapely.STRtree(
+        np.asarray(shapely.points(shapely.get_coordinates(region)))
+    )
     areas: list[KeptArea] = []
     skipped: list[SkippedRow] = []
     for row, name, shape in wholes:
@@ -320,7 +349,8 @@ def check_area_file(
             skipped.append(SkippedRow(row, "no_polygon"))
             continue
         if next(inside):
-            areas.append(KeptArea(row, name, shape, shape, 1.0))
+            on_line = _on_region_line(shape, region_vertices)
+            areas.append(KeptArea(row, name, shape, on_line, 1.0))
             continue
         clipped = _polygonal(shapely.intersection(shape, region))
         if clipped is None:
@@ -331,8 +361,10 @@ def check_area_file(
                 row=row,
                 name=name,
                 whole=shape,
-                clipped=clipped,
-                analysed_share=min(1.0, clipped.area / shape.area),
+                clipped=_on_region_line(clipped, region_vertices),
+                analysed_share=min(
+                    1.0, ground_area_km2(clipped) / ground_area_km2(shape)
+                ),
             )
         )
     if not areas:

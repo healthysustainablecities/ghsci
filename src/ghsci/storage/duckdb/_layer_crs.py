@@ -12,8 +12,11 @@ readers a single source of truth for the per-layer CRS invariant.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import duckdb
+
+from ghsci.storage._crs_agreement import first_sample_point, require_engine_agreement
 
 
 def layer_geometry_crs(con: duckdb.DuckDBPyConnection, type_slug: str) -> str:
@@ -42,4 +45,23 @@ def layer_geometry_crs(con: duckdb.DuckDBPyConnection, type_slug: str) -> str:
     return str(attrs.get("target_crs") or "EPSG:4326")
 
 
-__all__ = ["layer_geometry_crs"]
+def require_readable_sample_points(con: duckdb.DuckDBPyConnection, batch: Any) -> None:
+    """Refuse a batch whose sample points DuckDB would read back somewhere else."""
+    xy = first_sample_point(batch)
+    if xy is None:
+        return
+    crs = layer_geometry_crs(con, "sample_point")
+    if crs == "EPSG:4326":  # a project with no network: nothing is converted
+        return
+    try:
+        lonlat = con.execute(
+            "SELECT ST_X(p), ST_Y(p) FROM (SELECT ST_Transform("
+            "ST_Point(?, ?), ?, 'EPSG:4326', always_xy := true) AS p)",
+            [*xy, crs],
+        ).fetchone()
+    except duckdb.InvalidInputException:  # "Could not create projection"
+        lonlat = None
+    require_engine_agreement(crs, xy, lonlat)
+
+
+__all__ = ["layer_geometry_crs", "require_readable_sample_points"]

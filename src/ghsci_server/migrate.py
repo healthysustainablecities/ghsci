@@ -81,6 +81,7 @@ from ghsci.settings.deployment import DeploymentConfig
 from ghsci.spatial._publish import staged_file
 from ghsci.spatial.grid_file import layer_file, read_grid_file
 from ghsci.spatial.snapshots import result_name
+from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.duckdb.backend import (
     _PROJECT_MIGRATIONS,
     _resolve_project_path,
@@ -103,6 +104,7 @@ from ghsci.storage.sqlite.backend import default_control_db_path
 from ghsci.storage.sqlite.connection import open_readonly
 from ghsci.storage.sqlite.repositories import SqliteProjectConfigRepository
 from ghsci_server.storage_postgres import PostgresBackend
+from ghsci_server.storage_postgres._layer_crs import crs_srid
 from ghsci_server.storage_postgres.backend import _PROJECT_TABLES_CHILD_FIRST
 from ghsci_server.storage_postgres.project_anchor import ensure_anchor
 
@@ -266,22 +268,21 @@ class _Source:
     def layer_srids(self) -> dict[str, int]:
         """``type_slug -> SRID`` for the feature copy.
 
-        The same resolution ``storage/duckdb/_layer_crs.py`` performs:
-        everything is EPSG:4326 except ``sample_point``, which is stored in
-        the network's metric CRS, read from the network sentinel.
+        Everything is EPSG:4326 except ``sample_point``, which is stored in the
+        network's metric CRS. A network in a CRS PostGIS has no number for is
+        refused.
         """
-        default = 4326
-        row = self._project.execute(
-            "SELECT attributes_json FROM curated.feature "
-            "WHERE is_current = TRUE AND type_slug = 'network' LIMIT 1"
-        ).fetchone()
-        srids = {"sample_point": default}
-        if row and row[0]:
-            attrs = json.loads(row[0]) if isinstance(row[0], str) else row[0]
-            crs = str(attrs.get("target_crs") or "")
-            if crs.upper().startswith("EPSG:"):
-                srids["sample_point"] = int(crs.split(":", 1)[1])
-        return {"__default__": default, **srids}
+        crs = layer_geometry_crs(self._project, "sample_point")
+        try:
+            sample_point = crs_srid(crs)
+        except ValueError as exc:
+            raise MigrationError(
+                f"project {self.project_id}: its street network is in {crs!r}, "
+                "which is not an EPSG code, so its sample points cannot be filed "
+                "in PostGIS. Set the project's map projection to an EPSG code, "
+                "run it again, then migrate."
+            ) from exc
+        return {"__default__": 4326, "sample_point": sample_point}
 
 
 # ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ from typing import Any
 
 import geopandas as gpd
 import pytest
+import shapely
 from hypothesis import given
 from hypothesis import strategies as st
 from shapely.geometry import (
@@ -23,6 +24,7 @@ from shapely.geometry import (
     Point,
     Polygon,
     box,
+    mapping,
 )
 
 from ghsci.roi import (
@@ -44,6 +46,7 @@ from ghsci.roi._geometry import (
     buffer_polygon,
     check_metric_crs,
     coerce_to_polygonal,
+    densify_region,
     distance_error,
     geometry_from_geojson,
     geometry_from_wkt,
@@ -53,6 +56,7 @@ from ghsci.roi._geometry import (
     region_metric_crs,
     resolve_metric_crs,
     validate_lonlat_bounds,
+    validate_metric_crs,
 )
 from ghsci.roi._where import (
     WHERE_MAX_DEPTH,
@@ -62,6 +66,7 @@ from ghsci.roi._where import (
     validate_where_expression,
     where_excerpt,
 )
+from ghsci.spatial.geo import reproject
 from ghsci.testing import FakeGeocodingService, make_geocode_result
 
 
@@ -114,7 +119,9 @@ def test_distance_error(crs: str, lon: float, lat: float, error: float) -> None:
 
 @pytest.mark.unit
 def test_a_crs_with_its_own_prime_meridian_is_accepted() -> None:
-    assert check_metric_crs("EPSG:2065", _box(14.42, 50.08)) <= 0.005
+    # Bourges; the system counts longitude from Paris. Measured on 2026-12-31.
+    error = check_metric_crs("EPSG:27572", _box(2.40, 47.08))
+    assert error == pytest.approx(0.000116, rel=0.05)
 
 
 @pytest.mark.unit
@@ -153,7 +160,7 @@ def test_check_accepts_accurate_crs(crs: str, lon: float, lat: float) -> None:
         ("EPSG:3978", -79.38, 43.65),
         ("EPSG:3035", -9.14, 38.72),
         ("EPSG:3857", 0.0, 0.0),
-        ("ESRI:54009", -0.12, 51.50),  # equal area is not equal distance
+        ("EPSG:8857", -0.12, 51.50),  # equal area is not equal distance
     ],
 )
 def test_check_refuses_by_measurement(crs: str, lon: float, lat: float) -> None:
@@ -257,6 +264,48 @@ def test_units_are_refused_before_anything_is_measured(crs: str) -> None:
         resolve_metric_crs(_box(-74, 40.7), crs)
     with pytest.raises(ValueError, match="metre"):
         check_metric_crs(crs, _box(-74, 40.7), accept_distortion=True)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [
+        ("EPSG:32628", "EPSG:32628"),
+        ("epsg:32628", "EPSG:32628"),
+        (" EPSG:32628 ", "EPSG:32628"),
+        ("EPSG:5635", "EPSG:5635"),  # north listed first
+        ("EPSG:3035", "EPSG:3035"),
+    ],
+)
+def test_a_projection_code_is_returned_in_its_normal_form(
+    typed: str, stored: str
+) -> None:
+    assert validate_metric_crs(typed) == stored
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "crs",
+    [
+        "ESRI:102008",
+        "urn:ogc:def:crs:EPSG::32628",
+        "EPSG:32628+5773",
+        "EPSG:7415",  # one code for a projection and a height
+        "EPSG:032628",
+        "EPSG:2065",  # south, west
+        "EPSG:2053",  # west, south
+        "EPSG:3413",  # polar: south, south
+        "EPSG:2263",  # feet
+        "EPSG:4326",
+        "EPSG:999999",
+    ],
+)
+def test_only_an_epsg_projection_in_metres_east_and_north_is_accepted(crs: str) -> None:
+    with pytest.raises(ValueError, match=r"^aggregation\.grid_crs ") as err:
+        validate_metric_crs(crs, setting="aggregation.grid_crs")
+    assert "an EPSG code of a projected system in metres, x east, y north" in str(
+        err.value
+    )
 
 
 @pytest.mark.unit
@@ -585,11 +634,12 @@ def test_resolve_bounds_rejects_invalid_final_lonlat_bounds() -> None:
 
 @pytest.mark.unit
 def test_resolve_wkt_and_geojson() -> None:
-    assert (
-        resolve_roi(WKTSpec(wkt="POLYGON((0 0,1 0,1 1,0 1,0 0))")).geometry.area == 1.0
+    square = box(0.0, 0.0, 1.0, 1.0)
+    assert resolve_roi(WKTSpec(wkt="POLYGON((0 0,1 0,1 1,0 1,0 0))")).geometry.equals(
+        square
     )
     g = {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}
-    assert resolve_roi(GeoJSONSpec(geojson=g)).geometry.area == 1.0
+    assert resolve_roi(GeoJSONSpec(geojson=g)).geometry.equals(square)
 
 
 @pytest.mark.unit
@@ -631,6 +681,78 @@ def test_resolve_place_rejects_invalid_final_lonlat_bounds() -> None:
 def test_resolve_place_without_geocoder_raises() -> None:
     with pytest.raises(ROIError, match="needs a geocoder"):
         resolve_roi(PlaceSpec(query="Nowhere"))
+
+
+# ---- the region's edges --------------------------------------------
+
+
+@pytest.mark.unit
+def test_a_long_edge_is_the_same_line_in_every_crs() -> None:
+    """A box's side reprojected by its corners is a chord: 58 m from the parallel it
+    stands for on this one at London, in UTM 30N."""
+    region = resolve_roi(BoundsSpec(bbox=(-0.45, 51.35, 0.25, 51.65))).geometry
+    utm = _auto_utm_crs(region)
+    by_its_vertices = reproject(region, src_crs="EPSG:4326", dst_crs=utm)
+    every_metre = reproject(
+        shapely.segmentize(region, max_segment_length=1e-5),
+        src_crs="EPSG:4326",
+        dst_crs=utm,
+    )
+    off = shapely.distance(
+        shapely.points(shapely.get_coordinates(every_metre)), by_its_vertices.boundary
+    )
+    assert off.max() < 0.1
+    assert region.bounds == (-0.45, 51.35, 0.25, 51.65)
+
+
+@pytest.mark.unit
+def test_a_boundary_with_short_edges_keeps_its_coordinates() -> None:
+    # A repeated vertex too: densifying would drop it, and change the region's identity.
+    ring = [[0.0, 0.0], [0.009, 0.0], [0.009, 0.0], [0.009, 0.003], [0.0, 0.0]]
+    region = resolve_roi(
+        GeoJSONSpec(geojson={"type": "Polygon", "coordinates": [ring]})
+    ).geometry
+    assert region.wkb == Polygon(ring).wkb
+
+
+# ---- the 180° meridian --------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "region",
+    [
+        # Taveuni, Fiji: one island in two parts, 359.8° apart by their bounds.
+        MultiPolygon(
+            [box(179.8, -17.0, 179.9, -16.7), box(-179.9, -17.0, -179.8, -16.7)]
+        ),
+        box(179.7, -17.0, 179.99, -16.7),
+        box(179.981, 0.0, 179.99, 0.009),
+        box(-179.99, -17.0, -179.7, -16.7),
+        # Parts far from 180° that only a path across it joins.
+        MultiPolygon(
+            [box(170.0, -17.0, 171.0, -16.0), box(-171.0, -17.0, -170.0, -16.0)]
+        ),
+    ],
+)
+def test_a_region_at_the_180_meridian_is_refused(region: Any) -> None:
+    spec = GeoJSONSpec(geojson=mapping(region))
+    with pytest.raises(ROIError, match="180° meridian"):
+        resolve_roi(spec, buffer_m=1600.0)
+
+
+@pytest.mark.unit
+def test_a_region_a_degree_from_the_180_meridian_is_accepted() -> None:
+    region = resolve_roi(BoundsSpec(bbox=(178.7, -17.0, 179.0, -16.7)), buffer_m=1600.0)
+    assert region.bounds[2] > 179.0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("width", [0.05, 0.1, 0.3, 0.7])
+def test_a_boundary_already_cut_is_not_cut_again(width: float) -> None:
+    # A piece of 0.01° comes out a rounding longer than 0.01°.
+    region = densify_region(box(0.0, 51.0, width, 51.0 + width))
+    assert densify_region(region).wkb == region.wkb
 
 
 # ---- buffer_polygon -----------------------------------------------
@@ -941,7 +1063,7 @@ def test_a_self_intersecting_region_is_repaired_once_and_says_so() -> None:
 
     assert roi.geometry.is_valid
     assert geodesic_area_km2(roi.geometry) == pytest.approx(
-        geodesic_area_km2(shapely.make_valid(bow_tie))
+        geodesic_area_km2(densify_region(shapely.make_valid(bow_tie)))
     )
     assert roi.provenance["repaired"] == "make_valid"
 

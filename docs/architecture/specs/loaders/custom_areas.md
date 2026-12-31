@@ -83,10 +83,14 @@ The single `derive` step:
 2. Make each row's geometry valid and reduce it to its polygons. A row with none is
    skipped and counted.
 3. Clip each polygon to the analysis region. An area outside it, or touching it only
-   along an edge, is skipped and counted.
+   along an edge, is skipped and counted. The clipped edges then follow the region's
+   line (`_on_region_line`): the region's vertices that lie on them (within 1e-9°) are
+   added, and the other edges are cut to at most 0.01° as the region's are
+   (`densify_region`). So a point on the region's side is not left in a strip between
+   the two outlines in the metric CRS.
 4. Name each area from `name_column`, or `Area <row + 1>` where that is empty or unset.
 5. Write one feature per remaining polygon, `source_record_ref = "area:<row>"`, with the
-   attributes `analysed_share` (clipped area over the area as uploaded) and
+   attributes `analysed_share` (clipped area over the area as uploaded, both geodesic) and
    `file_overlaps` (see below).
 6. Under `population_border_cells = "share"` only, stamp `cell_area_shares` and
    `cell_people_shares` on each area (ADR 0021): `{cell id: share}` for every grid cell

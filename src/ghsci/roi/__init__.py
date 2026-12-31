@@ -167,6 +167,11 @@ def resolve_roi(
         )
         provenance = {**provenance, "repaired": "make_valid"}
 
+    g.refuse_antimeridian(geom)
+
+    # One line for every CRS: see ``densify_region``.
+    geom = g.densify_region(geom)
+
     if buffer_m:
         geom = g.buffer_polygon(geom, buffer_m)
         provenance = {**provenance, "buffer_m": buffer_m}

@@ -176,7 +176,10 @@ def shared_region(older: Any, newer: Any) -> tuple[Any, float]:
     reaches no further than its own study area."""
     import shapely
 
-    if older.symmetric_difference(newer).area <= _SAME_AREA * older.area:
+    from ghsci.roi._geometry import ground_area_km2
+
+    whole = ground_area_km2(older)
+    if ground_area_km2(older.symmetric_difference(newer)) <= _SAME_AREA * whole:
         return older, 100.0
     parts = [
         part
@@ -186,7 +189,7 @@ def shared_region(older: Any, newer: Any) -> tuple[Any, float]:
     if not parts:
         return None, 0.0
     both = shapely.union_all(parts)
-    return both, min(100.0, 100.0 * both.area / older.area)
+    return both, min(100.0, 100.0 * ground_area_km2(both) / whole)
 
 
 def _method(config: dict[str, Any]) -> dict[str, Any]:

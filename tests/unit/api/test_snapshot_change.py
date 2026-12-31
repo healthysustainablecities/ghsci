@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from shapely.geometry import box
+import shapely
+from shapely.geometry import Polygon, box
 
 from ghsci.api.snapshot_change import (
     CityValues,
@@ -19,6 +20,7 @@ from ghsci.api.snapshot_change import (
     shared_region,
     shared_terms,
 )
+from ghsci.roi._geometry import densify_region, geodesic_area_km2
 
 pytestmark = pytest.mark.unit
 
@@ -150,11 +152,35 @@ def test_the_area_compared_is_the_one_both_cover() -> None:
     assert shared_region(city, box(0, 0, 1, 1)) == (city, 100.0)
     grown, share = shared_region(city, box(-1, -1, 1, 1))
     assert grown.equals(city)
-    assert share == 100.0
+    assert share == pytest.approx(100.0)
     part, share = shared_region(city, box(0.5, 0, 2, 1))
     assert part.equals(box(0.5, 0, 1, 1))
     assert share == pytest.approx(50.0)
     assert shared_region(city, box(1, 0, 2, 1)) == (None, 0.0)  # only an edge
+
+
+def test_the_share_compared_is_of_ground_area() -> None:
+    """A degree of longitude is shorter further north."""
+    city, north = box(10, 60, 10.5, 60.5), box(10, 60.25, 10.5, 60.5)
+    _, share = shared_region(city, north)
+    assert share == pytest.approx(
+        100
+        * geodesic_area_km2(densify_region(north))
+        / geodesic_area_km2(densify_region(city)),
+        abs=1e-7,
+    )
+    assert share < 49.82  # 50 in degrees
+    # The northernmost 1.004 millionths in degrees are under a millionth of the ground.
+    trimmed = box(10, 60, 10.5, 60.5 - 0.5 * 1.004e-6)
+    assert shared_region(city, trimmed) == (city, 100.0)
+
+
+def test_a_boundary_off_by_a_rounding_is_the_same_area() -> None:
+    """The strip between a long side and its rounded points is no area to speak of."""
+    city = Polygon([(10.0, 50.0), (10.5, 50.07), (10.45, 50.4), (10.0, 50.33)])
+    rounded = shapely.transform(densify_region(city), lambda xy: xy.round(9))
+    assert not city.symmetric_difference(rounded).is_empty
+    assert shared_region(city, rounded) == (city, 100.0)
 
 
 def _values(**by_slug: float | None) -> CityValues:

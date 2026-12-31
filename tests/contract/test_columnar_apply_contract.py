@@ -32,6 +32,7 @@ from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import seed_source
 from tests.contract.test_sample_point_loader_contract import (
     _make_grid_upstream,
     _make_network_upstream,
@@ -453,3 +454,102 @@ def test_copy_and_unnest_write_paths_agree(backend_kind: str, tmp_path: Path) ->
         assert a.geometry_wkb_hex.upper() == b.geometry_wkb_hex.upper(), ref
         assert a.attributes_json == b.attributes_json, ref
         assert a.type_slug == b.type_slug, ref
+
+
+def _write_sample_points(
+    backend_kind: str, root: Path, code: str, columnar: bool
+) -> int:
+    """Write one sample point under a network in ``code``, at the centre of the
+    projection's area of use; return how many are stored."""
+    import pyproj
+    import shapely
+
+    from ghsci.storage.ids import FeatureId
+
+    area = pyproj.CRS.from_user_input(code).area_of_use
+    assert area is not None
+    x, y = pyproj.Transformer.from_crs("EPSG:4326", code, always_xy=True).transform(
+        (area.west + area.east) / 2, (area.south + area.north) / 2
+    )
+    with open_backend(backend_kind, root) as b:
+        backend = open_project(b).backend
+        network_source = seed_source(
+            backend,
+            slot_name="osm_network",
+            provider="OpenStreetMap",
+            integration_role="osm",
+            loader="NetworkLoader",
+        )
+        network_type = backend.feature_type.upsert_feature_type(
+            type_slug="network", name="Network", geometry_family="polygon"
+        )
+        run_id = ingestion_run(backend)
+        now = datetime.now(UTC)
+        backend.feature.bulk_insert_features(
+            [
+                FeatureWrite(
+                    feature_type_id=network_type.id,
+                    type_slug="network",
+                    source_id=network_source.id,
+                    ingestion_run_id=run_id,
+                    geometry_wkb_hex=shapely.to_wkb(shapely.box(0, 0, 1, 1), hex=True),
+                    source_record_ref="network",
+                    attributes_json={"target_crs": code},
+                    valid_from=now,
+                )
+            ]
+        )
+        ftype, source = _seed_sample_point_feature_type_and_source(backend)
+        batch = ColumnarCuratedBatch(
+            features=ColumnarFeatures(
+                ids=[FeatureId(uuid4())],
+                geometry_wkb=[bytes(shapely.to_wkb(shapely.Point(x, y)))],
+                source_record_ref=["a"],
+                attributes_json=[{}],
+                feature_type_id=ftype.id,
+                type_slug="sample_point",
+                source_id=source.id,
+                ingestion_run_id=run_id,
+                valid_from=now,
+            )
+        )
+        backend.apply_curated_write_batch(batch if columnar else batch.materialize())
+        return len(
+            backend.feature.list_current_features(feature_type_slug="sample_point")
+        )
+
+
+@pytest.mark.parametrize("columnar", [True, False], ids=["columnar", "rows"])
+@pytest.mark.parametrize("code", ["EPSG:32628", "EPSG:5635", "EPSG:27700", "EPSG:2056"])
+def test_sample_points_in_a_common_projection_are_written(
+    backend_kind: str, tmp_path: Path, code: str, columnar: bool
+) -> None:
+    assert _write_sample_points(backend_kind, tmp_path, code, columnar) == 1
+
+
+@pytest.mark.parametrize("columnar", [True, False], ids=["columnar", "rows"])
+@pytest.mark.parametrize(
+    ("kind", "code", "problem"),
+    [
+        ("duckdb", "EPSG:10306", "cannot read it"),
+        ("duckdb", "EPSG:30729", r"11\.69 m"),
+        # PostGIS reads EPSG:30729 as pyproj does.
+        ("postgres", "EPSG:10306", "cannot read it"),
+    ],
+)
+def test_sample_points_the_engine_would_misplace_are_refused(
+    backend_kind: str,
+    tmp_path: Path,
+    kind: str,
+    code: str,
+    problem: str,
+    columnar: bool,
+) -> None:
+    """The maps and downloads read these points with the engine's own PROJ. The codes
+    are ones this DuckDB or PostGIS build was measured on: an upgrade may fix them."""
+    from ghsci.storage._crs_agreement import StorageCrsMismatchError
+
+    if backend_kind != kind:
+        pytest.skip(f"measured on {kind}")
+    with pytest.raises(StorageCrsMismatchError, match=f"{code}.*{problem}"):
+        _write_sample_points(backend_kind, tmp_path, code, columnar)

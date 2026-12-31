@@ -30,7 +30,7 @@ from ghsci.api.region_service import (
     preview_region,
 )
 from ghsci.geocoding import GeocodeCandidate
-from ghsci.roi._geometry import geodesic_area_km2
+from ghsci.roi._geometry import densify_region, geodesic_area_km2
 
 pytestmark = pytest.mark.unit
 
@@ -164,11 +164,12 @@ def test_the_preview_area_is_the_geodesic_area_of_any_valid_region(
 
     summary = _preview(region)
 
-    assert summary.area_sqkm == pytest.approx(geodesic_area_km2(region), rel=1e-9)
-    assert summary.boundary_area_sqkm == pytest.approx(
-        geodesic_area_km2(region), rel=1e-9
-    )
+    # Measured on the boundary the run stores, its long edges cut short.
+    stored = densify_region(region)
+    expected = geodesic_area_km2(stored)
+    assert summary.area_sqkm == pytest.approx(expected, rel=1e-9)
+    assert summary.boundary_area_sqkm == pytest.approx(expected, rel=1e-9)
     assert (
         summary.estimated_grid_cells
-        == _grid_estimate(_consistently_wound(region), None)[0]
+        == _grid_estimate(_consistently_wound(stored), None)[0]
     )
