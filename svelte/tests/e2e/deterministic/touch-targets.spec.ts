@@ -6,6 +6,7 @@ import {
 } from './artifact-fixtures';
 import { expect, test } from './fixtures';
 import { pixelsAt, preserveDrawing } from './painted-map';
+import { FOUND } from '../../../src/lib/test/addressLookup';
 
 // On a touch screen every button is at least 44 px each way (ui/button), and the page
 // still fits the phone. A link in a sentence keeps the sentence's height.
@@ -503,4 +504,98 @@ for (const [width, height] of [
 			await notice.getByRole('button', { name: 'Try again' }).tap();
 			await expect(notice).toHaveCount(0);
 		});
+	});
+
+/** A project with nine walks: more than the address answer shows at rest. */
+const WALKS = [
+	'fresh_food_market',
+	'convenience',
+	'pt_any',
+	'pt_gtfs_freq_20',
+	'public_open_space_any',
+	'public_open_space_large',
+	'restaurant',
+	'cafe',
+	'bar'
+];
+const walkSlug = (key: string) => `pop_pct_access_500m_${key}_score`;
+
+async function installWalks(page: Page) {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
+	await page.route(`**/api/v1${PROJECT}/metrics`, (route) =>
+		route.fulfill({
+			json: {
+				items: WALKS.map((key) => ({
+					key,
+					label: key,
+					summary: key,
+					unit_label: '% with access',
+					topic: 'access',
+					topic_label: 'Access',
+					short_label: key,
+					group: 'places',
+					group_label: 'Places',
+					display: 'shown',
+					default_display: 'shown',
+					grains: [
+						{
+							grain: 'region',
+							slug: walkSlug(key),
+							label: 'Whole city',
+							unit_label: '% with access',
+							basis_note: 'Population-weighted city result.'
+						}
+					]
+				}))
+			}
+		})
+	);
+	await page.route(`**/api/v1${PROJECT}/city-summary`, (route) =>
+		route.fulfill({
+			json: {
+				computed_at: '2026-01-01T12:00:00Z',
+				figures: WALKS.map((key) => ({ slug: walkSlug(key), value: 50, reference: null }))
+			}
+		})
+	);
+	await page.route('**/address-lookup', (route) => route.fulfill({ json: FOUND }));
+}
+
+for (const [width, height] of [
+	[390, 844],
+	[375, 667]
+])
+	test(`an address answered on the Overview is big enough to touch: ${width} x ${height}`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width, height });
+		await installWalks(page);
+		await page.goto(PROJECT);
+		const search = page.getByRole('button', { name: 'Search', exact: true });
+		await expect(page.getByTestId('profile-legend')).toBeVisible();
+		await page.waitForLoadState('networkidle');
+		expect(await unreachable(page)).toEqual([]);
+
+		await search.tap();
+		const field = page.getByRole('textbox', { name: 'Search an address' });
+		await field.fill(FOUND.label!);
+		await field.press('Enter');
+		const sheet = page.getByRole('region', { name: 'Search an address' });
+		const more = sheet.getByRole('button', { name: '4 more' });
+		await expect(more).toBeVisible();
+		await expect(sheet.locator('li button')).toHaveCount(5);
+		// Sizes, not hits: the sheet slides in, its list scrolls, and the category bar
+		// stays under the address bar.
+		const buttons = page.locator('main button:visible');
+		expect(await tooSmall(buttons)).toEqual([]);
+
+		await more.tap();
+		await expect(sheet.locator('li button')).toHaveCount(WALKS.length);
+		expect(await tooSmall(buttons)).toEqual([]);
+		expect(
+			await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+		).toBe(0);
+		// `./fixtures` holds unexpected layout shift to 0.1, but shifts just after a tap or a
+		// key do not count: that the answer leaves the map its size is checked in
+		// `ProfileMap.svelte.test.ts`, "the map keeps its size".
 	});

@@ -30,7 +30,7 @@ from ghsci.indicators.access_views import (
     horizon_of,
     read_points,
 )
-from ghsci.indicators.builtins.destinations import distance_slug
+from ghsci.indicators.builtins.destinations import DESTINATIONS, distance_slug
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.loaders.builtins.region import analysis_region
 from ghsci.storage.errors import PreconditionFailedError
@@ -41,26 +41,18 @@ router = APIRouter(prefix="/api/v1/projects", tags=["access"])
 MAX_SNAP_M = 200.0
 """The furthest a sample point may be from the address and still stand for it."""
 
-Key = Literal[
-    "fresh_food_market",
-    "convenience",
-    "pt_any",
-    "pt_gtfs_freq_20",
-    "public_open_space_any",
-    "public_open_space_large",
-    "large_public_green_space",
-]
-_KEYS: tuple[Key, ...] = (
-    "fresh_food_market",
-    "convenience",
-    "pt_any",
-    "pt_gtfs_freq_20",
-    "public_open_space_any",
-    "public_open_space_large",
-    "large_public_green_space",
-)
 _STOPS = tuple(distance_slug(source) for source in ("pt_osm_any", "pt_gtfs_any"))
 """The distance slugs ``pt_any`` is the nearer of, each when the project computed it."""
+
+
+def _keys() -> tuple[str, ...]:
+    """The keys answered, in table order: every published destination, and ``pt_any``
+    where the OpenStreetMap stops stand."""
+    return tuple(
+        "pt_any" if d.key == "pt_osm_any" else d.key
+        for d in DESTINATIONS
+        if d.published or d.key == "pt_osm_any"
+    )
 
 
 class AddressLookupRequest(BaseModel):
@@ -74,7 +66,7 @@ class AddressLookupRequest(BaseModel):
 class AddressRow(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    key: Key
+    key: str
     distance_m: float | None
     """Walking metres to the nearest; ``None``: the search ended without one."""
     horizon_m: float
@@ -94,7 +86,7 @@ class AddressLookupResponse(BaseModel):
     """Absent for a destination the project did not compute."""
 
 
-def _slugs(key: Key) -> tuple[str, ...]:
+def _slugs(key: str) -> tuple[str, ...]:
     """The distances ``key`` is the nearest of."""
     return _STOPS if key == "pt_any" else (distance_slug(key),)
 
@@ -129,7 +121,7 @@ async def lookup_address(
         sets = backend.indicator_result.current_succeeded_sets_by_slug(
             network_mode=config.street_network.profile
         )
-        wanted = {slug for key in _KEYS for slug in _slugs(key)}
+        wanted = {slug for key in _keys() for slug in _slugs(key)}
         return (
             shapely.from_wkb(region.geometry_wkb_hex) if region else None,
             {slug: sets[slug] for slug in wanted if slug in sets},
@@ -222,7 +214,7 @@ def _figures(
             distance_m=_finite(np.fmin.reduce([value[slug] for slug in slugs])),
             horizon_m=max(horizon_of(sets[slug]) for slug in slugs),
         )
-        for key in _KEYS
+        for key in _keys()
         if (slugs := [slug for slug in _slugs(key) if slug in value])
     ]
     return located.model_copy(

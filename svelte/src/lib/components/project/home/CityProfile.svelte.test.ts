@@ -7,7 +7,6 @@ import type { CityFigure } from '#lib/api/citySummary.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
 import type { WorkspaceReports } from '#lib/api/workspace.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
-import { FOUND } from '#lib/test/addressLookup.js';
 import { metricsOf } from '#lib/test/topics.js';
 import CityProfile from './CityProfile.svelte';
 import { factTexts, minutes, visibleFigures } from './profile.js';
@@ -249,22 +248,11 @@ test('a long name wraps', async () => {
 	expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(next.getBoundingClientRect().top);
 });
 
-test('dots draw the shares, and give way to the walks from an address', async () => {
+test('dots draw the shares; no walk from an address is among the figures', async () => {
 	const screen = await render(CityProfile, props);
 	expect(document.querySelectorAll('.dots')).toHaveLength(3);
-	await screen.rerender({ walks: FOUND.rows });
-	expect(document.querySelectorAll('.dots')).toHaveLength(0);
-	expect(rows()).toEqual([
-		'Food market Your walk 3 min 56%',
-		'Public transport stop Your walk 2 min 77%',
-		'Large public open space Your walk > 2 km 42%'
-	]);
-	// The search's own limit, to the metre, as the map's legend writes it.
-	await screen.rerender({ walks: FOUND.rows.map((row) => ({ ...row, horizon_m: 1234 })) });
-	expect(rows()[2]).toContain('> 1.234 km');
-	// Another topic's figures are no walks: they keep their dots.
-	await screen.getByRole('button', { name: 'Walkability' }).click();
-	expect(document.querySelectorAll('.dots')).toHaveLength(1);
+	await expect.element(screen.getByText('Choose what the map shows')).toBeVisible();
+	expect(screen.getByText('Your walk').query()).toBeNull();
 });
 
 test('report and Analysis; Analysis is the next action unless a banner has one', async () => {
