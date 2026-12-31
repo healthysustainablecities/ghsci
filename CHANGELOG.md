@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Searching an address on the Overview answers in one card: the walk to every category of places the project has, five at first and the rest on request. On a phone it is a sheet under the map, and the search is a button beside the category.
 - **A map projection is now accepted by how wrong it gets distances on the study area** (at most 0.5 %, in any direction), no longer by the area it was made for. Some projections that were refused are accepted (EPSG:25832 for Copenhagen), and some that were accepted are refused (EPSG:3978 for Toronto). A project whose projection is now refused needs another one, or, if its error is within 4 %, the setting below, and then a new run. A fishnet grid with its own projection has the same 0.5 % limit, without the exception. Every project is computed again at its next run.
 - New setting, **Accept this projection's distance error (up to 4 %)**, under **More options** in Study area once a map projection is set, for reproducing a study made in such a projection. Both Las Palmas examples use it.
 - Study area settings now say at once when a map projection is refused, under **Map projection**, instead of only when a run starts. The notice is in the app's language and gives the measured error.
