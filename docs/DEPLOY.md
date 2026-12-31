@@ -1819,8 +1819,12 @@ every row retained. Until the system-principal design lands (architecture v2
   ```
 
 - **A database and an ordinary role.** The role needs to create schemas and
-  tables in its database and nothing beyond that — no superuser, no
-  `CREATEDB`. Everything schema-shaped the application needs, it makes itself.
+  tables in its database. Columnar relationship writes also need `TEMPORARY`
+  on the database for the role performing the write. Check as that role with
+  `SELECT has_database_privilege(current_database(), 'TEMP');`. If a hardened
+  database revoked this privilege, grant it only to the writer. The staging
+  table is local to one session and dropped after each batch. Project tables
+  retain their row-level policies. No superuser or `CREATEDB` is needed.
 
 ### What startup does with them
 

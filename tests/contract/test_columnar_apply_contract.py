@@ -553,3 +553,53 @@ def test_sample_points_the_engine_would_misplace_are_refused(
         pytest.skip(f"measured on {kind}")
     with pytest.raises(StorageCrsMismatchError, match=f"{code}.*{problem}"):
         _write_sample_points(backend_kind, tmp_path, code, columnar)
+
+
+def test_relationship_replay_preserves_order_and_rolls_back(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    """One loader transaction may contain several applies, including mixed replays."""
+    from dataclasses import replace
+
+    with open_backend(backend_kind, tmp_path) as b:
+        project = open_project(b)
+        backend = project.backend
+        upstreams = {
+            "region": _make_region_upstream(backend),
+            "network": _make_network_upstream(backend, tmp_path),
+            "raster_grid": _make_grid_upstream(backend),
+        }
+        ft, source = _seed_sample_point_feature_type_and_source(backend)
+        batch = SamplePointLoader().derive_columnar(
+            _ctx(tmp_path, project.project_id, source.id, ft.id), upstreams
+        )
+        assert isinstance(batch, ColumnarCuratedBatch)
+        batch.materialize_applied_rows = True
+        edges = batch.relationships
+        assert edges is not None
+        apply = backend.apply_curated_write_batch
+        with backend.unit_of_work():
+            original = apply(batch)["relationships"]
+            parents = list(edges.parent_ids)
+            cells = upstreams["raster_grid"].applied["features"]
+            parents[1] = next(c.id for c in cells if str(c.id) != str(parents[1]))
+            moved = replace(batch, relationships=replace(edges, parent_ids=parents))
+            updated = apply(moved)["relationships"]
+            assert [str(row.parent_feature_id) for row in updated] == list(
+                map(str, parents)
+            )
+            assert [i for i, row in enumerate(updated) if row.id != original[i].id] == [
+                1
+            ]
+            assert [row.id for row in apply(moved)["relationships"]] == [
+                row.id for row in updated
+            ]
+
+        # A failed second apply rolls back the first, including its retirements.
+        invalid = replace(edges, parent_ids=[*parents[:-1], uuid4()])
+        with pytest.raises(ValueError, match="do not exist"), backend.unit_of_work():
+            apply(batch)
+            apply(replace(batch, relationships=invalid))
+        assert [row.id for row in apply(moved)["relationships"]] == [
+            row.id for row in updated
+        ]

@@ -73,8 +73,8 @@ def _batch(
     )
 
 
-def _grid_reapply_seconds(backend_kind: str, root: Path, cells: int) -> float:
-    """Seed region -> cells -> points, then time re-applying the unchanged cells.
+def _reapply_seconds(backend_kind: str, root: Path, cells: int) -> dict[str, float]:
+    """Seed region -> cells -> points, then time grid and partial point replays.
 
     The cells keep their ids and already parent points: exactly a re-run.
     """
@@ -92,13 +92,9 @@ def _grid_reapply_seconds(backend_kind: str, root: Path, cells: int) -> float:
         cell_ids = [FeatureId(uuid4()) for _ in range(cells)]
         backend.apply_curated_write_batch(_batch(ctx, cell_ids, "cell", region * cells))
         point_parents = [c for c in cell_ids for _ in range(_POINTS_PER_CELL)]
+        point_ids = [FeatureId(uuid4()) for _ in point_parents]
         backend.apply_curated_write_batch(
-            _batch(
-                ctx,
-                [FeatureId(uuid4()) for _ in point_parents],
-                "point",
-                point_parents,
-            )
+            _batch(ctx, point_ids, "point", point_parents)
         )
         timings = []
         for _ in range(2):
@@ -107,15 +103,23 @@ def _grid_reapply_seconds(backend_kind: str, root: Path, cells: int) -> float:
                 _batch(ctx, cell_ids, "cell", region * cells)
             )
             timings.append(time.perf_counter() - started)
-        return min(timings)
+
+        # Move one point per cell. No point is a parent, so a cycle probe
+        # that rescans the pending pairs for each stored link is quadratic.
+        point_parents[::_POINTS_PER_CELL] = cell_ids[1:] + cell_ids[:1]
+        moved = _batch(ctx, point_ids, "point", point_parents)
+        started = time.perf_counter()
+        backend.apply_curated_write_batch(moved)
+        return {"grid": min(timings), "partial update": time.perf_counter() - started}
 
 
 def test_grid_reapply_scales_linearly(backend_kind: str, tmp_path: Path) -> None:
-    small = _grid_reapply_seconds(backend_kind, tmp_path / "small", 15_000)
-    large = _grid_reapply_seconds(backend_kind, tmp_path / "large", 60_000)
+    small = _reapply_seconds(backend_kind, tmp_path / "small", 15_000)
+    large = _reapply_seconds(backend_kind, tmp_path / "large", 60_000)
     # Linear is about 4x and quadratic about 16x. The half second absorbs
     # fixed per-apply costs and runner noise at these sizes.
-    assert large < 8 * small + 0.5, (
-        f"re-applying 4x the cells took {large:.2f} s against {small:.2f} s: "
-        "a write statement is growing faster than linearly"
-    )
+    for case in small:
+        assert large[case] < 8 * small[case] + 0.5, (
+            f"{case} with 4x the cells took {large[case]:.2f} s against {small[case]:.2f} s: "
+            "a write statement is growing faster than linearly"
+        )

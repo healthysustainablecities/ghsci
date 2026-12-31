@@ -5,10 +5,9 @@ objects, and it exists because building millions of Python objects to write
 millions of rows is the cost that dominates a metro-scale apply.
 
 The DuckDB adapter honours that by registering Arrow tables as relations and
-doing the identity work as set operations. Postgres reaches the same place
-through `unnest` over array parameters — which is what every insert in this
-adapter already uses, so the columnar path here is not a separate mechanism, it
-is the ordinary one applied to arrays the caller already had.
+doing the identity work as set operations. Postgres streams each batch's containment pairs
+into a private temporary table. All relationship checks and writes share that
+input, including on a replay where most or all pairs may already be current.
 
 The DECISIONS are the row path's, restated only where the columnar shape changes
 how they are expressed. Where this file guards an assumption the columnar loaders
@@ -25,13 +24,13 @@ from psycopg.types.json import Jsonb
 
 from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,
+    ColumnarRelationships,
     LiteRow,
     applied_feature_rows,
 )
 from ghsci.performance import task_performance_phase
 from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
 from ghsci.storage.ids import new_row_id
-from ghsci_server.storage_postgres import _bulk
 from ghsci_server.storage_postgres._bulk import insert_rows
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
 from ghsci_server.storage_postgres.feature import FEATURE_COLUMNS
@@ -65,7 +64,7 @@ def apply_columnar_batch(
             )
         with task_performance_phase("persist_curated.relationships"):
             applied_rels, relationships_changed = _apply_relationships(
-                project_backend, conn, project_id, batch, applied_ids, now
+                conn, project_id, batch, applied_ids, now
             )
 
         # A generation moves only when its rows did: an unchanged re-apply must
@@ -305,7 +304,6 @@ def _apply_features(
 
 
 def _apply_relationships(
-    project_backend: Any,
     conn: Any,
     project_id: Any,
     batch: ColumnarCuratedBatch,
@@ -322,9 +320,24 @@ def _apply_relationships(
     all_parents = [str(p) for p in r.parent_ids]
     all_children = [applied_ids[int(i)] for i in r.child_idx]
 
-    _validate_features_current(
-        conn, project_id, all_parents + all_children, entity="feature_relationship"
+    materialize = batch.materialize_applied_rows
+    # COPY targets only our session's staging table. All real project tables
+    # remain subject to the caller's row policies. Never reuse a pre-existing
+    # relation, even if another user of this connection chose the same name.
+    conn.execute(
+        "CREATE TEMP TABLE ghsci_pending_edges (idx bigint, parent uuid NOT NULL, "
+        "child uuid NOT NULL, id uuid) ON COMMIT DROP"
     )
+    proposed = [str(new_row_id()) for _ in all_children] if materialize else []
+    with (
+        conn.cursor() as cur,
+        cur.copy("COPY pg_temp.ghsci_pending_edges FROM STDIN") as stream,
+    ):
+        for i, (parent, child) in enumerate(
+            zip(all_parents, all_children, strict=True)
+        ):
+            stream.write_row((i, parent, child, proposed[i] if materialize else None))
+    _validate_features_current(conn, project_id)
 
     # The columnar loaders emit the containment FAST case: children are this
     # batch's fresh features and never parents. Guarded rather than silently
@@ -335,102 +348,40 @@ def _apply_relationships(
             "only (no intra-batch parent/child chains); use the row path."
         )
 
-    kept = _current_identical_edges(conn, project_id, kind, all_parents, all_children)
-    changed = [i for i in range(len(all_children)) if i not in kept]
-    parents = [all_parents[i] for i in changed]
-    children = [all_children[i] for i in changed]
-
-    # A cycle is impossible when none of the proposed children is currently a
-    # parent — the normal grid→sample-point shape — so the expensive walk only
-    # runs when that is not true. An edge that is already current closes no
-    # new cycle, so only the changed ones are checked.
-    child_is_parent = (
-        bool(children)
-        and conn.execute(
-            "SELECT EXISTS (SELECT 1 FROM feature_relationship "
-            "WHERE project_id = %s AND is_current AND scenario_id IS NULL "
-            "AND relationship_kind = %s AND parent_feature_id = ANY(%s))",
-            (project_id, kind, children),
-        ).fetchone()[0]
+    # Only callers requesting rows need the prior IDs and provenance back.
+    # A terminal layer can discard millions of unchanged pairs on the server.
+    remove = (
+        "DELETE FROM pg_temp.ghsci_pending_edges u USING feature_relationship rel "
+        "WHERE rel.project_id = %s AND rel.is_current AND rel.scenario_id IS NULL "
+        "AND rel.relationship_kind = %s AND rel.child_feature_id = u.child "
+        "AND rel.parent_feature_id = u.parent AND rel.relationship_metric IS NULL "
+        "AND rel.distance_m IS NULL AND NOT rel.is_removal AND rel.metadata_json = '{}'::jsonb"
     )
-    if child_is_parent:
-        # parent -> child closes a cycle iff child is already an ancestor of
-        # parent, so walk UP from the distinct parents: one short chain each,
-        # since containment allows one parent per child. Walking down from the
-        # children instead visits every existing descendant, which on London's
-        # grid re-apply (1.6M sample points under the reused cells) ran for
-        # over an hour. UNION rather than UNION ALL also guarantees termination
-        # if legacy data already holds a cycle.
-        ancestors = {
-            (str(start), str(node))
-            for start, node in conn.execute(
-                "WITH RECURSIVE up(start_id, node_id) AS ("
-                "  SELECT p, p FROM unnest(%s::uuid[]) AS t(p) "
-                "  UNION "
-                "  SELECT u.start_id, rel.parent_feature_id FROM up u "
-                "  JOIN feature_relationship rel ON rel.child_feature_id = u.node_id "
-                "  WHERE rel.project_id = %s AND rel.is_current "
-                "  AND rel.scenario_id IS NULL AND rel.relationship_kind = %s"
-                ") SELECT start_id, node_id FROM up WHERE start_id <> node_id",
-                (list(set(parents)), project_id, kind),
-            ).fetchall()
-        }
-        for parent, child in zip(parents, children, strict=True):
-            if (parent, child) in ancestors:
-                raise CycleDetectedError(
-                    "containment cycle would be created",
-                    context={"parent": parent, "child": child},
-                )
-
-    if children:
-        # One-parent-per-child retire.
-        conn.execute(
-            "UPDATE feature_relationship SET valid_to = %s, is_current = false "
-            "WHERE project_id = %s AND is_current AND scenario_id IS NULL "
-            "AND relationship_kind = %s AND child_feature_id = ANY(%s)",
-            (now, project_id, kind, children),
-        )
-
-    m = len(children)
-    run_id = str(r.derived_from_ingestion_run_id)
-    materialize = batch.materialize_applied_rows
-    # When the caller has opted out of applied rows, the ids are never seen, so
-    # the database mints them and no list of m uuids is built in Python. That
-    # opt-out exists for terminal layers like sample_point, where rebuilding
-    # millions of objects right after a bulk insert is the cost being avoided.
-    new_ids = [str(new_row_id()) for _ in range(m)] if materialize else []
-
-    for start in range(0, m, _bulk.WRITE_WINDOW):
-        stop = min(start + _bulk.WRITE_WINDOW, m)
-        id_expr = "u.id" if materialize else "gen_random_uuid()"
-        conn.execute(
-            "INSERT INTO feature_relationship (id, project_id, parent_feature_id, "  # noqa: S608 - id_expr is one of two literals
-            "child_feature_id, relationship_kind, relationship_metric, distance_m, "
-            "derived_from_ingestion_run_id, scenario_id, is_removal, metadata_json, "
-            "valid_from, valid_to, is_current, created_at) "
-            f"SELECT {id_expr}, %s, u.parent, u.child, %s, NULL, NULL, %s, NULL, "
-            "false, '{}'::jsonb, %s, NULL, true, %s "
-            "FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[]) AS u(id, parent, child)",
-            (
-                project_id,
-                kind,
-                run_id,
-                r.valid_from,
-                now,
-                new_ids[start:stop] if materialize else [None] * (stop - start),
-                parents[start:stop],
-                children[start:stop],
-            ),
-        )
+    if materialize:
+        remove += " RETURNING u.idx, rel.id, rel.derived_from_ingestion_run_id, rel.valid_from, rel.created_at"
+    deleted = conn.execute(remove, (project_id, kind))
+    changed = deleted.rowcount != len(all_children)
+    kept = (
+        {i: (str(rid), run, valid, created) for i, rid, run, valid, created in deleted}
+        if materialize
+        else {}
+    )
+    if changed:
+        if deleted.rowcount:
+            # Partial replay may leave only a handful of pairs in a large table.
+            conn.execute("ANALYZE pg_temp.ghsci_pending_edges")
+        _replace_pending_edges(conn, project_id, kind, r, now)
+    # A loader may apply more than one batch before the outer commit. On
+    # failure the surrounding transaction/savepoint rolls the CREATE back.
+    conn.execute("DROP TABLE pg_temp.ghsci_pending_edges")
     if not materialize:
-        return [], bool(changed)
-    new_id_of = dict(zip(changed, new_ids, strict=True))
+        return [], changed
     rows = []
     for i in range(len(all_children)):
         stored = kept.get(i)
         rows.append(
             LiteRow(
-                id=stored[0] if stored else new_id_of[i],
+                id=stored[0] if stored else proposed[i],
                 parent_feature_id=all_parents[i],
                 child_feature_id=all_children[i],
                 relationship_kind=kind,
@@ -441,59 +392,87 @@ def _apply_relationships(
                 created_at=stored[3] if stored else now,
             )
         )
-    return rows, bool(changed)
+    return rows, changed
 
 
-def _current_identical_edges(
-    conn: Any, project_id: Any, kind: str, parents: list[str], children: list[str]
-) -> dict[int, tuple[str, Any, Any, Any]]:
-    """Batch index -> (id, derived_from_ingestion_run_id, valid_from,
-    created_at) of every proposed edge that is already current, exactly as the
-    columnar path would write it. Found through the current-containment unique
-    index on the child."""
-    kept: dict[int, tuple[str, Any, Any, Any]] = {}
-    for start in range(0, len(children), _bulk.WRITE_WINDOW):
-        stop = min(start + _bulk.WRITE_WINDOW, len(children))
-        for idx, rid, run_id, valid_from, created_at in conn.execute(
-            "SELECT u.idx, rel.id, rel.derived_from_ingestion_run_id, "
-            "rel.valid_from, rel.created_at "
-            "FROM unnest(%s::uuid[], %s::uuid[]) WITH ORDINALITY "
-            "AS u(parent, child, idx) "
-            "JOIN feature_relationship rel ON rel.project_id = %s "
-            "AND rel.is_current AND rel.scenario_id IS NULL "
-            "AND rel.relationship_kind = %s AND rel.child_feature_id = u.child "
-            "WHERE rel.parent_feature_id = u.parent "
-            "AND rel.relationship_metric IS NULL AND rel.distance_m IS NULL "
-            "AND NOT rel.is_removal AND rel.metadata_json = '{}'::jsonb",
-            (parents[start:stop], children[start:stop], project_id, kind),
-        ).fetchall():
-            kept[start + int(idx) - 1] = (str(rid), run_id, valid_from, created_at)
-    return kept
-
-
-def _validate_features_current(
-    conn: Any, project_id: Any, ids: list[str], *, entity: str
+def _replace_pending_edges(
+    conn: Any, project_id: Any, kind: str, r: ColumnarRelationships, now: datetime
 ) -> None:
-    """Both counts in one scan, without concatenating the endpoint columns into
-    a third multi-million-element Python list on the caller's side."""
-    if not ids:
-        return
+    # A cycle is impossible when none of the proposed children is currently a
+    # parent — the normal grid→sample-point shape — so the expensive walk only
+    # runs when that is not true. An edge that is already current closes no
+    # new cycle, so only the changed ones are checked.
+    # Normally there is no match. Plan for the full check: EXISTS can
+    # favour a low-startup nested loop that rescans every pending child.
+    if conn.execute(
+        "SELECT count(*) > 0 FROM feature_relationship "
+        "WHERE project_id = %s AND is_current AND scenario_id IS NULL "
+        "AND relationship_kind = %s AND parent_feature_id IN "
+        "(SELECT child FROM pg_temp.ghsci_pending_edges)",
+        (project_id, kind),
+    ).fetchone()[0]:
+        # parent -> child closes a cycle iff child is already an ancestor of
+        # parent, so walk UP from the distinct parents: one short chain each,
+        # since containment allows one parent per child. Walking down from the
+        # children instead visits every existing descendant, which on London's
+        # grid re-apply (1.6M sample points under the reused cells) ran for
+        # over an hour. UNION rather than UNION ALL also guarantees termination
+        # if legacy data already holds a cycle.
+        cycle = conn.execute(
+            "WITH RECURSIVE up(start_id, node_id) AS ("
+            "  SELECT parent, parent FROM pg_temp.ghsci_pending_edges "
+            "  UNION "
+            "  SELECT u.start_id, rel.parent_feature_id FROM up u "
+            "  JOIN feature_relationship rel ON rel.child_feature_id = u.node_id "
+            "  WHERE rel.project_id = %s AND rel.is_current "
+            "  AND rel.scenario_id IS NULL AND rel.relationship_kind = %s"
+            ") SELECT p.parent, p.child FROM pg_temp.ghsci_pending_edges p "
+            "JOIN up ON up.start_id = p.parent AND up.node_id = p.child "
+            "ORDER BY p.idx LIMIT 1",
+            (project_id, kind),
+        ).fetchone()
+        if cycle:
+            raise CycleDetectedError(
+                "containment cycle would be created",
+                context={"parent": str(cycle[0]), "child": str(cycle[1])},
+            )
+
+    conn.execute(
+        "UPDATE feature_relationship SET valid_to = %s, is_current = false "
+        "WHERE project_id = %s AND is_current AND scenario_id IS NULL "
+        "AND relationship_kind = %s AND child_feature_id IN "
+        "(SELECT child FROM pg_temp.ghsci_pending_edges)",
+        (now, project_id, kind),
+    )
+    conn.execute(
+        "INSERT INTO feature_relationship (id, project_id, parent_feature_id, "
+        "child_feature_id, relationship_kind, relationship_metric, distance_m, "
+        "derived_from_ingestion_run_id, scenario_id, is_removal, metadata_json, "
+        "valid_from, valid_to, is_current, created_at) "
+        "SELECT coalesce(id, gen_random_uuid()), %s, parent, child, %s, NULL, NULL, %s, NULL, "
+        "false, '{}'::jsonb, %s, NULL, true, %s FROM pg_temp.ghsci_pending_edges",
+        (project_id, kind, str(r.derived_from_ingestion_run_id), r.valid_from, now),
+    )
+
+
+def _validate_features_current(conn: Any, project_id: Any) -> None:
     missing, inactive = conn.execute(
-        "WITH endpoints AS (SELECT DISTINCT unnest(%s::uuid[]) AS id) "
+        "WITH endpoints AS (SELECT parent AS id FROM pg_temp.ghsci_pending_edges "
+        "UNION SELECT child AS id FROM pg_temp.ghsci_pending_edges) "
         "SELECT count(*) FILTER (WHERE f.id IS NULL), "
         "       count(*) FILTER (WHERE f.id IS NOT NULL AND NOT f.is_current) "
         "FROM endpoints e LEFT JOIN feature f "
         "  ON f.id = e.id AND f.project_id = %s",
-        (ids, project_id),
+        (project_id,),
     ).fetchone()
     if missing:
         raise ValueError(
-            f"{entity}: {missing} referenced feature id(s) do not exist in "
+            f"feature_relationship: {missing} referenced feature id(s) do not exist in "
             "curated.feature"
         )
     if inactive:
         raise ValueError(
-            f"{entity}: {inactive} referenced feature id(s) are not current"
+            f"feature_relationship: {inactive} referenced feature id(s) are not current"
         )
 
 
