@@ -406,6 +406,60 @@ test('zooms to the pin, with the button of the results map back to the whole are
 	expect(map().getZoom()).toBeCloseTo(city);
 });
 
+test('at the pin, room taken from the map moves the pin to the middle of the rest', async () => {
+	const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+	const pin = { lon: 10.1, lat: 44.1 };
+	const screen = await mount({ pin });
+	const map = () => layer.mock.contexts[0] as MlMap;
+	await expect.poll(() => map()?.getZoom(), { timeout: 10_000 }).toBeCloseTo(14.5);
+	const { clientWidth: width, clientHeight: height } = map().getContainer();
+	const at = () => map().project([pin.lon, pin.lat]);
+	await expect.poll(() => at().x).toBeCloseTo(width / 2, 0);
+
+	const padding = { top: 10, left: 110, right: 10, bottom: 60 };
+	await screen.rerender({ padding });
+	await expect.poll(() => at().x).toBeCloseTo(width / 2 + 50, 0);
+	await expect.poll(() => at().y).toBeCloseTo(height / 2 - 25, 0);
+
+	// The same room, said again, moves nothing; nor does any, once the reader moved the map.
+	const fit = vi.spyOn(MlMap.prototype, 'fitBounds');
+	await screen.rerender({ padding: { ...padding } });
+	map().fire('movestart', { originalEvent: new MouseEvent('mousedown') });
+	await screen.rerender({ padding: { ...padding, left: 10 } });
+	expect(fit).not.toHaveBeenCalled();
+	// The button gives the map back, to the whole area: room no longer matters.
+	await screen.getByRole('button', { name: 'Fit map to content' }).click();
+	expect(fit).toHaveBeenCalledTimes(1);
+	await screen.rerender({ padding });
+	expect(fit).toHaveBeenCalledTimes(1);
+});
+
+test('on a phone a sheet over the legend holds its place, and the pin is centred over the sheet', async () => {
+	const [width, height] = [window.innerWidth, window.innerHeight];
+	onTestFinished(() => page.viewport(width, height));
+	await page.viewport(375, 812);
+	const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+	const pin = { lon: 10.1, lat: 44.1 };
+	const screen = await mount({ wide: false });
+	const legend = screen.getByTestId('profile-legend');
+	await expect.element(legend.getByRole('button')).toBeVisible();
+	const box = legend.element().parentElement!;
+	const map = () => layer.mock.contexts[0] as MlMap;
+	await expect.poll(map, { timeout: 10_000 }).toBeTruthy();
+	const before = map().getContainer().clientHeight;
+
+	const bottom = Math.round(box.clientHeight * 0.4);
+	await screen.rerender({ pin, covered: true, padding: { top: 72, left: 16, right: 56, bottom } });
+	// Nothing to reach under the sheet, and the map keeps its size.
+	await expect.element(legend.getByRole('button')).not.toBeInTheDocument();
+	expect(map().getContainer().clientHeight).toBe(before);
+	await expect
+		.poll(() => map().project([pin.lon, pin.lat]).y, { timeout: 10_000 })
+		.toBeCloseTo((72 + box.clientHeight - bottom) / 2, 0);
+	await screen.rerender({ pin: null, covered: false });
+	await expect.element(legend.getByRole('button')).toBeVisible();
+});
+
 test('an address outside the study area does not take the map there', async () => {
 	const layer = vi.spyOn(MlMap.prototype, 'addLayer');
 	await mount({ pin: { lon: 2.35, lat: 48.85 } });

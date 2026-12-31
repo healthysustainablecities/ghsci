@@ -303,6 +303,8 @@
 	// Where the address looked up is, and whether its answer is on screen.
 	let pin = $state<{ lon: number; lat: number } | null>(null);
 	let answered = $state(false);
+	/** A phone's answer, from the foot of the map up. */
+	let sheetHeight = $state(0);
 
 	// --- the topics, and the measure on the map ---------------------------------
 
@@ -596,7 +598,8 @@
 					<!-- The ground of the map's own curtain, so that one becomes the other. -->
 					<div class="bg-card absolute inset-0"></div>
 				{:else if mapArea}
-					<!-- Beside the card, room under the city for the closed legend: up to 125 px on touch. -->
+					<!-- Beside the card, room under the city for the closed legend: up to 125 px on touch.
+						 On the left, once an address is answered, its card (w-76, lg:w-82) and 16 px. -->
 					<ProfileMap
 						projectId={projectStore.id}
 						name={cfg.name}
@@ -608,8 +611,14 @@
 						{credits}
 						wide={wide.current}
 						padding={wide.current
-							? { top: 64, left: 64, right: large.current ? 440 : 376, bottom: 140 }
-							: { top: 118, left: 16, right: 56, bottom: 24 }}
+							? {
+									top: 64,
+									left: !answered ? 64 : large.current ? 358 : 334,
+									right: large.current ? 440 : 376,
+									bottom: 140
+								}
+							: { top: 72, left: 16, right: 56, bottom: answered ? sheetHeight : 24 }}
+						covered={answered && !wide.current}
 					/>
 					<AddressLookup
 						projectId={projectStore.id}
@@ -620,6 +629,7 @@
 						onpick={(slug) => (chosen = slug)}
 						bind:pin
 						bind:answered
+						bind:sheetHeight
 					/>
 				{:else}
 					<p class="text-muted-foreground p-4 text-sm">
@@ -632,7 +642,8 @@
 			{:else}
 				<!-- Phone, as in Analysis: the figure on the map, which opens the others. -->
 				<h1 class="sr-only">{cfg.name || m.project_unnamed()}</h1>
-				<div class="absolute inset-x-3 top-3 z-20">
+				<!-- On its right, the button that opens the address search. -->
+				<div class="absolute top-3 right-31 left-3 z-20">
 					<PickerBar onclick={() => (figuresOpen = true)}>
 						{measure
 							? [measure.name, measure.text].filter(Boolean).join(' · ')

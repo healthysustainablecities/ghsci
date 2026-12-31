@@ -147,6 +147,17 @@
 			frameMap(on, true);
 		});
 	});
+	/** By value: the same room said again is no reason to move. */
+	const room = $derived(JSON.stringify(padding));
+	// The room around the pin changed, as when a card opens over the map: to its middle,
+	// unless the reader has the map elsewhere by now.
+	$effect(() => {
+		void room;
+		const on = map;
+		untrack(() => {
+			if (on && near && !moved) frameMap(on, true);
+		});
+	});
 	$effect(() => {
 		if (!map) return;
 		const on = map;

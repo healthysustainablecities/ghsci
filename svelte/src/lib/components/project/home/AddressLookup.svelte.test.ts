@@ -1,7 +1,7 @@
 import '../../../../app.css';
 import { render } from 'vitest-browser-svelte';
 import { page, userEvent } from 'vitest/browser';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import { FOUND } from '#lib/test/addressLookup.js';
 import { metricsOf } from '#lib/test/topics.js';
@@ -45,7 +45,7 @@ beforeEach(async () => {
 	post.mockResolvedValue(ok(FOUND));
 });
 
-const mount = (props: { onpick?: (slug: string) => void } = {}) =>
+const mount = (props: { onpick?: (slug: string) => void; wide?: boolean } = {}) =>
 	render(Harness, { projectId: 'p1', city: 'Las Palmas', measures, wide: true, ...props });
 type Screen = Awaited<ReturnType<typeof mount>>;
 const field = (screen: Screen) => screen.getByRole('textbox', { name: 'Search an address' });
@@ -322,4 +322,147 @@ test('clearing closes the list: the next answer has five rows', async () => {
 			.getByText(/Nearest street point/)
 			.query()
 	).toBeNull();
+});
+
+describe('phone', () => {
+	beforeEach(() => page.viewport(375, 812));
+	const phone = () => mount({ wide: false });
+	const opener = (screen: Screen) => screen.getByRole('button', { name: 'Search', exact: true });
+	const bar = (screen: Screen) => screen.getByRole('button', { name: 'Change address' });
+	const sheet = (screen: Screen) => screen.getByRole('region', { name: 'Search an address' });
+	const sheetHeight = (screen: Screen) =>
+		Number(screen.getByTestId('sheet-height').element().textContent);
+	const high = (of: { element: () => Element }) => of.element().getBoundingClientRect().height;
+	async function find(screen: Screen, address = 'Via Roma 1') {
+		await opener(screen).click();
+		await look(screen, address);
+		await expect.element(bar(screen)).toBeVisible();
+	}
+
+	test('Search opens the field, and an answer becomes the top bar and a sheet', async () => {
+		const screen = await phone();
+		expect(field(screen).query()).toBeNull();
+		await opener(screen).click();
+		await expect.element(field(screen)).toHaveFocus();
+		await expect.element(opener(screen)).not.toBeInTheDocument();
+		await look(screen, 'Via Roma 1');
+		await expect.element(bar(screen)).toHaveTextContent(FOUND.label!);
+		await expect.element(bar(screen)).toHaveAccessibleDescription(FOUND.label!);
+		await expect.element(field(screen)).not.toBeInTheDocument();
+		expect(sheet(screen).getByRole('listitem').elements()).toHaveLength(5);
+		// The address is said once, and the answer read out from its first row.
+		expect(sheet(screen).getByText(FOUND.label!).query()).toBeNull();
+		await expect.element(row(screen, 'Food market')).toHaveFocus();
+		// Not a dialog: the map over it stays in use.
+		expect(screen.getByRole('dialog').query()).toBeNull();
+		expect(sheetHeight(screen)).toBe(sheet(screen).element().clientHeight);
+	});
+
+	test('the bar opens the field again with the address in it', async () => {
+		const screen = await phone();
+		await find(screen);
+		await bar(screen).click();
+		await expect.element(field(screen)).toHaveValue('Via Roma 1');
+		await expect.element(field(screen)).toHaveFocus();
+		await expect.element(bar(screen)).not.toBeInTheDocument();
+		// The walks and the pin stand until another address is looked up.
+		expect(pin(screen)).toBe('7.02,45.05');
+		expect(rows(screen)).toHaveLength(5);
+	});
+
+	for (const [way, leave] of [
+		['X', (screen: Screen) => screen.getByRole('button', { name: 'Clear address' }).click()],
+		['Escape', () => userEvent.keyboard('{Escape}')]
+	] as const) {
+		test(`${way} returns to the Search button, and the pin goes`, async () => {
+			const screen = await phone();
+			await find(screen);
+			await leave(screen);
+			await expect.element(opener(screen)).toHaveFocus();
+			expect(pin(screen)).toBe('');
+			expect(answered(screen)).toBe('false');
+			expect(sheet(screen).query()).toBeNull();
+			await opener(screen).click();
+			await expect.element(field(screen)).toHaveValue('');
+		});
+
+		test(`closing the field without a search returns to the Search button: ${way}`, async () => {
+			const screen = await phone();
+			await opener(screen).click();
+			await leave(screen);
+			await expect.element(opener(screen)).toHaveFocus();
+			expect(field(screen).query()).toBeNull();
+			expect(post).not.toHaveBeenCalled();
+		});
+	}
+
+	test('no answer shows its line and "Search again"', async () => {
+		post.mockResolvedValue(ok({ status: 'not_found', rows: [] }));
+		const screen = await phone();
+		await find(screen, 'Nowhere 1');
+		await expect.element(bar(screen)).toHaveTextContent('Nowhere 1');
+		await expect.element(sheet(screen).getByText('Address not found')).toBeVisible();
+		await expect.element(answer(screen)).toHaveFocus();
+		const again = sheet(screen).getByRole('button', { name: 'Search again' });
+		expect(high(again)).toBeGreaterThanOrEqual(44);
+		await again.click();
+		await expect.element(field(screen)).toHaveValue('Nowhere 1');
+		await expect.element(field(screen)).toHaveFocus();
+		expect(sheet(screen).query()).toBeNull();
+	});
+
+	test('outside the study area: the line, the pin, and a bar that clears both', async () => {
+		post.mockResolvedValue(ok({ ...FOUND, status: 'outside', snap_m: null, rows: [] }));
+		const screen = await phone();
+		await find(screen);
+		await expect.element(sheet(screen).getByText(/Outside the study area/)).toBeVisible();
+		expect(pin(screen)).toBe('7.02,45.05');
+		await screen.getByRole('button', { name: 'Clear address' }).click();
+		await expect.element(opener(screen)).toBeVisible();
+		expect(pin(screen)).toBe('');
+	});
+
+	test('an answer with no category of the page: the street point, and nothing to retry', async () => {
+		post.mockResolvedValue(ok({ ...FOUND, rows: [] }));
+		const screen = await phone();
+		await find(screen);
+		await expect.element(bar(screen)).toHaveTextContent(FOUND.label!);
+		await expect.element(sheet(screen).getByText(/Nearest street point/)).toBeVisible();
+		expect(sheet(screen).getByRole('button').query()).toBeNull();
+	});
+
+	test('every target is at least 44 px high', async () => {
+		const screen = await phone();
+		expect(high(opener(screen))).toBeGreaterThanOrEqual(44);
+		await opener(screen).click();
+		expect(high(screen.getByRole('button', { name: 'Clear address' }))).toBeGreaterThanOrEqual(44);
+		expect(high(screen.getByRole('button', { name: 'Look up address' }))).toBeGreaterThanOrEqual(
+			44
+		);
+		await look(screen);
+		await expect.element(bar(screen)).toBeVisible();
+		for (const target of [
+			bar(screen),
+			screen.getByRole('button', { name: 'Clear address' }),
+			row(screen, 'Food market'),
+			answer(screen).getByRole('button', { name: '4 more' }),
+			answer(screen).getByRole('button', { name: 'Details' })
+		])
+			expect(high(target)).toBeGreaterThanOrEqual(44);
+	});
+
+	test('the whole list scrolls inside the sheet, which leaves the map in sight', async () => {
+		const screen = await phone();
+		await find(screen);
+		const before = sheetHeight(screen);
+		await answer(screen).getByRole('button', { name: '4 more' }).click();
+		await answer(screen).getByRole('button', { name: 'Details' }).click();
+		await expect.poll(() => sheetHeight(screen)).toBeGreaterThan(before);
+		// The harness's map is 640 px high.
+		expect(high(sheet(screen))).toBeLessThanOrEqual(640 * 0.6 + 1);
+		const list = answer(screen).element();
+		expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+		list.scrollTop = list.scrollHeight;
+		expect(list.scrollTop).toBeGreaterThan(0);
+	});
 });

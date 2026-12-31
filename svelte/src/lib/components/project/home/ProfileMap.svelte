@@ -31,7 +31,8 @@
 		pin = null,
 		credits = [],
 		padding,
-		wide = true
+		wide = true,
+		covered = false
 	}: {
 		projectId: string;
 		/** The city's. */
@@ -50,11 +51,20 @@
 		padding: PaddingOptions;
 		/** The profile's card is beside the legend, not under the map. */
 		wide?: boolean;
+		/** A phone's sheet stands over the legend, and `padding.bottom` is its height. */
+		covered?: boolean;
 	} = $props();
 
 	const phone = new MediaQuery(PHONE_LAYOUT, false);
 	/** On a phone the legend is one line under the map, and opens in place. */
 	const row = $derived(phone.current && !wide);
+	/** The legend's, which is under the map and not part of it. */
+	let legendHeight = $state(0);
+	const room = $derived(
+		covered && measure
+			? { ...padding, bottom: Math.max((padding.bottom ?? 0) - legendHeight, 0) }
+			: padding
+	);
 
 	// A city where no point reached the destination has only its no-result squares.
 	// One kept from an earlier visit waits for the server to say it still stands.
@@ -135,7 +145,7 @@
 				next: measureName,
 				pin,
 				credits,
-				padding,
+				padding: room,
 				wide,
 				name,
 				onShown: (next: MapFrame | null) => (shown = next)
@@ -153,6 +163,7 @@
 		<!-- Under the map on a phone, where it would hide the city; else over its corner, and
 			 under the address search however short the map is. -->
 		<div
+			bind:offsetHeight={legendHeight}
 			data-testid="profile-legend"
 			class={[
 				'bg-card text-card-foreground border-t px-4',
@@ -160,7 +171,10 @@
 				'md:absolute md:bottom-3.5 md:left-14 md:z-10 md:max-h-[calc(100%-4.25rem)] md:w-60 md:overflow-y-auto md:rounded-lg md:border md:p-2.5 md:shadow-sm'
 			]}
 		>
-			{#if missing}
+			{#if covered}
+				<!-- Its place, so that the map keeps its size: nothing to reach under the sheet. -->
+				<div class="h-11"></div>
+			{:else if missing}
 				<p class={['text-muted-foreground text-xs', row && 'flex min-h-11 items-center']}>
 					{missing}
 				</p>

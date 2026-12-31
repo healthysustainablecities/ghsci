@@ -972,6 +972,55 @@ test('phone: the map takes the screen, and a bar names its figure and opens the 
 	await expect.element(screen.getByRole('button', { name: /88%/ })).toBeVisible();
 });
 
+test('an answer gives the map the room the card leaves', async () => {
+	wirePublished('current', { results: 'current' });
+	const preview = post.getMockImplementation()!;
+	post.mockImplementation((path: string) =>
+		path.endsWith('/address-lookup')
+			? Promise.resolve({ data: FOUND, error: undefined, response: new Response() })
+			: preview(path)
+	);
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('profile-map');
+	await expect.element(map).toBeInTheDocument();
+	const read = (name: string) => JSON.parse(map.element().getAttribute(name)!);
+	const box = (of: Element) => of.getBoundingClientRect();
+	const field = screen.getByRole('textbox', { name: 'Search an address' });
+	expect(read('data-padding').left).toBe(64);
+	await field.fill('Triana 50');
+	await userEvent.keyboard('{Enter}');
+	await expect.poll(() => read('data-padding').left).toBeGreaterThanOrEqual(320);
+	// The card, and 16 px.
+	const card = document.querySelector('form[role="search"]')!.parentElement!;
+	expect(read('data-padding').left).toBeCloseTo(
+		box(card).right - box(card.offsetParent!).left + 16,
+		0
+	);
+	expect(read('data-covered')).toBe(false);
+	await screen.getByRole('button', { name: 'Clear address' }).click();
+	await expect.poll(() => read('data-padding').left).toBe(64);
+
+	await screenPage.viewport(375, 812);
+	onTestFinished(() => screenPage.viewport(1280, 800));
+	const opener = screen.getByRole('button', { name: 'Search', exact: true });
+	await expect.element(opener).toBeVisible();
+	expect(read('data-padding').bottom).toBe(24);
+	// Beside the bar of the figures, not over it.
+	const bar = screen.getByRole('button', { name: /65%/ });
+	expect(box(bar.element()).right).toBeLessThan(box(opener.element()).left);
+	await opener.click();
+	await field.fill('Triana 50');
+	await userEvent.keyboard('{Enter}');
+	const sheet = screen.getByRole('region', { name: 'Search an address' });
+	await expect.element(sheet).toBeVisible();
+	await expect.poll(() => read('data-padding').bottom).toBe(sheet.element().clientHeight);
+	expect(read('data-padding').bottom).toBeGreaterThan(24);
+	expect(read('data-covered')).toBe(true);
+	await screen.getByRole('button', { name: 'Clear address' }).click();
+	await expect.poll(() => read('data-padding').bottom).toBe(24);
+	await expect.element(bar).toBeVisible();
+});
+
 /** The page's notes are behind the information button. */
 async function openNotes(screen: Awaited<ReturnType<typeof render>>) {
 	await screen.getByRole('button', { name: 'More information' }).click();

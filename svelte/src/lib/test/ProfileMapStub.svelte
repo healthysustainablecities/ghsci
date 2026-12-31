@@ -8,7 +8,9 @@
 		measure,
 		raster,
 		pin = null,
-		credits = []
+		credits = [],
+		padding,
+		covered = false
 	}: ComponentProps<typeof ProfileMap> = $props();
 </script>
 
@@ -26,4 +28,6 @@
 	})}
 	data-pin={pin ? `${pin.lon},${pin.lat}` : undefined}
 	data-credits={credits.length}
+	data-padding={JSON.stringify(padding)}
+	data-covered={covered}
 ></div>
