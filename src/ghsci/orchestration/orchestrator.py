@@ -49,6 +49,7 @@ from uuid import UUID
 
 from ghsci._abort import IndicatorAbortedError, bind_abort_check
 from ghsci._code_identity import software_versions
+from ghsci._ndvi_overlap import bind_ndvi_work
 from ghsci.cache.sources import source_catalog_for
 from ghsci.diagnostics import FailureEnvelopeFactory, FailureRole
 from ghsci.domain import SourceUpdateMode
@@ -56,9 +57,11 @@ from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders._download import bind_download_progress
+from ghsci.loaders.dag import upstream_roles
 from ghsci.loaders.pins import pinned_sources_for
 from ghsci.loaders.types import ResolvedSource
 from ghsci.principal import current_principal, set_request_principal
+from ghsci.settings.green_space import EARTH_ENGINE_METHODS
 
 if TYPE_CHECKING:
     pass
@@ -531,16 +534,42 @@ class Orchestrator:
             else None
         )
         downloads: dict[str, _cf.Future[str]] = {}
-        for idx, (cls, tid) in enumerate(
-            zip(plan.loader_classes, plan.loader_task_ids, strict=True)
-        ):
-            if self._is_cancelled(run_id):
-                cancelled = True
-                self._cancel_remaining(
-                    plan.loader_task_ids[idx:] + plan.indicator_task_ids
-                )
-                break
+        pending = {
+            cls.__loader_spec__.integration_role: (cls, tid)  # type: ignore[attr-defined]
+            for cls, tid in zip(plan.loader_classes, plan.loader_task_ids, strict=True)
+        }
+        # Only reviewed, non-EE roles may borrow the writer while the annual
+        # image is in flight. Unknown loaders retain their serial behaviour.
+        local = {"gtfs", "osm", "network", "open_space", "poi", "raster_grid"}
+        overlap = (
+            "ndvi_year" in pending
+            and self._params_by_role.get("ndvi_year", {}).get("method")
+            in EARTH_ENGINE_METHODS
+            and not local.isdisjoint(pending)
+        )
+        planned = set(pending)
 
+        def ready(role: str) -> bool:
+            spec = pending[role][0].__loader_spec__  # type: ignore[attr-defined]
+            return all(r in loader_results for r in upstream_roles(spec, planned))
+
+        class WriterStopped(Exception):
+            """A local task already recorded the fatal database error."""
+
+        def advance_local() -> bool:
+            role = next((r for r in pending if r in local and ready(r)), None)
+            if role is None:
+                return False
+            dispatch_loader(role)
+            if self._db_invalidated:
+                raise WriterStopped
+            if cancelled:
+                raise IndicatorAbortedError
+            return True
+
+        def dispatch_loader(role: str) -> None:
+            nonlocal cancelled, loader_failed, any_failed
+            cls, tid = pending.pop(role)
             # Acquisition overlap: every source download is its own task and
             # starts as soon as its loader's upstreams exist (the study area,
             # which supplies the bbox), all at once, while the loader chain
@@ -578,16 +607,14 @@ class Orchestrator:
                         "skipped",
                         error=f"upstream task failed: {sorted(blocking)}",
                     )
-                continue
+                return
 
             download = downloads.get(spec.integration_role)
             outcome = download.result() if download is not None else "succeeded"
             if outcome == "cancelled":
                 cancelled = True
-                self._cancel_remaining(
-                    plan.loader_task_ids[idx:] + plan.indicator_task_ids
-                )
-                break
+                self._cancel_remaining([tid])
+                return
             if outcome == "failed":
                 # The download step carries the failure; the loader that
                 # needed it is skipped like any other blocked loader.
@@ -598,7 +625,7 @@ class Orchestrator:
                     self._complete(
                         tid, "skipped", error="upstream task failed: source download"
                     )
-                continue
+                return
 
             if not resumed:
                 self._transition_ready(tid)
@@ -608,6 +635,9 @@ class Orchestrator:
             try:
                 with (
                     bind_task_performance(performance),
+                    bind_ndvi_work(
+                        advance_local if overlap and role == "ndvi_year" else None
+                    ),
                     # The same cooperative cancellation the indicator path
                     # binds, for the same reason and against a worse case. The
                     # poll above only runs BETWEEN loaders, so a cancel landing
@@ -622,13 +652,15 @@ class Orchestrator:
                     bind_abort_check(lambda: self._is_cancelled(run_id)),
                     bind_download_progress(self._download_reporter(tid)),
                 ):
-                    loader_results = runner.run_one(
+                    completed = runner.run_one(
                         cls,
-                        results=loader_results,
+                        results=loader_results.copy(),
                         sources=self._sources,
                         params_by_role=self._params_by_role,
                     )
-                result = loader_results[spec.integration_role]
+                # Other roles may have completed during this request.
+                result = completed[role]
+                loader_results[role] = result
                 if not resumed:
                     self._complete(
                         tid,
@@ -646,10 +678,12 @@ class Orchestrator:
                 cancelled = True
                 if not resumed:
                     self._complete(tid, "cancelled", performance=performance.snapshot())
+            except WriterStopped:
                 self._cancel_remaining(
-                    plan.loader_task_ids[idx + 1 :] + plan.indicator_task_ids
+                    [tid],
+                    terminal_status="skipped",
+                    error="project database invalidated",
                 )
-                break
             except DatabaseInvalidatedError as exc:
                 # FAIL-STOP. Unlike an ordinary loader failure below, nothing
                 # downstream can run: the project database is dead, so every
@@ -674,18 +708,6 @@ class Orchestrator:
                         failure=failure,
                         performance=performance.snapshot(),
                     )
-                # ``idx + 1``, not ``idx``: this task is already terminal from
-                # the _complete above (the cancellation path at the top of the
-                # loop uses ``idx`` because there it has NOT been completed).
-                self._cancel_remaining(
-                    plan.loader_task_ids[idx + 1 :],
-                    error=(
-                        "project database invalidated by a fatal error; "
-                        "remaining loaders not attempted"
-                    ),
-                    terminal_status="skipped",
-                )
-                break
             except Exception as exc:
                 loader_failed = loader_failed or spec.required
                 any_failed = True
@@ -703,10 +725,25 @@ class Orchestrator:
                         failure=failure,
                         performance=performance.snapshot(),
                     )
-                # Do NOT break — independent loaders downstream in the
-                # iteration may still be runnable. Their own ``blocking``
-                # check decides whether they skip.
-                continue
+
+        while pending and not cancelled and not self._db_invalidated:
+            if self._is_cancelled(run_id):
+                cancelled = True
+                break
+            role = next(iter(pending))
+            if overlap and "ndvi_year" in pending and ready("ndvi_year"):
+                role = "ndvi_year"
+            dispatch_loader(role)
+
+        remaining = [tid for _, tid in pending.values()]
+        if cancelled:
+            self._cancel_remaining(remaining + plan.indicator_task_ids)
+        elif self._db_invalidated:
+            self._cancel_remaining(
+                remaining,
+                error="project database invalidated by a fatal error; remaining loaders not attempted",
+                terminal_status="skipped",
+            )
 
         if download_pool is not None:
             # Bounded: every fetch carries its own HTTP timeout. Cancel queued
