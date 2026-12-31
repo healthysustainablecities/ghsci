@@ -2,7 +2,6 @@
 	import { ArrowRight, TriangleAlert } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { accessViewQuery } from '#lib/api/access.js';
-	import type { AddressLookupResponse } from '#lib/api/addressLookup.js';
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { creditHtml, projectAttributionQuery } from '#lib/api/attribution.js';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
@@ -301,9 +300,13 @@
 	// Tailwind's `md` and `lg`: from the first on the card is over the map, not under it.
 	const wide = new MediaQuery('min-width: 48rem', true);
 	const large = new MediaQuery('min-width: 64rem', true);
-	// Where the address looked up is, and its walks.
+	// Where the address looked up is, and whether its answer is on screen.
 	let pin = $state<{ lon: number; lat: number } | null>(null);
-	let walks = $state.raw<AddressLookupResponse['rows'] | null>(null);
+	let answered = $state(false);
+	/** The address field is open over a phone's top row. */
+	let searching = $state(false);
+	/** A phone's answer, from the foot of the map up. */
+	let sheetHeight = $state(0);
 
 	// --- the topics, and the measure on the map ---------------------------------
 
@@ -313,13 +316,13 @@
 	let chosen = $state<string | null>(null);
 	/** The phone's sheet of figures. */
 	let figuresOpen = $state(false);
+	const allMeasures = $derived(below?.topics.flatMap(({ measures }) => measures) ?? []);
 	/** The measure on the map: the reader's, else the first there is a figure of. */
-	const measure = $derived.by(() => {
-		const all = below?.topics.flatMap(({ measures }) => measures) ?? [];
-		return (
-			all.find(({ slug }) => slug === chosen) ?? all.find(({ text }) => text !== null) ?? all[0]
-		);
-	});
+	const measure = $derived(
+		allMeasures.find(({ slug }) => slug === chosen) ??
+			allMeasures.find(({ text }) => text !== null) ??
+			allMeasures[0]
+	);
 	const source = $derived(measure?.map.source ?? null);
 	const accessView = accessViewQuery(
 		projectId,
@@ -529,7 +532,6 @@
 		facts={below?.facts ?? []}
 		topics={below?.topics ?? []}
 		bind:selected={() => measure?.slug ?? null, (slug) => (chosen = slug)}
-		{walks}
 		pending={holding}
 		reports={workspace.data?.reports}
 		{analysisHref}
@@ -598,7 +600,8 @@
 					<!-- The ground of the map's own curtain, so that one becomes the other. -->
 					<div class="bg-card absolute inset-0"></div>
 				{:else if mapArea}
-					<!-- Beside the card, room under the city for the closed legend: up to 125 px on touch. -->
+					<!-- Beside the card, room under the city for the closed legend: up to 125 px on touch.
+						 On the left, once an address is answered, its card (w-76, lg:w-82) and 16 px. -->
 					<ProfileMap
 						projectId={projectStore.id}
 						name={cfg.name}
@@ -610,10 +613,27 @@
 						{credits}
 						wide={wide.current}
 						padding={wide.current
-							? { top: 64, left: 64, right: large.current ? 440 : 376, bottom: 140 }
-							: { top: 118, left: 16, right: 56, bottom: 24 }}
+							? {
+									top: 64,
+									left: !answered ? 64 : large.current ? 358 : 334,
+									right: large.current ? 440 : 376,
+									bottom: 140
+								}
+							: { top: 72, left: 16, right: 56, bottom: answered ? sheetHeight : 24 }}
+						{answered}
 					/>
-					<AddressLookup projectId={projectStore.id} city={cfg.name} bind:pin bind:walks />
+					<AddressLookup
+						projectId={projectStore.id}
+						city={cfg.name}
+						measures={allMeasures}
+						chosen={measure?.slug ?? null}
+						wide={wide.current}
+						onpick={(slug) => (chosen = slug)}
+						bind:pin
+						bind:answered
+						bind:searching
+						bind:sheetHeight
+					/>
 				{:else}
 					<p class="text-muted-foreground p-4 text-sm">
 						{unsettled ? m.profile_map_busy() : m.profile_map_missing()}
@@ -625,7 +645,12 @@
 			{:else}
 				<!-- Phone, as in Analysis: the figure on the map, which opens the others. -->
 				<h1 class="sr-only">{cfg.name || m.project_unnamed()}</h1>
-				<div class="absolute inset-x-3 top-3 z-20">
+				<!-- On its right, once there is a map, the button that opens the address search;
+					 the field and the address found go over it. -->
+				<div
+					class={['absolute top-3 left-3 z-20', !holding && mapArea ? 'right-31' : 'right-3']}
+					inert={searching || answered}
+				>
 					<PickerBar onclick={() => (figuresOpen = true)}>
 						{measure
 							? [measure.name, measure.text].filter(Boolean).join(' · ')

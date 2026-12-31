@@ -26,6 +26,7 @@
 		pin,
 		credits,
 		padding,
+		answered,
 		wide,
 		name,
 		onShown
@@ -41,6 +42,8 @@
 		pin: { lon: number; lat: number } | null;
 		credits: string[];
 		padding: PaddingOptions;
+		/** An answer of the address search takes some of that room. */
+		answered: boolean;
 		wide: boolean;
 		/** The city's: the map's name while it shows no measure. */
 		name: string;
@@ -125,8 +128,11 @@
 	const opacity = $derived(near && atStreets ? PIN_OPACITY : 1);
 	/** The reader moved the map since it was last framed: a resize leaves it there. */
 	let moved = false;
+	/** The whole area was last framed in the room an answer left. */
+	let beside = false;
 	function frameMap(on: MlMap, animate: boolean): void {
 		moved = false;
+		beside = answered && !near;
 		if (near && target) {
 			const { lon, lat } = target;
 			fitMapToBbox(on, [lon - 1e-6, lat - 1e-6, lon + 1e-6, lat + 1e-6], {
@@ -136,6 +142,10 @@
 			});
 		} else fitMapToBbox(on, bounds, { padding, animate });
 	}
+	// A map comes framed by `BaseMap`, beside the answer that was there before it.
+	$effect(() => {
+		if (map) beside = untrack(() => answered);
+	});
 	// To an address when it is found, and back when it is cleared.
 	$effect(() => {
 		if (!map) return;
@@ -145,6 +155,25 @@
 			if (!at && !near) return;
 			near = at !== null;
 			frameMap(on, true);
+		});
+	});
+	/** By value: the same room said again is no reason to move. */
+	const room = $derived(JSON.stringify(padding));
+	// The room around the pin changed, as when a card opens over the map: to its middle,
+	// unless the reader has the map elsewhere by now.
+	$effect(() => {
+		void room;
+		const on = map;
+		untrack(() => {
+			if (on && near && !moved) frameMap(on, true);
+		});
+	});
+	// The answer went: the whole area takes its room back. Framed at rest, it never moved.
+	$effect(() => {
+		if (!map || answered) return;
+		const on = map;
+		untrack(() => {
+			if (beside && !moved) frameMap(on, true);
 		});
 	});
 	$effect(() => {
@@ -248,10 +277,12 @@
 	onFit={() => {
 		near = false;
 		moved = false;
+		beside = answered;
 	}}
 	showStyleControl
 	showNavigationControl={wide}
 	controlsSide={wide ? 'left' : 'right'}
+	controlsTop={answered && !wide ? padding.top : null}
 	attributionPosition={wide ? 'bottom-left' : 'bottom-right'}
 	reveal
 	class="absolute inset-0"

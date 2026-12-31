@@ -456,8 +456,12 @@ test('results up to date: the city profile over its one map', async () => {
 	});
 });
 
-test('an address looked up puts its walks beside the figures and its pin on the map, until it is cleared', async () => {
-	wirePublished('current', { results: 'current' });
+test('an address looked up answers in its card and puts its pin on the map, until it is cleared', async () => {
+	// A second walk, the first of the list: the map opens on it, not on the stop.
+	wirePublished('current', {
+		results: 'current',
+		figures: { pop_pct_access_500m_fresh_food_market_score: 56 }
+	});
 	const preview = post.getMockImplementation()!;
 	const lookups = () =>
 		post.mock.calls.filter(([path]) => String(path).endsWith('/address-lookup')).length;
@@ -478,6 +482,16 @@ test('an address looked up puts its walks beside the figures and its pin on the 
 		.toMatchTextContent(/Calle Mayor de Triana 50/);
 	await expect.element(screen.getByText('2 min', { exact: true })).toBeVisible();
 	expect(lookups()).toBe(1);
+	// A row of the card is a choice of the map's measure, as the city's figures are.
+	const stop = screen
+		.getByTestId('address-answer')
+		.getByRole('button', { name: /^Public transport stop/ });
+	await expect.element(stop).toHaveAttribute('aria-pressed', 'false');
+	expect(viewKeys()).toEqual(['fresh_food_market']);
+	await stop.click();
+	await expect.element(stop).toHaveAttribute('aria-pressed', 'true');
+	// The map reads the walk chosen.
+	await expect.poll(viewKeys).toContain('pt_any');
 	const map = screen.getByTestId('profile-map');
 	await expect.element(map).toHaveAttribute('data-pin', '7.02,45.05');
 	expectOneWayForward();
@@ -956,6 +970,87 @@ test('phone: the map takes the screen, and a bar names its figure and opens the 
 	await sheet.getByRole('button', { name: /88%/ }).click();
 	await expect.poll(() => screen.getByRole('dialog').query()).toBeNull();
 	await expect.element(screen.getByRole('button', { name: /88%/ })).toBeVisible();
+});
+
+test('phone: the bar takes the whole row until there is a map to search on', async () => {
+	await screenPage.viewport(375, 812);
+	onTestFinished(() => screenPage.viewport(1280, 800));
+	wirePublished('current', { results: 'current' });
+	const answer = get.getMockImplementation()!;
+	let release!: () => void;
+	const held = new Promise<void>((resolve) => (release = resolve));
+	get.mockImplementation(async (path: string) => {
+		if (path.endsWith('/city-summary')) await held;
+		return answer(path);
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const opener = screen.getByRole('button', { name: 'Search', exact: true });
+	const bar = (name: string | RegExp) =>
+		screen.getByRole('button', { name }).element().parentElement!.parentElement!.parentElement!;
+	const gap = (name: string | RegExp) => getComputedStyle(bar(name)).right;
+	await expect.element(screen.getByRole('button', { name: 'Test City' })).toBeVisible();
+	expect(opener.query()).toBeNull();
+	expect(gap('Test City')).toBe('12px');
+	release();
+	await expect.element(opener).toBeVisible();
+	expect(gap(/65%/)).toBe('124px');
+});
+
+test('an answer gives the map the room the card leaves', async () => {
+	wirePublished('current', { results: 'current' });
+	const preview = post.getMockImplementation()!;
+	post.mockImplementation((path: string) =>
+		path.endsWith('/address-lookup')
+			? Promise.resolve({ data: FOUND, error: undefined, response: new Response() })
+			: preview(path)
+	);
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('profile-map');
+	await expect.element(map).toBeInTheDocument();
+	const read = (name: string) => JSON.parse(map.element().getAttribute(name)!);
+	const box = (of: Element) => of.getBoundingClientRect();
+	const field = screen.getByRole('textbox', { name: 'Search an address' });
+	expect(read('data-padding').left).toBe(64);
+	await field.fill('Triana 50');
+	await userEvent.keyboard('{Enter}');
+	await expect.poll(() => read('data-padding').left).toBeGreaterThanOrEqual(320);
+	// The card, and 16 px.
+	const card = document.querySelector('form[role="search"]')!.parentElement!;
+	expect(read('data-padding').left).toBeCloseTo(
+		box(card).right - box(card.offsetParent!).left + 16,
+		0
+	);
+	expect(read('data-answered')).toBe(true);
+	await screen.getByRole('button', { name: 'Clear address' }).click();
+	await expect.poll(() => read('data-padding').left).toBe(64);
+
+	await screenPage.viewport(375, 812);
+	onTestFinished(() => screenPage.viewport(1280, 800));
+	const opener = screen.getByRole('button', { name: 'Search', exact: true });
+	await expect.element(opener).toBeVisible();
+	expect(read('data-padding').bottom).toBe(24);
+	// Beside the bar of the figures, not over it.
+	const bar = screen.getByRole('button', { name: /65%/ });
+	expect(box(bar.element()).right).toBeLessThan(box(opener.element()).left);
+	// Under the field, then under the address, the bar is out of reach.
+	const covered = () => bar.element().closest('[inert]') !== null;
+	expect(covered()).toBe(false);
+	await opener.click();
+	await expect.element(field).toHaveFocus();
+	expect(covered()).toBe(true);
+	await field.fill('Triana 50');
+	await userEvent.keyboard('{Enter}');
+	const sheet = screen.getByRole('region', { name: 'Search an address' });
+	await expect.element(sheet).toBeVisible();
+	expect(covered()).toBe(true);
+	await expect.poll(() => read('data-padding').bottom).toBe(sheet.element().clientHeight);
+	expect(read('data-padding').bottom).toBeGreaterThan(24);
+	expect(read('data-answered')).toBe(true);
+	await screen.getByRole('button', { name: 'Clear address' }).click();
+	await expect.poll(() => read('data-answered')).toBe(false);
+	await expect.poll(() => read('data-padding').bottom).toBe(24);
+	await expect.element(bar).toBeVisible();
+	expect(covered()).toBe(false);
 });
 
 /** The page's notes are behind the information button. */
