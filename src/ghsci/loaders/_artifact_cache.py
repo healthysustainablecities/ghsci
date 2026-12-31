@@ -82,7 +82,10 @@ def required_artifact(
 
 
 def required_artifacts_available(
-    artifacts: Sequence[RequiredArtifact], catalog_path: Path | None
+    artifacts: Sequence[RequiredArtifact],
+    catalog_path: Path | None,
+    *,
+    allow_replacement: bool = False,
 ) -> bool:
     """Verify and touch leased generations; fully hash uncatalogued artifacts.
 
@@ -94,8 +97,17 @@ def required_artifacts_available(
             cached = artifact_cache_for(str(catalog_path.resolve())).lookup(
                 artifact.root_path.parent, artifact_key=artifact.catalog_key
             )
-            if cached is None or cached.root_path != artifact.root_path:
+            if cached is None:
                 return False
+            if cached.root_path != artifact.root_path:
+                # A refresh can replace a healthy generation for the same key.
+                # Only a fresh derive can adopt its new paths and digests.
+                # Rehydrating the old output still requires the exact generation.
+                if not allow_replacement or {m.member_name for m in cached.members} != {
+                    m.member_name for m in artifact.members
+                }:
+                    return False
+                continue
             if {m.member_name: m for m in cached.members} != {
                 m.member_name: m for m in artifact.members
             }:
