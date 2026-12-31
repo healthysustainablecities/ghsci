@@ -28,8 +28,11 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		// during a run: that is the top bar's to tell, and the card offers no action.
 		const running = scenario.overall === 'running';
 		const replacing = running && scenario.hasRenderableResults;
+		// Nor where the way forward is Run or Update: those are the top bar's alone.
+		const toRun =
+			scenario.configured && ['missing', 'stale', 'incomplete'].includes(scenario.overall);
 		await expect(page.locator('[data-role="next-action"]')).toHaveCount(
-			running && !replacing ? 0 : 1
+			(running && !replacing) || toRun ? 0 : 1
 		);
 		const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
 		await expect(page.getByTestId('statement')).toHaveCount(city ? 1 : 0);

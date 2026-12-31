@@ -21,6 +21,7 @@
 	import CityProfile from '#lib/components/project/home/CityProfile.svelte';
 	import { cityFacts } from '#lib/components/project/home/citySummary.js';
 	import { factTexts, visibleFigures } from '#lib/components/project/home/profile.js';
+	import PickerBar from '#lib/components/map/PickerBar.svelte';
 	import ProfileMap from '#lib/components/project/home/ProfileMap.svelte';
 	import { walkingMap, type MapRaster } from '#lib/components/project/home/profileMap.js';
 	import ProjectOverviewHero from '#lib/components/project/home/ProjectOverviewHero.svelte';
@@ -31,6 +32,7 @@
 	import { definitions, topicViews, type TopicInput } from '#lib/components/project/home/topics.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { projectSectionHref } from '#lib/nav/sections.js';
 	import { ONBOARDING_STEPS } from '#lib/onboarding/manifest.js';
 	import { regionKindLabel, regionPreviewable } from '#lib/region/previewable.js';
@@ -42,22 +44,15 @@
 	import { activePhase } from '#lib/workflow/phase.js';
 	import { formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { reasonText, runCommandLabel } from '#lib/workflow/vocabulary.js';
+	import { reasonText } from '#lib/workflow/vocabulary.js';
 
 	// With results, current or out of date, the Overview is the city's profile. In
 	// every other state it is the project card: one sentence on where the project stands
 	// and the single next action. A run, its status and its progress are the top bar's:
 	// said here too, they could only repeat it or disagree with it.
 	//
-	// It holds no run CONTROL, and this page sends no request that starts work (the
-	// address lookup only reads). Two branches, whose button names a run command, ISSUE it
-	// by linking to `analysis?autorun=1`; Analysis consumes that intent exactly once and
-	// remains the only executor.
-	//
-	// The other branches stay pure navigation, deliberately. `current` would auto-fire a
-	// forced full re-run, many minutes, over results the user came to read. `failed` needs
-	// the diagnosis read before choosing retry versus rebuild. An unknown state must not
-	// name a command it cannot yet know is the right one. `running` offers nothing.
+	// It holds no run control and no run command: Run and Update are the top bar's, the
+	// same on every page. The card's action, where it has one, only navigates.
 	const projectId = () => projectStore.id;
 
 	// Warm shared settings options so setup pages open immediately.
@@ -175,8 +170,6 @@
 
 	const missing = $derived(needs(cfg));
 	const analysisHref = $derived(projectSectionHref(projectStore.id, 'analysis'));
-	// The two branches whose CTA is a genuine run verb carry the command with them.
-	const runHref = $derived(`${analysisHref}?autorun=1`);
 
 	const preparing = $derived(running && executingPhase?.phase_key === 'data_preparation');
 	// Until the indicators are done, the results that can be read are the last run's; in
@@ -318,6 +311,8 @@
 	const holding = $derived(profilePending && !below);
 
 	let chosen = $state<string | null>(null);
+	/** The phone's sheet of figures. */
+	let figuresOpen = $state(false);
 	/** The measure on the map: the reader's, else the first there is a figure of. */
 	const measure = $derived.by(() => {
 		const all = below?.topics.flatMap(({ measures }) => measures) ?? [];
@@ -485,7 +480,6 @@
 
 		if (status === 'stale' || status === 'incomplete') {
 			return {
-				action: { label: runCommandLabel(status), href: runHref },
 				title: staleTitle(
 					analysis.reasons.length ? analysis.reasons : analysis.results.reason_codes
 				)
@@ -494,7 +488,6 @@
 
 		if (status === 'failed' && projectWorkflow.data?.status === 'cancelled') {
 			return {
-				action: { label: m.run_command_update(), href: runHref },
 				title: m.run_bar_cancelled(),
 				detail: currentRun.current?.seen ?? ''
 			};
@@ -509,7 +502,6 @@
 		}
 
 		return {
-			action: { label: runCommandLabel(status), href: runHref },
 			title: m.overview_ready_title(),
 			detail: m.overview_ready_detail()
 		};
@@ -530,6 +522,32 @@
 <svelte:head>
 	<title>{m.overview_page_title({ name: cfg.name || m.project_unnamed() })}</title>
 </svelte:head>
+
+{#snippet profile()}
+	<CityProfile
+		name={cfg.name}
+		facts={below?.facts ?? []}
+		topics={below?.topics ?? []}
+		bind:selected={() => measure?.slug ?? null, (slug) => (chosen = slug)}
+		{walks}
+		pending={holding}
+		reports={workspace.data?.reports}
+		{analysisHref}
+		onpick={() => (figuresOpen = false)}
+		nextAction={!bannered || !overview?.action}
+	>
+		{#snippet about()}
+			<AboutFigures
+				projectId={projectStore.id}
+				facts={below?.facts ?? []}
+				sentences={below?.sentences ?? []}
+				computedAt={below?.computedAt}
+				{dataHref}
+				generation={manifest.data?.version ?? null}
+			/>
+		{/snippet}
+	</CityProfile>
+{/snippet}
 
 {#if undecided}
 	<LoadingState message={m.project_opening()} />
@@ -573,9 +591,9 @@
 				{/if}
 			</div>
 		{/if}
-		<!-- One screen: the map, and the card over it; on a phone the card under it. -->
-		<div class="relative flex-1 md:min-h-120">
-			<div class="relative min-h-[min(26rem,52svh)] overflow-hidden md:absolute md:inset-0">
+		<!-- One screen: the map, and the card over it; on a phone the card is in a sheet. -->
+		<div class="relative min-h-80 flex-1 md:min-h-120">
+			<div class="absolute inset-0 overflow-hidden">
 				{#if holding || (regionPending && !mapArea)}
 					<!-- The ground of the map's own curtain, so that one becomes the other. -->
 					<div class="bg-card absolute inset-0"></div>
@@ -593,7 +611,7 @@
 						wide={wide.current}
 						padding={wide.current
 							? { top: 64, left: 64, right: large.current ? 440 : 376, bottom: 140 }
-							: { top: 64, left: 16, right: 56, bottom: 24 }}
+							: { top: 118, left: 16, right: 56, bottom: 24 }}
 					/>
 					<AddressLookup projectId={projectStore.id} city={cfg.name} bind:pin bind:walks />
 				{:else}
@@ -602,28 +620,27 @@
 					</p>
 				{/if}
 			</div>
-			<CityProfile
-				name={cfg.name}
-				facts={below?.facts ?? []}
-				topics={below?.topics ?? []}
-				bind:selected={() => measure?.slug ?? null, (slug) => (chosen = slug)}
-				{walks}
-				pending={holding}
-				reports={workspace.data?.reports}
-				{analysisHref}
-				nextAction={!bannered || !overview?.action}
-			>
-				{#snippet about()}
-					<AboutFigures
-						projectId={projectStore.id}
-						facts={below?.facts ?? []}
-						sentences={below?.sentences ?? []}
-						computedAt={below?.computedAt}
-						{dataHref}
-						generation={manifest.data?.version ?? null}
-					/>
-				{/snippet}
-			</CityProfile>
+			{#if wide.current}
+				{@render profile()}
+			{:else}
+				<!-- Phone, as in Analysis: the figure on the map, which opens the others. -->
+				<h1 class="sr-only">{cfg.name || m.project_unnamed()}</h1>
+				<div class="absolute inset-x-3 top-3 z-20">
+					<PickerBar onclick={() => (figuresOpen = true)}>
+						{measure
+							? [measure.name, measure.text].filter(Boolean).join(' · ')
+							: cfg.name || m.project_unnamed()}
+					</PickerBar>
+				</div>
+				<Sheet.Root bind:open={figuresOpen}>
+					<Sheet.Content>
+						<Sheet.Title class="sr-only">{cfg.name || m.project_unnamed()}</Sheet.Title>
+						<div class="-mx-4 flex h-[75vh] flex-col overflow-y-auto">
+							{@render profile()}
+						</div>
+					</Sheet.Content>
+				</Sheet.Root>
+			{/if}
 		</div>
 	</div>
 {:else}

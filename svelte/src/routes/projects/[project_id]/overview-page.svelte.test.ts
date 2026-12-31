@@ -1,5 +1,5 @@
 import { render } from 'vitest-browser-svelte';
-import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { page as screenPage, userEvent } from 'vitest/browser';
 import '../../../app.css';
 import { QueryClient } from '@tanstack/svelte-query';
@@ -118,17 +118,6 @@ beforeEach(() => {
 	};
 });
 
-// The intent is what makes the CTA a command rather than a signpost, so it belongs
-// on exactly the branches whose verb is a run verb — and nowhere else.
-const BRANCHES: { status: string; label: RegExp; autorun: boolean }[] = [
-	{ status: 'missing', label: /^run analysis$/i, autorun: true },
-	{ status: 'stale', label: /^update analysis$/i, autorun: true },
-	{ status: 'incomplete', label: /^update analysis$/i, autorun: true },
-	// Not a run verb: this one would fire a forced full re-run over results the
-	// user came to read.
-	{ status: 'current', label: /^explore results$/i, autorun: false }
-];
-
 function wireIndicatorCounts(overallStatus: string) {
 	wireGet(overallStatus);
 	const answer = get.getMockImplementation()!;
@@ -149,22 +138,25 @@ test('results up to date: the link counts indicators, not their outputs', async 
 	await expect.element(screen.getByRole('link', { name: '36 indicators' })).toBeInTheDocument();
 });
 
-for (const branch of BRANCHES) {
-	test(`${branch.status} → names the command the Analysis page names, and ${
-		branch.autorun ? 'issues it' : 'only navigates'
-	}`, async () => {
-		wireGet(branch.status);
+// Run and Update are the top bar's, on every page: the card does not repeat them.
+for (const status of ['missing', 'stale', 'incomplete']) {
+	test(`${status} → the card names no run command`, async () => {
+		wireGet(status);
 		const screen = await render(Harness, { client: new QueryClient() });
-
-		await expect.element(screen.getByRole('link', { name: branch.label })).toBeInTheDocument();
-
-		const href = cta()?.getAttribute('href') ?? '';
-		expect(href, 'the CTA must stay scoped to the open project').toMatch(
-			/^\/projects\/p1(\/|\?|$)/
-		);
-		expect(new URL(href, 'http://localhost').searchParams.has('autorun')).toBe(branch.autorun);
+		await expect.element(screen.getByTestId('project-state')).toBeInTheDocument();
+		expect(cta()).toBeNull();
+		expect(screen.getByRole('link', { name: /^(run|update) analysis$/i }).query()).toBeNull();
 	});
 }
+
+test('current → the card links to the results, and runs nothing', async () => {
+	wireGet('current');
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByRole('link', { name: /^explore results$/i }))
+		.toBeInTheDocument();
+	expect(cta()?.getAttribute('href')).toMatch(/^\/projects\/p1\/analysis$/);
+});
 
 // The run is the top bar's to tell: the card adds neither a sentence nor a button.
 test('a run in progress: no run sentence and no button of its own', async () => {
@@ -516,8 +508,9 @@ test('results out of date: a banner says why, over the profile', async () => {
 		.element(screen.getByRole('heading', { name: 'Out of date: the study area changed' }))
 		.toBeInTheDocument();
 	await expect.element(screen.getByText('65%').first()).toBeInTheDocument();
-	expect(cta()?.textContent?.trim()).toMatch(/^update analysis$/i);
-	expect(cta()?.getAttribute('href')).toBe('/projects/p1/analysis?autorun=1');
+	// Update is the top bar's: the page's one action reads the results.
+	expect(screen.getByRole('link', { name: /^update analysis$/i }).query()).toBeNull();
+	expect(cta()?.getAttribute('href')).toMatch(/^\/projects\/p1\/analysis(\?metric=|$)/);
 	await expect
 		.element(screen.getByRole('link', { name: 'Explore results' }).first())
 		.toBeInTheDocument();
@@ -603,10 +596,11 @@ test('incomplete: the project card, not the profile', async () => {
 	await expect.element(screen.getByTestId('project-state')).toBeInTheDocument();
 	await expect.element(screen.getByRole('link', { name: 'Edit region' })).toBeInTheDocument();
 	expect(screen.getByTestId('profile-map').query()).toBeNull();
-	expectOneWayForward();
+	// The way forward is Update, in the top bar.
+	expect(cta()).toBeNull();
 });
 
-test('a cancelled run is called cancelled, as in the top bar, and offers an update', async () => {
+test('a cancelled run is called cancelled, as in the top bar, with no command of its own', async () => {
 	wirePublished('failed');
 	const answer = get.getMockImplementation()!;
 	get.mockImplementation((path: string, ...rest: unknown[]) =>
@@ -621,7 +615,7 @@ test('a cancelled run is called cancelled, as in the top bar, and offers an upda
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('Run cancelled')).toBeInTheDocument();
 	expect(screen.getByText("Last run didn't finish").query()).toBeNull();
-	await expect.element(screen.getByRole('link', { name: 'Update analysis' })).toBeInTheDocument();
+	expect(screen.getByRole('link', { name: 'Update analysis' }).query()).toBeNull();
 });
 
 test('failed over earlier results: the profile stays, under what happened', async () => {
@@ -938,6 +932,30 @@ test('each measure chosen draws its own raster, on the one map', async () => {
 	expect(map.element()).toBe(element);
 	expect(document.querySelectorAll('h1')).toHaveLength(1);
 	expectOneWayForward();
+});
+
+test('phone: the map takes the screen, and a bar names its figure and opens the others', async () => {
+	await screenPage.viewport(375, 812);
+	onTestFinished(() => screenPage.viewport(1280, 800));
+	wirePublished('current', { results: 'current', figures: { [DENSITY]: 88 } });
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByTestId('profile-map'))
+		.toHaveAttribute('data-title', 'Walking distance (km)');
+	// The figures wait behind the bar; the page keeps its name.
+	expect(screen.getByTestId('statement').query()).toBeNull();
+	expect(document.querySelectorAll('h1')).toHaveLength(1);
+
+	await screen.getByRole('button', { name: /65%/ }).click();
+	const sheet = screen.getByRole('dialog', { name: 'Test City' });
+	// Another topic keeps the sheet open, over the map of its first figure.
+	await sheet.getByRole('button', { name: 'Walkability' }).click();
+	await expect.poll(mapSources).toEqual(['/density-rs-1.json']);
+	await expect.element(sheet).toBeVisible();
+	// A figure chosen closes it.
+	await sheet.getByRole('button', { name: /88%/ }).click();
+	await expect.poll(() => screen.getByRole('dialog').query()).toBeNull();
+	await expect.element(screen.getByRole('button', { name: /88%/ })).toBeVisible();
 });
 
 /** The page's notes are behind the information button. */
