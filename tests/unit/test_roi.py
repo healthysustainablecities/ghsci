@@ -740,6 +740,14 @@ def test_a_region_a_degree_from_the_180_meridian_is_accepted() -> None:
     assert region.bounds[2] > 179.0
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("width", [0.05, 0.1, 0.3, 0.7])
+def test_a_boundary_already_cut_is_not_cut_again(width: float) -> None:
+    # A piece of 0.01° comes out a rounding longer than 0.01°.
+    region = densify_region(box(0.0, 51.0, width, 51.0 + width))
+    assert densify_region(region).wkb == region.wkb
+
+
 # ---- buffer_polygon -----------------------------------------------
 
 

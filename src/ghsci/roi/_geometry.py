@@ -535,10 +535,14 @@ def densify_region(geom: Any) -> Any:
     An edge is straight in one CRS only. Reprojected by its two ends, the side of a
     0.7° box at London runs 58 m from the parallel it stands for, so each step that
     works in another CRS would cut the data along another line. A boundary whose edges
-    are all short comes back as it is: ``segmentize`` would drop its repeated vertices."""
-    if _longest_edge(geom) <= REGION_MAX_SEGMENT_DEG:
+    are all short comes back as it is: ``segmentize`` would drop its repeated vertices.
+
+    A user's own areas are cut by this rule too, so that they meet the region's line."""
+    # A piece of 0.01° can come out a rounding longer: it must not be cut again.
+    longest = REGION_MAX_SEGMENT_DEG * (1 + 1e-9)
+    if _longest_edge(geom) <= longest:
         return geom
-    return shapely.segmentize(geom, max_segment_length=REGION_MAX_SEGMENT_DEG)
+    return shapely.segmentize(geom, max_segment_length=longest)
 
 
 def ground_area_km2(geom: Any) -> float:

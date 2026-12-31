@@ -10,6 +10,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
+import shapely
 from shapely.geometry import Point, box
 
 from ghsci.loaders.builtins._custom_area_file import (
@@ -19,6 +20,7 @@ from ghsci.loaders.builtins._custom_area_file import (
 )
 from ghsci.roi._geometry import densify_region, geodesic_area_km2
 from ghsci.roi._where import validate_where_expression
+from ghsci.spatial.geo import reproject_many
 
 pytestmark = pytest.mark.unit
 
@@ -100,6 +102,37 @@ def test_the_analysed_share_is_of_ground_area(tmp_path: Path) -> None:
         abs=1e-9,
     )
     assert area.analysed_share < 0.4982  # 0.5 in degrees
+
+
+def _in_utm(*geometries: Any) -> Any:
+    return reproject_many(
+        np.array(geometries, dtype=object), src_crs="EPSG:4326", dst_crs="EPSG:32630"
+    )
+
+
+def test_an_area_with_the_regions_outline_is_the_region_in_every_crs(
+    tmp_path: Path,
+) -> None:
+    """Its long sides are cut as the region's are: by its corners, this box at London
+    ran 58 m from the region it equals."""
+    outline = box(-0.45, 51.35, 0.25, 51.65)
+    region = densify_region(outline)
+    [area] = _check(_write(tmp_path / "a.gpkg", [outline]), region=region).areas
+    region_m, area_m = _in_utm(region, area.clipped)
+    assert region_m.equals(area_m)
+
+
+def test_areas_along_a_region_side_have_its_vertices(tmp_path: Path) -> None:
+    """The region's side is cut from its own corner, an area's would be from where the
+    area starts: a point on the region's line then fell inside the region and no area."""
+    region = densify_region(box(-0.45, 51.35, 0.25, 51.65))
+    halves = [box(-0.45, 51.35, -0.1234, 51.65), box(-0.1234, 51.35, 0.25, 51.65)]
+    areas = _check(_write(tmp_path / "a.gpkg", halves), region=region).areas
+    vertices = _in_utm(*shapely.points(shapely.get_coordinates(region)))
+    covered = [
+        shapely.covers(a, vertices) for a in _in_utm(*(a.clipped for a in areas))
+    ]
+    assert np.logical_or(*covered).all()
 
 
 def test_overlapping_areas_by_width_and_identity() -> None:
