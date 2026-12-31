@@ -513,14 +513,31 @@ def coerce_to_polygonal(geom: Any, *, context: str) -> Any:
 def reproject_to_4326(geom: Any, src_crs: str) -> Any:
     """Reproject ``geom`` from ``src_crs`` to EPSG:4326 (no-op if already 4326).
 
-    Corner-only: fine for a region polygon or a buffer, whose edges carry no implied
-    curvature. A *grid cell* out of a projected CRS must go through
-    ``to_4326_densified`` instead — see the note on ``geodesic_area_km2``."""
+    Vertices only: an edge that is long in ``src_crs`` becomes a chord. A region's
+    edges are then cut short, once, by :func:`densify_region`. A *grid cell* out of a
+    projected CRS must go through ``to_4326_densified`` instead — see the note on
+    ``geodesic_area_km2``."""
     if _is_epsg_4326(src_crs):
         return geom
     from ghsci.spatial.geo import transform_coords
 
     return transform_coords(geom, _to_4326_transform(src_crs))
+
+
+REGION_MAX_SEGMENT_DEG: float = 0.01
+"""The longest edge a region keeps, in degrees: about 1.1 km north to south."""
+
+
+def densify_region(geom: Any) -> Any:
+    """``geom`` (EPSG:4326) with no edge longer than ``REGION_MAX_SEGMENT_DEG``.
+
+    An edge is straight in one CRS only. Reprojected by its two ends, the side of a
+    0.7° box at London runs 58 m from the parallel it stands for, so each step that
+    works in another CRS would cut the data along another line. A boundary whose edges
+    are all short comes back as it is: ``segmentize`` would drop its repeated vertices."""
+    if _longest_edge(geom) <= REGION_MAX_SEGMENT_DEG:
+        return geom
+    return shapely.segmentize(geom, max_segment_length=REGION_MAX_SEGMENT_DEG)
 
 
 def validate_lonlat_bounds(geom: Any, *, context: str) -> None:
@@ -1087,6 +1104,7 @@ __all__ = [
     "attribute_columns",
     "buffer_polygon",
     "coerce_to_polygonal",
+    "densify_region",
     "densify_segment_length_m",
     "DENSIFY_AREA_RTOL",
     "FilePolygonResult",

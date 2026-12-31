@@ -141,7 +141,7 @@ def test_region_preview_inline_success(
     assert body["kind"] == region["kind"]
     assert body["crs"] == "EPSG:4326"
     assert body["bbox"] == [0.0, 0.0, 1.0, 1.0]
-    assert body["centroid"] == [0.5, 0.5]
+    assert body["centroid"] == pytest.approx([0.5, 0.5])
     assert body["area_sqkm"] > 0
     assert body["geometry_geojson"]["type"] == "Polygon"
     assert len(body["preview_hash"]) == 64
@@ -178,7 +178,8 @@ def test_region_preview_response_shape_options_change_the_geometry_not_the_hash(
     no_geometry = preview(include_geometry=False)
     simplified = preview(simplify_tolerance=0.1)
 
-    assert len(base["geometry_geojson"]["coordinates"][0]) == len(coords)
+    ring = base["geometry_geojson"]["coordinates"][0]
+    assert all(vertex in ring for vertex in coords)
     assert no_geometry["geometry_geojson"] is None
     assert len(simplified["geometry_geojson"]["coordinates"][0]) < len(coords)
     assert base["preview_hash"] == no_geometry["preview_hash"]
