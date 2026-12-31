@@ -24,6 +24,7 @@ from shapely.geometry import (
     Point,
     Polygon,
     box,
+    mapping,
 )
 
 from ghsci.roi import (
@@ -705,6 +706,38 @@ def test_a_boundary_with_short_edges_keeps_its_coordinates() -> None:
         GeoJSONSpec(geojson={"type": "Polygon", "coordinates": [ring]})
     ).geometry
     assert region.wkb == Polygon(ring).wkb
+
+
+# ---- the 180° meridian --------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "region",
+    [
+        # Taveuni, Fiji: one island in two parts, 359.8° apart by their bounds.
+        MultiPolygon(
+            [box(179.8, -17.0, 179.9, -16.7), box(-179.9, -17.0, -179.8, -16.7)]
+        ),
+        box(179.7, -17.0, 179.99, -16.7),
+        box(179.981, 0.0, 179.99, 0.009),
+        box(-179.99, -17.0, -179.7, -16.7),
+        # Parts far from 180° that only a path across it joins.
+        MultiPolygon(
+            [box(170.0, -17.0, 171.0, -16.0), box(-171.0, -17.0, -170.0, -16.0)]
+        ),
+    ],
+)
+def test_a_region_at_the_180_meridian_is_refused(region: Any) -> None:
+    spec = GeoJSONSpec(geojson=mapping(region))
+    with pytest.raises(ROIError, match="180° meridian"):
+        resolve_roi(spec, buffer_m=1600.0)
+
+
+@pytest.mark.unit
+def test_a_region_a_degree_from_the_180_meridian_is_accepted() -> None:
+    region = resolve_roi(BoundsSpec(bbox=(178.7, -17.0, 179.0, -16.7)), buffer_m=1600.0)
+    assert region.bounds[2] > 179.0
 
 
 # ---- buffer_polygon -----------------------------------------------

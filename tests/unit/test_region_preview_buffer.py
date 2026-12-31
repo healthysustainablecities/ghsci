@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import shapely.geometry
 
-from ghsci.api.errors import ProjectionRefusedError
+from ghsci.api.errors import ProjectionRefusedError, RegionResolutionError
 from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.loaders.builtins._grid_allocation import MAX_MATERIALIZED_GRID_CELLS
 from ghsci.settings.deployment import DeploymentConfig
@@ -87,6 +87,14 @@ def test_preview_refuses_a_projection_the_run_would_refuse() -> None:
     toronto = _projected([-79.6, 43.6, -79.2, 43.85], {"id": "EPSG:3978"})
     with pytest.raises(ProjectionRefusedError, match="true to scale"):
         preview_region(toronto, geocoder=None, deployment=None)
+
+
+@pytest.mark.unit
+def test_preview_refuses_a_region_at_the_180_meridian_as_a_region() -> None:
+    """Not as a projection: no other one would help."""
+    fiji = _projected([179.7, -17.0, 179.99, -16.7], {"id": "EPSG:3978"})
+    with pytest.raises(RegionResolutionError, match="180° meridian"):
+        preview_region(fiji, geocoder=None, deployment=None)
 
 
 @pytest.mark.unit

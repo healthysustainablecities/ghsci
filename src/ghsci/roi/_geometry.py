@@ -24,6 +24,7 @@ import shapely.wkt
 from shapely.geometry.base import BaseMultipartGeometry
 from shapely.geometry.polygon import orient
 
+from ghsci.roi import ROIError
 from ghsci.roi._where import WhereError, compile_where, parse_where
 
 if TYPE_CHECKING:
@@ -548,6 +549,26 @@ def validate_lonlat_bounds(geom: Any, *, context: str) -> None:
             f"ROI: {context} has EPSG:4326 bounds "
             f"({min_x:.1f}, {min_y:.1f}, {max_x:.1f}, {max_y:.1f}) outside valid "
             "lon/lat ranges. Check the source CRS and geometry coordinates."
+        )
+
+
+ANTIMERIDIAN_MARGIN_DEG: float = 0.5
+"""How close to ±180° of longitude a region may come: room for its buffer and for what
+the steps read around it."""
+
+
+def refuse_antimeridian(geom: Any) -> None:
+    """Raise :class:`ROIError` for a region (EPSG:4326) at the 180° meridian.
+
+    Its bounds and centroid mean nothing once its parts lie on both sides, and its
+    buffer leaves the longitudes; the projection it was then told to use was wrong too.
+    Bounds wider than half the globe are taken for a region in two such parts."""
+    min_x, _, max_x, _ = geom.bounds
+    limit = 180.0 - ANTIMERIDIAN_MARGIN_DEG
+    if max_x - min_x > 180.0 or min_x <= -limit or max_x >= limit:
+        raise ROIError(
+            "The study area reaches the 180° meridian. GHSCI cannot compute a study "
+            "area there."
         )
 
 
@@ -1128,6 +1149,7 @@ __all__ = [
     "to_4326_densified_many",
     "transform_densified",
     "VectorFeatures",
+    "refuse_antimeridian",
     "region_metric_crs",
     "validate_metric_crs",
     "validate_lonlat_bounds",

@@ -436,8 +436,9 @@ def preview_region(
             # cached, so a miss here still won't re-hit Nominatim.
             cache_key = (
                 # v7: the region's long edges are cut short; a v6 entry holds the
-                # boundary, area and projection answer of the uncut one. It would
-                # validate: the version segment is the only thing that retires it.
+                # boundary, area and projection answer of the uncut one, or of one at
+                # the 180° meridian, now refused. It would validate: the version
+                # segment is the only thing that retires it.
                 f"region_preview:v7:{preview_hash}:"
                 f"{int(request.include_geometry)}:{request.simplify_tolerance}:"
                 f"{request.grid_size_m}"
