@@ -158,11 +158,16 @@ class PostgresProjectBackend:
             apply_grid,
             apply_row_batch,
         )
+        from ghsci_server.storage_postgres._layer_crs import (
+            require_readable_sample_points,
+        )
         from ghsci_server.storage_postgres.columnar_apply import apply_columnar_batch
 
         applied: Mapping[str, Any]
         try:
             with self.unit_of_work():
+                with self._connections.connection() as conn:
+                    require_readable_sample_points(conn, self.project_id, batch)
                 if isinstance(batch, ColumnarCuratedBatch):
                     applied = apply_columnar_batch(self, batch)
                 else:

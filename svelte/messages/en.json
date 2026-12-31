@@ -1687,6 +1687,8 @@
 	"run_failure_population_message": "This project has no population data yet, or its population raster does not cover the study area or cannot be used with the chosen grid. Under Data sources, upload a raster that covers your study area or choose a dataset to download, then run the analysis again.",
 	"run_failure_population_title": "The population data cannot be used",
 	"run_failure_projection_message": "The map projection cannot measure this study area: it is in degrees or feet, or it gets distances here wrong by more than 0.5 %. In Study area settings, choose another projection or leave it empty for the automatic one. If its error is within 4 % and you need this projection, turn on “Accept this projection's distance error (up to 4 %)” under More options. Then run the analysis again.",
+	"run_failure_projection_storage_message": "The project database does not know this map projection, or places points elsewhere with it, so maps and downloads would be wrong. In Study area settings, choose the local UTM zone, or leave the projection empty for the automatic one. Then run the analysis again.",
+	"run_failure_projection_storage_title": "This map projection cannot be used for the maps",
 	"run_failure_projection_title": "The map projection does not fit this study area",
 	"run_failure_region_message": "The study area could not be read: its file is missing, too large or in an unsupported format, or the place was chosen without its OpenStreetMap boundary. Under Study area, set the boundary again, then run the analysis again.",
 	"run_failure_region_title": "The study area cannot be used",

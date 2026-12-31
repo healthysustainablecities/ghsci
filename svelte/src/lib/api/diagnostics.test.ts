@@ -111,3 +111,15 @@ test.each(['en', 'es'] as const)(
 		);
 	}
 );
+
+test('a projection the project database misreads points to its setting, not to the switch', () => {
+	const shown = failurePresentation({
+		...step,
+		node_ref: 'derived.sample_points',
+		error_code: 'unresolvable_config',
+		error_subtype: 'metric_crs_not_stored'
+	});
+	expect(shown.settings?.id).toBe('projection');
+	expect(shown.message).toContain('UTM');
+	expect(shown.message).not.toContain('4 %');
+});

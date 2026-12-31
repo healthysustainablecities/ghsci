@@ -22,6 +22,7 @@ from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.imagery.earth_engine_client import EarthEngineUnavailable
 from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionError
 from ghsci.redaction import Redactor
+from ghsci.storage._crs_agreement import StorageCrsMismatchError
 from ghsci.storage.duckdb import connection
 from ghsci.storage.errors import (
     DatabaseInvalidatedError,
@@ -179,6 +180,16 @@ def test_a_loader_code_carried_by_an_expectation_failure_is_the_subtype(
             "unresolvable_config",
             "metric_crs_invalid",
             id="resolver-geographic",
+        ),
+        # A projection that measures well, but that the project database misreads.
+        pytest.param(
+            StorageCrsMismatchError(
+                "metric_crs EPSG:10306 cannot be used for maps and downloads"
+            ),
+            "derived.sample_points",
+            "unresolvable_config",
+            "metric_crs_not_stored",
+            id="storage-engine",
         ),
         # The fishnet's own projection is not the one Map projection sets.
         pytest.param(
