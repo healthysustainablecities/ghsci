@@ -23,6 +23,7 @@ import numpy as np
 import numpy.typing as npt
 from rasterio.io import MemoryFile
 
+from ghsci._ndvi_overlap import request_image
 from ghsci.imagery.grid import Grid
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.settings.deployment import DeploymentConfig
@@ -256,7 +257,10 @@ def pixels(image: Any, grid: Grid, *, values: Sequence[int]) -> npt.NDArray[np.f
     """``image``'s bands on ``grid``, float64, (bands, rows, columns): the bands at
     ``values`` (0-based) are NaN where they hold ``NO_DATA``; the others, masks and
     counts, are as Earth Engine wrote them."""
-    with MemoryFile(computed(image, grid)) as memory, memory.open() as src:
+    with (
+        MemoryFile(request_image(lambda: computed(image, grid))) as memory,
+        memory.open() as src,
+    ):
         read: npt.NDArray[np.float64] = src.read().astype(np.float64)
     for band in values:
         read[band][read[band] == NO_DATA] = np.nan
