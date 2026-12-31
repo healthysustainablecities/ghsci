@@ -648,8 +648,9 @@ def _region_points(geom: Any) -> list[tuple[float, float]]:
 
     A sample, not a bound: where the scale turns inside the box, as between the two
     standard parallels of a conic, the error at these five points can read low.
-    Against a dense sample: 0.934 % for 0.972 % (Lambert conic, parallels 38° and 54°,
-    a 10° box), 1.403 % for 1.507 % (Mollweide, Madrid)."""
+    Against 200 m steps over the whole box, measured on 2026-12-31: 0.934 % for 0.972 %
+    (Lambert conic, parallels 38° and 54°, a box 10° tall), 1.403 % for 1.507 %
+    (Mollweide, Madrid)."""
     min_x, min_y, max_x, max_y = (float(v) for v in geom.bounds)
     centroid = geom.centroid
     return [

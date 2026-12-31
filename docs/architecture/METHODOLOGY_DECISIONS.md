@@ -2586,13 +2586,18 @@ depends on what a machine could download.
 **Evidence.**
 - Street lengths against the WGS84 ellipsoid, by latitude and bearing: from −0.41 % (−0.406 %, east to west at 69.65°N)
   to +0.56 % (+0.561 %, north to south at the equator), for places up to 69.65° of latitude.
-- Placement of a local datum with PROJ's built-in transformation: 1.5 to 9 m by datum. 1.5 m for ED50, 2.0 m for
-  OSGB36, 3.0 m for DHDN, 4.0 m for NZGD49, 7.0 and 9.0 m for NAD27.
-- The five points against a dense sample: 0.934 % for 0.972 % (Lambert conic with parallels 38° and 54°, a 10° box) and
-  1.403 % for 1.507 % (Mollweide, Madrid).
+- Placement of a local datum: 1.5 to 9 m by datum. These are PROJ's stated accuracy of the transformation it selects
+  with no grids, not field measurements. Read with pyproj 3.7.2 (PROJ 9.5.1), network off, from the metadata of the
+  operation used to reach EPSG:4326 (`Transformer.get_last_used_operation().accuracy`), at one point each: 1.5 m for
+  ED50 (EPSG:23030, Madrid), 2.0 m for OSGB36 (EPSG:27700, London), 3.0 m for DHDN (EPSG:31467, Frankfurt), 4.0 m for
+  NZGD49 (EPSG:27200, Wellington), and for NAD27 (EPSG:4267) 7.0 m in Texas (Austin, Houston) and 9.0 m in Toronto.
+- The five points against a dense sample (200 m steps in 16 bearings from a lattice over the box), measured on
+  2026-12-31: 0.934 % for 0.972 % (Lambert conic with parallels 38° and 54°, a box 10° tall) and 1.403 % for 1.507 %
+  (Mollweide, Madrid).
 - 4,294 metric EPSG codes read by pyproj 3.7.2 (PROJ 9.5.1) and by the databases: DuckDB 2.0.1 (PROJ 9.1.1) disagrees
-  with or cannot create 119 of them. PostGIS 3.5.6 (PROJ 9.5.1), on a local test server, does so for 598, nearly all
-  missing from its `spatial_ref_sys`. Other versions were not measured.
+  with or cannot create 119 of them. PostGIS 3.5.6 (PROJ 9.5.1) does so for 598, nearly all missing from
+  `spatial_ref_sys`. That count is of one local test server's table: another server's can hold other codes. Other
+  versions were not measured.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for spherical lengths. A projection
 accepted at five points whose dense error is far over the limit would argue for a denser sample.
