@@ -451,14 +451,45 @@ test('on a phone a sheet over the legend holds its place, and the pin is centred
 	const bottom = Math.round(box.clientHeight * 0.4);
 	await screen.rerender({ pin, answered: true, padding: { top: 72, left: 16, right: 56, bottom } });
 	// Nothing to reach under the sheet, and the map keeps its size.
-	await expect.element(legend.getByRole('button')).not.toBeInTheDocument();
+	await expect.element(legend).toHaveAttribute('inert');
 	expect(map().getContainer().clientHeight).toBe(before);
 	await expect
 		.poll(() => map().project([pin.lon, pin.lat]).y, { timeout: 10_000 })
 		.toBeCloseTo((72 + box.clientHeight - bottom) / 2, 0);
 	await screen.rerender({ pin: null, answered: false });
+	await expect.element(legend).not.toHaveAttribute('inert');
 	await expect.element(legend.getByRole('button')).toBeVisible();
 });
+
+for (const [name, size, open] of [
+	['the legend open on a phone', 375, true],
+	['the taller legend of a narrow window with a mouse', 700, false]
+] as const) {
+	test(`the map keeps its size when an answer opens: ${name}`, async () => {
+		const [width, height] = [window.innerWidth, window.innerHeight];
+		onTestFinished(() => page.viewport(width, height));
+		await page.viewport(size, 812);
+		const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+		const screen = await mount({ wide: false });
+		const legend = screen.getByTestId('profile-legend');
+		await expect.element(legend.getByRole('button').first()).toBeVisible();
+		if (open) await legend.getByRole('button').first().click();
+		const high = () => legend.element().getBoundingClientRect().height;
+		await expect.poll(high).toBeGreaterThan(62);
+		const map = () => layer.mock.contexts[0] as MlMap;
+		await expect.poll(map, { timeout: 10_000 }).toBeTruthy();
+		const before = map().getContainer().clientHeight;
+		await screen.rerender({
+			answered: true,
+			padding: { top: 72, left: 16, right: 56, bottom: 300 }
+		});
+		await expect.element(legend).toHaveAttribute('inert');
+		expect(map().getContainer().clientHeight).toBe(before);
+		await screen.rerender({ answered: false, padding: props.padding });
+		await expect.element(legend).not.toHaveAttribute('inert');
+		expect(map().getContainer().clientHeight).toBe(before);
+	});
+}
 
 test('on a phone the map buttons stand between the top bar and the sheet, however high it is', async () => {
 	const [width, height] = [window.innerWidth, window.innerHeight];
@@ -512,6 +543,21 @@ for (const [name, pin] of [
 		await expect.poll(() => map().getCenter().lng).toBeCloseTo(lng);
 	});
 }
+
+test('a map that comes after the answer is framed at rest when the answer goes', async () => {
+	// The legend over the map, not under it: as it came it would resize the map, which
+	// frames the city again.
+	const [width, height] = [window.innerWidth, window.innerHeight];
+	onTestFinished(() => page.viewport(width, height));
+	await page.viewport(1280, 800);
+	const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+	const screen = await mount({ answered: true, padding: { ...props.padding, left: 150 } });
+	const map = () => layer.mock.contexts[0] as MlMap;
+	await expect.poll(() => map()?.getZoom(), { timeout: 10_000 }).toBeGreaterThan(5);
+	expect(map().getCenter().lng).toBeLessThan(10.09);
+	await screen.rerender({ answered: false, padding: props.padding });
+	await expect.poll(() => map().getCenter().lng, { timeout: 10_000 }).toBeCloseTo(10.1);
+});
 
 test('the city framed beside an answer stays where the reader then moved it', async () => {
 	const layer = vi.spyOn(MlMap.prototype, 'addLayer');

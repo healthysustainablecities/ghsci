@@ -23,6 +23,7 @@
 		city,
 		pin = $bindable(null),
 		answered = $bindable(false),
+		searching = $bindable(false),
 		sheetHeight = $bindable(0),
 		measures,
 		chosen,
@@ -35,6 +36,8 @@
 		pin?: { lon: number; lat: number } | null;
 		/** An answer, or why there is none, is on screen. */
 		answered?: boolean;
+		/** The field is open on a phone, or a lookup is on its way. */
+		searching?: boolean;
 		/** What a phone's answer takes of the foot of the map, in px, while there is one. */
 		sheetHeight?: number;
 		/** Every measure of every topic, in the Overview's order. */
@@ -53,8 +56,6 @@
 	let problem = $state('');
 	let all = $state(false);
 	let details = $state(false);
-	/** On a phone: the field is open. */
-	let searching = $state(false);
 	let field = $state<HTMLInputElement | null>(null);
 	let heading = $state<HTMLElement | null>(null);
 	let root = $state<HTMLElement | null>(null);
@@ -72,6 +73,7 @@
 		});
 	});
 	const shown = $derived(all ? walks : walks.slice(0, AT_REST));
+	const metres = $derived(result?.snap_m == null ? null : formatNumber(Math.round(result.snap_m)));
 	const message = $derived.by(() => {
 		if (problem) return problem;
 		switch (result?.status) {
@@ -82,9 +84,7 @@
 			case 'not_found':
 				return m.address_not_found();
 			default:
-				return result?.snap_m == null
-					? ''
-					: m.address_snap({ metres: formatNumber(Math.round(result.snap_m)) });
+				return metres === null ? '' : m.address_snap({ metres });
 		}
 	});
 
@@ -134,7 +134,7 @@
 	}
 
 	function onkeydown(event: KeyboardEvent): void {
-		if (event.key !== 'Escape' || event.defaultPrevented || !(open || pending || searching)) return;
+		if (event.key !== 'Escape' || event.defaultPrevented || !(open || searching)) return;
 		// Not the Escape of a dialog or a menu elsewhere on the page.
 		const at = document.activeElement;
 		if (at === document.body || root?.contains(at)) close();
@@ -158,6 +158,7 @@
 		clear();
 		const mine = new AbortController();
 		pending = mine;
+		searching = true;
 		try {
 			const found = await lookupAddress(projectId, asked, mine.signal);
 			if (mine.signal.aborted) return;
@@ -301,7 +302,7 @@
 			</div>
 			{#if details}
 				<p class="text-muted-foreground border-t px-4 py-2 text-xs">
-					{message && `${message}.`}
+					{metres === null ? '' : m.address_snap_sentence({ metres })}
 					{m.about_address()}
 				</p>
 			{/if}
@@ -334,7 +335,7 @@
 	</div>
 {:else}
 	<div bind:this={root}>
-		{#if searching || pending}
+		{#if searching}
 			<div
 				class="bg-card text-card-foreground has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-ring absolute inset-x-3 top-3 z-30 rounded-xl border shadow-md has-[input:focus-visible]:ring-2"
 			>
@@ -346,7 +347,7 @@
 			>
 				<button
 					type="button"
-					aria-label={`${result?.label || address}, ${m.address_change()}`}
+					aria-label={m.address_change({ address: result?.label || address })}
 					class="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3.5 text-left text-sm font-medium outline-hidden focus-visible:ring-2"
 					onclick={search}
 				>

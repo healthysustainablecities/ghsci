@@ -595,5 +595,7 @@ for (const [width, height] of [
 		expect(
 			await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 		).toBe(0);
-		// The layout shift of the whole search is held to 0.1 by `./fixtures`.
+		// `./fixtures` holds unexpected layout shift to 0.1, but shifts just after a tap or a
+		// key do not count: that the answer leaves the map its size is checked in
+		// `ProfileMap.svelte.test.ts`, "the map keeps its size".
 	});

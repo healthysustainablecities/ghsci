@@ -303,6 +303,8 @@
 	// Where the address looked up is, and whether its answer is on screen.
 	let pin = $state<{ lon: number; lat: number } | null>(null);
 	let answered = $state(false);
+	/** The address field is open over a phone's top row. */
+	let searching = $state(false);
 	/** A phone's answer, from the foot of the map up. */
 	let sheetHeight = $state(0);
 
@@ -314,13 +316,13 @@
 	let chosen = $state<string | null>(null);
 	/** The phone's sheet of figures. */
 	let figuresOpen = $state(false);
+	const allMeasures = $derived(below?.topics.flatMap(({ measures }) => measures) ?? []);
 	/** The measure on the map: the reader's, else the first there is a figure of. */
-	const measure = $derived.by(() => {
-		const all = below?.topics.flatMap(({ measures }) => measures) ?? [];
-		return (
-			all.find(({ slug }) => slug === chosen) ?? all.find(({ text }) => text !== null) ?? all[0]
-		);
-	});
+	const measure = $derived(
+		allMeasures.find(({ slug }) => slug === chosen) ??
+			allMeasures.find(({ text }) => text !== null) ??
+			allMeasures[0]
+	);
 	const source = $derived(measure?.map.source ?? null);
 	const accessView = accessViewQuery(
 		projectId,
@@ -623,12 +625,13 @@
 					<AddressLookup
 						projectId={projectStore.id}
 						city={cfg.name}
-						measures={below?.topics.flatMap(({ measures }) => measures) ?? []}
+						measures={allMeasures}
 						chosen={measure?.slug ?? null}
 						wide={wide.current}
 						onpick={(slug) => (chosen = slug)}
 						bind:pin
 						bind:answered
+						bind:searching
 						bind:sheetHeight
 					/>
 				{:else}
@@ -642,8 +645,12 @@
 			{:else}
 				<!-- Phone, as in Analysis: the figure on the map, which opens the others. -->
 				<h1 class="sr-only">{cfg.name || m.project_unnamed()}</h1>
-				<!-- On its right, the button that opens the address search. -->
-				<div class="absolute top-3 right-31 left-3 z-20">
+				<!-- On its right, once there is a map, the button that opens the address search;
+					 the field and the address found go over it. -->
+				<div
+					class={['absolute top-3 left-3 z-20', !holding && mapArea ? 'right-31' : 'right-3']}
+					inert={searching || answered}
+				>
 					<PickerBar onclick={() => (figuresOpen = true)}>
 						{measure
 							? [measure.name, measure.text].filter(Boolean).join(' · ')

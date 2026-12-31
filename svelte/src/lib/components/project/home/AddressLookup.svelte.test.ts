@@ -291,6 +291,16 @@ test('a category the Overview does not show has no row', async () => {
 	expect(rows(screen)).toHaveLength(1);
 });
 
+test('an answer with no category of the page: the address and the street point, and no rows', async () => {
+	post.mockResolvedValue(ok({ ...FOUND, rows: [] }));
+	const screen = await mount();
+	await look(screen);
+	await expect.element(answer(screen).getByText(FOUND.label!)).toBeVisible();
+	await expect.element(answer(screen).getByText('Nearest street point 14 m away')).toBeVisible();
+	expect(rows(screen)).toHaveLength(0);
+	expect(answer(screen).getByRole('button').query()).toBeNull();
+});
+
 test('Details holds the street point and the note', async () => {
 	const screen = await mount();
 	await look(screen);

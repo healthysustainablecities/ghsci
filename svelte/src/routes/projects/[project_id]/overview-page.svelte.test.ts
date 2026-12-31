@@ -972,6 +972,30 @@ test('phone: the map takes the screen, and a bar names its figure and opens the 
 	await expect.element(screen.getByRole('button', { name: /88%/ })).toBeVisible();
 });
 
+test('phone: the bar takes the whole row until there is a map to search on', async () => {
+	await screenPage.viewport(375, 812);
+	onTestFinished(() => screenPage.viewport(1280, 800));
+	wirePublished('current', { results: 'current' });
+	const answer = get.getMockImplementation()!;
+	let release!: () => void;
+	const held = new Promise<void>((resolve) => (release = resolve));
+	get.mockImplementation(async (path: string) => {
+		if (path.endsWith('/city-summary')) await held;
+		return answer(path);
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const opener = screen.getByRole('button', { name: 'Search', exact: true });
+	const bar = (name: string | RegExp) =>
+		screen.getByRole('button', { name }).element().parentElement!.parentElement!.parentElement!;
+	const gap = (name: string | RegExp) => getComputedStyle(bar(name)).right;
+	await expect.element(screen.getByRole('button', { name: 'Test City' })).toBeVisible();
+	expect(opener.query()).toBeNull();
+	expect(gap('Test City')).toBe('12px');
+	release();
+	await expect.element(opener).toBeVisible();
+	expect(gap(/65%/)).toBe('124px');
+});
+
 test('an answer gives the map the room the card leaves', async () => {
 	wirePublished('current', { results: 'current' });
 	const preview = post.getMockImplementation()!;
@@ -1008,11 +1032,17 @@ test('an answer gives the map the room the card leaves', async () => {
 	// Beside the bar of the figures, not over it.
 	const bar = screen.getByRole('button', { name: /65%/ });
 	expect(box(bar.element()).right).toBeLessThan(box(opener.element()).left);
+	// Under the field, then under the address, the bar is out of reach.
+	const covered = () => bar.element().closest('[inert]') !== null;
+	expect(covered()).toBe(false);
 	await opener.click();
+	await expect.element(field).toHaveFocus();
+	expect(covered()).toBe(true);
 	await field.fill('Triana 50');
 	await userEvent.keyboard('{Enter}');
 	const sheet = screen.getByRole('region', { name: 'Search an address' });
 	await expect.element(sheet).toBeVisible();
+	expect(covered()).toBe(true);
 	await expect.poll(() => read('data-padding').bottom).toBe(sheet.element().clientHeight);
 	expect(read('data-padding').bottom).toBeGreaterThan(24);
 	expect(read('data-answered')).toBe(true);
@@ -1020,6 +1050,7 @@ test('an answer gives the map the room the card leaves', async () => {
 	await expect.poll(() => read('data-answered')).toBe(false);
 	await expect.poll(() => read('data-padding').bottom).toBe(24);
 	await expect.element(bar).toBeVisible();
+	expect(covered()).toBe(false);
 });
 
 /** The page's notes are behind the information button. */

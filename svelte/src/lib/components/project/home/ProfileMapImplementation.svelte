@@ -142,6 +142,10 @@
 			});
 		} else fitMapToBbox(on, bounds, { padding, animate });
 	}
+	// A map comes framed by `BaseMap`, beside the answer that was there before it.
+	$effect(() => {
+		if (map) beside = untrack(() => answered);
+	});
 	// To an address when it is found, and back when it is cleared.
 	$effect(() => {
 		if (!map) return;

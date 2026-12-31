@@ -164,20 +164,19 @@
 	</div>
 	{#if measure}
 		<!-- Under the map on a phone, where it would hide the city; else over its corner, and
-			 under the address search however short the map is. -->
+			 under the address search however short the map is. Under a phone's answer it stays as it
+			 is, out of reach: the map keeps its size. -->
 		<div
 			bind:offsetHeight={legendHeight}
 			data-testid="profile-legend"
+			inert={covered}
 			class={[
 				'bg-card text-card-foreground border-t px-4',
 				!row && 'py-2',
 				'md:absolute md:bottom-3.5 md:left-14 md:z-10 md:max-h-[calc(100%-4.25rem)] md:w-60 md:overflow-y-auto md:rounded-lg md:border md:p-2.5 md:shadow-sm'
 			]}
 		>
-			{#if covered}
-				<!-- Its place, so that the map keeps its size: nothing to reach under the sheet. -->
-				<div class="h-11"></div>
-			{:else if missing}
+			{#if missing}
 				<p class={['text-muted-foreground text-xs', row && 'flex min-h-11 items-center']}>
 					{missing}
 				</p>
