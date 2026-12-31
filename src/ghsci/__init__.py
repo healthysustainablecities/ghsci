@@ -15,6 +15,7 @@ Public submodules ship progressively per
 """
 
 import os as _os
+import sys as _sys
 
 # GDAL opens a file as whatever its content says, and these formats are pointers:
 # to another file (OGR_VRT), a command to run (GDALG) or a web service (the rest).
@@ -28,4 +29,10 @@ for _driver in ("OGR_VRT", "GDALG", "WFS", "OAPIF", "OGCAPI", "CSW", "NGW"):
         _skipped.append(_driver)
 _os.environ["GDAL_SKIP"] = ",".join(_skipped)
 _os.environ["SPATIALITE_LOAD"] = "NO"
-del _os, _skipped, _driver
+
+# Transformation grids fetched on one machine and not another move the points of a
+# file in a local datum by metres. A pyproj imported earlier has read the variable.
+_os.environ["PROJ_NETWORK"] = "OFF"
+if "pyproj" in _sys.modules:
+    _sys.modules["pyproj"].network.set_network_enabled(False)
+del _os, _sys, _skipped, _driver

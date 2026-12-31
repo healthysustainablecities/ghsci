@@ -161,6 +161,7 @@ def _network_artifact_key(
                 "numpy",
                 "pandas",
                 "pyarrow",
+                "pyproj",
                 "pyrosm",
                 "scipy",
                 "shapely",
