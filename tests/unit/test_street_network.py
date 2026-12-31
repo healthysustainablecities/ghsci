@@ -143,7 +143,7 @@ def test_apply_rejects_geographic_metric_crs() -> None:
 
     config = make_project_config(metric_crs=MetricCRS(id="EPSG:4326"))
     with pytest.raises(
-        UnresolvableConfigError, match="projected \\(metric\\) CRS"
+        UnresolvableConfigError, match="projected system in metres"
     ) as refused:
         validate_static_apply_config(config)
 

@@ -24,7 +24,12 @@ import pytest
 
 from ghsci.loaders.builtins.gtfs import GtfsLoaderParams, effective_service_days
 from ghsci.orchestration import resolve_apply_args
+from ghsci.orchestration.resolver.source_canonicalization import (
+    _region_utm_crs,
+    validate_static_apply_config,
+)
 from ghsci.settings import DatasetMetadata, MetricCRS, SourceSelection
+from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import (
     make_osm_source,
@@ -419,6 +424,43 @@ def test_the_region_always_gets_the_configured_metric_crs(project_backend: Any) 
     region_params = resolve_apply_args(cfg, project_backend).params_by_role["region"]
     assert region_params["buffer_crs"] == "EPSG:5635"
     assert region_params["accept_distortion"] is True
+
+
+@pytest.mark.unit
+def test_every_loader_gets_the_normal_form_of_the_metric_crs(
+    project_backend: Any,
+) -> None:
+    def params(crs: str) -> dict[str, Any]:
+        cfg = make_project_config(
+            osm=make_osm_source(),
+            population=_uploaded_pop(),
+            metric_crs=MetricCRS(id=crs),
+        )
+        return resolve_apply_args(cfg, project_backend).params_by_role
+
+    typed = params(" epsg:32633 ")
+    assert typed["network"]["target_crs"] == "EPSG:32633"
+    assert typed == params("EPSG:32633")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "crs", ["EPSG:2263", "ESRI:102008", "EPSG:2065", "EPSG:4326", "EPSG:999999"]
+)
+def test_an_unusable_metric_crs_is_refused_before_the_run_starts(crs: str) -> None:
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        metric_crs=MetricCRS(id=crs),
+    )
+    with pytest.raises(UnresolvableConfigError, match=f"^metric_crs '{crs}'") as err:
+        validate_static_apply_config(cfg)
+    zone = _region_utm_crs(cfg.region)
+    assert zone is not None and zone in str(err.value)
+    assert err.value.context == {
+        "error_code": "metric_crs_invalid",
+        "suggested_crs": zone,
+    }
 
 
 @pytest.mark.unit

@@ -8,6 +8,7 @@ pyproj.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -665,7 +666,7 @@ def check_metric_crs(
     auto_picked: bool = False,
 ) -> float:
     """``crs_id``'s :func:`distance_error` over ``domain``, or raise
-    :class:`MetricCrsError` (``ValueError`` for a CRS not in metres) when it is
+    :class:`MetricCrsError` (``ValueError`` for a code that is refused) when it is
     above ``METRIC_CRS_MAX_SCALE_ERROR``, or with ``accept_distortion`` above
     ``METRIC_CRS_ACCEPTED_MAX_ERROR``.
 
@@ -674,7 +675,7 @@ def check_metric_crs(
     projection. ``auto_picked``: no setting holds it, so there is none to remove."""
     import pyproj
 
-    validate_metric_crs(crs_id, setting=setting)
+    crs_id = validate_metric_crs(crs_id, setting=setting)
     error = distance_error(crs_id, domain)
     limit = (
         METRIC_CRS_ACCEPTED_MAX_ERROR
@@ -736,13 +737,18 @@ def region_metric_crs(
 
 
 def validate_metric_crs(crs_id: str, *, setting: str = "metric_crs") -> str:
-    """Return ``crs_id`` after proving its horizontal coordinates are metres; the
-    error names ``setting``, which holds it.
+    """The normal form of ``crs_id``, ``EPSG:<digits>``, after proving it is a projected
+    system in metres with x east and y north; callers store what this returns. The error
+    names ``setting``, which holds it.
 
     A projected CRS is not necessarily metric: many national systems use feet, and a
     geographic CRS uses degrees. Callers pass distances named ``*_m`` and perform
     ordinary Cartesian arithmetic with them, so accepting either would silently change
     the requested scale rather than merely reduce precision.
+
+    PostGIS files geometry under an EPSG number, so no other way to name a CRS is taken.
+    The axes may be listed in either order (EPSG:5635 lists north first): every
+    transformer uses ``always_xy``. That does not turn an axis that points south or west.
 
     Metres in the CRS are not yet metres on the ground: whether the CRS measures a
     given region true to scale is :func:`check_metric_crs`'s question, which needs
@@ -750,17 +756,22 @@ def validate_metric_crs(crs_id: str, *, setting: str = "metric_crs") -> str:
     """
     import pyproj
 
-    try:
-        crs = pyproj.CRS.from_user_input(crs_id)
-    except pyproj.exceptions.CRSError as exc:
-        raise ValueError(f"{setting} {crs_id!r} is not a valid CRS.") from exc
-    if not crs.is_projected:
-        raise ValueError(
-            f"{setting} {crs_id!r} must be a projected CRS with metre units; "
-            "geographic longitude/latitude coordinates are angular."
+    def refusal(problem: str) -> ValueError:
+        return ValueError(
+            f"{setting} {crs_id!r} {problem}. It must be an EPSG code of a projected "
+            "system in metres, x east, y north."
         )
-    horizontal_axes = crs.axis_info[:2]
-    if len(horizontal_axes) != 2 or any(
+
+    code = crs_id.strip().upper()
+    if re.fullmatch(r"EPSG:[1-9][0-9]*", code) is None:
+        raise refusal("is not an EPSG code such as EPSG:32628")
+    try:
+        crs = pyproj.CRS.from_user_input(code)
+    except pyproj.exceptions.CRSError as exc:
+        raise refusal("is not a known CRS") from exc
+    if not crs.is_projected:
+        raise refusal("is not a projected system")
+    if any(
         axis.unit_conversion_factor is None
         or not math.isclose(
             float(axis.unit_conversion_factor),
@@ -768,21 +779,21 @@ def validate_metric_crs(crs_id: str, *, setting: str = "metric_crs") -> str:
             rel_tol=0.0,
             abs_tol=1e-12,
         )
-        for axis in horizontal_axes
+        for axis in crs.axis_info
     ):
-        units = [axis.unit_name for axis in horizontal_axes]
-        raise ValueError(
-            f"{setting} {crs_id!r} must use metres on both horizontal axes; "
-            f"got units {units!r}."
-        )
-    return crs_id
+        units = [axis.unit_name for axis in crs.axis_info]
+        raise refusal(f"has axes in {units!r}")
+    directions = [axis.direction for axis in crs.axis_info]
+    if sorted(directions) != ["east", "north"]:
+        raise refusal(f"has axes that point {directions!r}")
+    return code
 
 
 def resolve_metric_crs(geom: Any, configured: str | None) -> str:
     """The metric CRS to project ``geom`` into: ``configured`` when set, else an
     auto-picked UTM zone from the geometry's centroid.
 
-    Picks only: ``configured`` is checked to be in metres, not measured over
+    Picks only: ``configured`` is checked to be a usable code, not measured over
     ``geom`` (that is :func:`check_metric_crs`).
     """
     if configured is None:

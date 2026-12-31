@@ -17,6 +17,7 @@ migrated project actually serves through the Postgres API surface.
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import runpy
 from pathlib import Path
@@ -534,17 +535,10 @@ def test_an_unknown_project_fails_before_touching_the_target(
     assert projects == 0
 
 
-def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
-    """The synthetic network is EPSG:4326, so the migration above never
-    exercises the branch that matters for a real city: sample_point stored in
-    the network's METRIC CRS. Pin that resolution directly, on a copy of the
-    project file whose sentinel is doctored to a metric CRS — a copy, because
-    the fixture's source is shared and its read-only contract is load-bearing
-    in the other tests."""
-    import json
+def _city_with_network_crs(duckdb_city: Any, target_crs: str) -> ProjectId:
+    """A copy of the city whose network says it is in ``target_crs``: a copy, because
+    the fixture's source is shared and the other tests rely on it being untouched."""
     import shutil
-
-    from ghsci_server.migrate import _Source
 
     deployment, project_id, _ = duckdb_city
     original = _resolve_project_path(deployment, project_id)
@@ -562,7 +556,7 @@ def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
             "WHERE is_current = TRUE AND type_slug = 'network' LIMIT 1"
         ).fetchone()
         attrs = json.loads(attrs_raw) if isinstance(attrs_raw, str) else attrs_raw
-        attrs["target_crs"] = "EPSG:32633"
+        attrs["target_crs"] = target_crs
         con.execute(
             "UPDATE curated.feature SET attributes_json = ? "
             "WHERE is_current = TRUE AND type_slug = 'network'",
@@ -570,8 +564,16 @@ def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
         )
     finally:
         con.close()
+    return doctored_id
 
-    source = _Source(deployment, doctored_id)
+
+def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
+    """The synthetic network is EPSG:4326, so the migration above never
+    exercises the branch that matters for a real city: sample_point stored in
+    the network's METRIC CRS. Pin that resolution directly."""
+    from ghsci_server.migrate import _Source
+
+    source = _Source(duckdb_city[0], _city_with_network_crs(duckdb_city, "EPSG:32633"))
     try:
         srids = source.layer_srids()
     finally:
@@ -579,6 +581,25 @@ def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
 
     assert srids["sample_point"] == 32633
     assert srids["__default__"] == 4326
+
+
+@pytest.mark.parametrize("crs", ["ESRI:102008", "EPSG:32628+5773", ""])
+def test_a_network_crs_without_an_epsg_code_stops_the_migration(
+    duckdb_city: Any, crs: str
+) -> None:
+    """PostGIS files geometry under an EPSG number: any other code would file the
+    sample points as degrees."""
+    from ghsci_server.migrate import _Source
+
+    project_id = _city_with_network_crs(duckdb_city, crs)
+    source = _Source(duckdb_city[0], project_id)
+    try:
+        with pytest.raises(MigrationError) as err:
+            source.layer_srids()
+    finally:
+        source.close()
+    assert str(project_id) in str(err.value)
+    assert repr(crs) in str(err.value)
 
 
 def test_a_retired_indicator_slug_does_not_break_the_generation_copy(

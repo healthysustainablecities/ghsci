@@ -53,6 +53,7 @@ from ghsci.roi._geometry import (
     region_metric_crs,
     resolve_metric_crs,
     validate_lonlat_bounds,
+    validate_metric_crs,
 )
 from ghsci.roi._where import (
     WHERE_MAX_DEPTH,
@@ -113,11 +114,6 @@ def test_distance_error(crs: str, lon: float, lat: float, error: float) -> None:
 
 
 @pytest.mark.unit
-def test_a_crs_with_its_own_prime_meridian_is_accepted() -> None:
-    assert check_metric_crs("EPSG:2065", _box(14.42, 50.08)) <= 0.005
-
-
-@pytest.mark.unit
 def test_a_point_the_projection_cannot_reach_is_an_infinite_error() -> None:
     assert distance_error("EPSG:32633", _box(105, 0)) == math.inf
 
@@ -153,7 +149,7 @@ def test_check_accepts_accurate_crs(crs: str, lon: float, lat: float) -> None:
         ("EPSG:3978", -79.38, 43.65),
         ("EPSG:3035", -9.14, 38.72),
         ("EPSG:3857", 0.0, 0.0),
-        ("ESRI:54009", -0.12, 51.50),  # equal area is not equal distance
+        ("EPSG:8857", -0.12, 51.50),  # equal area is not equal distance
     ],
 )
 def test_check_refuses_by_measurement(crs: str, lon: float, lat: float) -> None:
@@ -257,6 +253,48 @@ def test_units_are_refused_before_anything_is_measured(crs: str) -> None:
         resolve_metric_crs(_box(-74, 40.7), crs)
     with pytest.raises(ValueError, match="metre"):
         check_metric_crs(crs, _box(-74, 40.7), accept_distortion=True)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [
+        ("EPSG:32628", "EPSG:32628"),
+        ("epsg:32628", "EPSG:32628"),
+        (" EPSG:32628 ", "EPSG:32628"),
+        ("EPSG:5635", "EPSG:5635"),  # north listed first
+        ("EPSG:3035", "EPSG:3035"),
+    ],
+)
+def test_a_projection_code_is_returned_in_its_normal_form(
+    typed: str, stored: str
+) -> None:
+    assert validate_metric_crs(typed) == stored
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "crs",
+    [
+        "ESRI:102008",
+        "urn:ogc:def:crs:EPSG::32628",
+        "EPSG:32628+5773",
+        "EPSG:7415",  # one code for a projection and a height
+        "EPSG:032628",
+        "EPSG:2065",  # south, west
+        "EPSG:2053",  # west, south
+        "EPSG:3413",  # polar: south, south
+        "EPSG:2263",  # feet
+        "EPSG:4326",
+        "EPSG:999999",
+    ],
+)
+def test_only_an_epsg_projection_in_metres_east_and_north_is_accepted(crs: str) -> None:
+    with pytest.raises(ValueError, match=r"^aggregation\.grid_crs ") as err:
+        validate_metric_crs(crs, setting="aggregation.grid_crs")
+    assert "an EPSG code of a projected system in metres, x east, y north" in str(
+        err.value
+    )
 
 
 @pytest.mark.unit

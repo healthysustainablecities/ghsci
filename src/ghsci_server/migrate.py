@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from collections.abc import Iterator, Sequence
@@ -268,7 +269,8 @@ class _Source:
 
         The same resolution ``storage/duckdb/_layer_crs.py`` performs:
         everything is EPSG:4326 except ``sample_point``, which is stored in
-        the network's metric CRS, read from the network sentinel.
+        the network's metric CRS, read from the network sentinel. A network in
+        a CRS PostGIS has no number for is refused.
         """
         default = 4326
         row = self._project.execute(
@@ -279,8 +281,15 @@ class _Source:
         if row and row[0]:
             attrs = json.loads(row[0]) if isinstance(row[0], str) else row[0]
             crs = str(attrs.get("target_crs") or "")
-            if crs.upper().startswith("EPSG:"):
-                srids["sample_point"] = int(crs.split(":", 1)[1])
+            code = re.fullmatch(r"EPSG:([0-9]+)", crs.strip().upper())
+            if code is None:
+                raise MigrationError(
+                    f"project {self.project_id}: its street network is in {crs!r}, "
+                    "which is not an EPSG code, so its sample points cannot be filed "
+                    "in PostGIS. Set the project's map projection to an EPSG code, "
+                    "run it again, then migrate."
+                )
+            srids["sample_point"] = int(code[1])
         return {"__default__": default, **srids}
 
 

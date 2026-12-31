@@ -429,6 +429,13 @@ def test_region_without_buffer_still_gets_the_configured_crs(tmp_path: Path) -> 
 
 
 @pytest.mark.unit
+def test_region_stores_the_normal_form_of_the_configured_crs(tmp_path: Path) -> None:
+    features = _run_region(tmp_path, _LAS_PALMAS, buffer_crs=" epsg:32628 ")
+    attrs = features[REGION_SOURCE_RECORD_REF].attributes_json
+    assert attrs["metric_crs"] == "EPSG:32628"
+
+
+@pytest.mark.unit
 def test_region_refuses_a_distorted_crs(tmp_path: Path) -> None:
     with pytest.raises(MetricCrsError):
         _run_region(tmp_path, _TORONTO, buffer_crs="EPSG:3978")
