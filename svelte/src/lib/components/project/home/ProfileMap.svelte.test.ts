@@ -449,15 +449,93 @@ test('on a phone a sheet over the legend holds its place, and the pin is centred
 	const before = map().getContainer().clientHeight;
 
 	const bottom = Math.round(box.clientHeight * 0.4);
-	await screen.rerender({ pin, covered: true, padding: { top: 72, left: 16, right: 56, bottom } });
+	await screen.rerender({ pin, answered: true, padding: { top: 72, left: 16, right: 56, bottom } });
 	// Nothing to reach under the sheet, and the map keeps its size.
 	await expect.element(legend.getByRole('button')).not.toBeInTheDocument();
 	expect(map().getContainer().clientHeight).toBe(before);
 	await expect
 		.poll(() => map().project([pin.lon, pin.lat]).y, { timeout: 10_000 })
 		.toBeCloseTo((72 + box.clientHeight - bottom) / 2, 0);
-	await screen.rerender({ pin: null, covered: false });
+	await screen.rerender({ pin: null, answered: false });
 	await expect.element(legend.getByRole('button')).toBeVisible();
+});
+
+test('on a phone the map buttons stand between the top bar and the sheet, however high it is', async () => {
+	const [width, height] = [window.innerWidth, window.innerHeight];
+	// As high as under a finger, which the test browser has not.
+	const touch = document.createElement('style');
+	touch.textContent = '[aria-label="Map controls"] button { min-height: 44px; min-width: 44px }';
+	document.head.append(touch);
+	document.body.style.cssText = 'margin:0;position:relative;height:500px';
+	onTestFinished(async () => {
+		touch.remove();
+		document.body.style.cssText = '';
+		await page.viewport(width, height);
+	});
+	await page.viewport(375, 500);
+	const screen = await mount({ wide: false });
+	const fit = screen.getByRole('button', { name: 'Fit map to content' });
+	await expect.element(fit, { timeout: 10_000 }).toBeVisible();
+	// The sheet with its whole list open: 3/5 of the box, its most.
+	const padding = { top: 72, left: 16, right: 56, bottom: 300 };
+	await screen.rerender({ answered: true, padding });
+	const controls = fit.element().closest('[aria-label="Map controls"]')!;
+	const box = () => controls.getBoundingClientRect();
+	expect(controls.querySelectorAll('button')).toHaveLength(2);
+	expect(box().height).toBeGreaterThan(88);
+	// The top bar ends at 58 px.
+	expect(box().top).toBeGreaterThanOrEqual(58);
+	expect(box().bottom).toBeLessThanOrEqual(500 - 300);
+	const middle = box().top;
+	await screen.rerender({ answered: false, padding: { ...padding, bottom: 24 } });
+	await expect.poll(() => box().top).toBeGreaterThan(middle);
+});
+
+for (const [name, pin] of [
+	['at its pin', { lon: 10.1, lat: 44.1 }],
+	['outside the study area', { lon: 2.35, lat: 48.85 }],
+	['none', null]
+] as const) {
+	test(`the city framed beside an answer (${name}) is framed at rest again when it goes`, async () => {
+		const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+		const screen = await mount();
+		const map = () => layer.mock.contexts[0] as MlMap;
+		await expect.poll(() => map()?.getZoom(), { timeout: 10_000 }).toBeGreaterThan(5);
+		const [zoom, lng] = [map().getZoom(), map().getCenter().lng];
+		const beside = { ...props.padding, left: Math.round(map().getContainer().clientWidth / 2) };
+		await screen.rerender({ pin, answered: true, padding: beside });
+		await screen.getByRole('button', { name: 'Fit map to content' }).click();
+		await expect.poll(() => map().getCenter().lng, { timeout: 10_000 }).toBeLessThan(lng - 0.01);
+		await expect.poll(() => map().isMoving(), { timeout: 10_000 }).toBe(false);
+		await screen.rerender({ pin: null, answered: false, padding: props.padding });
+		await expect.poll(() => map().getZoom(), { timeout: 10_000 }).toBeCloseTo(zoom);
+		await expect.poll(() => map().getCenter().lng).toBeCloseTo(lng);
+	});
+}
+
+test('the city framed beside an answer stays where the reader then moved it', async () => {
+	const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+	const screen = await mount();
+	const map = () => layer.mock.contexts[0] as MlMap;
+	await expect.poll(() => map()?.getZoom(), { timeout: 10_000 }).toBeGreaterThan(5);
+	await screen.rerender({ answered: true, padding: { ...props.padding, left: 100 } });
+	await screen.getByRole('button', { name: 'Fit map to content' }).click();
+	map().fire('movestart', { originalEvent: new MouseEvent('mousedown') });
+	const fit = vi.spyOn(MlMap.prototype, 'fitBounds');
+	await screen.rerender({ answered: false, padding: props.padding });
+	expect(fit).not.toHaveBeenCalled();
+});
+
+test('an address that is not found moves the map neither when said nor when cleared', async () => {
+	const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+	const screen = await mount();
+	await expect
+		.poll(() => (layer.mock.contexts[0] as MlMap)?.getZoom(), { timeout: 10_000 })
+		.toBeGreaterThan(5);
+	const fit = vi.spyOn(MlMap.prototype, 'fitBounds');
+	await screen.rerender({ answered: true, padding: { ...props.padding, left: 100 } });
+	await screen.rerender({ answered: false, padding: props.padding });
+	expect(fit).not.toHaveBeenCalled();
 });
 
 test('an address outside the study area does not take the map there', async () => {

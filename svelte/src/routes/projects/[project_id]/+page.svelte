@@ -618,7 +618,7 @@
 									bottom: 140
 								}
 							: { top: 72, left: 16, right: 56, bottom: answered ? sheetHeight : 24 }}
-						covered={answered && !wide.current}
+						{answered}
 					/>
 					<AddressLookup
 						projectId={projectStore.id}

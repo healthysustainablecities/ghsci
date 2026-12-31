@@ -32,7 +32,7 @@
 		credits = [],
 		padding,
 		wide = true,
-		covered = false
+		answered = false
 	}: {
 		projectId: string;
 		/** The city's. */
@@ -51,13 +51,15 @@
 		padding: PaddingOptions;
 		/** The profile's card is beside the legend, not under the map. */
 		wide?: boolean;
-		/** A phone's sheet stands over the legend, and `padding.bottom` is its height. */
-		covered?: boolean;
+		/** The address search has an answer over the map, which `padding` leaves room for: on a
+		 *  phone a sheet, over the legend too, as high as `padding.bottom`. */
+		answered?: boolean;
 	} = $props();
 
 	const phone = new MediaQuery(PHONE_LAYOUT, false);
 	/** On a phone the legend is one line under the map, and opens in place. */
 	const row = $derived(phone.current && !wide);
+	const covered = $derived(answered && !wide);
 	/** The legend's, which is under the map and not part of it. */
 	let legendHeight = $state(0);
 	const room = $derived(
@@ -146,6 +148,7 @@
 				pin,
 				credits,
 				padding: room,
+				answered,
 				wide,
 				name,
 				onShown: (next: MapFrame | null) => (shown = next)

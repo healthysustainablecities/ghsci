@@ -996,7 +996,7 @@ test('an answer gives the map the room the card leaves', async () => {
 		box(card).right - box(card.offsetParent!).left + 16,
 		0
 	);
-	expect(read('data-covered')).toBe(false);
+	expect(read('data-answered')).toBe(true);
 	await screen.getByRole('button', { name: 'Clear address' }).click();
 	await expect.poll(() => read('data-padding').left).toBe(64);
 
@@ -1015,8 +1015,9 @@ test('an answer gives the map the room the card leaves', async () => {
 	await expect.element(sheet).toBeVisible();
 	await expect.poll(() => read('data-padding').bottom).toBe(sheet.element().clientHeight);
 	expect(read('data-padding').bottom).toBeGreaterThan(24);
-	expect(read('data-covered')).toBe(true);
+	expect(read('data-answered')).toBe(true);
 	await screen.getByRole('button', { name: 'Clear address' }).click();
+	await expect.poll(() => read('data-answered')).toBe(false);
 	await expect.poll(() => read('data-padding').bottom).toBe(24);
 	await expect.element(bar).toBeVisible();
 });

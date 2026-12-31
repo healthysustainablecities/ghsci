@@ -10,7 +10,7 @@
 		pin = null,
 		credits = [],
 		padding,
-		covered = false
+		answered = false
 	}: ComponentProps<typeof ProfileMap> = $props();
 </script>
 
@@ -29,5 +29,5 @@
 	data-pin={pin ? `${pin.lon},${pin.lat}` : undefined}
 	data-credits={credits.length}
 	data-padding={JSON.stringify(padding)}
-	data-covered={covered}
+	data-answered={answered}
 ></div>
