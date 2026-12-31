@@ -24,7 +24,7 @@ from pyproj import Transformer
 from ghsci.api import create_app
 from ghsci.geocoding import AddressPoint, GeocodingUnavailable
 from ghsci.indicators import indicator_registry
-from ghsci.indicators.builtins.destinations import distance_slug
+from ghsci.indicators.builtins.destinations import DESTINATIONS, distance_slug
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.spatial.snapshots import MANIFEST_NAME, SAMPLE_POINT_RESULTS_NAME
 from ghsci.storage.ids import ProjectId, new_row_id
@@ -55,6 +55,8 @@ DISTANCES: dict[str, list[float]] = {
     "public_open_space_any": [100.0, 100.0, 100.0],
     "public_open_space_large": [650.0, 100.0, 100.0],
     "large_public_green_space": [900.0, 100.0, 100.0],
+    "restaurant": [250.0, 100.0, 100.0],
+    "cafe": [350.0, 100.0, 100.0],
 }
 HORIZONS = {"pt_gtfs_any": 3000.0, "pt_gtfs_freq_20": 1500.0}
 """How far a search went, where not the default 2000 m."""
@@ -259,6 +261,8 @@ def test_lookup_returns_distances_of_nearest_point(make_city: Any) -> None:
         "public_open_space_any": 100.0,
         "public_open_space_large": 650.0,
         "large_public_green_space": 900.0,
+        "restaurant": 250.0,
+        "cafe": 350.0,
     }
     # As each destination's access view says it: the farther of the two stop searches.
     assert {row["key"]: row["horizon_m"] for row in body["rows"]} == {
@@ -268,6 +272,21 @@ def test_lookup_returns_distances_of_nearest_point(make_city: Any) -> None:
     }
     assert "NaN" not in r.text
     assert city.stub.calls[0]["viewbox"] == pytest.approx(UNBUFFERED)
+
+
+def test_answers_every_computed_category(make_city: Any) -> None:
+    keys = list(_rows(make_city().at(-15.4300, 28.1302).json()))
+    assert {"restaurant", "cafe"} <= set(keys)
+    assert "pt_osm_any" not in keys and "pt_gtfs_any" not in keys
+
+
+def test_rows_follow_the_destinations_table(make_city: Any) -> None:
+    keys = list(_rows(make_city().at(-15.4300, 28.1302).json()))
+    order = [d.key for d in DESTINATIONS if d.published]
+    answered = [k for k in keys if k != "pt_any"]
+    assert answered == [k for k in order if k in answered]
+    # pt_any stands where the OpenStreetMap stops do in the table.
+    assert keys[keys.index("pt_any") - 1] == "convenience"
 
 
 def test_lookup_without_gtfs_still_has_pt_any(make_city: Any) -> None:
