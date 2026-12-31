@@ -457,7 +457,11 @@ test('results up to date: the city profile over its one map', async () => {
 });
 
 test('an address looked up answers in its card and puts its pin on the map, until it is cleared', async () => {
-	wirePublished('current', { results: 'current' });
+	// A second walk, the first of the list: the map opens on it, not on the stop.
+	wirePublished('current', {
+		results: 'current',
+		figures: { pop_pct_access_500m_fresh_food_market_score: 56 }
+	});
 	const preview = post.getMockImplementation()!;
 	const lookups = () =>
 		post.mock.calls.filter(([path]) => String(path).endsWith('/address-lookup')).length;
@@ -482,8 +486,12 @@ test('an address looked up answers in its card and puts its pin on the map, unti
 	const stop = screen
 		.getByTestId('address-answer')
 		.getByRole('button', { name: /^Public transport stop/ });
+	await expect.element(stop).toHaveAttribute('aria-pressed', 'false');
+	expect(viewKeys()).toEqual(['fresh_food_market']);
 	await stop.click();
 	await expect.element(stop).toHaveAttribute('aria-pressed', 'true');
+	// The map reads the walk chosen.
+	await expect.poll(viewKeys).toContain('pt_any');
 	const map = screen.getByTestId('profile-map');
 	await expect.element(map).toHaveAttribute('data-pin', '7.02,45.05');
 	expectOneWayForward();
