@@ -336,6 +336,18 @@ test('the map projection takes a code, and says so when it is not one', async ()
 	expect(projectStore.config.metric_crs).toBeNull();
 });
 
+test('the distance error can be accepted only once a projection is named', async () => {
+	const screen = await open();
+	await screen.getByText('More options', { exact: true }).click();
+	const accept = screen.getByRole('switch', {
+		name: "Accept this projection's distance error (up to 4 %)"
+	});
+	expect(accept.query()).toBeNull();
+	await screen.getByRole('textbox', { name: 'Map projection' }).fill('5635');
+	await accept.click();
+	expect(projectStore.config.metric_crs).toEqual({ id: 'EPSG:5635', accept_distortion: true });
+});
+
 test('a list of grids that cannot be read says so, and keeps the grid of the project', async () => {
 	delete answers['/api/v1/catalog/grids'];
 	applyGrid(projectStore.config, 'canonical');
@@ -412,4 +424,83 @@ test('Restore is not undone by a boundary still being read', async () => {
 	late({ data: summary() });
 	await new Promise((resolve) => setTimeout(resolve, 50));
 	expect(region()).toEqual(asRegion(TURIN));
+});
+
+/** The projection check answers `said`; every other request as usual. */
+const refuseProjection = (said: { code: string; detail: string; context?: Body }) =>
+	answer((path, body) =>
+		path === PREVIEW && body.buffer_crs
+			? { data: undefined, error: said, response: { status: 400 } }
+			: null
+	);
+const projected = () =>
+	calls(PREVIEW)
+		.map(([, init]) => init.body as Body)
+		.filter((body) => body.buffer_crs != null);
+
+test("shows the server's refusal under Map projection", async () => {
+	projectStore.config.region = asRegion(TURIN);
+	projectStore.config.metric_crs = { id: 'EPSG:5635' };
+	refuseProjection({
+		code: 'metric_crs_invalid',
+		detail: 'the server sentence',
+		context: { distance_error: 0.036, limit: 0.005, accepted_limit: 0.04 }
+	});
+	const screen = await open();
+	await expect.element(screen.getByText(/wrong by up to 3\.6% \(limit 0\.5%\)/)).toBeVisible();
+	expect(screen.getByText('the server sentence').query()).toBeNull();
+	await expect
+		.element(screen.getByRole('textbox', { name: 'Map projection' }))
+		.toHaveAttribute('aria-invalid', 'true');
+});
+
+test('sends the exception with the projection', async () => {
+	projectStore.config.region = asRegion(TURIN);
+	projectStore.config.metric_crs = { id: 'EPSG:5635', accept_distortion: true };
+	await open();
+	await expect
+		.poll(() => projected().at(-1)?.buffer_crs)
+		.toEqual({ id: 'EPSG:5635', accept_distortion: true });
+});
+
+test('asks nothing when the projection is automatic', async () => {
+	projectStore.config.region = asRegion(TURIN);
+	projectStore.config.metric_crs = null;
+	await open();
+	await expect.poll(() => calls(PREVIEW).length).toBeGreaterThan(0);
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	expect(projected()).toHaveLength(0);
+});
+
+test('asks nothing while there is no boundary', async () => {
+	projectStore.config.metric_crs = { id: 'EPSG:5635' };
+	await open();
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	expect(projected()).toHaveLength(0);
+});
+
+test('the outline preview never carries the projection', async () => {
+	projectStore.config.region = asRegion(TURIN);
+	projectStore.config.metric_crs = { id: 'EPSG:5635' };
+	await open();
+	await expect.poll(() => projected().length).toBeGreaterThan(0);
+	const outlines = calls(PREVIEW)
+		.map(([, init]) => init.body as Body)
+		.filter((body) => body.include_geometry);
+	expect(outlines.length).toBeGreaterThan(0);
+	for (const body of outlines) expect(body.buffer_crs).toBeUndefined();
+});
+
+test('a boundary problem is not shown as a projection problem', async () => {
+	projectStore.config.region = asRegion(TURIN);
+	projectStore.config.metric_crs = { id: 'EPSG:5635' };
+	refuseProjection({ code: 'region_resolution_failed', detail: 'bad file' });
+	const screen = await open();
+	await expect.poll(() => projected().length).toBeGreaterThan(0);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	await screen.getByText(/^More options/).click();
+	await expect
+		.element(screen.getByRole('textbox', { name: 'Map projection' }))
+		.not.toHaveAttribute('aria-invalid', 'true');
+	expect(screen.getByText('bad file').query()).toBeNull();
 });

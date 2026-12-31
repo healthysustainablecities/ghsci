@@ -92,7 +92,6 @@ from ghsci.loaders.types import (
     ExpectationSet,
     LoaderContext,
 )
-from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
@@ -198,8 +197,8 @@ class PoiLoaderParams(BaseModel):
         exclude_if=lambda value: value is None,
     )
     """The projected CRS the ``legacy`` model takes centroids in (the project's
-    ``metric_crs``). ``None``: the local UTM zone, picked from the study area, as the
-    network and the open space do. Ignored by the ``ghsci`` model."""
+    ``metric_crs``). ``None``: the run's, read from the region, as the network and
+    the open space do. Ignored by the ``ghsci`` model."""
 
     conflation: Literal["evidence", "none"] = "evidence"
     """Duplicate-handling strategy. ``evidence`` (default) merges only
@@ -550,7 +549,8 @@ class PoiLoader:
                 aoi_polygon=region_polygon,
                 categories=categories,
                 legacy_crs=(
-                    resolve_metric_crs(region_polygon, params.metric_crs)
+                    params.metric_crs
+                    or _upstreams.run_metric_crs(region_result, loader_name="PoiLoader")
                     if params.osm_model == "legacy"
                     else None
                 ),

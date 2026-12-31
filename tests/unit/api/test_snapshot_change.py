@@ -243,11 +243,21 @@ SAME = SharedPopulation("same_release", ("2020", "2025"), projected=False)
         (_side({"urban_heat": "a"}), _side({"urban_heat": "b"}), SAME, True, ["heat"]),
         (_side({"urban_heat": "a"}), _side({"urban_heat": "a"}), SAME, False, ["heat"]),
         (
-            _side({"urban_heat": "a"}, metric_crs="EPSG:32628"),
-            _side({"urban_heat": "a"}, metric_crs="EPSG:3035"),
+            _side({"urban_heat": "a"}, metric_crs={"id": "EPSG:32628"}),
+            _side({"urban_heat": "a"}, metric_crs={"id": "EPSG:3035"}),
             SAME,
             True,
             ["heat"],
+        ),
+        (  # accepting a projection's distortion moves no cell
+            _side({"urban_heat": "a"}, metric_crs={"id": "EPSG:5635"}),
+            _side(
+                {"urban_heat": "a"},
+                metric_crs={"id": "EPSG:5635", "accept_distortion": True},
+            ),
+            SAME,
+            True,
+            [],
         ),
     ],
 )

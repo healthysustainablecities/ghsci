@@ -15,7 +15,7 @@ import pytest
 
 from ghsci.settings import (
     CountryReference,
-    CRSReference,
+    MetricCRS,
     RegionFromPlace,
 )
 from ghsci.testing import make_population_source, make_project_config
@@ -34,7 +34,7 @@ def _config():  # noqa: ANN202
         name="Sydney",
         codename="sydney",
         region=RegionFromPlace(query="Sydney, Australia"),
-        metric_crs=CRSReference(id="EPSG:7856"),
+        metric_crs=MetricCRS(id="EPSG:7856"),
         country=CountryReference(code="AU"),
         population=make_population_source(
             preset="ghs_pop_2023a", params={"year": 2020}

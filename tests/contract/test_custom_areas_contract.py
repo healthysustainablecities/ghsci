@@ -410,6 +410,8 @@ def _derive(
             "feature_type_id": str(ftype.id),
             "region_record_ref": _region(backend).source_record_ref,
             "population_border_cells": "share",
+            # the seeded city's region is not one the region loader wrote
+            "metric_crs": "EPSG:32631",
         },
         started_at=datetime.now(UTC),
     )

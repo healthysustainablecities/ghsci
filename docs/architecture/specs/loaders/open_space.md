@@ -49,7 +49,7 @@ only for the upstream parquet read and AOI clip.
 | ----- | ---- | ------- | ------------- | --------- |
 | `feature_type_id` | `str` | — | always | The pre-registered `feature_type.id` for the `open_space` feature type (`geometry_family="polygon"`), stamped on every emitted feature row. |
 | `region_record_ref` | `str` | `project_region` | — | Source-record-ref of the upstream region feature read as the AOI clip. |
-| `metric_crs` | `str \| None` | `None` | — | Projected (metric) CRS for the legacy geometry math (areas in ha, the 800 m / 50 m / 0.4 ha / 1.5 ha thresholds, clustering). `None` auto-picks the region's local UTM zone. Must be projected and cover the region — validated via `assert_crs_covers`. |
+| `metric_crs` | `str \| None` | `None` | — | Projected (metric) CRS for the legacy geometry math (areas in ha, the 800 m / 50 m / 0.4 ha / 1.5 ha thresholds, clustering). `None` reads the run's from the region. Must be projected, in metres. |
 | `osm_model` | `Literal["ghsci","legacy"]` | `ghsci` | — | How OSM becomes areas of open space. `ghsci`: each OSM element is one polygon with every tag it carries. `legacy`: as legacy GHSCI's osm2pgsql import presents OSM to `_06`: a multipolygon is one polygon per outer ring (`_part0`, `_part1`, … after the representative element in the `source_record_ref` when there are several), each with its own flags; tags osm2pgsql leaves empty are never seen (`playground`, `golf`, `river`, …); roundness and diameter use PostGIS's 192-sided bounding circle; clusters join polygons within 1 mm; a polygon the exclusion mask left in several parts takes part in the clustering but is lost from the area; and every exterior ring runs counter-clockwise from its westernmost vertex, with the mask overlay applied only to polygons that truly intersect it, so the 20 m entry points of a single-polygon area begin where legacy's do. Resolver-owned from the methodology (`destination_osm_model`); left out of the dump while `ghsci`. |
 | `source_record_ref_prefix` | `str` | `open_space` | — | Prefix for synthesized `source_record_ref` values — the representative OSM element (`<type>_<id>`) of each AOS is appended. |
 | `threshold` | `Threshold` | `{enabled:false}` | — | Minimum public area (hectares) filter on the stamped `area_ha`, applied in the ingestion **Filter phase**. Off by default (every detected open space kept); advanced setting. |
@@ -62,7 +62,7 @@ The single `derive` step:
 2. Resolve the upstream `osm` loader's `standardized_asset` path (raises if
    absent) and read the upstream `region` feature matching `region_record_ref`
    as the AOI polygon (EPSG:4326).
-3. Pick the metric CRS (`metric_crs`, else the region's local UTM); reproject
+3. Pick the metric CRS (`metric_crs`, else the run's, read from the region); reproject
    every AOI polygon into it.
 4. **Inclusion** — keep polygons matching the legacy inclusion criteria
    (`leisure`/`beach` present, `place=square`, `highway=pedestrian`, or
@@ -141,9 +141,8 @@ project config. `expected_min_observations` and `expected_min_relationships` kee
 All raised as `ValueError` (the runner re-raises uniformly as a loader registry
 error):
 
-- `metric_crs` set but empty, or set to a CRS that does not cover the region
-  (geographic CRS / wrong UTM zone / a world CRS that stretches distances there,
-  such as Web Mercator away from the equator — `assert_crs_covers`).
+- `metric_crs` set but empty. Whether it fits the region is the region loader's
+  check, before this one runs.
 - The upstream `osm` loader did not propagate a `standardized_asset`.
 - The `region_record_ref` feature is absent from the upstream region loader's
   results.

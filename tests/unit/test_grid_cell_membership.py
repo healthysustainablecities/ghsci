@@ -183,9 +183,9 @@ def test_native_pixels_are_measured_in_the_source_rasters_own_crs(
 def test_a_fishnets_planar_share_is_measured_in_the_crs_its_cells_are_built_in(
     tmp_path: Path,
 ) -> None:
-    """With no ``grid_crs`` the fishnet takes the acquisition region's UTM zone. The
-    study area inside it can have its centroid in the next zone: the cells are not
-    square there, so the share is the fishnet's, never that zone's."""
+    """With no ``grid_crs`` the fishnet takes the study area's UTM zone. The
+    acquisition region around it can have its centroid in the next zone: the cells are
+    not square there, so the share is the fishnet's, never that zone's."""
     region = box(5.9, 45.0, 6.5, 45.3)  # centroid 6.2 E: zone 32
     analysis = shapely.Polygon([(5.92, 45.02), (6.02, 45.05), (5.93, 45.2)])
     region_crs = resolve_metric_crs(region, None)
@@ -222,9 +222,9 @@ def test_a_fishnets_planar_share_is_measured_in_the_crs_its_cells_are_built_in(
     cells = batch.features.geometry_wkb
     assert ((stamped > 0) & (stamped < 1)).sum() >= 3
     np.testing.assert_array_equal(
-        stamped, planar_fractions(cells, shares, analysis, region_crs)
+        stamped, planar_fractions(cells, shares, analysis, analysis_crs)
     )
-    in_the_next_zone = planar_fractions(cells, shares, analysis, analysis_crs)
+    in_the_next_zone = planar_fractions(cells, shares, analysis, region_crs)
     assert np.abs(stamped - in_the_next_zone).max() > 1e-6
 
 

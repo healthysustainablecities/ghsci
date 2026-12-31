@@ -19,7 +19,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
 from ghsci._hashing import canonical_digest
-from ghsci.api.errors import GeocoderUnavailableError, RegionResolutionError
+from ghsci.api.errors import (
+    GeocoderUnavailableError,
+    ProjectionRefusedError,
+    RegionResolutionError,
+)
 from ghsci.api.upload_staging import cached_preview, staged_vector_upload
 from ghsci.api.vocabulary import number, translate
 from ghsci.geocoding import (
@@ -42,12 +46,20 @@ from ghsci.roi import (
 )
 from ghsci.roi._geometry import (
     LEGACY_STUDY_BUFFER_M,
+    METRIC_CRS_ACCEPTED_MAX_ERROR,
+    MetricCrsError,
     buffer_polygon,
     geodesic_area_km2,
     geometry_from_geojson,
+    region_metric_crs,
     resolve_metric_crs,
 )
-from ghsci.settings.project_config import CRSReference, crs_id, source_crs_for
+from ghsci.settings.project_config import (
+    CRSReference,
+    MetricCRS,
+    crs_id,
+    source_crs_for,
+)
 from ghsci.settings.region import (
     RegionDefinition,
     RegionFromBounds,
@@ -69,9 +81,10 @@ class RegionPreviewRequest(BaseModel):
     # The acquisition buffer is part of the region (``region.buffer_m``, default
     # 1600 m) — it rides in the ``region`` payload, so the preview reads it from
     # there and renders the dashed halo. No separate buffer field needed.
-    buffer_crs: CRSReference | None = None
-    """Metric CRS the buffer is computed in (typically the project ``metric_crs``).
-    ``None`` auto-picks the UTM zone from the region centroid."""
+    buffer_crs: MetricCRS | None = None
+    """Metric CRS the buffer is computed in (the project's ``metric_crs``, with its
+    ``accept_distortion``), refused when the run would refuse it. ``None`` auto-picks
+    the UTM zone from the region centroid."""
     derive_country_code: bool = False
     """When true, reverse-geocode the resolved AOI centroid and include
     ``provenance.country_code`` when the geocoder can identify it."""
@@ -396,7 +409,6 @@ def preview_region(
             deployment=deployment,
             owner_id=owner_id,
         ) as (spec, content_sha256):
-            buffer_crs = crs_id(request.buffer_crs)
             identity = {
                 # ``region.buffer_m`` is part of this dump, so the buffer is
                 # already folded into the preview hash.
@@ -406,7 +418,11 @@ def preview_region(
                     if request.default_source_crs is not None
                     else None
                 ),
-                "buffer_crs": buffer_crs,
+                "buffer_crs": (
+                    request.buffer_crs.model_dump(mode="json")
+                    if request.buffer_crs is not None
+                    else None
+                ),
                 "derive_country_code": request.derive_country_code,
                 "file_content_sha256": content_sha256,
             }
@@ -419,12 +435,10 @@ def preview_region(
             # serving stale shapes. Geocoding inside resolve_roi is *also*
             # cached, so a miss here still won't re-hit Nominatim.
             cache_key = (
-                # v5: the areas no longer depend on ring winding (a v4 entry
-                # could hold 0 km² for a two-part region), and the summary
-                # carries `utm_crs`. Both fields would validate from a v4 entry,
-                # wrong or null — the version segment is the only thing that
-                # retires it.
-                f"region_preview:v5:{preview_hash}:"
+                # v6: the projection is measured on the study area; a v5 entry can
+                # hold the answer for one the run now refuses. It would validate:
+                # the version segment is the only thing that retires it.
+                f"region_preview:v6:{preview_hash}:"
                 f"{int(request.include_geometry)}:{request.simplify_tolerance}:"
                 f"{request.grid_size_m}"
             )
@@ -436,7 +450,6 @@ def preview_region(
                     request,
                     spec=spec,
                     preview_hash=preview_hash,
-                    buffer_crs=buffer_crs,
                     geocoder=geocoder,
                 ),
                 deployment=deployment,
@@ -450,7 +463,6 @@ def _compute_region_summary(
     *,
     spec: ROISpec,
     preview_hash: str,
-    buffer_crs: str | None,
     geocoder: GeocodingService | None,
 ) -> RegionSummary:
     # Resolve the REAL analysis boundary (buffer_m=0), then derive the buffer
@@ -460,8 +472,27 @@ def _compute_region_summary(
         spec,
         geocoder=geocoder if isinstance(spec, PlaceSpec) else None,
         buffer_m=0,
-        buffer_crs=buffer_crs,
     )
+    try:
+        crs, _ = region_metric_crs(
+            roi.geometry,
+            crs_id(request.buffer_crs),
+            buffer_m=request.region.buffer_m,
+            accept_distortion=bool(
+                request.buffer_crs and request.buffer_crs.accept_distortion
+            ),
+        )
+    except ValueError as exc:
+        context: dict[str, Any] | None = None
+        if isinstance(exc, MetricCrsError) and exc.error is not None:
+            context = {
+                "distance_error": exc.error,
+                "limit": exc.limit,
+                "accepted_limit": METRIC_CRS_ACCEPTED_MAX_ERROR,
+            }
+            if exc.suggested_crs is not None:
+                context["suggested_crs"] = exc.suggested_crs
+        raise ProjectionRefusedError(str(exc), context=context) from exc
     if (
         request.derive_country_code
         and geocoder is not None
@@ -476,7 +507,7 @@ def _compute_region_summary(
                 update={"provenance": {**roi.provenance, "country_code": country_code}}
             )
     buffer_geom = (
-        buffer_polygon(roi.geometry, request.region.buffer_m, crs=buffer_crs)
+        buffer_polygon(roi.geometry, request.region.buffer_m, crs=crs)
         if request.region.buffer_m > 0
         else None
     )

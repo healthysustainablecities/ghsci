@@ -27,6 +27,7 @@ from ghsci.api.layers_service import (
 from ghsci.api.map_generation import MapGeneration
 from ghsci.orchestration.rasters import composite_raster_key, rasters_dir
 from ghsci.spatial.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -552,6 +553,42 @@ def test_read_layer_tile_network(project_backend: Any, tmp_path: Path) -> None:
     assert len(tile) > 0
     empty = backend.feature.read_layer_tile(type_slug="network", z=12, x=0, y=0)
     assert empty is None
+
+
+@pytest.mark.contract
+def test_a_network_without_target_crs_is_an_error(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Edges are in the region's metric CRS. A guess puts them elsewhere on the
+    map and reports nothing, so tile and export both refuse."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    backend = project_backend
+    edges = tmp_path / "edges.parquet"
+    gpd.GeoDataFrame(
+        {"u": [1], "v": [2], "key": [0]},
+        geometry=[LineString([(-15.43, 28.10), (-15.42, 28.11)])],
+        crs="EPSG:4326",
+    ).to_parquet(edges, geometry_encoding="geoarrow", index=False)
+    backend.feature.bulk_insert_features(
+        [
+            feature_write(
+                ftype_id=register_type(backend, slug="network"),
+                slug="network",
+                src_id=register_source(backend, slot="osm", role="osm"),
+                ref="network",
+                run_id=ingestion_run(backend),
+            ).model_copy(update={"attributes_json": {"edges_path": str(edges)}})
+        ]
+    )
+
+    with pytest.raises(NotFoundError, match="Re-apply the project"):
+        backend.feature.read_layer_tile(type_slug="network", z=12, x=1872, y=1714)
+    with pytest.raises(NotFoundError, match="Re-apply the project"):
+        backend.feature.export_layer_flatgeobuf(
+            type_slug="network", output_path=tmp_path / "network.fgb"
+        )
 
 
 #: The east edge of tile 12/1872/1714, and one of its 4,096 units, in degrees.

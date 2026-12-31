@@ -180,6 +180,14 @@ def test_a_loader_code_carried_by_an_expectation_failure_is_the_subtype(
             "metric_crs_invalid",
             id="resolver-geographic",
         ),
+        # The fishnet's own projection is not the one Map projection sets.
+        pytest.param(
+            ValueError("aggregation.grid_crs EPSG:3857 (...) does not measure ..."),
+            "loader.raster_grid",
+            "unknown_error",
+            None,
+            id="fishnet-projection",
+        ),
         pytest.param(
             ValueError(
                 "indicator run rejected: street_network.profile='cycling'. Indicators "

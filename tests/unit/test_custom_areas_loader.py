@@ -27,7 +27,7 @@ from ghsci.loaders.builtins.custom_areas import (
 )
 from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
-from ghsci.roi._geometry import AnalysisRegionOverlap
+from ghsci.roi._geometry import AnalysisRegionOverlap, resolve_metric_crs
 
 pytestmark = pytest.mark.unit
 
@@ -70,6 +70,9 @@ def _derive(
                 SimpleNamespace(
                     source_record_ref=REGION_SOURCE_RECORD_REF,
                     geometry_wkb_hex=shapely.to_wkb(region_shape, hex=True),
+                    attributes_json={
+                        "metric_crs": resolve_metric_crs(region_shape, None)
+                    },
                 )
             ]
         }

@@ -259,7 +259,6 @@ class NetworkLoader:
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
         from ghsci.performance import current_task_performance
-        from ghsci.roi._geometry import resolve_metric_crs
         from ghsci.spatial.columnar_network import (
             process_peak_rss_bytes,
             semantic_network_tables_sha256,
@@ -276,7 +275,9 @@ class NetworkLoader:
         region_polygon = _upstreams.region_polygon(
             region_result, params.region_record_ref, loader_name="NetworkLoader"
         )
-        target_crs = resolve_metric_crs(region_polygon, params.target_crs)
+        target_crs = params.target_crs or _upstreams.run_metric_crs(
+            region_result, loader_name="NetworkLoader"
+        )
 
         expectations = self._expectations()
         raw_asset = osm_result.raw_asset

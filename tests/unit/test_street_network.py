@@ -139,9 +139,9 @@ def test_legacy_origin_key_is_migrated_but_never_serialized() -> None:
 
 @pytest.mark.unit
 def test_apply_rejects_geographic_metric_crs() -> None:
-    from ghsci.settings import CRSReference
+    from ghsci.settings import MetricCRS
 
-    config = make_project_config(metric_crs=CRSReference(id="EPSG:4326"))
+    config = make_project_config(metric_crs=MetricCRS(id="EPSG:4326"))
     with pytest.raises(
         UnresolvableConfigError, match="projected \\(metric\\) CRS"
     ) as refused:
@@ -163,12 +163,12 @@ def test_apply_rejects_geographic_metric_crs() -> None:
 def test_apply_rejects_geographic_metric_crs_for_a_region_read_at_run_time() -> None:
     """A file or place region is read only at run time, so no zone is named here;
     the refusal still says what to do."""
-    from ghsci.settings import CRSReference
+    from ghsci.settings import MetricCRS
     from ghsci.settings.region import RegionFromPlace
 
     config = make_project_config(
         region=RegionFromPlace(query="Turin", osm_type="relation", osm_id=44880),
-        metric_crs=CRSReference(id="EPSG:4326"),
+        metric_crs=MetricCRS(id="EPSG:4326"),
     )
     with pytest.raises(UnresolvableConfigError, match="UTM zone") as refused:
         validate_static_apply_config(config)

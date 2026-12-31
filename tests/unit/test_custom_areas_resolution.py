@@ -13,7 +13,7 @@ from ghsci.orchestration.resolver.apply_resolution import (
 )
 from ghsci.reports.build import reports_by_areas
 from ghsci.settings.custom_areas import CustomAreasConfig
-from ghsci.settings.project_config import CRSReference
+from ghsci.settings.project_config import CRSReference, MetricCRS
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.testing import make_project_config
 
@@ -72,7 +72,7 @@ def test_a_planar_methodology_asks_for_the_planar_area() -> None:
     config = _with_areas().model_copy(  # type: ignore[attr-defined]
         update={
             "methodology": "legacy_v4_16",
-            "metric_crs": CRSReference(id="EPSG:5635"),
+            "metric_crs": MetricCRS(id="EPSG:5635"),
         }
     )
     params = loader_settings_identities(config)["custom_areas"]
@@ -86,7 +86,7 @@ def test_a_planar_methodology_asks_for_the_planar_area() -> None:
 def test_overlap_widths_are_measured_in_the_projects_metric_crs() -> None:
     """Under every methodology, as the preview measures them."""
     config = _with_areas().model_copy(  # type: ignore[attr-defined]
-        update={"methodology": "legacy_v0", "metric_crs": CRSReference(id="EPSG:5635")}
+        update={"methodology": "legacy_v0", "metric_crs": MetricCRS(id="EPSG:5635")}
     )
     assert loader_settings_identities(config)["custom_areas"]["metric_crs"] == (
         "EPSG:5635"

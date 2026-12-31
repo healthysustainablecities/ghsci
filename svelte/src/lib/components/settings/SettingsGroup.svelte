@@ -17,7 +17,8 @@
 		settings = [],
 		more = [],
 		children,
-		moreChildren
+		moreChildren,
+		openMore = false
 	}: {
 		title?: string;
 		settings?: readonly SettingId[];
@@ -25,6 +26,8 @@
 		children?: Snippet;
 		/** The folded ones, when the page draws them. */
 		moreChildren?: Snippet;
+		/** The page has something to show among the folded ones. */
+		openMore?: boolean;
 	} = $props();
 
 	const uid = $props.id();
@@ -33,7 +36,7 @@
 		more.filter((id) => isChanged(id, projectStore.config, schema())).length
 	);
 	// Open on something to correct, or on the one a link leads to; then the reader's.
-	const asked = () => more.some((id) => problems.has(id) || page.url.hash === `#${id}`);
+	const asked = () => openMore || more.some((id) => problems.has(id) || page.url.hash === `#${id}`);
 	let open = $state(asked());
 	$effect(() => {
 		if (asked()) open = true;

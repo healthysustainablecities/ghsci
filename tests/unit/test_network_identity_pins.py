@@ -260,6 +260,7 @@ _NETWORK_PARAMS: dict[str, Any] = {
 }
 _REGION_PARAMS: dict[str, Any] = {
     "bounds": {"bbox": [0.0, 0.0, 0.5, 0.5]},
+    "buffer_crs": "EPSG:32633",
     "buffer_m": 0.0,
     "kind": "bounds",
 }
@@ -301,8 +302,8 @@ _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
             **_NETWORK_PARAMS,
             "legacy_fold": {"dangle_prune_m": 15.0, "version": "legacy-fold-v1"},
         },
-        # The region is measured in the metric CRS (``region_area``), buffer or not.
-        "region": {**_REGION_PARAMS, "buffer_crs": "EPSG:32633", "planar_area": True},
+        # The region's area is measured in the metric CRS (``region_area``).
+        "region": {**_REGION_PARAMS, "planar_area": True},
         "sample_points": {
             **_SAMPLE_PARAMS,
             "dedup_coincident": True,

@@ -136,7 +136,7 @@ def _run(
     from ghsci.orchestration import resolve_apply_args
     from ghsci.settings import DatasetMetadata, SourceSelection
     from ghsci.settings.deployment import DeploymentConfig
-    from ghsci.settings.project_config import CRSReference
+    from ghsci.settings.project_config import MetricCRS
     from ghsci.settings.region import RegionFromWKT
     from ghsci.settings.urban_heat import UrbanHeatConfig
     from ghsci.storage.duckdb import DuckdbBackend
@@ -190,7 +190,7 @@ def _run(
                 )
             ),
             osm=make_osm_source(),
-            metric_crs=CRSReference(id=where.metric_crs),
+            metric_crs=MetricCRS(id=where.metric_crs, accept_distortion=True),
             urban_heat=UrbanHeatConfig(method=method, year=where.year),
         )
         # the control-plane row the source pins refer to: the app's apply writes it

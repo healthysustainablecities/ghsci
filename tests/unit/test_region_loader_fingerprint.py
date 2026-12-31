@@ -143,3 +143,15 @@ def test_fingerprint_rejects_symlink(tmp_path: Path) -> None:
     link.symlink_to(real)
     with pytest.raises(ValueError, match="symlink"):
         RegionLoader.source_fingerprint(_file_params(link))
+
+
+@pytest.mark.unit
+def test_fingerprint_changes_when_a_distortion_is_accepted() -> None:
+    params = {
+        "kind": "bounds",
+        "bounds": {"bbox": [-15.5, 28.0, -15.3, 28.2]},
+        "buffer_crs": "EPSG:5635",
+    }
+    fingerprint = RegionLoader.source_fingerprint
+    assert fingerprint(params) == fingerprint({**params, "accept_distortion": False})
+    assert fingerprint(params) != fingerprint({**params, "accept_distortion": True})

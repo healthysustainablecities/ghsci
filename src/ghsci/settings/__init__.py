@@ -18,7 +18,12 @@ from ghsci.settings.accessibility import (
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.metadata import DatasetMetadata
-from ghsci.settings.project_config import CountryReference, CRSReference, ProjectConfig
+from ghsci.settings.project_config import (
+    CountryReference,
+    CRSReference,
+    MetricCRS,
+    ProjectConfig,
+)
 from ghsci.settings.region import (
     RegionFromBounds,
     RegionFromFile,
@@ -35,6 +40,7 @@ __all__ = [
     "DatasetMetadata",
     "DeploymentConfig",
     "IndicatorSettings",
+    "MetricCRS",
     "PoiConfig",
     "ProjectConfig",
     "ProjectSources",

@@ -69,7 +69,6 @@ from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
-from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.settings.threshold import Threshold
 from ghsci.spatial.geo import reproject, reproject_many
 from ghsci.storage.ids import FeatureTypeId
@@ -96,9 +95,9 @@ class OpenSpaceLoaderParams(BaseModel):
     """Source-record-ref of the upstream region feature used as the AOI clip."""
 
     metric_crs: str | None = None
-    """Projected (metric) CRS for the legacy geometry math. ``None`` auto-picks
-    the region's local UTM zone (legacy used the city's projected CRS). Must be
-    projected and cover the region — validated via ``assert_crs_covers``."""
+    """Projected (metric) CRS for the legacy geometry math. ``None`` reads
+    the run's from the region (legacy used the city's projected CRS). Must be
+    projected, in metres."""
 
     source_record_ref_prefix: str = "open_space"
     """Prefix for synthesized ``source_record_ref`` values (the representative
@@ -688,7 +687,9 @@ class OpenSpaceLoader:
             region_result, params.region_record_ref, loader_name="OpenSpaceLoader"
         )
 
-        metric_crs = resolve_metric_crs(region_4326, params.metric_crs)
+        metric_crs = params.metric_crs or _upstreams.run_metric_crs(
+            region_result, loader_name="OpenSpaceLoader"
+        )
 
         legacy = params.osm_model == "legacy"
         all_polys, source_count, source_seconds, reproject_seconds = (

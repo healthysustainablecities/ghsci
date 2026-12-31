@@ -332,9 +332,11 @@ class RasterGridLoaderParams(BaseModel):
 
     grid_crs: str | None = None
     """Metric CRS the ``metric_regular`` fishnet is built in (ignored otherwise).
-    Optional: when unset, the region's auto-picked local UTM zone is used
-    (``resolve_metric_crs`` — the same fallback every other derived layer uses).
-    Set an equal-area / near-equal-area projection to override. (Distinct from
+    Optional: when unset, the analysis region's auto-picked local UTM zone is used
+    (``resolve_metric_crs``), never the project's ``metric_crs``.
+    An explicit one is refused when its distances on the region are more than 0.5 %
+    off (equal area is not equal distance); the default canonical grid is not checked.
+    (Distinct from
     ``SamplePointLoaderParams.grid_crs``, which is the CRS the cells are *stored*
     in.)"""
 
@@ -416,8 +418,8 @@ class RasterGridLoaderParams(BaseModel):
                     "fractional sum is valid for extensive counts, not densities, "
                     "continuous fields, or categories."
                 )
-            # grid_crs is optional: unset → the region's auto-picked local UTM
-            # zone (resolve_metric_crs), matching every other derived layer.
+            # grid_crs is optional: unset → the analysis region's auto-picked local
+            # UTM zone (resolve_metric_crs).
             if self.round_value:
                 raise ValueError(
                     "grid_method='metric_regular' does not support round_value=True: "
@@ -1170,16 +1172,14 @@ class RasterGridLoader:
                 batch.features.attributes_json,
                 batch.features.geometry_wkb,
                 analysis_region_polygon_4326,
-                self._lattice_crs(
-                    params, region_polygon_4326, analysis_region_polygon_4326
-                ),
+                self._lattice_crs(params, analysis_region_polygon_4326),
             )
         if params.planar_cell_area:
             self._stamp_planar_cell_area(
-                batch.features.attributes_json, params, region_polygon_4326
+                batch.features.attributes_json, params, analysis_region_polygon_4326
             )
         lattice = self._lattice(
-            params, region_polygon_4326, batch.details_json.get("resample")
+            params, analysis_region_polygon_4326, batch.details_json.get("resample")
         )
         batch.lattice = lattice
         if params.exact_cell_bounds:
@@ -1245,13 +1245,14 @@ class RasterGridLoader:
 
     @staticmethod
     def _lattice_cell_size(
-        params: RasterGridLoaderParams, region_polygon_4326: Any
+        params: RasterGridLoaderParams, analysis_polygon_4326: Any
     ) -> tuple[float, float] | None:
         """The ``(width, height)`` in metres of the grid's cells, or ``None`` when they are
         not metric boxes (a geographic raster's pixels)."""
         import rasterio
+        from pyproj import CRS
 
-        grid = RasterGridLoader._grid_definition(params, region_polygon_4326)
+        grid = RasterGridLoader._grid_definition(params, analysis_polygon_4326)
         if grid is not None:
             return (grid.cell_size_m, grid.cell_size_m)
         if params.resample_m is not None:
@@ -1259,14 +1260,19 @@ class RasterGridLoader:
         if params.source_path is not None:
             with rasterio.open(params.source_path) as src:
                 if src.crs is not None and src.crs.is_projected:
+                    # ``res`` is in the CRS's own unit, which may be feet.
+                    x, y = CRS.from_user_input(src.crs).axis_info[:2]
                     width, height = src.res
-                    return (float(width), float(height))
+                    return (
+                        width * x.unit_conversion_factor,
+                        height * y.unit_conversion_factor,
+                    )
         return None
 
     @staticmethod
     def _lattice(
         params: RasterGridLoaderParams,
-        region_polygon_4326: Any,
+        analysis_polygon_4326: Any,
         resample_audit: dict[str, Any] | None,
     ) -> Lattice:
         """The lattice the cells' ``row`` and ``col`` index: the canonical grid's, the
@@ -1278,7 +1284,7 @@ class RasterGridLoader:
         import rasterio
         from pyproj import CRS
 
-        grid = RasterGridLoader._grid_definition(params, region_polygon_4326)
+        grid = RasterGridLoader._grid_definition(params, analysis_polygon_4326)
         if grid is not None:
             size = grid.cell_size_m
             return Lattice(
@@ -1298,7 +1304,7 @@ class RasterGridLoader:
         lattice: Lattice,
     ) -> None:
         """``cell_bounds_m`` of every raster pixel cell from its projected lattice, in
-        place."""
+        place. The bounds are in the raster's own CRS units."""
         from pyproj import CRS
 
         if (
@@ -1316,11 +1322,11 @@ class RasterGridLoader:
         self,
         attributes_json: Sequence[dict[str, Any]],
         params: RasterGridLoaderParams,
-        region_polygon_4326: Any,
+        analysis_polygon_4326: Any,
     ) -> None:
         """``area_km2`` of every cell from the lattice, in place; the geodesic area stays
         where the lattice has no metric cell."""
-        size = self._lattice_cell_size(params, region_polygon_4326)
+        size = self._lattice_cell_size(params, analysis_polygon_4326)
         if size is None:
             return
         area = lattice_cell_area_km2(size)
@@ -1329,7 +1335,7 @@ class RasterGridLoader:
 
     @staticmethod
     def _grid_definition(
-        params: RasterGridLoaderParams, region_polygon_4326: Any
+        params: RasterGridLoaderParams, analysis_polygon_4326: Any
     ) -> GridDefinition | None:
         """The canonical grid, or the fishnet in the CRS its strategy builds it in;
         ``None`` for a raster's own pixels."""
@@ -1341,7 +1347,7 @@ class RasterGridLoader:
         if params.grid_method == "metric_regular":
             assert params.grid_size_m is not None  # params validator
             return GridDefinition(
-                crs=resolve_metric_crs(region_polygon_4326, params.grid_crs),
+                crs=resolve_metric_crs(analysis_polygon_4326, params.grid_crs),
                 cell_size_m=params.grid_size_m,
             )
         return None
@@ -1349,7 +1355,6 @@ class RasterGridLoader:
     @staticmethod
     def _lattice_crs(
         params: RasterGridLoaderParams,
-        region_polygon_4326: Any,
         analysis_polygon_4326: Any,
     ) -> str:
         """The metric CRS the grid's cells are straight-sided boxes in.
@@ -1364,7 +1369,7 @@ class RasterGridLoader:
 
         from ghsci.roi._geometry import resolve_metric_crs
 
-        grid = RasterGridLoader._grid_definition(params, region_polygon_4326)
+        grid = RasterGridLoader._grid_definition(params, analysis_polygon_4326)
         if grid is not None:
             return str(CRS.from_user_input(grid.crs).to_string())
         if params.resample_m is None and params.source_path is not None:

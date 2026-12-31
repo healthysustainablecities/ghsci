@@ -245,6 +245,7 @@
 	"error.gtfs_service_day_invalid.title": "draft",
 	"error.gtfs_service_day_invalid.detail": "draft",
 	"error.region_resolution_failed.title": "draft",
+	"error.metric_crs_invalid.title": "draft",
 	"error.geocoder_unavailable.title": "draft",
 	"error.upload_rejected.title": "draft",
 	"error.upload_rejected.content": "draft",

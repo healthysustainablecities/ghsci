@@ -27,8 +27,8 @@ import pytest
 from ghsci.auth.migrate_uploads import QUARANTINE_DIRNAME, migrate
 from ghsci.settings import (
     CountryReference,
-    CRSReference,
     DeploymentConfig,
+    MetricCRS,
     RegionFromFile,
 )
 from ghsci.storage.manager import StorageManager
@@ -71,7 +71,7 @@ def _config(path: Path):  # type: ignore[no-untyped-def]
         name="Turin",
         codename="turin",
         region=RegionFromFile(path=str(path)),
-        metric_crs=CRSReference(id="EPSG:32632"),
+        metric_crs=MetricCRS(id="EPSG:32632"),
         country=CountryReference(code="IT"),
         population=make_population_source(preset="ghs_pop_2023a", params={}),
     )

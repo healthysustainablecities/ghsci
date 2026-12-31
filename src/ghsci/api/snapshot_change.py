@@ -45,8 +45,6 @@ _NOT_METHOD = frozenset(
         "target_year",
     }
 )
-#: The settings that lay the grid the kept heat layers are on.
-_GRID = ("aggregation", "metric_crs")
 #: Two study areas whose difference is less than this share of the older are one.
 _SAME_AREA = 1e-6
 
@@ -200,6 +198,12 @@ def _method(config: dict[str, Any]) -> dict[str, Any]:
     return method
 
 
+def _grid(config: dict[str, Any]) -> tuple[Any, Any]:
+    """The settings that lay the grid the kept heat layers are on: of the metric CRS
+    its id alone, since accepting its distortion moves no cell."""
+    return config.get("aggregation"), (config.get("metric_crs") or {}).get("id")
+
+
 def changed_settings(older: dict[str, Any], newer: dict[str, Any]) -> list[str]:
     """The settings of the method that differ between two configurations."""
     then, now = _method(older), _method(newer)
@@ -233,7 +237,7 @@ def shared_terms(
         not same_region
         or population.basis != "same_release"
         or then["urban_heat"]["method"] != now["urban_heat"]["method"]
-        or any(name in settings for name in _GRID)
+        or _grid(then) != _grid(now)
     ):
         broken.append("heat")
     return SharedTerms(

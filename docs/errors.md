@@ -102,6 +102,7 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 | <a id="unresolvable_config"></a>`unresolvable_config` | 400 | The configuration asks for something this version cannot run, such as an unsupported region kind. |
 | <a id="precondition_failed"></a>`precondition_failed` | 409 | The change would break an invariant of the stored data; `detail` says which. |
 | <a id="region_resolution_failed"></a>`region_resolution_failed` | 400 | The region could not be turned into a study area; `detail` says why. |
+| <a id="metric_crs_invalid"></a>`metric_crs_invalid` | 400 | The map projection cannot measure the region; `detail` says why. |
 | <a id="geocoder_unavailable"></a>`geocoder_unavailable` | 503 | The place search provider cannot be reached. Retry after `Retry-After`. |
 | <a id="upload_rejected"></a>`upload_rejected` | 400 | The upload was refused: uploads are disabled here, the kind is unknown, or the file is not a format that kind accepts. `context.kind` and `context.ext` for a content mismatch. |
 | <a id="snapshot_not_ready"></a>`snapshot_not_ready` | 409 | There are no finished results of the project's current data to save. Run the analysis, then save the snapshot. |

@@ -43,6 +43,8 @@ export type Setting = {
 	path: string;
 	label: () => string;
 	hint?: () => string;
+	/** An explanation behind an info button, where `hint` is always on the page. */
+	about?: () => string;
 	/** The results that stop being comparable away from the default. */
 	affects?: () => string;
 	control: Control;
@@ -148,8 +150,18 @@ export const SETTINGS = {
 		),
 		stored: {
 			read: (stored) => (stored as { id: string } | null | undefined)?.id ?? '',
-			write: (shown) => (shown ? { id: crsCode(shown as string) } : null)
+			write: (shown) => {
+				const id = crsCode((shown as string) ?? '');
+				return id ? { id } : null;
+			}
 		}
+	},
+	'projection-error': {
+		page: 'study-area',
+		path: 'metric_crs.accept_distortion',
+		label: m.setting_projection_error,
+		about: m.setting_projection_error_hint,
+		control: { kind: 'switch' }
 	},
 	methodology: inFile('study-area', 'methodology', m.setting_methodology),
 	'file-projection': inFile('study-area', 'default_source_crs', m.setting_file_projection),

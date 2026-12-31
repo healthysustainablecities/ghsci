@@ -104,6 +104,22 @@ class RegionResolutionError(ProblemError):
     problem_title = "Region could not be resolved"
 
 
+class ProjectionRefusedError(ProblemError):
+    """A region preview's ``buffer_crs`` cannot measure the region. The code the run
+    failure uses, so a client can tell it from a bad boundary."""
+
+    http_status = 400
+    problem_code = "metric_crs_invalid"
+    problem_title = "The map projection cannot be used"
+
+    def __init__(self, message: str, *, context: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.context = context
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return self.context
+
+
 class GeocoderUnavailableError(ProblemError):
     """The geocoding provider could not be reached.
 

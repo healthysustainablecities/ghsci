@@ -10,6 +10,7 @@ of the example are never reconciled.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,14 +24,19 @@ from ghsci.api.builtin_examples import (
     _stable_example_config_hash,
     reconcile_builtin_examples,
 )
+from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import hash_project_config
+from ghsci.roi import FileSpec, resolve_roi
+from ghsci.roi._geometry import MetricCrsError, region_metric_crs
 from ghsci.settings import DeploymentConfig, examples
 from ghsci.settings.examples import (
     LAS_PALMAS_2025_CODENAME,
     LAS_PALMAS_CODENAME,
+    las_palmas_2025_reference_template,
     las_palmas_template,
 )
 from ghsci.settings.project_config import ProjectConfig
+from ghsci.settings.region import RegionFromFile
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectRecord
 from ghsci.storage.interfaces.workflow import (
@@ -55,6 +61,45 @@ def _one_example(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _example_hash() -> str:
     return hash_project_config(las_palmas_template())[1]
+
+
+def test_las_palmas_examples_accept_their_distortion() -> None:
+    for config in (las_palmas_template(), las_palmas_2025_reference_template()):
+        assert config.metric_crs is not None
+        assert config.metric_crs.id == "EPSG:5635"
+        assert config.metric_crs.accept_distortion is True
+
+
+@pytest.mark.parametrize(
+    "template", [las_palmas_template, las_palmas_2025_reference_template]
+)
+def test_las_palmas_examples_need_and_get_the_exception_on_their_own_region(
+    template: Callable[[], ProjectConfig],
+) -> None:
+    config = template()
+    assert isinstance(config.region, RegionFromFile)
+    assert config.metric_crs is not None
+    spec = FileSpec(
+        path=str(resolve_source_locator(config.region.path)),
+        layer=config.region.layer,
+        where=config.region.where,
+    )
+    region = resolve_roi(spec).geometry
+
+    def measured(accept_distortion: bool) -> tuple[str, float]:
+        assert config.metric_crs is not None
+        return region_metric_crs(
+            region,
+            config.metric_crs.id,
+            buffer_m=config.region.buffer_m,
+            accept_distortion=accept_distortion,
+        )
+
+    crs, error = measured(config.metric_crs.accept_distortion)
+    assert crs == "EPSG:5635"
+    assert 0.005 < error < 0.04
+    with pytest.raises(MetricCrsError):
+        measured(False)
 
 
 def test_example_fixture_hash_ignores_immutable_release_prefix() -> None:

@@ -16,7 +16,7 @@ import pytest
 from ghsci._hashing import canonical_digest
 from ghsci.settings import (
     CountryReference,
-    CRSReference,
+    MetricCRS,
     ProjectConfig,
     RegionFromPlace,
 )
@@ -45,7 +45,7 @@ def _config(codename: str = "atlas") -> ProjectConfig:
         name="Atlas",
         codename=codename,
         region=RegionFromPlace(query="Atlas, Mountains"),
-        metric_crs=CRSReference(id="EPSG:32629"),
+        metric_crs=MetricCRS(id="EPSG:32629"),
         country=CountryReference(code="MA"),
         population=make_population_source(preset="ghs_pop_2023a", params={}),
     )

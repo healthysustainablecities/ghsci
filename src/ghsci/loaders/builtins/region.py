@@ -56,6 +56,7 @@ from ghsci.roi._geometry import (
     LEGACY_STUDY_BUFFER_M,
     buffer_polygon,
     planar_area_km2,
+    region_metric_crs,
 )
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -188,9 +189,20 @@ class RegionLoaderParams(BaseModel):
     ``ProjectConfig.region.buffer_m``."""
 
     buffer_crs: str | None = None
-    """Metric CRS the buffer (and, with ``planar_area``, the region's area) is computed in
-    (the resolver passes the project's ``metric_crs``). ``None`` → an auto-picked UTM
-    zone."""
+    """The project's ``metric_crs``, which the resolver always passes when it is set.
+    ``None`` → the UTM zone of the plain (unbuffered) region. Checked on the study area
+    (``region_metric_crs``), used for the buffer and the planar area, and written on the
+    analysis region as ``metric_crs``, where the network, open space, places of interest,
+    vegetation and custom areas read it. The population grid and heat resolve theirs
+    from the same plain region, by the same rule (``resolve_metric_crs``)."""
+
+    accept_distortion: bool = Field(
+        default=False,
+        # Left out of every dump while off, as ``planar_area`` is.
+        exclude_if=lambda value: not value,
+    )
+    """The project keeps ``buffer_crs`` although it is over the 0.5 % distance error, up
+    to 4 % (``metric_crs.accept_distortion``). Never applies to an auto-picked zone."""
 
     buffer_quad_segs: int = Field(
         default=DEFAULT_BUFFER_QUAD_SEGS,
@@ -210,8 +222,8 @@ class RegionLoaderParams(BaseModel):
         # of every project that does not set it stay byte-identical.
         exclude_if=lambda value: not value,
     )
-    """Stamp the analysis region with its area in the metric CRS (``buffer_crs``, else an
-    auto-picked UTM zone): ``planar_area_km2`` and ``planar_area_crs``, the area legacy
+    """Stamp the analysis region with its area in the metric CRS (``buffer_crs``, else the
+    region's UTM zone): ``planar_area_km2`` and ``planar_area_crs``, the area legacy
     GHSCI takes of its study region (``ST_Area(geom) / 10^6``). The resolver sets this
     under a methodology whose ``region_area`` is ``"planar"``."""
 
@@ -322,6 +334,8 @@ class RegionLoader:
             "buffer_m": params.get("buffer_m", LEGACY_STUDY_BUFFER_M),
             "buffer_crs": params.get("buffer_crs"),
         }
+        if params.get("accept_distortion"):
+            material["accept_distortion"] = True
         # Only when set: the default must not move any existing project's fingerprint.
         quad_segs = params.get("buffer_quad_segs", DEFAULT_BUFFER_QUAD_SEGS)
         if quad_segs != DEFAULT_BUFFER_QUAD_SEGS:
@@ -457,9 +471,20 @@ class RegionLoader:
                 valid_from=ctx.started_at,
             )
 
+        # The run's one metric CRS: picked and checked here, read by the loaders that
+        # ``buffer_crs`` lists (``_upstreams.run_metric_crs``).
+        crs, error = region_metric_crs(
+            roi.geometry,
+            params.buffer_crs,
+            buffer_m=params.buffer_m,
+            accept_distortion=params.accept_distortion,
+        )
+        attrs["metric_crs"] = crs
+        # Rounded: an attribute is part of the region's identity.
+        attrs["metric_crs_error"] = round(error, 6)
         if params.planar_area:
             attrs["planar_area_km2"], attrs["planar_area_crs"] = planar_area_km2(
-                roi.geometry, params.buffer_crs
+                roi.geometry, crs
             )
 
         # The analysis region (unbuffered): population grid, indicators, area.
@@ -483,7 +508,7 @@ class RegionLoader:
                     buffer_polygon(
                         roi.geometry,
                         params.buffer_m,
-                        crs=params.buffer_crs,
+                        crs=crs,
                         quad_segs=params.buffer_quad_segs,
                     ),
                     REGION_BUFFERED_SOURCE_RECORD_REF,

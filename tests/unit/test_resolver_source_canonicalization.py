@@ -24,7 +24,7 @@ import pytest
 
 from ghsci.loaders.builtins.gtfs import GtfsLoaderParams, effective_service_days
 from ghsci.orchestration import resolve_apply_args
-from ghsci.settings import DatasetMetadata, SourceSelection
+from ghsci.settings import DatasetMetadata, MetricCRS, SourceSelection
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import (
     make_osm_source,
@@ -405,6 +405,20 @@ def test_buffered_region_does_not_leak_buffer_m_into_subspec(
     # The actual repro: the produced params validate against the loader model
     # (this raised "Extra inputs are not permitted" before the fix).
     RegionLoaderParams.model_validate(region_params)
+
+
+@pytest.mark.unit
+def test_the_region_always_gets_the_configured_metric_crs(project_backend: Any) -> None:
+    """Buffer or not: the region loader picks and checks the run's metric CRS."""
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        buffer_m=0,
+        metric_crs=MetricCRS(id="EPSG:5635", accept_distortion=True),
+    )
+    region_params = resolve_apply_args(cfg, project_backend).params_by_role["region"]
+    assert region_params["buffer_crs"] == "EPSG:5635"
+    assert region_params["accept_distortion"] is True
 
 
 @pytest.mark.unit

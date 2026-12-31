@@ -125,6 +125,7 @@
 	{notes}
 	class="scroll-mt-20"
 	label={setting.label()}
+	about={setting.about?.()}
 	hint={control.kind === 'file' ? m.setting_from_file() : (hint ?? setting.hint?.())}
 	error={shownError}
 	inline={control.kind === 'switch'}

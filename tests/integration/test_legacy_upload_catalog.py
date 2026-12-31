@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from ghsci.settings import CountryReference, CRSReference, RegionFromFile
+from ghsci.settings import CountryReference, MetricCRS, RegionFromFile
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.isolation import LegacyUploadMapping
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -174,7 +174,7 @@ def _pin(plane: SqliteControlPlane, project_id: str, path: str) -> str:
         name="Turin",
         codename="turin",
         region=RegionFromFile(path=path),
-        metric_crs=CRSReference(id="EPSG:32632"),
+        metric_crs=MetricCRS(id="EPSG:32632"),
         country=CountryReference(code="IT"),
         population=make_population_source(preset="ghs_pop_2023a", params={}),
     )

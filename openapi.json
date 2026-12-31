@@ -14361,6 +14361,28 @@
         ],
         "title": "LoginRequest"
       },
+      "MetricCRS": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Authority code, e.g. 'EPSG:5635'."
+          },
+          "accept_distortion": {
+            "type": "boolean",
+            "title": "Accept Distortion",
+            "description": "Measure in this projection although its distance error on the study area is over\n0.5 %, up to 4 %: distances and areas are as the projection gives them. Only to\nreproduce a study made in it.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "MetricCRS",
+        "description": "The projected CRS a project measures in, and whether its distortion is accepted."
+      },
       "MetricDistribution": {
         "properties": {
           "city_slug": {
@@ -16872,7 +16894,7 @@
           "buffer_crs": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/CRSReference"
+                "$ref": "#/components/schemas/MetricCRS"
               },
               {
                 "type": "null"

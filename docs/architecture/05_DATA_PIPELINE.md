@@ -223,9 +223,9 @@ Rules:
   Mollweide as a fallback for global rasters that arrive in it). Do not use Web
   Mercator for area-sensitive calculations. The static `crs` lookup is shipped
   via `GET /api/v1/catalog/enums` (key `crs`). These are for areas, never for
-  `metric_crs`: equal area is not equal distance, and a world CRS used there is
-  refused wherever it measures the region more than 0.5 % off true scale (see
-  `metric_crs` in [`CONFIGURATION_REFERENCE.md`](CONFIGURATION_REFERENCE.md)).
+  `metric_crs`: equal area is not equal distance, and a CRS whose distances are
+  more than 0.5 % off on the study area is refused (4 % with `accept_distortion`;
+  see `metric_crs` in [`CONFIGURATION_REFERENCE.md`](CONFIGURATION_REFERENCE.md)).
 
 ### Antimeridian (180° longitude) handling
 

@@ -97,7 +97,7 @@ class NdviYearLoaderParams(LayerParams, Sentinel2Search):
     No default: ``GreenSpaceConfig.method`` holds it."""
 
     metric_crs: str | None = None
-    """Earth Engine: the CRS of the 50 m grid (empty: the local UTM zone)."""
+    """Earth Engine: the CRS of the 50 m grid (empty: the run's, read from the region)."""
 
     year: int = Field(ge=2017, le=2100)
     """Calendar year of the scenes averaged (Sentinel-2 L2A is global from 2017)."""
@@ -117,6 +117,13 @@ class NdviYearLoaderParams(LayerParams, Sentinel2Search):
 class NdviYearExpectations(ExpectationSet):
     expected_min_features: int = 1
     """Always the one sentinel, with or without a file."""
+
+
+def _metric_crs(p: NdviYearLoaderParams, upstreams: dict[str, Any]) -> str:
+    """Earth Engine's grid CRS: the project's, else the run's."""
+    return p.metric_crs or _upstreams.run_metric_crs(
+        upstreams["region"], loader_name="NdviYearLoader"
+    )
 
 
 def _bounds(p: NdviYearLoaderParams) -> tuple[float, float, float, float]:
@@ -217,9 +224,8 @@ class NdviYearLoader:
         if p.method not in EARTH_ENGINE_METHODS:
             return params | {"acquisition_bounds": acquisition.bounds}
         from ghsci.imagery import green_ee
-        from ghsci.roi._geometry import resolve_metric_crs
 
-        crs = resolve_metric_crs(acquisition, p.metric_crs)
+        crs = _metric_crs(p, upstreams)
         return params | {"acquisition_bounds": green_ee.search_bounds(acquisition, crs)}
 
     @classmethod
@@ -266,8 +272,11 @@ class NdviYearLoader:
             p.acquisition_region_record_ref,
             loader_name="NdviYearLoader",
         )
-        build_route = _earth_engine if p.method in EARTH_ENGINE_METHODS else _open_data
-        route = build_route(ctx, p, acquisition)
+        route = (
+            _earth_engine(ctx, p, acquisition, _metric_crs(p, upstreams))
+            if p.method in EARTH_ENGINE_METHODS
+            else _open_data(ctx, p, acquisition)
+        )
         details: dict[str, Any] = {
             "method": p.method,
             "year": p.year,
@@ -374,17 +383,15 @@ def _open_data(ctx: LoaderContext, p: NdviYearLoaderParams, acquisition: Any) ->
 
 
 def _earth_engine(
-    ctx: LoaderContext, p: NdviYearLoaderParams, acquisition: Any
+    ctx: LoaderContext, p: NdviYearLoaderParams, acquisition: Any, crs: str
 ) -> _Route:
     """``legacy_ee`` / ``legacy_ee_scl``: legacy's expression, evaluated by Earth
     Engine on legacy's grid over the region (``ghsci.imagery.green_ee``)."""
     from ghsci.imagery import green_ee
-    from ghsci.roi._geometry import resolve_metric_crs
     from ghsci.spatial.geo import reproject
 
     # the scene list is asked over the extent ``resolve_runtime_params`` set
     bounds = _bounds(p)
-    crs = resolve_metric_crs(acquisition, p.metric_crs)
     source = ctx.resolved_sources.get("") or _ee_source(p)
     scene_ids = list(source.metadata["scene_ids"])
     projected = reproject(acquisition, src_crs="EPSG:4326", dst_crs=crs)

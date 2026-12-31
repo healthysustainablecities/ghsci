@@ -8,13 +8,24 @@ missing OSM asset) is pinned here once.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
 
 import pytest
 import shapely.geometry
 import shapely.wkb
 
-from ghsci.loaders.builtins import _upstreams
+from ghsci.imagery import green_ee
+from ghsci.loaders.builtins import _upstreams, custom_areas
+from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
+from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
+from ghsci.loaders.builtins.open_space import OpenSpaceLoader
+from ghsci.loaders.builtins.poi import PoiLoader
+from ghsci.roi._geometry import resolve_metric_crs
+from tests._support.feature_seed import ZONE_EDGE_REGION
 
 
 def _region_result(refs_to_geom: dict[str, object]) -> SimpleNamespace:
@@ -107,3 +118,85 @@ def test_population_by_cell_leaves_out_missing() -> None:
     layers = {"population_total": {"a": 800.0, "b": None}, "x": {"a": 9.0}}
     grid = SimpleNamespace(applied={"grid_layers": layers})
     assert _upstreams.population_by_cell(grid) == {"a": 800.0}  # type: ignore[arg-type]
+
+
+def test_run_metric_crs_reads_the_plain_region() -> None:
+    def result(**attributes: object) -> SimpleNamespace:
+        region = SimpleNamespace(
+            source_record_ref="project_region", attributes_json=attributes
+        )
+        return SimpleNamespace(applied={"features": [region]})
+
+    crs = _upstreams.run_metric_crs(result(metric_crs="EPSG:32630"), loader_name="X")  # type: ignore[arg-type]
+    assert crs == "EPSG:32630"
+    with pytest.raises(ValueError, match="X: .*metric_crs"):
+        _upstreams.run_metric_crs(result(), loader_name="X")  # type: ignore[arg-type]
+
+
+class _AskedFor(Exception):
+    """Raised by the spy where a loader hands its CRS on: nothing past it runs."""
+
+
+def _derive(loader: Any) -> Callable[..., Any]:
+    return lambda ctx, upstreams: loader().derive(ctx, upstreams)
+
+
+# Where each reader hands its CRS to what projects, and how that takes it: a positional
+# index or a keyword. The network's is read off its stored feature, in
+# ``tests/integration/test_one_metric_crs.py``.
+_READERS = [
+    pytest.param(
+        _derive(OpenSpaceLoader),
+        (OpenSpaceLoader, "_read_metric_polygons", 3),
+        {},
+        id="open_space",
+    ),
+    pytest.param(
+        _derive(PoiLoader),
+        (PoiLoader, "_read_osm_parquet", "legacy_crs"),
+        {"osm_model": "legacy"},
+        id="poi",
+    ),
+    pytest.param(
+        lambda ctx, upstreams: NdviYearLoader.resolve_runtime_params(
+            ctx.params, upstreams
+        ),
+        (green_ee, "search_bounds", 1),
+        {"method": "legacy_ee", "year": 2025},
+        id="ndvi_year",
+    ),
+    pytest.param(
+        _derive(CustomAreasLoader),
+        (custom_areas, "check_area_file", "metric_crs"),
+        {"source_path": "areas.gpkg", "population_border_cells": "whole"},
+        id="custom_areas",
+    ),
+]
+
+
+@pytest.mark.parametrize(("run", "handed_to", "params"), _READERS)
+def test_a_reader_works_in_the_regions_crs_not_its_own_zone(
+    run: Callable[..., Any],
+    handed_to: tuple[Any, str, int | str],
+    params: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert resolve_metric_crs(ZONE_EDGE_REGION, None) == "EPSG:32630"
+    region = SimpleNamespace(
+        source_record_ref="project_region",
+        geometry_wkb_hex=shapely.to_wkb(ZONE_EDGE_REGION, hex=True),
+        attributes_json={"metric_crs": "EPSG:32631"},
+    )
+    upstreams = {
+        "region": SimpleNamespace(applied={"features": [region]}),
+        "osm": SimpleNamespace(standardized_asset=SimpleNamespace(path=Path("osm"))),
+    }
+    owner, name, where = handed_to
+
+    def spy(*args: Any, **kwargs: Any) -> None:
+        raise _AskedFor(args[where] if isinstance(where, int) else kwargs[where])
+
+    monkeypatch.setattr(owner, name, spy)
+    ctx = SimpleNamespace(params={"feature_type_id": str(uuid4()), **params})
+    with pytest.raises(_AskedFor, match=r"^EPSG:32631$"):
+        run(ctx, upstreams)
