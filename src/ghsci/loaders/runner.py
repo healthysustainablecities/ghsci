@@ -1038,7 +1038,7 @@ class LoaderRunner:
             manifest = self._backend.loader_manifest.get_manifest(str(ingestion_run_id))
             artifacts = getattr(manifest, "required_artifacts", [])
             return bool(artifacts) and not required_artifacts_available(
-                artifacts, self._cache_catalog_path
+                artifacts, self._cache_catalog_path, allow_replacement=True
             )
         except Exception:  # noqa: BLE001 - manifest availability is best-effort
             _log.warning(
