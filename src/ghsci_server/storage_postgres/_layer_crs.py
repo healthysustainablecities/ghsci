@@ -37,6 +37,8 @@ def require_readable_sample_points(
     if xy is None:
         return
     crs = layer_geometry_crs(conn, project_id, "sample_point")
+    if crs == "EPSG:4326":  # a project with no network: nothing is converted
+        return
     try:
         lonlat = conn.execute(
             "SELECT ST_X(p), ST_Y(p) FROM (SELECT ST_Transform("

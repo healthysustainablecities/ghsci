@@ -535,7 +535,7 @@ def test_an_unknown_project_fails_before_touching_the_target(
     assert projects == 0
 
 
-def _city_with_network_crs(duckdb_city: Any, target_crs: str) -> ProjectId:
+def _city_with_network_crs(duckdb_city: Any, target_crs: str | None) -> ProjectId:
     """A copy of the city whose network says it is in ``target_crs``: a copy, because
     the fixture's source is shared and the other tests rely on it being untouched."""
     import shutil
@@ -583,7 +583,20 @@ def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
     assert srids["__default__"] == 4326
 
 
-@pytest.mark.parametrize("crs", ["ESRI:102008", "EPSG:32628+5773", ""])
+@pytest.mark.parametrize("crs", ["", None])
+def test_a_network_without_a_crs_is_read_as_the_adapters_read_it(
+    duckdb_city: Any, crs: str | None
+) -> None:
+    from ghsci_server.migrate import _Source
+
+    source = _Source(duckdb_city[0], _city_with_network_crs(duckdb_city, crs))
+    try:
+        assert source.layer_srids()["sample_point"] == 4326
+    finally:
+        source.close()
+
+
+@pytest.mark.parametrize("crs", ["ESRI:102008", "EPSG:32628+5773"])
 def test_a_network_crs_without_an_epsg_code_stops_the_migration(
     duckdb_city: Any, crs: str
 ) -> None:

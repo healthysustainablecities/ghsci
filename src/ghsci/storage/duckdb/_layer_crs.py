@@ -51,6 +51,8 @@ def require_readable_sample_points(con: duckdb.DuckDBPyConnection, batch: Any) -
     if xy is None:
         return
     crs = layer_geometry_crs(con, "sample_point")
+    if crs == "EPSG:4326":  # a project with no network: nothing is converted
+        return
     try:
         lonlat = con.execute(
             "SELECT ST_X(p), ST_Y(p) FROM (SELECT ST_Transform("

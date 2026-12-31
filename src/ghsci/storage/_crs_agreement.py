@@ -51,10 +51,7 @@ def require_engine_agreement(
     engine_lonlat: tuple[float, float] | None,
 ) -> None:
     """Raise unless the engine put ``xy`` within ``ENGINE_AGREEMENT_M`` of where pyproj
-    does. ``engine_lonlat`` is ``None`` when the engine cannot read ``crs``. Points
-    stored in EPSG:4326 (a project with no network) are never converted."""
-    if crs == "EPSG:4326":
-        return
+    does. ``engine_lonlat`` is ``None`` when the engine cannot read ``crs``."""
     from pyproj import Geod, Transformer
 
     # ponytail: refused only once the network is built; check in the region preview

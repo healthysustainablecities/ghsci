@@ -118,6 +118,13 @@ def test_distance_error(crs: str, lon: float, lat: float, error: float) -> None:
 
 
 @pytest.mark.unit
+def test_a_crs_with_its_own_prime_meridian_is_accepted() -> None:
+    # Bourges; the system counts longitude from Paris. Measured on 2026-12-31.
+    error = check_metric_crs("EPSG:27572", _box(2.40, 47.08))
+    assert error == pytest.approx(0.000116, rel=0.05)
+
+
+@pytest.mark.unit
 def test_a_point_the_projection_cannot_reach_is_an_infinite_error() -> None:
     assert distance_error("EPSG:32633", _box(105, 0)) == math.inf
 
