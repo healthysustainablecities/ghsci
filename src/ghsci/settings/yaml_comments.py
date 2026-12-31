@@ -38,7 +38,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "region.original_filename": "The file you uploaded.",
     "region.path": "Internal storage reference (auto-managed — see original_filename).",
     "region.buffer_m": "Edge-effect buffer for data acquisition (metres; 0 = none, 1600 = legacy).",
-    "metric_crs": "Projected CRS for the legacy grid, buffer and network; null = local UTM.",
+    "metric_crs": "Projected CRS for the legacy grid, buffer and network, not for a fishnet; null = local UTM.",
     "default_source_crs": "Fallback CRS for source files that declare none.",
     # --- Scope --------------------------------------------------------------
     "target_year": "Analysis target year.",

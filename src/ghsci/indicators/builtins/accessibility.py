@@ -305,9 +305,10 @@ def _shared_routing_prep(
 ) -> _SharedRoutingPrep | None:
     """Build or reuse the routing prep through the engine's shared tier.
 
-    ``policy`` (``MethodologyPolicy``) decides whether persisted sample-point
-    offsets are rescaled into the edge-weight metric; it is part of the cache
-    key because the prep is shared across sibling producers."""
+    ``policy`` (``MethodologyPolicy``) says whether a snap may fall on a self-loop;
+    it is part of the cache key because the prep is shared across sibling
+    producers. The sample points' persisted offsets are planar
+    metres of the run's CRS, added as they are to spherical edge lengths."""
 
     def compute() -> _SharedRoutingPrep | None:
         routing = shared_network_routing(

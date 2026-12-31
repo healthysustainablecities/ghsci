@@ -642,8 +642,10 @@ class MetricCrsError(ValueError):
 def _region_points(geom: Any) -> list[tuple[float, float]]:
     """The four corners of ``geom``'s bounding box and its centroid, as (lon, lat).
 
-    A projection's scale grows monotonically away from its line or point of true
-    scale, so its extremes over a region fall at the corners of the region's box."""
+    A sample, not a bound: where the scale turns inside the box, as between the two
+    standard parallels of a conic, the error at these five points can read low.
+    Against a dense sample: 0.934 % for 0.972 % (Lambert conic, parallels 38° and 54°,
+    a 10° box), 1.403 % for 1.507 % (Mollweide, Madrid)."""
     min_x, min_y, max_x, max_y = (float(v) for v in geom.bounds)
     centroid = geom.centroid
     return [
@@ -658,7 +660,8 @@ def _region_points(geom: Any) -> list[tuple[float, float]]:
 def distance_error(crs_id: str, domain: Any) -> float:
     """The largest relative error of a distance measured in ``crs_id`` over
     ``domain`` (EPSG:4326), in any direction; ``math.inf`` where it has no finite
-    answer. The larger of two measurements at the domain's corners and centroid:
+    answer. The larger of two measurements at the domain's corners and centroid, so
+    it can read a little low (:func:`_region_points`):
 
     * Tissot's indicatrix, ``max(|a - 1|, |b - 1|)``: the exact worst direction at a
       point (Snyder 1987).
