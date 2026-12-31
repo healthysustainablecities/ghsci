@@ -487,6 +487,7 @@ class WorkerHandle:
             self._read_until_eof()
 
     def _read_until_eof(self) -> None:
+        cancellation: RunComplete | None = None
         try:
             with os.fdopen(self._read_fd, "r") as stream:
                 for event in read_events(stream):
@@ -514,6 +515,11 @@ class WorkerHandle:
                             breached = self._termination_reason is not None
                         if breached:
                             continue
+                        if event.status == "cancelled":
+                            # A cancelled workflow can be retried immediately. The
+                            # child still owns the DuckDB handoff until process exit.
+                            cancellation = event
+                            continue
                     status = apply_event(event, backend=self._backend, bus=self._bus)
                     if status is not None:
                         self.terminal_status = status
@@ -522,7 +528,7 @@ class WorkerHandle:
                 "data-preparation worker reader for run %s failed", self.run_id
             )
         finally:
-            self._finish()
+            self._finish(cancellation)
 
     def _close_liveness(self) -> None:
         """Release the parent's hold on the liveness pipe. Idempotent."""
@@ -533,7 +539,7 @@ class WorkerHandle:
                 pass
             self._liveness_write_fd = None
 
-    def _finish(self) -> None:
+    def _finish(self, cancellation: RunComplete | None = None) -> None:
         # First, so a run that finishes just before its ceiling cannot be
         # signalled after the fact.
         self._resource_stop.set()
@@ -569,7 +575,21 @@ class WorkerHandle:
         # so the fd doesn't leak across the API process's many applies.
         self._close_liveness()
         if self.terminal_status is None and not self._abandoned:
-            self._finalize_unreported(rc)
+            if (
+                cancellation is not None
+                and rc is not None
+                and self._termination_reason is None
+            ):
+                try:
+                    self.terminal_status = apply_event(
+                        cancellation, backend=self._backend, bus=self._bus
+                    )
+                except Exception:
+                    _log.exception(
+                        "Could not record cancellation for run %s", self.run_id
+                    )
+            if self.terminal_status is None:
+                self._finalize_unreported(rc)
         self.completed.set()
         if self._on_done is not None:
             try:

@@ -233,3 +233,41 @@ def test_spawn_worker_wires_liveness_pipe_and_own_session(
             os.close(handle._read_fd)
         except OSError:
             pass
+
+
+@pytest.mark.unit
+def test_cancel_only_becomes_visible_after_worker_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An immediate retry can acquire DuckDB as soon as cancellation is visible."""
+    from datetime import UTC, datetime
+
+    order: list[str] = []
+    run_id = RunId(uuid4())
+    event = worker_runner.RunComplete(
+        run_id=run_id, status="cancelled", completed_at=datetime.now(UTC)
+    )
+
+    def wait(timeout: int) -> int:
+        order.append("reaped")
+        return 0
+
+    def finalize(**kwargs: Any) -> str:
+        assert kwargs["completed_at"] == event.completed_at
+        order.append(kwargs["status"])
+        return "cancelled"
+
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(write_fd, "w") as stream:
+        print(event.model_dump_json(), file=stream)
+    monkeypatch.setattr(worker_runner, "finalize_run", finalize)
+    handle = WorkerHandle(
+        run_id=run_id,
+        proc=SimpleNamespace(wait=wait, pid=4242),
+        read_fd=read_fd,
+        backend=SimpleNamespace(run=None),
+        bus=None,
+    )
+    handle._read_until_eof()  # noqa: SLF001
+    assert order == ["reaped", "cancelled"]
+    assert handle.terminal_status == "cancelled"
