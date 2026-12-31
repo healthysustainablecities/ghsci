@@ -21,6 +21,7 @@ from ghsci.roi._geometry import (
     SourceCrsBoundsError,
     attribute_columns,
     coerce_to_polygonal,
+    ground_area_km2,
     read_vector_features,
     resolve_metric_crs,
 )
@@ -60,7 +61,7 @@ class KeptArea:
     clipped: Any
     """``whole`` clipped to the region."""
     analysed_share: float
-    """``min(1, clipped.area / whole.area)``."""
+    """The geodesic area of ``clipped`` over that of ``whole``, at most 1."""
 
 
 SkipReason = Literal["no_polygon", "outside_region"]
@@ -166,7 +167,7 @@ _POLYGONAL_TYPE_IDS = (
 )
 
 
-AREA_FILE_RULES_VERSION = 9
+AREA_FILE_RULES_VERSION = 10
 """The version of the rules ``check_area_file`` applies, in the preview's cache key:
 bump it with any change to what a file's check returns, so no preview keeps an old
 answer."""
@@ -332,7 +333,9 @@ def check_area_file(
                 name=name,
                 whole=shape,
                 clipped=clipped,
-                analysed_share=min(1.0, clipped.area / shape.area),
+                analysed_share=min(
+                    1.0, ground_area_km2(clipped) / ground_area_km2(shape)
+                ),
             )
         )
     if not areas:

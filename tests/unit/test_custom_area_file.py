@@ -17,6 +17,7 @@ from ghsci.loaders.builtins._custom_area_file import (
     check_area_file,
     overlapping_areas,
 )
+from ghsci.roi._geometry import densify_region, geodesic_area_km2
 from ghsci.roi._where import validate_where_expression
 
 pytestmark = pytest.mark.unit
@@ -85,6 +86,20 @@ def test_clip_and_analysed_share(tmp_path: Path) -> None:
     assert area.analysed_share == pytest.approx(0.5, abs=1e-9)
     assert area.clipped.bounds == pytest.approx((0.5, 0.2, 1.0, 0.4))
     assert area.whole.bounds == pytest.approx((0.5, 0.2, 1.5, 0.4))
+
+
+def test_the_analysed_share_is_of_ground_area(tmp_path: Path) -> None:
+    """A degree of longitude is shorter further north: the northern half in degrees of
+    a shape 0.5° tall at 60°N is less than half of its ground."""
+    whole, kept = box(10, 60, 10.5, 60.5), box(10, 60.25, 10.5, 60.5)
+    path = _write(tmp_path / "a.geojson", [whole])
+    [area] = _check(path, region=box(9, 60.25, 11, 61)).areas
+    assert area.analysed_share == pytest.approx(
+        geodesic_area_km2(densify_region(kept))
+        / geodesic_area_km2(densify_region(whole)),
+        abs=1e-9,
+    )
+    assert area.analysed_share < 0.4982  # 0.5 in degrees
 
 
 def test_overlapping_areas_by_width_and_identity() -> None:

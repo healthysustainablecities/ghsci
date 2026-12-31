@@ -541,6 +541,16 @@ def densify_region(geom: Any) -> Any:
     return shapely.segmentize(geom, max_segment_length=REGION_MAX_SEGMENT_DEG)
 
 
+def ground_area_km2(geom: Any) -> float:
+    """Geodesic area of an EPSG:4326 shape whose edges are straight in degrees, as
+    :func:`densify_region` leaves a region's, in km².
+
+    For shares and differences of shapes with the same side but not the same vertices
+    on it: ``geodesic_area_km2`` takes a long side as a great circle, so a strip a
+    rounding wide would have the area between the two lines."""
+    return geodesic_area_km2(densify_region(geom))
+
+
 def validate_lonlat_bounds(geom: Any, *, context: str) -> None:
     """Raise unless a final EPSG:4326 geometry has valid lon/lat bounds."""
     min_x, min_y, max_x, max_y = geom.bounds
@@ -1131,6 +1141,7 @@ __all__ = [
     "FilePolygonResult",
     "geodesic_area_km2",
     "geodesic_polygonal_area_km2",
+    "ground_area_km2",
     "geometry_from_geojson",
     "geometry_from_wkt",
     "check_metric_crs",

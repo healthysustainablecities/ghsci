@@ -25,7 +25,7 @@ from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.loaders.builtins._custom_area_file import AREA_FILE_RULES_VERSION
 from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
-from ghsci.roi._geometry import resolve_metric_crs
+from ghsci.roi._geometry import ground_area_km2, resolve_metric_crs
 from ghsci.settings.deployment import DeploymentConfig
 
 pytestmark = pytest.mark.unit
@@ -428,7 +428,8 @@ def test_preview_returns_the_region_simplified_but_clips_on_the_full_one(
     assert returned.symmetric_difference(detailed).area < 0.01 * detailed.area
     # the clip used the full geometry: the area's share is the detailed polygon's
     kept = result.areas["features"][0]["properties"]["analysed_share"]
-    assert kept == pytest.approx(detailed.area / 1.0)
+    whole = ground_area_km2(box(0, 0, 1, 1))
+    assert kept == pytest.approx(ground_area_km2(detailed) / whole)
 
 
 def test_a_different_region_geometry_is_a_different_preview(

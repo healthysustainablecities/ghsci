@@ -86,7 +86,7 @@ The single `derive` step:
    along an edge, is skipped and counted.
 4. Name each area from `name_column`, or `Area <row + 1>` where that is empty or unset.
 5. Write one feature per remaining polygon, `source_record_ref = "area:<row>"`, with the
-   attributes `analysed_share` (clipped area over the area as uploaded) and
+   attributes `analysed_share` (clipped area over the area as uploaded, both geodesic) and
    `file_overlaps` (see below).
 6. Under `population_border_cells = "share"` only, stamp `cell_area_shares` and
    `cell_people_shares` on each area (ADR 0021): `{cell id: share}` for every grid cell
