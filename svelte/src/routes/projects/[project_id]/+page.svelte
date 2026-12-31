@@ -2,7 +2,6 @@
 	import { ArrowRight, TriangleAlert } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { accessViewQuery } from '#lib/api/access.js';
-	import type { AddressLookupResponse } from '#lib/api/addressLookup.js';
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { creditHtml, projectAttributionQuery } from '#lib/api/attribution.js';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
@@ -301,9 +300,9 @@
 	// Tailwind's `md` and `lg`: from the first on the card is over the map, not under it.
 	const wide = new MediaQuery('min-width: 48rem', true);
 	const large = new MediaQuery('min-width: 64rem', true);
-	// Where the address looked up is, and its walks.
+	// Where the address looked up is, and whether its answer is on screen.
 	let pin = $state<{ lon: number; lat: number } | null>(null);
-	let walks = $state.raw<AddressLookupResponse['rows'] | null>(null);
+	let answered = $state(false);
 
 	// --- the topics, and the measure on the map ---------------------------------
 
@@ -529,7 +528,6 @@
 		facts={below?.facts ?? []}
 		topics={below?.topics ?? []}
 		bind:selected={() => measure?.slug ?? null, (slug) => (chosen = slug)}
-		{walks}
 		pending={holding}
 		reports={workspace.data?.reports}
 		{analysisHref}
@@ -613,7 +611,16 @@
 							? { top: 64, left: 64, right: large.current ? 440 : 376, bottom: 140 }
 							: { top: 118, left: 16, right: 56, bottom: 24 }}
 					/>
-					<AddressLookup projectId={projectStore.id} city={cfg.name} bind:pin bind:walks />
+					<AddressLookup
+						projectId={projectStore.id}
+						city={cfg.name}
+						measures={below?.topics.flatMap(({ measures }) => measures) ?? []}
+						chosen={measure?.slug ?? null}
+						wide={wide.current}
+						onpick={(slug) => (chosen = slug)}
+						bind:pin
+						bind:answered
+					/>
 				{:else}
 					<p class="text-muted-foreground p-4 text-sm">
 						{unsettled ? m.profile_map_busy() : m.profile_map_missing()}

@@ -456,7 +456,7 @@ test('results up to date: the city profile over its one map', async () => {
 	});
 });
 
-test('an address looked up puts its walks beside the figures and its pin on the map, until it is cleared', async () => {
+test('an address looked up answers in its card and puts its pin on the map, until it is cleared', async () => {
 	wirePublished('current', { results: 'current' });
 	const preview = post.getMockImplementation()!;
 	const lookups = () =>
@@ -478,6 +478,12 @@ test('an address looked up puts its walks beside the figures and its pin on the 
 		.toMatchTextContent(/Calle Mayor de Triana 50/);
 	await expect.element(screen.getByText('2 min', { exact: true })).toBeVisible();
 	expect(lookups()).toBe(1);
+	// A row of the card is a choice of the map's measure, as the city's figures are.
+	const stop = screen
+		.getByTestId('address-answer')
+		.getByRole('button', { name: /^Public transport stop/ });
+	await stop.click();
+	await expect.element(stop).toHaveAttribute('aria-pressed', 'true');
 	const map = screen.getByTestId('profile-map');
 	await expect.element(map).toHaveAttribute('data-pin', '7.02,45.05');
 	expectOneWayForward();

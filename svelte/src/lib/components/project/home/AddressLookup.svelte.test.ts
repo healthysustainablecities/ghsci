@@ -1,13 +1,36 @@
 import '../../../../app.css';
 import { render } from 'vitest-browser-svelte';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import { FOUND } from '#lib/test/addressLookup.js';
+import { metricsOf } from '#lib/test/topics.js';
+import { topicViews } from './topics.js';
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({ api: { POST: post } }));
 
 import Harness from './AddressLookupTestHarness.svelte';
+
+/** The Overview's measures of walks, in its order. */
+const FIGURES = [
+	'fresh_food_market',
+	'convenience',
+	'pt_any',
+	'pt_gtfs_freq_20',
+	'public_open_space_any',
+	'public_open_space_large',
+	'restaurant',
+	'cafe',
+	'bar'
+].map((key) => ({ slug: `pop_pct_access_500m_${key}_score`, value: 50 }));
+const measures = topicViews({
+	metrics: metricsOf(FIGURES.map(({ slug }) => slug)),
+	figures: FIGURES,
+	heatWindow: null,
+	config: defaultProjectDraft(),
+	outdated: false
+}).flatMap(({ measures }) => measures);
 
 const ok = (data: unknown) => ({ data, error: undefined, response: new Response() });
 const refused = (status: number, code?: string) => ({
@@ -15,16 +38,19 @@ const refused = (status: number, code?: string) => ({
 	error: { status, code, detail: 'raw problem detail' },
 	response: new Response(null, { status })
 });
-beforeEach(() => {
+beforeEach(async () => {
+	// The card beside the map's.
+	await page.viewport(1280, 800);
 	post.mockReset();
 	post.mockResolvedValue(ok(FOUND));
 });
 
-const mount = (projectId = 'p1') => render(Harness, { projectId, city: 'Las Palmas' });
+const mount = (props: { onpick?: (slug: string) => void } = {}) =>
+	render(Harness, { projectId: 'p1', city: 'Las Palmas', measures, wide: true, ...props });
 type Screen = Awaited<ReturnType<typeof mount>>;
 const field = (screen: Screen) => screen.getByRole('textbox', { name: 'Search an address' });
 const pin = (screen: Screen) => screen.getByTestId('pin').element().textContent;
-const walks = (screen: Screen) => screen.getByTestId('walks').element().textContent;
+const answered = (screen: Screen) => screen.getByTestId('answered').element().textContent;
 /** What stands under the field, once there is an answer. */
 const answer = (screen: Screen) => screen.getByTestId('address-answer');
 
@@ -40,7 +66,6 @@ test('typing sends nothing; Enter sends one request, the address in its body', a
 
 	await userEvent.keyboard('{Enter}');
 	await expect.element(answer(screen)).toMatchTextContent(/Calle Mayor de Triana 50/);
-	await expect.element(answer(screen)).toMatchTextContent(/Nearest street point 14 m away/);
 	expect(post).toHaveBeenCalledTimes(1);
 	const [path, options] = post.mock.calls[0];
 	expect(path).toBe('/api/v1/projects/{project_id}/address-lookup');
@@ -49,7 +74,7 @@ test('typing sends nothing; Enter sends one request, the address in its body', a
 	// The answer is announced: the reader lands on it.
 	expect(document.activeElement).toBe(answer(screen).element());
 	expect(pin(screen)).toBe('7.02,45.05');
-	expect(walks(screen)).toBe(String(FOUND.rows.length));
+	expect(answered(screen)).toBe('true');
 });
 
 test('the button looks up too, and an empty field does not', async () => {
@@ -94,14 +119,14 @@ for (const [way, close] of [
 	],
 	['deleting the text', (screen: Screen) => field(screen).fill('')]
 ] as const) {
-	test(`${way} takes the answer, its pin and its walks, forgets the address, and returns to the field`, async () => {
+	test(`${way} takes the answer, its pin and its rows, forgets the address, and returns to the field`, async () => {
 		const screen = await mount();
 		await look(screen);
 		await expect.element(answer(screen)).toMatchTextContent(/Calle Mayor de Triana 50/);
 		await close(screen);
 		await expect.element(answer(screen)).not.toBeInTheDocument();
 		expect(pin(screen)).toBe('');
-		expect(walks(screen)).toBe('0');
+		expect(answered(screen)).toBe('false');
 		await expect.element(field(screen)).toHaveValue('');
 		expect(document.activeElement).toBe(field(screen).element());
 	});
@@ -188,7 +213,7 @@ test('an address that is not found has no pin', async () => {
 	await look(screen);
 	await expect.element(answer(screen)).toMatchTextContent(/Address not found/);
 	expect(pin(screen)).toBe('');
-	expect(walks(screen)).toBe('0');
+	expect(answered(screen)).toBe('true');
 });
 
 test('nothing typed or found is kept in the browser’s storage or address', async () => {
@@ -197,4 +222,104 @@ test('nothing typed or found is kept in the browser’s storage or address', asy
 	await expect.element(answer(screen)).toMatchTextContent(/Calle Mayor de Triana 50/);
 	const kept = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]);
 	expect(kept).not.toContain('Triana');
+});
+
+const rows = (screen: Screen) => answer(screen).getByRole('listitem').elements();
+const row = (screen: Screen, name: string) =>
+	answer(screen).getByRole('button', { name: new RegExp(`^${name}`) });
+
+test('an answer lists five walks, then the rest on request', async () => {
+	const screen = await mount();
+	await look(screen);
+	await expect
+		.element(answer(screen).getByRole('button', { pressed: false }).first())
+		.toBeVisible();
+	expect(rows(screen)).toHaveLength(5);
+	await expect.element(row(screen, 'Food market')).toMatchTextContent(/3 min/);
+	expect(answer(screen).getByText('Eating out').query()).toBeNull();
+	await answer(screen).getByRole('button', { name: '4 more' }).click();
+	expect(rows(screen)).toHaveLength(9);
+	await expect.element(answer(screen).getByText('Eating out')).toBeVisible();
+	await answer(screen).getByRole('button', { name: 'Show fewer' }).click();
+	expect(rows(screen)).toHaveLength(5);
+});
+
+test('five or fewer walks: no "more" button', async () => {
+	post.mockResolvedValue(ok({ ...FOUND, rows: FOUND.rows.slice(0, 4) }));
+	const screen = await mount();
+	await look(screen);
+	await expect.element(row(screen, 'Food market')).toBeVisible();
+	expect(rows(screen)).toHaveLength(4);
+	expect(
+		answer(screen)
+			.getByRole('button', { name: /more|fewer/ })
+			.query()
+	).toBeNull();
+});
+
+test('a row puts its category on the map', async () => {
+	const onpick = vi.fn();
+	const screen = await mount({ onpick });
+	await look(screen);
+	await row(screen, 'Public transport stop').click();
+	expect(onpick).toHaveBeenCalledWith('pop_pct_access_500m_pt_any_score');
+	await expect
+		.element(row(screen, 'Public transport stop'))
+		.toHaveAttribute('aria-pressed', 'true');
+	await expect.element(row(screen, 'Food market')).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('a walk beyond the search limit reads "> 500 m"', async () => {
+	post.mockResolvedValue(
+		ok({ ...FOUND, rows: [{ key: 'fresh_food_market', distance_m: null, horizon_m: 500 }] })
+	);
+	const screen = await mount();
+	await look(screen);
+	await expect.element(row(screen, 'Food market')).toMatchTextContent(/> 500 m/);
+});
+
+test('a category the Overview does not show has no row', async () => {
+	post.mockResolvedValue(
+		ok({
+			...FOUND,
+			rows: [{ key: 'pt_gtfs_freq_30', distance_m: 10, horizon_m: 500 }, FOUND.rows[0]]
+		})
+	);
+	const screen = await mount();
+	await look(screen);
+	await expect.element(row(screen, 'Food market')).toBeVisible();
+	expect(rows(screen)).toHaveLength(1);
+});
+
+test('Details holds the street point and the note', async () => {
+	const screen = await mount();
+	await look(screen);
+	const details = answer(screen).getByRole('button', { name: 'Details' });
+	await expect.element(details).toHaveAttribute('aria-expanded', 'false');
+	expect(
+		answer(screen)
+			.getByText(/Nearest street point/)
+			.query()
+	).toBeNull();
+	await details.click();
+	await expect.element(details).toHaveAttribute('aria-expanded', 'true');
+	await expect
+		.element(answer(screen))
+		.toMatchTextContent(/Nearest street point 14 m away\.\s+Walks follow the streets/);
+});
+
+test('clearing closes the list: the next answer has five rows', async () => {
+	const screen = await mount();
+	await look(screen);
+	await answer(screen).getByRole('button', { name: '4 more' }).click();
+	await answer(screen).getByRole('button', { name: 'Details' }).click();
+	await screen.getByRole('button', { name: 'Clear address' }).click();
+	await look(screen);
+	await expect.element(row(screen, 'Food market')).toBeVisible();
+	expect(rows(screen)).toHaveLength(5);
+	expect(
+		answer(screen)
+			.getByText(/Nearest street point/)
+			.query()
+	).toBeNull();
 });

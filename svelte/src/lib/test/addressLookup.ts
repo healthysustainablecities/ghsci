@@ -14,6 +14,9 @@ export const FOUND: AddressLookupResponse = {
 		{ key: 'pt_gtfs_freq_20', distance_m: 165, horizon_m: 2000 },
 		{ key: 'public_open_space_any', distance_m: 38, horizon_m: 2000 },
 		{ key: 'public_open_space_large', distance_m: null, horizon_m: 2000 },
-		{ key: 'large_public_green_space', distance_m: 889, horizon_m: 2000 }
+		{ key: 'large_public_green_space', distance_m: 889, horizon_m: 2000 },
+		{ key: 'restaurant', distance_m: 96, horizon_m: 2000 },
+		{ key: 'cafe', distance_m: 72, horizon_m: 2000 },
+		{ key: 'bar', distance_m: 310, horizon_m: 2000 }
 	]
 };

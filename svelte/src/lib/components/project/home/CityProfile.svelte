@@ -3,9 +3,7 @@
 	// chosen, and what the figure on the map says. Figures are the stored whole-city
 	// results. Everything keeps its place from one figure to the next.
 	import { ArrowRight, Map as MapIcon } from '@lucide/svelte';
-	import type { AddressLookupResponse } from '#lib/api/addressLookup.js';
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
-	import { exactDistance } from '#lib/choropleth/index.js';
 	import { BAND, CHOSEN } from '#lib/components/indicators/listStyles.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import HelpHint from '#lib/components/ui/help-hint/HelpHint.svelte';
@@ -14,15 +12,13 @@
 	import { cn } from '#lib/utils.js';
 	import type { Snippet } from 'svelte';
 	import CityReportMenu from './CityReportMenu.svelte';
-	import { minutes } from './profile.js';
-	import type { Measure, TopicView } from './topics.js';
+	import type { TopicView } from './topics.js';
 
 	let {
 		name,
 		facts,
 		topics,
 		selected = $bindable(),
-		walks = null,
 		pending = false,
 		reports = null,
 		analysisHref,
@@ -35,8 +31,6 @@
 		topics: TopicView[];
 		/** The slug of the measure on the map. */
 		selected: string | null;
-		/** The walks from the address looked up. */
-		walks?: AddressLookupResponse['rows'] | null;
 		/** The figures exist and are not read yet: their places are held. */
 		pending?: boolean;
 		reports?: WorkspaceReports | null;
@@ -63,18 +57,6 @@
 	});
 	const shares = $derived(rows.some(({ residents }) => residents !== null));
 	const only = $derived(rows.every(({ text, residents }) => !text || residents !== null));
-
-	/** The walk from the address to what `of` measures; none for any other figure. */
-	function walkOf(of: Measure): string | null {
-		const { source } = of.map;
-		if (!walks || !('access' in source)) return null;
-		const row = walks.find(({ key }) => key === source.access);
-		if (!row) return null;
-		return row.distance_m == null
-			? m.address_beyond({ distance: exactDistance(row.horizon_m) })
-			: minutes(row.distance_m);
-	}
-	const walked = $derived(rows.some((row) => walkOf(row) !== null));
 
 	const ACCENT = 'text-sky-800 dark:text-sky-300';
 </script>
@@ -147,7 +129,6 @@
 				aria-hidden="true"
 			>
 				<span class="flex-1">{m.measure_choose()}</span>
-				{#if walked}<span>{m.address_your_walk()}</span>{/if}
 				<!-- Named only where every figure is one. -->
 				<span class="min-w-15 text-right">{shares && only ? m.measure_residents() : ''}</span>
 			</div>
@@ -156,7 +137,6 @@
 				<div role="group" aria-label={topic?.title} class="rows -mx-4 lg:-mx-5">
 					{#each rows as row, index (row.slug)}
 						{const chosen = $derived(row === measure)}
-						{const walk = $derived(walkOf(row))}
 						{#if row.heading && row.heading !== rows[index - 1]?.heading}
 							<h2 class={cn('heading', BAND, 'px-4 lg:px-5')}>
 								{row.heading}
@@ -189,18 +169,11 @@
 							</span>
 							{#if row.residents !== null}
 								<span class="justify-self-end">
-									{#if walk}
-										<span class="sr-only">{m.address_your_walk()}</span>
-										<span class={cn('text-xs font-medium whitespace-nowrap tabular-nums', ACCENT)}>
-											{walk}
-										</span>
-									{:else if !walked}
-										<span
-											class={['dots', chosen && 'chosen']}
-											style:--share="{row.residents}%"
-											aria-hidden="true"
-										></span>
-									{/if}
+									<span
+										class={['dots', chosen && 'chosen']}
+										style:--share="{row.residents}%"
+										aria-hidden="true"
+									></span>
 								</span>
 							{/if}
 							{#if row.text !== null}
