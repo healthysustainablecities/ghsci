@@ -339,7 +339,9 @@ def check_area_file(
             region, [shape for *_, shape in wholes if shape is not None]
         ).tolist()
     )
-    region_vertices = shapely.STRtree(shapely.points(shapely.get_coordinates(region)))
+    region_vertices = shapely.STRtree(
+        np.asarray(shapely.points(shapely.get_coordinates(region)))
+    )
     areas: list[KeptArea] = []
     skipped: list[SkippedRow] = []
     for row, name, shape in wholes:
