@@ -1,6 +1,7 @@
 // The map: which rasters it draws and how, and what stands in for a missing one, on
 // layer stubs; then the real MapLibre map (empty style: nothing leaves the
 // machine) for what only it can show.
+import { MAP_DEFAULTS } from '#lib/components/map/mapDefaults.js';
 import '../../../../app.css';
 import { Map as MlMap } from 'maplibre-gl';
 import type { ComponentProps } from 'svelte';
@@ -399,7 +400,10 @@ test('zooms to the pin, with the button of the results map back to the whole are
 
 	await back.click();
 	await expect.poll(() => map().getZoom(), { timeout: 10_000 }).toBeCloseTo(city);
-	expect(rasters().map(({ opacity }) => opacity)).toEqual([1, 1]);
+	expect(rasters().map(({ opacity }) => opacity)).toEqual([
+		MAP_DEFAULTS.surfaceOpacity,
+		MAP_DEFAULTS.surfaceOpacity
+	]);
 	await expect.element(back).toBeVisible();
 
 	await screen.rerender({ pin: null });
@@ -423,10 +427,12 @@ test('at the pin, room taken from the map moves the pin to the middle of the res
 
 	// The same room, said again, moves nothing; nor does any, once the reader moved the map.
 	const fit = vi.spyOn(MlMap.prototype, 'fitBounds');
+	const toPin = vi.spyOn(MlMap.prototype, 'easeTo');
 	await screen.rerender({ padding: { ...padding } });
 	map().fire('movestart', { originalEvent: new MouseEvent('mousedown') });
 	await screen.rerender({ padding: { ...padding, left: 10 } });
 	expect(fit).not.toHaveBeenCalled();
+	expect(toPin).not.toHaveBeenCalled();
 	// The button gives the map back, to the whole area: room no longer matters.
 	await screen.getByRole('button', { name: 'Fit map to content' }).click();
 	expect(fit).toHaveBeenCalledTimes(1);

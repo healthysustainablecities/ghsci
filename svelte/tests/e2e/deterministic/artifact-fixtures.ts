@@ -742,6 +742,8 @@ export async function installArtifactFixture(
 		sessionStorage.setItem('ghsci_fixture_storage', 'cleared');
 		localStorage.clear();
 		localStorage.setItem('ghsci_onboarding', JSON.stringify({ welcomeSeen: true }));
+		// Flat: `projector` reads a place's pixel from a camera seen from above.
+		localStorage.setItem('ghsci_map_view', JSON.stringify('flat'));
 	});
 
 	await page.route('https://tiles.openfreemap.org/styles/**', (route) =>

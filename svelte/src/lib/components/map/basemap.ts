@@ -9,8 +9,9 @@
 // string anywhere a StyleSpecification is accepted. Attribution ships inside the
 // hosted style's source definitions.
 import * as m from '#lib/paraglide/messages.js';
+import { MAP_DEFAULTS } from './mapDefaults';
 
-type BasemapStyleId = 'dark' | 'positron' | 'bright' | 'liberty' | 'fiord';
+export type BasemapStyleId = 'dark' | 'positron' | 'bright' | 'liberty' | 'fiord';
 
 /** Where every basemap request goes: style JSON, sprites, glyphs and tiles. */
 export const BASEMAP_ORIGIN = 'https://tiles.openfreemap.org';
@@ -46,9 +47,8 @@ export const OPENFREEMAP_STYLES: BasemapStyleOption[] = [
  *  theme rather than reading the store, so this module stays free of Svelte
  *  runtime and its unit tests can run in the node project. */
 export function defaultBasemapStyleFor(theme: 'light' | 'dark'): BasemapStyleOption {
-	// Explicit lookup, not `.find()`: the return type must not widen to
-	// `BasemapStyleOption | undefined` for every caller.
-	return theme === 'dark' ? OPENFREEMAP_STYLES[0] : OPENFREEMAP_STYLES[1];
+	// The id is typed, and a test holds every id to one style: never undefined.
+	return OPENFREEMAP_STYLES.find((style) => style.id === MAP_DEFAULTS.basemap[theme])!;
 }
 
 /** Context a `BaseMap` gives its children: a function saying whether the basemap it

@@ -32,7 +32,8 @@ export function fitMapToBbox(
 			[bbox[0], bbox[1]],
 			[bbox[2], bbox[3]]
 		],
-		{ ...DEFAULT_FIT_OPTIONS, ...options }
+		// A fit turns the map north unless told its bearing: it keeps the view's.
+		{ ...DEFAULT_FIT_OPTIONS, bearing: map.getBearing(), ...options }
 	);
 	return true;
 }

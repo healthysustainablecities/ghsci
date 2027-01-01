@@ -11,6 +11,7 @@
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
 	import { MAP_INK, NAME_PAINT, nameInk } from '#lib/components/map/basemap.js';
 	import { fitMapToBbox } from '#lib/components/map/mapCamera.js';
+	import { MAP_DEFAULTS } from '#lib/components/map/mapDefaults.js';
 	import StagedMap from '#lib/components/map/StagedMap.svelte';
 	import ValueRasterLayer from '#lib/components/map/ValueRasterLayer.svelte';
 	import * as m from '#lib/paraglide/messages.js';
@@ -125,7 +126,7 @@
 	/** The map is at the pin, not at the whole study area. */
 	let near = $state(false);
 	let atStreets = $state(false);
-	const opacity = $derived(near && atStreets ? PIN_OPACITY : 1);
+	const opacity = $derived(near && atStreets ? PIN_OPACITY : MAP_DEFAULTS.surfaceOpacity);
 	/** The reader moved the map since it was last framed: a resize leaves it there. */
 	let moved = false;
 	/** The whole area was last framed in the room an answer left. */
@@ -135,9 +136,12 @@
 		beside = answered && !near;
 		if (near && target) {
 			const { lon, lat } = target;
-			fitMapToBbox(on, [lon - 1e-6, lat - 1e-6, lon + 1e-6, lat + 1e-6], {
-				padding,
-				maxZoom: PIN_ZOOM,
+			// Not a fit: its padding misplaces a point on a tilted map. An offset is exact.
+			const { left = 0, right = 0, top = 0, bottom = 0 } = padding;
+			on.easeTo({
+				center: [lon, lat],
+				zoom: PIN_ZOOM,
+				offset: [(left - right) / 2, (top - bottom) / 2],
 				animate
 			});
 		} else fitMapToBbox(on, bounds, { padding, animate });

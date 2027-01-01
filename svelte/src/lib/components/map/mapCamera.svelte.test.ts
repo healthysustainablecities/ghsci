@@ -7,6 +7,7 @@ function fakeMap({ loaded = false } = {}) {
 	const fitBounds = vi.fn();
 	const map = {
 		fitBounds,
+		getBearing: () => 0,
 		loaded: () => loaded,
 		once: (ev: string, cb: () => void) => {
 			if (ev === 'idle') idle.push(cb);
