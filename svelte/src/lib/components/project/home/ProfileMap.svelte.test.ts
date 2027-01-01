@@ -485,8 +485,14 @@ for (const [name, size, open] of [
 		});
 		await expect.element(legend).toHaveAttribute('inert');
 		expect(map().getContainer().clientHeight).toBe(before);
+		// The map's credit stands over what the sheet takes of the map, above the legend.
+		const box = map().getContainer();
+		const corner = box.querySelector('.maplibregl-ctrl-bottom-right')!;
+		const lift = () => box.getBoundingClientRect().bottom - corner.getBoundingClientRect().bottom;
+		await expect.poll(lift).toBeCloseTo(Math.max(300 - high(), 0), 0);
 		await screen.rerender({ answered: false, padding: props.padding });
 		await expect.element(legend).not.toHaveAttribute('inert');
+		await expect.poll(lift).toBe(0);
 		expect(map().getContainer().clientHeight).toBe(before);
 	});
 }

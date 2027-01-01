@@ -1040,7 +1040,7 @@ test('an answer gives the map the room the card leaves', async () => {
 	expect(covered()).toBe(true);
 	await field.fill('Triana 50');
 	await userEvent.keyboard('{Enter}');
-	const sheet = screen.getByRole('region', { name: 'Search an address' });
+	const sheet = screen.getByRole('region', { name: FOUND.label! });
 	await expect.element(sheet).toBeVisible();
 	expect(covered()).toBe(true);
 	await expect.poll(() => read('data-padding').bottom).toBe(sheet.element().clientHeight);

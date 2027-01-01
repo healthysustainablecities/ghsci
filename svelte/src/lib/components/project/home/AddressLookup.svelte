@@ -15,9 +15,6 @@
 	import { minutes } from './profile.js';
 	import type { Measure } from './topics.js';
 
-	/** The rows of an answer before the rest are asked for. */
-	const AT_REST = 5;
-
 	let {
 		projectId,
 		city,
@@ -62,17 +59,25 @@
 	let opener = $state<HTMLElement | null>(null);
 
 	const open = $derived(result !== null || problem !== '');
-	/** The walks of the measures on the page, in its order. */
+	/** The rows of an answer before the rest are asked for: fewer over a phone's map. */
+	const atRest = $derived(wide ? 5 : 3);
+	/** The walks of the measures on the page, the shortest first, those out of reach last;
+	 *  equal walks in the page's order. */
 	const walks = $derived.by(() => {
 		if (result?.status !== 'ok') return [];
 		const { rows } = result;
-		return measures.flatMap((of) => {
-			const { source } = of.map;
-			const row = 'access' in source && rows.find(({ key }) => key === source.access);
-			return row ? [{ row, of }] : [];
-		});
+		return (
+			measures
+				.flatMap((of) => {
+					const { source } = of.map;
+					const row = 'access' in source && rows.find(({ key }) => key === source.access);
+					return row ? [{ row, of }] : [];
+				})
+				// Two out of reach: NaN, so 0.
+				.sort((a, b) => (a.row.distance_m ?? Infinity) - (b.row.distance_m ?? Infinity) || 0)
+		);
 	});
-	const shown = $derived(all ? walks : walks.slice(0, AT_REST));
+	const shown = $derived(all ? walks : walks.slice(0, atRest));
 	const metres = $derived(result?.snap_m == null ? null : formatNumber(Math.round(result.snap_m)));
 	const message = $derived.by(() => {
 		if (problem) return problem;
@@ -242,14 +247,8 @@
 				</p>
 			{/if}
 			<ul>
-				{#each shown as { row, of }, index (of.slug)}
-					{const group = $derived(
-						all && of.heading !== shown[index - 1]?.of.heading ? of.heading : null
-					)}
+				{#each shown as { row, of } (of.slug)}
 					<li class="border-t first:border-t-0">
-						{#if group}
-							<p class="text-muted-foreground border-b px-4 pt-2.5 pb-1 text-xs">{group}</p>
-						{/if}
 						<button
 							type="button"
 							aria-pressed={of.slug === chosen}
@@ -277,7 +276,7 @@
 				{/each}
 			</ul>
 			<div class="flex items-center justify-between gap-2 border-t px-1.5">
-				{#if walks.length > AT_REST}
+				{#if walks.length > atRest}
 					<Button
 						variant="ghost"
 						size="sm"
@@ -286,7 +285,7 @@
 						onclick={() => (all = !all)}
 					>
 						<ChevronDown class={all ? 'rotate-180' : ''} aria-hidden="true" />
-						{all ? m.address_fewer() : m.address_more({ count: walks.length - AT_REST })}
+						{all ? m.address_fewer() : m.address_more({ count: walks.length - atRest })}
 					</Button>
 				{/if}
 				<Button
@@ -379,7 +378,7 @@
 		{#if open}
 			<section
 				bind:clientHeight={sheetHeight}
-				aria-label={m.address_label()}
+				aria-label={result?.label || address}
 				class="bg-card text-card-foreground animate-in slide-in-from-bottom absolute inset-x-0 bottom-0 z-20 flex max-h-3/5 flex-col rounded-t-2xl border-t pt-2 pb-[env(safe-area-inset-bottom)] shadow-xl"
 			>
 				<span class="bg-border mx-auto mb-1 h-1.5 w-9 shrink-0 rounded-full" aria-hidden="true"
