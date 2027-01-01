@@ -6,12 +6,13 @@ between runs; set one to raise to stand for an outage."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from ghsci.imagery import heat_inputs, landsat, legacy_heat, modis, sentinel2
-from ghsci.loaders.builtins import _urban_heat_legacy
+from ghsci.loaders.builtins import _legacy_heat_files, _urban_heat_legacy
 from ghsci.loaders.types import ResolvedSource
 from ghsci.settings.deployment import UsgsSettings
 
@@ -81,6 +82,11 @@ def offline(monkeypatch: Any) -> dict[str, Any]:
 
     from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 
+    monkeypatch.setattr(
+        _legacy_heat_files,
+        "download_to_file",
+        lambda url, dest, **kw: water_archive(dest),
+    )
     monkeypatch.setattr(modis, "search", modis_search)
     monkeypatch.setattr(modis, "monthly_day_max", lambda *a, **k: MONTHLY)
     monkeypatch.setattr(UsgsSettings, "credentials", lambda self: None)
@@ -99,4 +105,13 @@ def offline(monkeypatch: Any) -> dict[str, Any]:
     return state
 
 
-__all__ = ["MONTHLY", "offline"]
+def water_archive(dest: Path, payload: bytes = b"polygons") -> None:
+    """Small ZIP with the same component names as the global download."""
+    from zipfile import ZipFile
+
+    with ZipFile(dest, "w") as archive:
+        for ext in ("shp", "shx", "dbf"):
+            archive.writestr(f"water-polygons-split-4326/water_polygons.{ext}", payload)
+
+
+__all__ = ["MONTHLY", "offline", "water_archive"]
