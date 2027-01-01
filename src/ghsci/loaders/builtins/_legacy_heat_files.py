@@ -9,12 +9,15 @@ different days can differ at a coast that was edited in between.
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
+from zipfile import ZipFile
 
 import httpx
 
+from ghsci._abort import raise_if_aborted
 from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.loaders._download import download_to_file
 from ghsci.loaders.types import LoaderContext
@@ -86,7 +89,15 @@ def water_polygons_at(
 
     key, landing = _slot(base)
 
+    def backoff(delay: float) -> None:
+        while delay > 0:
+            raise_if_aborted()
+            time.sleep(min(delay, 0.25))
+            delay -= 0.25
+        raise_if_aborted()
+
     def build(staging: Path) -> None:
+        raise_if_aborted()
         retry_transient(
             lambda: download_to_file(
                 WATER_URL,
@@ -96,7 +107,16 @@ def water_polygons_at(
             ),
             policy=_RETRY,
             retry_on=httpx.TransportError,
+            sleep=backoff,
         )
+        # Reject truncated downloads and bad CRCs before publishing a shared
+        # generation. Stream the shapefile components with bounded memory.
+        with ZipFile(staging / _ZIP) as archive:
+            for suffix in (".shp", ".shx", ".dbf"):
+                name = _SHAPEFILE.removesuffix(".shp") + suffix
+                with archive.open(name) as member:
+                    while member.read(1024 * 1024):
+                        raise_if_aborted()
         (staging / _DAY).write_text(_today())
 
     cached = ac.get_or_build_cached_at(

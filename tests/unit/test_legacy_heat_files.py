@@ -10,6 +10,7 @@ import pytest
 
 from ghsci.loaders.builtins import _legacy_heat_files as files
 from tests._support import sentinel2 as s2
+from tests._support.legacy_heat_offline import water_archive
 
 pytestmark = pytest.mark.unit
 
@@ -20,7 +21,7 @@ def downloads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     def download(url: str, dest: Path, **_: Any) -> None:
         asked.append(url)
-        dest.write_bytes(b"zip %d" % len(asked))
+        water_archive(dest, b"zip %d" % len(asked))
 
     monkeypatch.setattr(files, "download_to_file", download)
     return asked
@@ -93,3 +94,75 @@ def test_water_identity_names_the_download(
     assert files.water_identity(_context(tmp_path))[1] == first
     _fresh(tmp_path)
     assert files.water_identity(_context(tmp_path))[1] != first
+
+
+@pytest.mark.parametrize("damage", ["truncated", "crc", "interrupted"])
+def test_failed_build_never_publishes_and_retry_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    from zipfile import BadZipFile
+
+    def broken(url: str, dest: Path, **kwargs: Any) -> None:
+        water_archive(dest, b"testdata")
+        if damage == "interrupted":
+            raise OSError("connection lost")
+        data = dest.read_bytes()
+        dest.write_bytes(
+            data[:-32]
+            if damage == "truncated"
+            else data.replace(b"testdata", b"damaged!")
+        )
+
+    context = _context(tmp_path)
+    monkeypatch.setattr(files, "download_to_file", broken)
+    with pytest.raises((BadZipFile, OSError)):
+        files.water_polygons(context)
+    assert not list(tmp_path.rglob("*.zip"))
+    monkeypatch.setattr(
+        files, "download_to_file", lambda url, dest, **kw: water_archive(dest)
+    )
+    assert files.water_polygons(context) == files.water_polygons(context)
+
+
+def test_concurrent_projects_share_one_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    barrier = threading.Barrier(2, timeout=10)
+    transfers = []
+
+    def download(url: str, dest: Path, **kwargs: Any) -> None:
+        transfers.append(url)
+        water_archive(dest, b"testdata")
+
+    def acquire() -> tuple[str, str]:
+        context = _context(tmp_path)
+        barrier.wait()
+        return files.water_polygons(context)
+
+    monkeypatch.setattr(files, "download_to_file", download)
+    with ThreadPoolExecutor(2) as pool:
+        a, b = pool.submit(acquire), pool.submit(acquire)
+        assert a.result() == b.result()
+    assert transfers == [files.WATER_URL]
+
+
+def test_cancellation_during_retry_backoff_prevents_a_second_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from ghsci._abort import IndicatorAbortedError, bind_abort_check
+
+    attempts = []
+
+    def interrupted(*args: Any, **kw: Any) -> None:
+        attempts.append(1)
+        raise httpx.ReadError("interrupted")
+
+    monkeypatch.setattr(files, "download_to_file", interrupted)
+    with bind_abort_check(lambda: bool(attempts)), pytest.raises(IndicatorAbortedError):
+        files.water_polygons(_context(tmp_path))
+    assert len(attempts) == 1

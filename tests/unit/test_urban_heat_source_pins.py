@@ -311,7 +311,9 @@ def test_an_earlier_water_pin_gains_the_hash_of_the_file_it_names(
 
     def download(_url: str, dest: Path, **_kwargs: Any) -> None:
         downloads.append(dest)
-        dest.write_bytes(b"polygons %d" % len(downloads))
+        from tests._support.legacy_heat_offline import water_archive
+
+        water_archive(dest, b"polygons %d" % len(downloads))
 
     monkeypatch.setattr(_legacy_heat_files, "download_to_file", download)
     p = UrbanHeatLoaderParams.model_validate(

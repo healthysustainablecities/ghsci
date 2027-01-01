@@ -39,6 +39,7 @@ from __future__ import annotations
 import concurrent.futures as _cf
 import graphlib
 import logging
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Collection, Mapping
@@ -548,6 +549,15 @@ class Orchestrator:
             and not local.isdisjoint(pending)
         )
         planned = set(pending)
+        # Water is only one part of optional heat. Its other inputs need the
+        # composites, but the shared archive can travel while they are built.
+        water: _cf.Future[dict[str, int]] | None = None
+        stop_water = threading.Event()
+        heat_inputs = (
+            set(pending["urban_heat"][0].__loader_spec__.upstream_loaders)  # type: ignore[attr-defined]
+            if "urban_heat" in pending
+            else set()
+        )
 
         def ready(role: str) -> bool:
             spec = pending[role][0].__loader_spec__  # type: ignore[attr-defined]
@@ -652,6 +662,11 @@ class Orchestrator:
                     bind_abort_check(lambda: self._is_cancelled(run_id)),
                     bind_download_progress(self._download_reporter(tid)),
                 ):
+                    if role == "urban_heat" and water is not None:
+                        # Keep failures local to optional heat. The runner still
+                        # resolves and pins the actual cache generation it reads.
+                        for key, count in water.result().items():
+                            performance.increment(key, count)
                     completed = runner.run_one(
                         cls,
                         results=loader_results.copy(),
@@ -734,7 +749,20 @@ class Orchestrator:
             if overlap and "ndvi_year" in pending and ready("ndvi_year"):
                 role = "ndvi_year"
             dispatch_loader(role)
+            if role in heat_inputs and role in failed_roles:
+                stop_water.set()
+            if (
+                role == "heat_season"
+                and role in loader_results
+                and download_pool is not None
+                and not stop_water.is_set()
+                and "urban_heat" in pending
+            ):
+                water = self._start_water(
+                    run_id, pending["urban_heat"][1], download_pool, stop_water
+                )
 
+        stop_water.set()
         remaining = [tid for _, tid in pending.values()]
         if cancelled:
             self._cancel_remaining(remaining + plan.indicator_task_ids)
@@ -1030,6 +1058,53 @@ class Orchestrator:
             self._params_by_role.get(role, {}),
             cached=self._cache_enabled and self._cache_dir is not None,
         )
+
+    def _start_water(
+        self,
+        run_id: RunId,
+        tid: TaskId,
+        pool: _cf.ThreadPoolExecutor,
+        stop: threading.Event,
+    ) -> _cf.Future[dict[str, int]] | None:
+        params = self._params_by_role.get("urban_heat", {})
+        directory = params.get("fetch_cache_dir")
+        catalog = self._cache_catalog_path
+        if (
+            params.get("method") != "legacy_open"
+            or self._force_refresh
+            or self._source_update_mode != "use_available"
+            or not self._cache_enabled
+            or not directory
+            or catalog is None
+        ):
+            return None
+
+        def warm() -> dict[str, int]:
+            from ghsci._abort import raise_if_aborted
+            from ghsci.loaders.builtins import _legacy_heat_files as files
+
+            metrics = TaskPerformanceRecorder()
+            with (
+                bind_abort_check(lambda: stop.is_set() or self._is_cancelled(run_id)),
+                bind_download_progress(self._download_reporter(tid)),
+                bind_task_performance(metrics),
+            ):
+                raise_if_aborted()
+                pins = source_catalog_for(str(catalog.resolve())).list_project_sources(
+                    str(self._project_id), "urban_heat"
+                )
+                if any(pin.source_part == "water" for pin in pins):
+                    return {}
+                files.water_polygons_at(
+                    Path(directory) / files.KIND,
+                    cache_enabled=True,
+                    cache_catalog_path=catalog,
+                    force=False,
+                )
+
+            return metrics.snapshot().counters
+
+        return pool.submit(warm)
 
     def _start_downloads(
         self,

@@ -77,6 +77,8 @@ def _apply(
     tmp_path: Path,
     scratch: str,
     expect: str = "succeeded",
+    *,
+    cache: Path | None = None,
 ) -> None:
     global_backend, project_backend, project_id, plane = backends
     seed_project(plane.project_config, project_id, _ON)
@@ -102,6 +104,8 @@ def _apply(
         code_version="test",
         # durable, as every real run has it
         artifact_dir=tmp_path / "art",
+        cache_dir=cache,
+        cache_catalog_path=plane.path if cache else None,
         loader_classes=[
             RegionLoader,
             RasterGridLoader,
@@ -135,7 +139,7 @@ def _apply(
                 layer: _METHOD | {"feature_type_id": str(ft[layer])}
                 for layer in _LAYERS
             },
-            "urban_heat": _METHOD,
+            "urban_heat": _METHOD | ({"fetch_cache_dir": str(cache)} if cache else {}),
         },
     ).run()
     _RUNS.append(run)
@@ -358,3 +362,119 @@ def test_no_heat_retires_nothing(
 ) -> None:
     _, project_backend, _, _ = backends
     assert _retire_heat_of_other_method(project_backend, "legacy_ee") is False
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("kind", ["duckdb", "postgres"])
+@pytest.mark.parametrize(
+    "case", ["slow", "water_failure", "scene_failure", "cancel", "corrupt", "retry"]
+)
+def test_optional_water_overlap(
+    tmp_path: Path,
+    plane: SqliteControlPlane,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    case: str,
+) -> None:
+    import threading
+    import time
+
+    import httpx
+
+    from ghsci.imagery import legacy_heat
+    from ghsci.loaders._download import download_to_file
+    from ghsci.loaders.builtins import _legacy_heat_files as water
+    from ghsci.retrying import RetryPolicy
+    from tests._support.backends import open_backend, open_project
+    from tests._support.legacy_heat_offline import water_archive
+
+    offline(monkeypatch)
+    # Provide the normal download pool without needing a remote population grid.
+    monkeypatch.setattr(RasterGridLoader, "downloads", lambda params, **kw: True)
+    monkeypatch.setattr(RasterGridLoader, "prefetch_source", lambda *a, **kw: None)
+    exhausted = threading.Event()
+    started = threading.Event()
+    scene = threading.Event()
+    cancelled = threading.Event()
+    original = legacy_heat.landsat_season
+    calls = []
+
+    def landsat(*args: Any, **kw: Any) -> Any:
+        assert started.wait(5)
+        scene.set()
+        if case == "scene_failure":
+            raise ValueError("no scenes")
+        return original(*args, **kw)
+
+    fixture = tmp_path / "source.zip"
+    water_archive(fixture, bytes(256 * 1024))
+    body = fixture.read_bytes()
+
+    class Stream(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            started.set()
+            yield body[:64]
+            assert scene.wait(5)
+            if case == "retry" and len(calls) == 1:
+                raise httpx.ReadError("interrupted")
+            if case == "cancel":
+                cancelled.set()
+            if case in {"cancel", "scene_failure"}:
+                for _ in range(500):
+                    time.sleep(0.01)
+                    yield b"x"
+                exhausted.set()
+                return
+            if case == "corrupt":
+                return
+            for offset in range(64, len(body), 32768):
+                time.sleep(0.02)
+                yield body[offset : offset + 32768]
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(threading.current_thread().name)
+        if case == "water_failure":
+            started.set()
+            return httpx.Response(503)
+        return httpx.Response(200, stream=Stream())
+
+    def transfer(url: str, dest: Path, **kw: Any) -> None:
+        download_to_file(url, dest, transport=httpx.MockTransport(respond), **kw)
+
+    monkeypatch.setattr(
+        water, "_RETRY", RetryPolicy(max_attempts=2, initial_delay_seconds=0)
+    )
+    monkeypatch.setattr(legacy_heat, "landsat_season", landsat)
+    monkeypatch.setattr(water, "download_to_file", transfer)
+    monkeypatch.setattr(
+        Orchestrator, "_is_cancelled", lambda self, run_id: cancelled.is_set()
+    )
+    with open_backend(kind, tmp_path) as backend:
+        project, pid, _ = open_project(backend)
+        project.indicator_catalog.sync(indicator_registry.to_manifest())
+        expected = {
+            "slow": "succeeded",
+            "retry": "succeeded",
+            "cancel": "cancelled",
+        }.get(case, "partial_success")
+        _apply(
+            (backend, project, pid, plane),
+            tmp_path,
+            "work",
+            expected,
+            cache=tmp_path / "cache",
+        )
+        assert len(calls) == (2 if case == "retry" else 1)
+        assert calls[0].startswith("download")
+        assert scene.is_set()
+        assert not exhausted.is_set(), (
+            "the abandoned transfer must abort between chunks"
+        )
+        assert bool(list((tmp_path / "cache").rglob("*.zip"))) == (
+            expected == "succeeded"
+        )
+        assert not list((tmp_path / "cache").rglob("*.part-*"))
+        if case in {"water_failure", "corrupt"}:
+            assert _task_outcomes(plane)["urban_heat"][0] == "failed"
+        if case == "scene_failure":
+            assert _task_outcomes(plane)["urban_heat"][0] == "skipped"

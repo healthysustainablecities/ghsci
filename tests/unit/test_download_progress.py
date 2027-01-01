@@ -145,3 +145,65 @@ def test_the_worker_sends_the_count_and_the_api_keeps_it() -> None:
     assert api.calls == [(TASK, 120, 385)]
     # A backend that keeps no live progress is left alone.
     apply_event(event, backend=object(), bus=None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "case", ["cold", "pinned", "warm", "ee", "disabled", "force", "update", "stopped"]
+)
+def test_water_only_downloads_for_an_unpinned_cold_open_run(
+    case: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    from ghsci._abort import IndicatorAbortedError
+    from ghsci.loaders.builtins import _legacy_heat_files as water
+    from ghsci.orchestration import orchestrator
+    from tests._support.legacy_heat_offline import water_archive
+
+    backend = _Recording()
+    orch = _orchestrator(backend)
+    catalog = tmp_path / "catalog.sqlite"
+    orch._cache_catalog_path = catalog
+    orch._params_by_role["urban_heat"] = {
+        "method": "legacy_ee" if case == "ee" else "legacy_open",
+        "fetch_cache_dir": str(tmp_path),
+    }
+    orch._cache_enabled = case != "disabled"
+    orch._force_refresh = case == "force"
+    if case == "update":
+        orch._source_update_mode = "check_for_updates"
+    if case == "pinned":
+        pins = SimpleNamespace(
+            list_project_sources=lambda *a: [SimpleNamespace(source_part="water")]
+        )
+        monkeypatch.setattr(orchestrator, "source_catalog_for", lambda path: pins)
+
+    def transfer(url: str, dest: Path, **kw: Any) -> None:
+        report_download_progress(10, 10)
+        water_archive(dest)
+
+    monkeypatch.setattr(water, "download_to_file", transfer)
+    if case == "warm":
+        water.water_polygons_at(
+            tmp_path / water.KIND,
+            cache_enabled=True,
+            cache_catalog_path=catalog,
+            force=False,
+        )
+    stop = threading.Event()
+    if case == "stopped":
+        stop.set()
+    with ThreadPoolExecutor(1) as pool:
+        future = orch._start_water(RUN, TASK, pool, stop)
+        if case in {"disabled", "force", "update", "ee"}:
+            assert future is None
+        elif case == "stopped":
+            assert future is not None
+            with pytest.raises(IndicatorAbortedError):
+                future.result()
+        else:
+            assert future is not None
+            future.result()
+    assert backend.calls == ([(TASK, 10, 10)] if case == "cold" else [])
