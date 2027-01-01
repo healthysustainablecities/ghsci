@@ -13,7 +13,7 @@ import css from 'maplibre-gl/dist/maplibre-gl.css?inline';
 // MapLibre's own buttons, which the phone layout keeps (a narrow screen, or a finger
 // on any screen: the `phone` variant of `app.css`): the compass, and the credit's "i",
 // which a touch reaches around. In from the corner and apart, so that the reach around
-// the "i" stays on the screen and off the compass. Those at the bottom left stand over
+// the "i" stays on the screen and off the compass. Those at the bottom stand, on any screen, over
 // what a page puts across the map's foot, `--map-foot` high. Here and not in `app.css`: a page
 // without a map ships no map styles.
 const PHONE = `
@@ -22,8 +22,8 @@ const PHONE = `
 	.maplibregl-ctrl-attrib-button::after { content: ''; position: absolute; inset: -0.625rem; }
 	.maplibregl-ctrl-bottom-right > .maplibregl-ctrl { margin: 0 0.75rem 0.75rem 0; }
 	.maplibregl-ctrl-bottom-left > .maplibregl-ctrl { margin: 0 0 0.75rem 0.75rem; }
-	.maplibregl-ctrl-bottom-left { bottom: var(--map-foot, 0); }
-}`;
+}
+.maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { bottom: var(--map-foot, 0); }`;
 
 if (typeof document !== 'undefined' && !document.querySelector('style[data-maplibre-gl]')) {
 	const style = document.createElement('style');

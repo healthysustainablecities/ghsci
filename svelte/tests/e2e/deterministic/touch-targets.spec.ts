@@ -580,10 +580,10 @@ for (const [width, height] of [
 		const field = page.getByRole('textbox', { name: 'Search an address' });
 		await field.fill(FOUND.label!);
 		await field.press('Enter');
-		const sheet = page.getByRole('region', { name: 'Search an address' });
-		const more = sheet.getByRole('button', { name: '4 more' });
+		const sheet = page.getByRole('region', { name: FOUND.label! });
+		const more = sheet.getByRole('button', { name: '6 more' });
 		await expect(more).toBeVisible();
-		await expect(sheet.locator('li button')).toHaveCount(5);
+		await expect(sheet.locator('li button')).toHaveCount(3);
 		// Sizes, not hits: the sheet slides in, its list scrolls, and the category bar
 		// stays under the address bar.
 		const buttons = page.locator('main button:visible');

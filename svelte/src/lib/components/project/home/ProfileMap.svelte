@@ -136,7 +136,11 @@
 </script>
 
 <div class="absolute inset-0 flex flex-col">
-	<div class="relative min-h-0 flex-1 md:absolute md:inset-0">
+	<!-- The map's credit stands over a phone's answer, as its city does. -->
+	<div
+		class="relative min-h-0 flex-1 md:absolute md:inset-0"
+		style:--map-foot={covered ? `${room.bottom}px` : undefined}
+	>
 		<DeferredComponent
 			load={loadMap}
 			props={{

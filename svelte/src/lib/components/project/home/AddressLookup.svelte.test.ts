@@ -228,18 +228,23 @@ const rows = (screen: Screen) => answer(screen).getByRole('listitem').elements()
 const row = (screen: Screen, name: string) =>
 	answer(screen).getByRole('button', { name: new RegExp(`^${name}`) });
 
-test('an answer lists five walks, then the rest on request', async () => {
+test('an answer lists the five shortest walks, then the rest on request', async () => {
 	const screen = await mount();
 	await look(screen);
 	await expect
 		.element(answer(screen).getByRole('button', { pressed: false }).first())
 		.toBeVisible();
+	const names = () =>
+		rows(screen).map((row) => row.textContent?.trim().replace(/\s*[\d<>].*$/, ''));
+	// Not the page's order: 38 m, 72 m, 96 m, 155 m, 165 m.
+	expect(names().slice(0, 3)).toEqual(['Any public open space', 'Café', 'Restaurant']);
 	expect(rows(screen)).toHaveLength(5);
-	await expect.element(row(screen, 'Food market')).toMatchTextContent(/3 min/);
-	expect(answer(screen).getByText('Eating out').query()).toBeNull();
+	expect(row(screen, 'Food market').query()).toBeNull();
 	await answer(screen).getByRole('button', { name: '4 more' }).click();
 	expect(rows(screen)).toHaveLength(9);
-	await expect.element(answer(screen).getByText('Eating out')).toBeVisible();
+	await expect.element(row(screen, 'Food market')).toMatchTextContent(/3 min/);
+	// Out of reach: after every walk there is.
+	expect(names().at(-1)).toBe('Large public open space');
 	await answer(screen).getByRole('button', { name: 'Show fewer' }).click();
 	expect(rows(screen)).toHaveLength(5);
 });
@@ -266,7 +271,7 @@ test('a row puts its category on the map', async () => {
 	await expect
 		.element(row(screen, 'Public transport stop'))
 		.toHaveAttribute('aria-pressed', 'true');
-	await expect.element(row(screen, 'Food market')).toHaveAttribute('aria-pressed', 'false');
+	await expect.element(row(screen, 'Café')).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('a walk beyond the search limit reads "> 500 m"', async () => {
@@ -325,7 +330,7 @@ test('clearing closes the list: the next answer has five rows', async () => {
 	await answer(screen).getByRole('button', { name: 'Details' }).click();
 	await screen.getByRole('button', { name: 'Clear address' }).click();
 	await look(screen);
-	await expect.element(row(screen, 'Food market')).toBeVisible();
+	await expect.element(row(screen, 'Café')).toBeVisible();
 	expect(rows(screen)).toHaveLength(5);
 	expect(
 		answer(screen)
@@ -339,7 +344,7 @@ describe('phone', () => {
 	const phone = () => mount({ wide: false });
 	const opener = (screen: Screen) => screen.getByRole('button', { name: 'Search', exact: true });
 	const bar = (screen: Screen) => screen.getByRole('button', { name: 'Change address' });
-	const sheet = (screen: Screen) => screen.getByRole('region', { name: 'Search an address' });
+	const sheet = (screen: Screen) => screen.getByRole('region');
 	const sheetHeight = (screen: Screen) =>
 		Number(screen.getByTestId('sheet-height').element().textContent);
 	const high = (of: { element: () => Element }) => of.element().getBoundingClientRect().height;
@@ -359,10 +364,12 @@ describe('phone', () => {
 		await expect.element(bar(screen)).toHaveTextContent(FOUND.label!);
 		await expect.element(bar(screen)).toHaveAccessibleName(`${FOUND.label}, Change address`);
 		await expect.element(field(screen)).not.toBeInTheDocument();
-		expect(sheet(screen).getByRole('listitem').elements()).toHaveLength(5);
-		// The address is said once, and the answer read out from its first row.
+		// Fewer than on a wide screen: the map keeps more of a phone.
+		expect(sheet(screen).getByRole('listitem').elements()).toHaveLength(3);
+		// The sheet is named by what it answers; the address is shown once, in the bar.
+		await expect.element(sheet(screen)).toHaveAccessibleName(FOUND.label!);
 		expect(sheet(screen).getByText(FOUND.label!).query()).toBeNull();
-		await expect.element(row(screen, 'Food market')).toHaveFocus();
+		await expect.element(row(screen, 'Any public open space')).toHaveFocus();
 		// Not a dialog: the map over it stays in use.
 		expect(screen.getByRole('dialog').query()).toBeNull();
 		expect(sheetHeight(screen)).toBe(sheet(screen).element().clientHeight);
@@ -377,7 +384,7 @@ describe('phone', () => {
 		await expect.element(bar(screen)).not.toBeInTheDocument();
 		// The walks and the pin stand until another address is looked up.
 		expect(pin(screen)).toBe('7.02,45.05');
-		expect(rows(screen)).toHaveLength(5);
+		expect(rows(screen)).toHaveLength(3);
 	});
 
 	for (const [way, leave] of [
@@ -454,8 +461,8 @@ describe('phone', () => {
 		for (const target of [
 			bar(screen),
 			screen.getByRole('button', { name: 'Clear address' }),
-			row(screen, 'Food market'),
-			answer(screen).getByRole('button', { name: '4 more' }),
+			row(screen, 'Café'),
+			answer(screen).getByRole('button', { name: '6 more' }),
 			answer(screen).getByRole('button', { name: 'Details' })
 		])
 			expect(high(target)).toBeGreaterThanOrEqual(44);
@@ -465,7 +472,7 @@ describe('phone', () => {
 		const screen = await phone();
 		await find(screen);
 		const before = sheetHeight(screen);
-		await answer(screen).getByRole('button', { name: '4 more' }).click();
+		await answer(screen).getByRole('button', { name: '6 more' }).click();
 		await answer(screen).getByRole('button', { name: 'Details' }).click();
 		await expect.poll(() => sheetHeight(screen)).toBeGreaterThan(before);
 		// The harness's map is 640 px high.
