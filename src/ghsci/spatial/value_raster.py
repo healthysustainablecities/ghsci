@@ -16,7 +16,7 @@ from typing import Literal, NamedTuple
 import numpy as np
 import rasterio
 from pydantic import BaseModel
-from pyproj import CRS
+from pyproj import CRS, Proj
 from rasterio.crs import CRS as RioCRS
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.io import MemoryFile
@@ -34,6 +34,10 @@ TOP_CODE = 2**24 - 1
 _MERCATOR = "EPSG:3857"
 # cells sampled along each axis to find the narrowest one in Web Mercator
 _ZOOM_SAMPLES = 65
+# pixel corners along each axis that the client's transform is fitted to
+_FRAME_SAMPLES = 9
+# a client within this share of a cell of the lattice keeps the lattice's transform
+_FRAME_TOLERANCE = 1e-4
 
 
 class RasterFiles(NamedTuple):
@@ -84,7 +88,8 @@ def raster_facts(files: RasterFiles) -> RasterFacts | None:
         vmin, vmax = float(finite.min()), float(finite.max())
         exact = _exact_zoom(src.crs, src.transform, src.width, src.height)
         with warnings.catch_warnings():
-            # proj4js reads PROJ strings only; what the string drops is not needed
+            # proj4js reads PROJ strings only; ``_client_transform`` makes up for
+            # the datum the string drops
             warnings.simplefilter("ignore", UserWarning)
             proj4 = CRS.from_user_input(src.crs.to_wkt()).to_proj4()
         return RasterFacts(
@@ -92,7 +97,7 @@ def raster_facts(files: RasterFiles) -> RasterFacts | None:
             step=(vmax - vmin) / (TOP_CODE - 1) if vmax > vmin else 1.0,
             rule=files.rule,
             crs=proj4,
-            transform=list(src.transform)[:6],
+            transform=_client_transform(src, proj4),
             width=src.width,
             height=src.height,
             bounds=transformer(src.crs, "EPSG:4326").transform_bounds(*src.bounds),
@@ -101,6 +106,32 @@ def raster_facts(files: RasterFiles) -> RasterFacts | None:
             maxzoom=exact + 2,
             percentiles=percentile_sample(finite),
         )
+
+
+def _client_transform(src: rasterio.DatasetReader, proj4: str) -> list[float]:
+    """Pixel to the coordinates a client computes from ``proj4`` alone.
+
+    A PROJ string names the lattice's projection and ellipsoid, not its datum, so a
+    client that projects a longitude and latitude with it lands where the datum
+    would put the same numbers: 125 m off in the British grid at London. The tiles
+    are placed by ``transformer``, which knows the datum. Over a city the two differ
+    by an affine map to millimetres (5.5 mm at most on the 60 km lattices measured),
+    so the transform is fitted to the client's coordinates. A lattice whose string
+    loses nothing keeps its own transform."""
+    cols, rows = np.meshgrid(
+        np.linspace(0, src.width, _FRAME_SAMPLES),
+        np.linspace(0, src.height, _FRAME_SAMPLES),
+    )
+    a, b, c, d, e, f = list(src.transform)[:6]
+    x, y = a * cols + b * rows + c, d * cols + e * rows + f
+    px, py = Proj(proj4)(*transformer(src.crs, "EPSG:4326").transform(x, y))
+    cell = min(math.hypot(a, d), math.hypot(b, e))
+    if np.hypot(px - x, py - y).max() < cell * _FRAME_TOLERANCE:
+        return [a, b, c, d, e, f]
+    pixels = np.column_stack([cols.ravel(), rows.ravel(), np.ones(cols.size)])
+    theirs = np.column_stack([px.ravel(), py.ravel()])
+    fit = np.linalg.lstsq(pixels, theirs, rcond=None)[0]
+    return [*map(float, fit[:, 0]), *map(float, fit[:, 1])]
 
 
 def _drawn(

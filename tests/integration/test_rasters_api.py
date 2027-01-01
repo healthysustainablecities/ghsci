@@ -110,7 +110,7 @@ def test_tilejson_lists_tiles_bounds_and_facts(served: dict[str, Any]) -> None:
     assert len(body["bounds"]) == 4 and len(body["percentiles"]) == 101
     assert body["crs"].startswith("+proj=moll")
     cache = served["app"].state.map_tile_cache
-    assert cache.get(f"raster-json:{served['pid']}:{KEY}")
+    assert cache.get(f"raster-facts:{served['pid']}:{KEY}")
 
 
 def test_tile_png_decodes_to_the_cell_values(served: dict[str, Any]) -> None:
@@ -182,7 +182,7 @@ def test_tile_misses_read_the_facts_once(
     for x in range(4):
         served["client"].get(f"{_base(served)}/3/{x}/1.png")
 
-    assert reads.count("raster-json") == 1
+    assert reads.count("raster-facts") == 1
     assert reads.count("raster") == 4
 
 
@@ -403,7 +403,7 @@ def test_disconnected_client_does_not_render(
     _assert_gone(served["client"].get(f"{_base(served)}.json"))
     _assert_gone(served["client"].get(f"{_base(served)}/3/1/1.png"))
     cache = served["app"].state.map_tile_cache
-    assert cache.get(f"raster-json:{served['pid']}:{KEY}") is None
+    assert cache.get(f"raster-facts:{served['pid']}:{KEY}") is None
     assert cache.get(f"raster:{served['pid']}:{KEY}:3:1:1") is None
 
 

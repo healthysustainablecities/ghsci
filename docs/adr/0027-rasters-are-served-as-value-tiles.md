@@ -123,7 +123,7 @@ The map draws neither as a raster today:
      - `tileSize: 256`;
      - `minzoom`;
      - `maxzoom = exact_zoom + 2`, beyond which MapLibre overzooms;
-     - `vmin`, `step`, the percentiles, the CRS as a PROJ string, the geotransform and `exact_zoom`.
+     - `vmin`, `step`, the percentiles, the CRS as a PROJ string, the geotransform and `exact_zoom`. A PROJ string cannot carry a local datum (the British grid's lies about 125 m from WGS84 at London), so for such a lattice the geotransform is fitted to the coordinates proj4js computes from the string (`_client_transform`).
 
 7. **The browser uses MapLibre's own features only** (pinned `maplibre-gl >=6.17 <6.19`).
    - **Values:** a `raster-dem` source decodes the integer code with custom encoding: `redFactor = 65536`, `greenFactor = 256`, `blueFactor = 1`, `baseShift = 0`. Codes up to 2^24 are exact in the shader's float32; decoded values would not be.
