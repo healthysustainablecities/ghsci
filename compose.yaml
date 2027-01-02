@@ -25,8 +25,8 @@ services:
       # image's ownership, so the non-root container user can write to it.
       - ghsci-data:/data
     environment:
-      # Swagger's "Try it out" issues real mutating requests and v1 ships no
-      # authentication, so the docs UI is off unless you are on a workstation.
+      # Swagger's "Try it out" issues real mutating requests, so the docs UI is
+      # off unless you are on a workstation.
       GHSCI_SERVER__ENABLE_DOCS: "false"
       # With sign-in off the API answers only its own machine, and inside a
       # container every connection arrives from Docker's network, never from

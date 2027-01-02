@@ -329,15 +329,22 @@ collect_assets() {
 # or production, or one made with CI's token, carries no such signature, so
 # neither can put code on this box by itself. Trusted keys live in root-only
 # $GHSCI_DEPLOY_TRUST_DIR: gnupg/ (GitHub's key, and any maintainer's) and
-# allowed_signers (maintainers' SSH keys). Until it holds either, deploys go on
-# and say so (docs/DEPLOY.md, "Signed deploys"). GHSCI_DEPLOY_ALLOW_UNSIGNED=1
-# ships one anyway, loudly: for the day GitHub rotates its key first.
+# allowed_signers (maintainers' SSH keys). A box that holds neither refuses to
+# deploy (docs/DEPLOY.md, "Signed deploys"): a missing store must not mean
+# "verify nothing". GHSCI_DEPLOY_ALLOW_UNSIGNED=1 ships one anyway, loudly: for
+# a box not provisioned yet, and for the day GitHub rotates its key first.
 verify_signature() {
   local repo="$1" target="$2" out
   local trust="${GHSCI_DEPLOY_TRUST_DIR:-/etc/ghsci-deploy/trusted-signers}"
   if [ ! -d "$trust/gnupg" ] && [ ! -f "$trust/allowed_signers" ]; then
-    echo "  !! commit signatures are NOT verified: no trusted keys in $trust (docs/DEPLOY.md, 'Signed deploys')" >&2
-    return 0
+    if [ "${GHSCI_DEPLOY_ALLOW_UNSIGNED:-}" = 1 ]; then
+      local none="commit signatures are NOT verified: no trusted keys in $trust; deploying anyway (GHSCI_DEPLOY_ALLOW_UNSIGNED=1)"
+      echo "  !! $none" >&2
+      logger -t ghsci-deploy -p daemon.warning "$none" 2>/dev/null || true
+      return 0
+    fi
+    echo "FAIL: no trusted keys in $trust, so no commit can be verified and nothing is deployed. Provision them as docs/DEPLOY.md, 'Signed deploys', says." >&2
+    return 1
   fi
   if out="$(GNUPGHOME="$trust/gnupg" git -C "$repo" \
     -c "gpg.ssh.allowedSignersFile=$trust/allowed_signers" verify-commit "$target" 2>&1)"; then
