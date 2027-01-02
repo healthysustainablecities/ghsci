@@ -1,10 +1,11 @@
 import { beforeEach, expect, test } from 'vitest';
+import { MAP_DEFAULTS } from '#lib/components/map/mapDefaults.js';
 import { SurfaceOpacity } from './surfaceOpacity.svelte';
 
 beforeEach(() => localStorage.removeItem('ghsci_surface_opacity'));
 
-test('defaults to 0.85', () => {
-	expect(new SurfaceOpacity().value).toBe(0.85);
+test('opens at the map default', () => {
+	expect(new SurfaceOpacity().value).toBe(MAP_DEFAULTS.surfaceOpacity);
 });
 
 test('clamps to 0.1–1 and persists', () => {
@@ -20,5 +21,5 @@ test('clamps to 0.1–1 and persists', () => {
 
 test('ignores a junk saved value', () => {
 	localStorage.setItem('ghsci_surface_opacity', '"abc"');
-	expect(new SurfaceOpacity().value).toBe(0.85);
+	expect(new SurfaceOpacity().value).toBe(MAP_DEFAULTS.surfaceOpacity);
 });

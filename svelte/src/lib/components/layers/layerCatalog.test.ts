@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { MAP_DEFAULTS } from '#lib/components/map/mapDefaults.js';
 import type { MapPrefs } from './paint';
 import {
 	formatRasterValue,
@@ -147,7 +148,7 @@ describe('resolveLayerStyle', () => {
 		expect(resolveLayerStyle('population', '#6366f1', prefs())).toEqual({
 			color: '#6366f1',
 			size: 1,
-			opacity: 0.85 // choropleth fill is near-opaque (a low overlay opacity washes the ramp out)
+			opacity: MAP_DEFAULTS.surfaceOpacity // a surface: the map default
 		});
 		expect(resolveLayerStyle('poi', '#e15759', prefs())).toEqual({
 			color: '#e15759',
@@ -175,8 +176,10 @@ describe('resolveLayerStyle', () => {
 	it('falls back gracefully for a layer not in the catalog', () => {
 		const s = resolveLayerStyle('mystery', '#020202', prefs());
 		expect(s).toEqual({ color: '#020202', size: 2, opacity: 1 });
-		// One that paints the whole city is near-opaque, as Population is.
-		expect(resolveLayerStyle('heat_lst', '#020202', prefs(), true).opacity).toBe(0.85);
+		// One that paints the whole city has the map default, as Population has.
+		expect(resolveLayerStyle('heat_lst', '#020202', prefs(), true).opacity).toBe(
+			MAP_DEFAULTS.surfaceOpacity
+		);
 	});
 });
 

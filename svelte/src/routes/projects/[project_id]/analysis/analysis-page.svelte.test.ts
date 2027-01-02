@@ -6,6 +6,7 @@ import { page } from 'vitest/browser';
 import { QueryClient } from '@tanstack/svelte-query';
 import { tick } from 'svelte';
 import { toast } from 'svelte-sonner';
+import { MAP_DEFAULTS } from '#lib/components/map/mapDefaults.js';
 
 // Controllable GET/POST (hoisted so the mock factory can see it).
 const { get, post, put, apiFetch } = vi.hoisted(() => ({
@@ -2534,7 +2535,9 @@ test('the legend starts folded, its opacity is the surface’s', async () => {
 	await expect
 		.element(legend.getByRole('button', { name: 'Classes' }))
 		.toHaveAttribute('aria-expanded', 'false');
-	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-opacity', '0.85');
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-opacity', String(MAP_DEFAULTS.surfaceOpacity));
 });
 
 const indicatorPhase = (status: string, tasks: unknown[] = []) => ({
