@@ -2537,7 +2537,7 @@ test('the legend starts folded, its opacity is the surface’s', async () => {
 		.toHaveAttribute('aria-expanded', 'false');
 	await expect
 		.element(screen.getByTestId('results-map'))
-		.toHaveAttribute('data-opacity', String(MAP_DEFAULTS.surfaceOpacity));
+		.toHaveAttribute('data-opacity', String(MAP_DEFAULTS.layerOpacity));
 });
 
 const indicatorPhase = (status: string, tasks: unknown[] = []) => ({

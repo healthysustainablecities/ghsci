@@ -14,6 +14,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -109,10 +110,6 @@ class FakeApp:
         self.state = state
 
 
-class _State:
-    pass
-
-
 def _app(
     tmp_path: Path,
     *,
@@ -139,7 +136,7 @@ def _app(
         }
     )
     plane = FakePlane(records or [])
-    state = _State()
+    state = SimpleNamespace()
     state.deployment = deployment
     state.control_plane = plane
     state.auth_runtime = FakeRuntime(user_ids)
@@ -289,3 +286,57 @@ async def test_measured_bytes_are_split_by_where_they_live(tmp_path: Path) -> No
     assert row.artifacts_bytes == 5
     assert row.total_bytes == 15
     assert row.uploads_bytes == 0, "no uploads sandbox is configured by default"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["idle", "queued", "active"])
+async def test_lifespan_shutdown_joins_sweep_without_starting_work(
+    monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    from contextlib import ExitStack
+    from unittest.mock import AsyncMock, Mock
+
+    from fastapi import FastAPI
+
+    from ghsci.api import lifespan
+    from ghsci.assets import impact
+
+    app = FastAPI()
+    app.state.resources = ExitStack()
+    app.state.deletion_reconciler = Mock(on_startup=Mock(return_value=0))
+    state = app.state.usage_sweep = SweepState()
+    waiting = asyncio.Event()
+    wait = state.requested.wait
+
+    async def signal_wait() -> bool:
+        waiting.set()
+        return await wait()
+
+    monkeypatch.setattr(state.requested, "wait", signal_wait)
+    monkeypatch.setattr(lifespan, "_converge_at_startup", AsyncMock())
+    monkeypatch.setattr(lifespan, "_fill_region_thumbnails", AsyncMock())
+    monkeypatch.setattr(impact, "warm_code_identities", Mock())
+    started = asyncio.Event()
+
+    async def active_sweep(app: FastAPI, stop: asyncio.Event) -> None:
+        started.set()
+        await stop.wait()
+
+    sweep = AsyncMock(side_effect=active_sweep)
+    monkeypatch.setattr(usage_sweep, "run_sweep", sweep)
+    context = lifespan.build_lifespan(
+        deployment=DeploymentConfig(), backend=Mock(), auth_store=None
+    )
+    async with asyncio.timeout(1):
+        async with context(app):
+            await waiting.wait()
+            if phase != "idle":
+                state.status.running = True
+                state.requested.set()
+                if phase == "active":
+                    await started.wait()
+    assert sweep.await_count == int(phase == "active")
+    if phase == "queued":
+        assert state.status.error == "interrupted by shutdown"
+    assert not state.status.running
+    assert not state.requested.is_set()

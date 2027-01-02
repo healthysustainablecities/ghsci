@@ -235,6 +235,59 @@ def test_a_geopackage_that_brings_a_query_is_refused(
     _refused_everywhere(client, tmp_path, "a.gpkg", path.read_bytes())
 
 
+def _gdal_geopackage(tmp_path: Path, *statements: str) -> Path:
+    """A GeoPackage as GDAL writes it, spatial index included, then altered."""
+    path = tmp_path / "direct.gpkg"
+    frame = gpd.GeoDataFrame({"name": ["x"]}, geometry=[box(1, 1, 2, 2)], crs=4326)
+    frame.to_file(path, layer="real")
+    db = sqlite3.connect(path)
+    for statement in statements:
+        db.execute(statement)
+    db.commit()
+    db.close()
+    return path
+
+
+def test_a_geopackage_with_a_spatial_index_is_accepted(tmp_path: Path) -> None:
+    """GDAL's own spatial index is a virtual table: the rule must not refuse
+    every GeoPackage anybody has."""
+    path = _gdal_geopackage(tmp_path)
+    kinds = pyogrio.read_dataframe(
+        path,
+        sql="SELECT name, type FROM pragma_table_list WHERE name LIKE 'rtree%'",
+        read_geometry=False,
+    )
+    assert dict(zip(kinds["name"], kinds["type"], strict=True)) == {
+        "rtree_real_geom": "virtual",
+        "rtree_real_geom_node": "shadow",
+        "rtree_real_geom_parent": "shadow",
+        "rtree_real_geom_rowid": "shadow",
+    }
+
+    assert content_problem(path) is None
+
+
+@pytest.mark.parametrize(
+    "statements",
+    [
+        # A table some other code supplies. Which code depends on what the
+        # process has loaded, so none is let through.
+        ("CREATE VIRTUAL TABLE t USING fts5(x)",),
+        # The words of a spatial index, in a comment and in a string.
+        ("CREATE VIRTUAL TABLE t /* USING rtree */ USING fts5(x)",),
+        ('CREATE VIRTUAL TABLE t USING fts5("USING rtree(id, a, b)")',),
+        # An ordinary table named like the part a spatial index keeps.
+        ("CREATE TABLE t_node (x)", "CREATE VIRTUAL TABLE t USING fts5(x)"),
+    ],
+    ids=["foreign", "comment", "string", "lookalike"],
+)
+def test_a_geopackage_with_a_foreign_virtual_table_is_refused(
+    statements: tuple[str, ...], client: TestClient, tmp_path: Path
+) -> None:
+    path = _gdal_geopackage(tmp_path, *statements)
+    _refused_everywhere(client, tmp_path, "a.gpkg", path.read_bytes())
+
+
 def test_the_operator_s_own_skipped_drivers_are_kept() -> None:
     src = str(Path(ghsci.__file__).parents[1])
     code = "import os, ghsci; print(os.environ['GDAL_SKIP'])"

@@ -218,9 +218,6 @@ def build_lifespan(
                     _reconcile_deletions(), name="deletion-reconciliation"
                 )
                 tasks.create_task(_settle_snapshot_reruns(), name="snapshot-reruns")
-                # Same shape: it races `stop` rather than parking
-                # on its request event, because TaskGroup.__aexit__ awaits
-                # children and a task blocked forever would hang shutdown.
                 tasks.create_task(sweep_forever(app, stop), name="usage-sweep")
                 tasks.create_task(
                     _fill_region_thumbnails(app, backend), name="region-thumbnails"
@@ -241,6 +238,8 @@ def build_lifespan(
                     yield
                 finally:
                     stop.set()
+                    # Wake an idle sweep so TaskGroup can join it immediately.
+                    app.state.usage_sweep.requested.set()
         finally:
             app.state.resources.close()
 
