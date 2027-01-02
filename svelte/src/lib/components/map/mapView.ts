@@ -51,9 +51,11 @@ export const viewCamera = (view: MapView) => ({
 	bearing: view === 'flat' ? 0 : -17
 });
 
-/** The buildings, if they are up, over every layer added since. */
+/** The buildings, if they are up, over every layer added since. Nothing moves when
+ *  they are on top already, so this can answer every change of the style. */
 export function raiseBuildings(map: MlMap): void {
-	if (map.getLayer(BUILDINGS)) map.moveLayer(BUILDINGS);
+	if (map.getLayer(BUILDINGS) && map.getLayersOrder().at(-1) !== BUILDINGS)
+		map.moveLayer(BUILDINGS);
 }
 
 /** The building layer follows the view; a new basemap style drops it, so this

@@ -55,14 +55,14 @@ from ghsci.api.middleware.ratelimit import charge, report_quota
 from ghsci.api.openapi import RATE_LIMIT_HEADERS, problem_responses, rate_limited
 from ghsci.auth.audit import audit
 from ghsci.auth.cookies import (
-    INVITE_FLOW_COOKIE,
-    OAUTH_BINDING_COOKIE,
     CookieSpec,
     clear_invite_flow_cookie,
     clear_oauth_binding_cookie,
     clear_session_cookie,
     invite_flow_cookie,
+    invite_flow_cookie_name,
     oauth_binding_cookie,
+    oauth_binding_cookie_name,
     session_cookie,
 )
 from ghsci.auth.emails import normalize_email
@@ -790,6 +790,10 @@ def _validated_next(raw: str | None) -> str | None:
 
     if not raw or not raw.startswith("/") or raw.startswith("//"):
         return None
+    # Browsers read a backslash as a slash and drop tabs and line breaks, so
+    # ``/\\host`` and ``/<tab>/host`` leave the site as ``//host`` does.
+    if "\\" in raw or any(ord(char) < 0x20 for char in raw):
+        return None
     if raw.startswith(("/login", "/invite")):
         return None
     return raw
@@ -871,7 +875,7 @@ def oauth_start(
     with runtime.store.repository() as repo:
         # The invite association arrives via the one-time cookie set by
         # /invites/probe — never as a token in this URL (§4.5).
-        raw_flow = request.cookies.get(INVITE_FLOW_COOKIE)
+        raw_flow = request.cookies.get(invite_flow_cookie_name(runtime.settings))
         if raw_flow is not None:
             flow = repo.consume_invite_flow(hash_token(raw_flow), now=now)
             if flow is not None and secrets.compare_digest(
@@ -922,7 +926,7 @@ def oauth_callback(
     if not code or not state:
         return _oauth_failure(runtime, "invalid_state", provider)
 
-    binding = request.cookies.get(OAUTH_BINDING_COOKIE)
+    binding = request.cookies.get(oauth_binding_cookie_name(runtime.settings))
     try:
         with runtime.store.repository() as repo:
             # Consumes + commits, THEN performs provider I/O with no database

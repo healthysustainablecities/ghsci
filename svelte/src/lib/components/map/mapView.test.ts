@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Map as MlMap } from 'maplibre-gl';
-import { applyMapView, MAP_VIEWS, syncBuildings } from './mapView';
+import { applyMapView, MAP_VIEWS, raiseBuildings, syncBuildings } from './mapView';
 
 function fakeMap(layers: string[] = []) {
 	const have = new Set(layers);
@@ -60,5 +60,31 @@ describe('syncBuildings', () => {
 		expect(removeLayer).toHaveBeenCalledWith('map-view-buildings');
 		syncBuildings(map, false);
 		expect(removeLayer).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('raiseBuildings', () => {
+	const ordered = (order: string[]) => {
+		const moveLayer = vi.fn();
+		const map = {
+			getLayer: (id: string) => (order.includes(id) ? { id } : undefined),
+			getLayersOrder: () => order,
+			moveLayer
+		} as unknown as MlMap;
+		return { map, moveLayer };
+	};
+
+	it('puts the buildings over a layer added after them', () => {
+		const { map, moveLayer } = ordered(['map-view-buildings', 'result-surface']);
+		raiseBuildings(map);
+		expect(moveLayer).toHaveBeenCalledWith('map-view-buildings');
+	});
+
+	it('moves nothing when they are on top, or not up', () => {
+		for (const order of [['result-surface', 'map-view-buildings'], ['result-surface']]) {
+			const { map, moveLayer } = ordered(order);
+			raiseBuildings(map);
+			expect(moveLayer).not.toHaveBeenCalled();
+		}
 	});
 });

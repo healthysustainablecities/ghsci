@@ -36,7 +36,7 @@
 		downloadError = null;
 		// Read off the response, not the error: the contract documents only the
 		// 200, so the error branch is typed as one that cannot happen.
-		const { data, response } = await api.GET('/api/v1/auth/me/export', {
+		const { data, response } = await api.POST('/api/v1/auth/me/export', {
 			parseAs: 'blob'
 		});
 		downloading = false;
