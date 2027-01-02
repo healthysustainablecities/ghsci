@@ -131,7 +131,7 @@ class AuthRuntime:
     limiter_token_failures: LoginRateLimiter
     limiter_token_create: RequestRateLimiter
     limiter_token_denial_audit: RequestRateLimiter
-    #: Charged by ``GET /auth/me/export``, keyed on the account. Requests, not
+    #: Charged by ``POST /auth/me/export``, keyed on the account. Requests, not
     #: failures, for the same reason as minting: the export succeeds.
     limiter_data_export: RequestRateLimiter
     limiter_data_export_global: RequestRateLimiter

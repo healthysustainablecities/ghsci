@@ -1,6 +1,6 @@
 """Tier 2 — what the signed-in user can do about their own data (SEC-6).
 
-``GET /api/v1/auth/me/export`` (a copy of what the app holds about them),
+``POST /api/v1/auth/me/export`` (a copy of what the app holds about them),
 ``GET /api/v1/auth/me/deletion`` (what closing the account would do) and
 ``DELETE /api/v1/auth/me`` (closing it), plus the public
 ``GET /api/v1/privacy`` the notice is rendered from.
@@ -35,6 +35,7 @@ from ghsci.api.errors import (
     request_validation_handler,
 )
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
+from ghsci.api.origin_guard import OriginGuardMiddleware
 from ghsci.api.routes.account import router as account_router
 from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.auth import router as auth_router
@@ -226,7 +227,7 @@ def test_the_export_is_what_the_app_holds_about_the_caller(
         )
     _sign_in(client, "admin@example.org")
 
-    response = client.get("/api/v1/auth/me/export")
+    response = client.post("/api/v1/auth/me/export")
 
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
@@ -259,7 +260,7 @@ def test_no_secret_hash_or_token_reaches_the_export(
     admin = _user(app, "admin@example.org", role="admin")
     _sign_in(client, "admin@example.org")
 
-    body = client.get("/api/v1/auth/me/export").text
+    body = client.post("/api/v1/auth/me/export").text
 
     runtime = app.state.auth_runtime
     with runtime.store.repository() as repo:
@@ -321,7 +322,7 @@ def test_the_export_lists_access_tokens_by_their_metadata_only(
         repo.revoke_access_token(member.id, tokens[1].id, at=now)
     _sign_in(client, "member@example.org")
 
-    response = client.get("/api/v1/auth/me/export")
+    response = client.post("/api/v1/auth/me/export")
 
     assert response.status_code == 200, response.text
     listed = {t["name"]: t for t in response.json()["access_tokens"]}
@@ -339,11 +340,32 @@ def test_the_export_and_closing_need_a_session(
     tmp_path: Path, store: AuthStore
 ) -> None:
     client = TestClient(_app(store, _settings(tmp_path)))
-    assert client.get("/api/v1/auth/me/export").status_code == 401
+    assert client.post("/api/v1/auth/me/export").status_code == 401
     closing = client.request(
         "DELETE", "/api/v1/auth/me", json={"confirm_email": "a@example.org"}
     )
     assert closing.status_code == 401
+
+
+def test_the_export_is_not_a_link_another_site_can_follow(
+    tmp_path: Path, store: AuthStore
+) -> None:
+    """Each export is counted against the account's hourly allowance. A GET
+    could be triggered by a link or an image on another site; a POST from
+    another site is refused before it is counted."""
+    app = _app(store, _settings(tmp_path, data_export_max_per_account_per_hour=1))
+    app.add_middleware(OriginGuardMiddleware, public_base_url=None)
+    client = TestClient(app)
+    _user(app, "member@example.org")
+    _sign_in(client, "member@example.org")
+
+    assert client.get("/api/v1/auth/me/export").status_code == 405
+    refused = client.post(
+        "/api/v1/auth/me/export", headers={"Sec-Fetch-Site": "cross-site"}
+    )
+    assert refused.status_code == 403, refused.text
+    # Neither spent the one export the account has this hour.
+    assert client.post("/api/v1/auth/me/export").status_code == 200
 
 
 def test_the_export_is_rate_limited_per_account(
@@ -354,13 +376,13 @@ def test_the_export_is_rate_limited_per_account(
     _user(app, "member@example.org")
     _sign_in(client, "member@example.org")
 
-    statuses = [client.get("/api/v1/auth/me/export").status_code for _ in range(3)]
+    statuses = [client.post("/api/v1/auth/me/export").status_code for _ in range(3)]
 
     assert statuses == [200, 200, 429]
     other = TestClient(app)
     _user(app, "other@example.org")
     _sign_in(other, "other@example.org")
-    assert other.get("/api/v1/auth/me/export").status_code == 200
+    assert other.post("/api/v1/auth/me/export").status_code == 200
 
 
 # --- closing the account ---------------------------------------------------

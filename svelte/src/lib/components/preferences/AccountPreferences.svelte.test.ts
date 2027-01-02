@@ -153,22 +153,18 @@ test('an account without a password signs in again first', async () => {
 });
 
 test('the download asks for the export as a file', async () => {
-	mocks.get.mockImplementation(async (path: string) =>
-		path === '/api/v1/auth/me/export'
-			? {
-					data: new Blob(['{}'], { type: 'application/json' }),
-					error: undefined,
-					response: new Response('{}', {
-						headers: { 'content-disposition': 'attachment; filename="ghsci-my-data-20261026.json"' }
-					})
-				}
-			: answer(path)
-	);
+	mocks.post.mockResolvedValue({
+		data: new Blob(['{}'], { type: 'application/json' }),
+		error: undefined,
+		response: new Response('{}', {
+			headers: { 'content-disposition': 'attachment; filename="ghsci-my-data-20261026.json"' }
+		})
+	});
 	const screen = await render(AccountPreferences);
 	await screen.getByRole('button', { name: 'Download my data' }).click();
 
 	await expect
-		.poll(() => mocks.get.mock.calls)
+		.poll(() => mocks.post.mock.calls)
 		.toContainEqual(['/api/v1/auth/me/export', { parseAs: 'blob' }]);
 	await expect
 		.element(screen.getByRole('link', { name: 'privacy notice' }))
@@ -176,15 +172,11 @@ test('the download asks for the export as a file', async () => {
 });
 
 test('too many downloads in an hour reads as that, not as a failure', async () => {
-	mocks.get.mockImplementation(async (path: string) =>
-		path === '/api/v1/auth/me/export'
-			? {
-					data: undefined,
-					error: { code: 'rate_limited' },
-					response: { ok: false, status: 429 }
-				}
-			: answer(path)
-	);
+	mocks.post.mockResolvedValue({
+		data: undefined,
+		error: { code: 'rate_limited' },
+		response: { ok: false, status: 429 }
+	});
 	const screen = await render(AccountPreferences);
 	await screen.getByRole('button', { name: 'Download my data' }).click();
 

@@ -453,6 +453,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /**
          * Export My Data
          * @description A copy of what the app holds about the caller, as a JSON download.
@@ -461,9 +463,7 @@ export interface paths {
          *     walks the account's directories to size them. Audited, like the
          *     administrator's export — a file of personal data is leaving the server.
          */
-        get: operations["export_my_data"];
-        put?: never;
-        post?: never;
+        post: operations["export_my_data"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8081,6 +8081,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Problem"];
         };

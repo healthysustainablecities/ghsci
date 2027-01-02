@@ -644,7 +644,7 @@ section (see the mode table below).
 | `access_token_rate_limit_per_minute` | `int` | `600` | Requests a minute for each token. |
 | `access_token_user_rate_limit_per_minute` | `int` | `1200` | Requests a minute for all of one account's tokens together, so another token buys no other budget. Browser sessions are not counted. |
 | `access_token_create_max_per_hour` | `int` | `20` | Tokens one account may create an hour, charged before the password check. |
-| `data_export_max_per_account_per_hour` / `data_export_max_per_hour` | `int` | `5` / `100` | How often one account may download its own data (`GET /api/v1/auth/me/export`), and how many downloads the deployment serves an hour. Counts requests, not failures. |
+| `data_export_max_per_account_per_hour` / `data_export_max_per_hour` | `int` | `5` / `100` | How often one account may download its own data (`POST /api/v1/auth/me/export`), and how many downloads the deployment serves an hour. Counts requests, not failures. |
 
 The mode and the sentinel are checked **against each other** at startup, in both
 directions:
