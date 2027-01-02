@@ -75,6 +75,12 @@ pull_deploy() {
     export GHSCI_DEPLOY_LOCK_HELD=1
   fi
 
+  # Check under the lock, before even repairing an interrupted switch.
+  if [ -e "$APP_DIR/.recovery-required" ]; then
+    echo "FAIL: $APP_DIR/.recovery-required exists. See docs/DEPLOY.md, Restoring the database." >&2
+    return 1
+  fi
+
   # Bounded: a hung fetch would hold the lock, and every deploy, for the unit's 2 h.
   timeout 120 git -C "$repo" fetch --quiet --prune origin \
     "+refs/heads/$main:refs/remotes/origin/$main" || { echo "FAIL: cannot fetch $main" >&2; return 1; }
@@ -280,7 +286,7 @@ print("; ".join("%s (%s)" % (m, ", ".join(r)) for m, r in items) or v["reason"])
     return 1
   elif [ "$switch_rc" -ne 0 ]; then
     printf '%s failed\n' "$target" > "$state"
-    echo "FAIL: switching to $id failed (switch.sh restores the serving release)" >&2
+    echo "FAIL: switching to $id failed (see switch.sh recovery instructions above)" >&2
     return 1
   fi
   printf '%s done\n' "$target" > "$state"

@@ -37,6 +37,7 @@ class _FakeHandle:
 class _FakeJob:
     def __init__(self, run_id: RunId) -> None:
         self.run_id = run_id
+        self.project_id = "p"
 
 
 class _RecordingBackend:

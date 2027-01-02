@@ -962,7 +962,7 @@ class WorkerSupervisor:
         self._in_process: dict[str, threading.Thread] = {}
         # Run ids whose worker is being launched but does not exist yet. See
         # ``reserve``.
-        self._reserved: set[RunId] = set()
+        self._reserved: dict[RunId, str | None] = {}
         # Run ids cancelled before their worker registered. See ``cancel``.
         self._cancelled: set[RunId] = set()
         self._accepting = True
@@ -970,8 +970,8 @@ class WorkerSupervisor:
         self._condition = threading.Condition(self._lock)
         self._spawning = 0
         # Workers reaped whose ``on_exit`` (publish, then start the next phase)
-        # is still running. See ``in_flight``.
-        self._finishing = 0
+        # is still running, by project id. See ``in_flight``.
+        self._finishing: list[str | None] = []
 
     def submit_in_process(
         self,
@@ -1005,7 +1005,7 @@ class WorkerSupervisor:
         return thread
 
     @contextmanager
-    def reserve(self, run_id: RunId) -> Iterator[None]:
+    def reserve(self, run_id: RunId, project_id: str | None = None) -> Iterator[None]:
         """Hold ``run_id`` as owning the project database across the launch.
 
         The launcher releases the API's cached project handle before spawning,
@@ -1020,12 +1020,12 @@ class WorkerSupervisor:
         the handle registered inside the block carries the run from there.
         """
         with self._lock:
-            self._reserved.add(run_id)
+            self._reserved[run_id] = project_id
         try:
             yield
         finally:
             with self._lock:
-                self._reserved.discard(run_id)
+                self._reserved.pop(run_id, None)
 
     def spawn(
         self,
@@ -1052,15 +1052,16 @@ class WorkerSupervisor:
         def _done(handle: WorkerHandle) -> None:
             # Counted as finishing BEFORE it is forgotten, so ``in_flight`` never
             # reads zero between the worker's exit and the next phase's launch.
+            project_id = str(job.project_id)
             with self._lock:
-                self._finishing += 1
+                self._finishing.append(project_id)
             try:
                 self._forget(handle)
                 if on_exit is not None:
                     on_exit(handle)
             finally:
                 with self._lock:
-                    self._finishing -= 1
+                    self._finishing.remove(project_id)
 
         with self._condition:
             if not self._accepting:
@@ -1132,6 +1133,24 @@ class WorkerSupervisor:
         with self._lock:
             return len(self._workers) + len(self._reserved) + self._spawning
 
+    def live_project_ids(self) -> frozenset[str]:
+        """The projects an apply subprocess is working for: registered,
+        reserved (which covers mid-spawn: the launcher spawns inside its
+        reservation), or reaped with its ``on_exit`` still starting the next
+        phase. Without the last, another project of the same owner could be
+        admitted between two phases of this one."""
+        with self._lock:
+            ids = [
+                *(
+                    str(handle.project_id)
+                    for handle in self._workers.values()
+                    if handle.project_id is not None
+                ),
+                *self._reserved.values(),
+                *self._finishing,
+            ]
+        return frozenset(pid for pid in ids if pid is not None)
+
     def in_flight(self) -> int:
         """Executions a restart would cut short: apply workers (registered,
         reserved, mid-spawn, or reaped with their ``on_exit`` still publishing)
@@ -1147,7 +1166,7 @@ class WorkerSupervisor:
                 len(self._workers)
                 + len(self._reserved)
                 + self._spawning
-                + self._finishing
+                + len(self._finishing)
                 + len(self._in_process)
             )
 

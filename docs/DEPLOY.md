@@ -1090,13 +1090,22 @@ has room to keep the broken state, move the data directory aside instead and dro
 `--delta`. Anything written after the restore target is lost: tell users which
 moment they are going back to.
 
-A switch that fails after a release with **destructive** migrations started does
-not roll back by itself: the previous release could corrupt data on the changed
-schema. `switch.sh` leaves the API stopped and `systemctl mask --runtime`ed (so
-the watchdog cannot restart it) and logs a `daemon.crit` line naming this
-section. Restore as below, then `systemctl unmask ghsci-api &&
-GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 deploy/switch.sh --rollback`; or fix forward with `systemctl unmask ghsci-api && systemctl start
-ghsci-api`.
+After a failed **destructive** migration, `switch.sh` sets
+`/opt/ghsci/.recovery-required`, stops the API and leaves the watchdog stopped.
+A systemd drop-in checks the hold on every start, including after reboot
+and when restoring an older service unit. Automatic
+deploys and named switches refuse to proceed. Check the critical journal entry,
+the hold and the actual service state before restoring. A skipped systemd start
+can return success.
+
+Keep the hold in place throughout the restore. Verify the target release in
+`/opt/ghsci/.previous-release` against the backup before using the approved
+rollback below. The switch clears the hold just before starting the restored
+release and reinstates it if verification fails. After a failed recovery,
+recheck both release pointers before any retry. For a verified fix forward
+with the current release, pause both timers, verify the repaired database is
+compatible, remove only the recovery hold as root and start the API. Verify
+health, readiness and code version before resuming the timers.
 
 **Undo a release's migrations.** This is the most likely case, and it is what the
 pre-switch restore point is for:

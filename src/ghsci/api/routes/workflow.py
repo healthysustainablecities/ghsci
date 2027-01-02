@@ -329,7 +329,7 @@ def _workflow_state_response(
         # `pending` rows, which is why the status check comes first.
         waiting_reason=None
         if engine is None or workflow.status in TERMINAL_WORKFLOW_STATUSES
-        else engine.capacity_block_reason(rows),
+        else engine.capacity_block_reason(workflow.project_id, rows),
         phases=phases,
     )
 
