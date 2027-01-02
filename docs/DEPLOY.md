@@ -98,6 +98,13 @@ Ownership is split across two files on purpose:
   `client_max_body_size` plus the two locations: `^~ /_app/immutable/` served off
   disk from the shared store, and `/` proxied to uvicorn with the SSE-safe
   settings.
+- **The repo also owns
+  [`deploy/nginx/ghsci-limits.conf`](../deploy/nginx/ghsci-limits.conf)**, the
+  request-limit zones `ghsci-app.conf` names. It is http-level, so `switch.sh`
+  installs it to `/etc/nginx/conf.d/ghsci-limits.conf`; the `http` block of
+  `/etc/nginx/nginx.conf` must include `/etc/nginx/conf.d/*.conf` (Ubuntu's
+  does: `grep -n 'conf.d' /etc/nginx/nginx.conf`). See
+  [Request limits](#request-limits).
 
 Because they are different files a renewal cannot clobber the app config, and
 deploying the app config cannot drop a TLS setting. Both used to live in the
@@ -309,6 +316,8 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
   check that **alerts and never restarts**. Every frontend failure (nginx config,
   asset permissions, TLS, a half-applied switch) is one that restarting uvicorn
   cannot repair, and a restart loop would turn a broken page into a broken API.
+- `deploy/nginx/ghsci-limits.conf` — the request-limit zones, installed by
+  `switch.sh` to `/etc/nginx/conf.d/`.
 - `deploy/nginx/ghsci-app.conf` — the app's nginx config (assets off disk, the
   rest to uvicorn, SSE-safe, bodies up to 10m and uploads up to 1025m), included from the
   certbot-managed vhost and installed by `switch.sh`.
@@ -697,11 +706,45 @@ that was serving back by itself:
 A failed health, readiness, `code_version`, frontend or nginx-reload check
 triggers it.
 
-A new `ghsci-app.conf` is installed and checked with `nginx -t` **before**
-anything stops. A rejected config is put back immediately and the deploy fails
-with the old release still serving. A config that passes is reloaded only after
+A new `ghsci-app.conf` or `ghsci-limits.conf` is installed and checked with
+`nginx -t` **before** anything stops; when either differs from the release's
+copy, both are installed and checked together. A rejected config is put back
+immediately and the deploy fails with the old release still serving (a limits
+file that was not there before is removed). A config that passes is reloaded only after
 the new release has passed every check. `/opt/ghsci/deploy` is refreshed only
 after a successful switch, because root's watchdog runs those files.
+
+### Request limits
+
+nginx limits what one client address may ask of the API: requests per second
+in general, a slower rate on the sign-in and account routes, and requests in
+progress at once.
+The hashed assets are not limited. Rates are in `ghsci-limits.conf`; bursts and
+the connection number are in `ghsci-app.conf`. A refused request gets a 429,
+which the web app does not retry.
+
+**The limits start in dry-run mode and refuse nobody.** The first numbers are an
+estimate, not a measurement. While `limit_req_dry_run on;` and
+`limit_conn_dry_run on;` are in `ghsci-app.conf`, each request that would have
+been refused is written to the nginx **error** log instead:
+
+```bash
+sudo grep -c 'dry run' /var/log/nginx/error.log
+sudo grep 'dry run' /var/log/nginx/error.log | tail
+```
+
+Those lines carry the whole client address and the request line: the error log
+is not shortened the way the access log is
+([Privacy](#privacy-the-notice-logs-and-requests-about-personal-data)).
+
+After a week, raise any limit that real use reached, then remove the two
+dry-run lines, in one pull request; the deploy installs both files. Confirm on
+the box with `sudo nginx -T | grep limit_req_zone`.
+
+Do not change a zone's key or size under the same name: nginx refuses that at
+reload while `nginx -t` passes, so the deploy would report success and nginx
+would keep the old limits. A different key or size takes a new zone name, in
+both files.
 
 The box keeps the newest three releases (about 1.9 GB each) and never deletes the live
 one or the one `--rollback` goes to. To keep fewer, set `GHSCI_KEEP_RELEASES` in a

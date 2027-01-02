@@ -121,7 +121,9 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def _commit(app: Path, name: str, nginx_conf: str) -> str:
+def _commit(
+    app: Path, name: str, nginx_conf: str, limits_conf: str | None = None
+) -> str:
     """The release's commit on main, in root's mirror (``GHSCI_PULL_ROOT``)."""
     repo = app.parent / "pull" / "source.git"
     if not repo.exists():
@@ -134,6 +136,10 @@ def _commit(app: Path, name: str, nginx_conf: str) -> str:
     (deploy / "systemd" / "ghsci-watchdog.timer").write_text(f"# {name} timer\n")
     (deploy / "systemd" / "ghsci-watchdog.sh").write_text("#!/usr/bin/env bash\n")
     (deploy / "nginx" / "ghsci-app.conf").write_text(nginx_conf)
+    limits = deploy / "nginx" / "ghsci-limits.conf"
+    limits.unlink(missing_ok=True)  # the mirror keeps the last commit's files
+    if limits_conf is not None:
+        limits.write_text(limits_conf)
     (deploy / "migrate_host_env.py").write_text(
         "import os\nopen(os.environ['LOG'], 'a').write('migrated .env\\n')\n"
     )
@@ -143,9 +149,11 @@ def _commit(app: Path, name: str, nginx_conf: str) -> str:
     return _git(repo, "rev-parse", "HEAD")
 
 
-def _release(app: Path, name: str, nginx_conf: str) -> Path:
+def _release(
+    app: Path, name: str, nginx_conf: str, limits_conf: str | None = None
+) -> Path:
     """Built as ``<name>-<first 8 of the commit>``, the form release ids have."""
-    commit = _commit(app, name, nginx_conf)
+    commit = _commit(app, name, nginx_conf, limits_conf)
     root = app / "releases" / f"{name}-{commit[:8]}"
     # What a malicious package could leave in the release while it is built.
     for relative in (
@@ -189,6 +197,8 @@ def _switch(
     tmp_path: Path,
     *,
     new_nginx: str = "server_tokens off; # new\n",
+    new_limits: str | None = None,
+    installed_limits: str | None = None,
     fail_health_for: str = "",
     nginx_t_rc: int = 0,
     new_destructive: bool = False,
@@ -203,7 +213,7 @@ def _switch(
 ) -> tuple[int, str, dict[str, Path]]:
     app = tmp_path / "app"
     old = _release(app, "old", "server_tokens off; # old\n")
-    new = _release(app, "new", new_nginx)
+    new = _release(app, "new", new_nginx, new_limits)
     if new_destructive or live_destructive:
         brings, lacks = (new, old) if new_destructive else (old, new)
         for release, files, destructive in (
@@ -227,6 +237,12 @@ def _switch(
     (etc_systemd / "ghsci-api.service").write_text("# old api unit\n")
     (etc_systemd / "ghsci-watchdog.timer").write_text("# old timer\n")
     (etc_nginx / "ghsci-app.conf").write_text("server_tokens off; # old\n")
+    if new_limits is not None or installed_limits is not None:
+        (etc_nginx / "conf.d").mkdir()
+    if installed_limits is not None:
+        (etc_nginx / "conf.d" / "ghsci-limits.conf").write_text(installed_limits)
+    if (env or {}).get("REMOVE_CONF_D"):
+        (etc_nginx / "conf.d").rmdir()
     if claims:
         path = new / "release-manifest.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), **claims}))
@@ -369,6 +385,104 @@ def test_a_nginx_config_nginx_rejects_never_stops_the_api(tmp_path: Path) -> Non
     assert "stop ghsci-watchdog.timer" not in host
     assert "# old" in (p["nginx"] / "ghsci-app.conf").read_text()
     assert _live(p["app"]) == "old"
+
+
+def _limits(p: dict[str, Path]) -> Path:
+    return p["nginx"] / "conf.d" / "ghsci-limits.conf"
+
+
+# The nginx of these tests is a stub that answers NGINX_T_RC whatever the files
+# say. They prove which files are copied, put back and deleted, and when nginx
+# is reloaded; not that nginx accepts any of those states.
+_OLD_APP = "server_tokens off; # old\n"
+
+
+def test_a_rejected_limits_file_is_put_back(tmp_path: Path) -> None:
+    rc, out, p = _switch(
+        tmp_path, new_limits="# new\n", installed_limits="# was\n", nginx_t_rc=1
+    )
+    assert rc != 0
+    assert "nginx rejected" in out
+    assert _live(p["app"]) == "old"
+    host = p["log"].read_text()
+    assert "stop ghsci-api" not in host and "reload nginx" not in host, host
+    assert _limits(p).read_text() == "# was\n"
+    assert "# old" in (p["nginx"] / "ghsci-app.conf").read_text()
+
+
+def test_a_first_limits_file_is_removed_on_rollback(tmp_path: Path) -> None:
+    """The restored ghsci-app.conf does not name its zones: nothing is left."""
+    rc, _out, p = _switch(tmp_path, new_limits="# new\n", fail_health_for="new")
+    assert rc != 0
+    assert _live(p["app"]) == "old"
+    assert not _limits(p).exists()
+    assert "# old" in (p["nginx"] / "ghsci-app.conf").read_text()
+
+
+def test_an_unchanged_limits_file_survives_a_rollback(tmp_path: Path) -> None:
+    """Only ghsci-app.conf changed. The one put back names the zones too."""
+    rc, _out, p = _switch(
+        tmp_path,
+        new_limits="# same\n",
+        installed_limits="# same\n",
+        fail_health_for="new",
+    )
+    assert rc != 0
+    assert _live(p["app"]) == "old"
+    assert _limits(p).read_text() == "# same\n"
+    assert "# old" in (p["nginx"] / "ghsci-app.conf").read_text()
+
+
+def test_a_changed_limits_file_alone_is_installed_and_reloaded(
+    tmp_path: Path,
+) -> None:
+    rc, out, p = _switch(
+        tmp_path,
+        new_nginx=_OLD_APP,
+        new_limits="# new\n",
+        installed_limits="# was\n",
+    )
+    assert rc == 0, out
+    assert _limits(p).read_text() == "# new\n"
+    host = p["log"].read_text().splitlines()
+    assert "nginx -t" in host
+    assert host.index("start ghsci-api") < host.index("reload nginx"), host
+    assert "no previous ghsci-app.conf" not in out
+
+
+def test_a_changed_limits_file_alone_is_put_back_on_rollback(tmp_path: Path) -> None:
+    rc, out, p = _switch(
+        tmp_path,
+        new_nginx=_OLD_APP,
+        new_limits="# new\n",
+        installed_limits="# was\n",
+        fail_health_for="new",
+    )
+    assert rc != 0
+    assert _limits(p).read_text() == "# was\n"
+    assert (p["nginx"] / "ghsci-app.conf").read_text() == _OLD_APP
+    assert "no previous ghsci-app.conf" not in out
+
+
+def test_a_release_without_a_limits_file_still_switches(tmp_path: Path) -> None:
+    """An older release, on a rollback to it: the installed zones stay."""
+    rc, out, p = _switch(tmp_path, installed_limits="# was\n")
+    assert rc == 0, out
+    assert _live(p["app"]) == "new"
+    assert _limits(p).read_text() == "# was\n"
+    assert "# new" in (p["nginx"] / "ghsci-app.conf").read_text()
+
+
+def test_a_limits_file_that_cannot_be_installed_leaves_the_app_config_alone(
+    tmp_path: Path,
+) -> None:
+    """No conf.d on the host. The new ghsci-app.conf names zones nginx would
+    not have, so it is not installed either; the deploy goes on and says so."""
+    rc, out, p = _switch(tmp_path, new_limits="# new\n", env={"REMOVE_CONF_D": "1"})
+    assert rc == 0, out
+    assert "DEPLOYED NGINX CONFIG IS BEHIND THE REPO" in out
+    assert "# old" in (p["nginx"] / "ghsci-app.conf").read_text()
+    assert "reload nginx" not in p["log"].read_text()
 
 
 def test_a_failed_switch_past_a_destructive_migration_stops_instead_of_rolling_back(
