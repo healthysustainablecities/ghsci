@@ -303,7 +303,7 @@ async def test_lifespan_shutdown_joins_sweep_without_starting_work(
 
     app = FastAPI()
     app.state.resources = ExitStack()
-    app.state.deletion_reconciler = Mock()
+    app.state.deletion_reconciler = Mock(on_startup=Mock(return_value=0))
     state = app.state.usage_sweep = SweepState()
     waiting = asyncio.Event()
     wait = state.requested.wait
