@@ -69,6 +69,10 @@ old bootstrap behavior. The older `app_dsn` split is still accepted with a
 maintenance DSN; worker transport removes its bootstrap credential. That profile
 still retains the owner credential in the API and is not full separation.
 
+Under `runtime_role=owner` without `app_dsn` the API's login owns the tables, and
+the row security policies do not apply to their owner. With sign-in on, startup
+writes an error line that says so (logger `ghsci.api.startup`); it does not stop.
+
 ## Resource and behavior checks
 
 Budget the request pool, a maintenance pool capped at two connections, and each
