@@ -38,8 +38,8 @@ from ghsci.api.dependencies import (
     ProjectConfigRepoDep,
     get_control_plane,
     get_deployment,
-    get_geocoder,
     get_gtfs_link_keys,
+    run_with_geocoder,
 )
 from ghsci.api.errors import (
     GtfsBusy,
@@ -52,12 +52,17 @@ from ghsci.api.errors import (
 )
 from ghsci.api.middleware.ratelimit import charge, report_quota
 from ghsci.api.openapi import problem_responses, rate_limited
-from ghsci.api.region_service import RegionPreviewRequest, preview_region
+from ghsci.api.region_service import (
+    RegionPreviewRequest,
+    RegionSummary,
+    preview_region,
+)
 from ghsci.auth.errors import RateLimitedError
 from ghsci.auth.ratelimit import RequestRateLimiter
 from ghsci.bundled_data import example_asset_paths, resolve_source_locator
 from ghsci.caching import get_cache
 from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.geocoding import GeocodingService
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders._download import (
     PublicFetchRefused,
@@ -223,13 +228,18 @@ async def _area_of(draft: dict[str, Any] | None, request: Request) -> BaseGeomet
         raise GtfsNoStudyArea()
 
     body = RegionPreviewRequest(region=region, include_geometry=True)
-    summary = await run_in_threadpool(
-        preview_region,
-        body,
-        geocoder=get_geocoder(request) if body.region.kind == "place" else None,
-        deployment=get_deployment(request),
-        owner_id=request_owner_id(request),
-    )
+    deployment = get_deployment(request)
+    owner_id = request_owner_id(request)
+
+    def _preview(geocoder: GeocodingService | None) -> RegionSummary:
+        return preview_region(
+            body, geocoder=geocoder, deployment=deployment, owner_id=owner_id
+        )
+
+    if body.region.kind == "place":
+        summary = await run_with_geocoder(request, _preview)
+    else:
+        summary = await run_in_threadpool(_preview, None)
     geometry = summary.buffer_geojson or summary.geometry_geojson
     if geometry is None:
         raise GtfsNoStudyArea()
