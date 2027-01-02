@@ -12,7 +12,7 @@ from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.dependencies import (
     ReadableProjectBackendDep,
     get_deployment,
-    get_geocoder,
+    run_with_geocoder,
 )
 from ghsci.api.etag import NOT_MODIFIED, PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.region_service import (
@@ -30,6 +30,7 @@ from ghsci.api.region_service import (
     search_places,
 )
 from ghsci.api.vocabulary import LocaleDep
+from ghsci.geocoding import GeocodingService
 from ghsci.storage.errors import NotFoundError
 
 router = APIRouter(prefix="/api/v1/regions", tags=["regions"])
@@ -44,19 +45,18 @@ async def preview(
     # (region_service.RegionPreviewRequest) — taking it as a parameter is what
     # puts the request schema into the OpenAPI document, which is what lets
     # the SPA's generated client type this call instead of casting to never.
-    geocoder = (
-        get_geocoder(request)
-        if body.region.kind == "place" or body.derive_country_code
-        else None
-    )
     deployment = get_deployment(request)
-    result = await run_in_threadpool(
-        preview_region,
-        body,
-        geocoder=geocoder,
-        deployment=deployment,
-        owner_id=request_owner_id(request),
-    )
+    owner_id = request_owner_id(request)
+
+    def _preview(geocoder: GeocodingService | None) -> RegionSummary:
+        return preview_region(
+            body, geocoder=geocoder, deployment=deployment, owner_id=owner_id
+        )
+
+    if body.region.kind == "place" or body.derive_country_code:
+        result = await run_with_geocoder(request, _preview)
+    else:
+        result = await run_in_threadpool(_preview, None)
     # The grid warning in the reader's language: Settings shows it verbatim.
     return localized_summary(result, body.grid_size_m, locale).model_dump(mode="json")
 
@@ -75,8 +75,8 @@ async def search_place_candidates(
     it must not resolve full geometry, and a no-match is a 200 with an empty
     list rather than an error.
     """
-    result = await run_in_threadpool(
-        search_places, body, geocoder=get_geocoder(request)
+    result = await run_with_geocoder(
+        request, lambda geocoder: search_places(body, geocoder=geocoder)
     )
     return result.model_dump(mode="json")
 
@@ -89,8 +89,8 @@ async def search_place_candidates(
 async def resolve_place_region(
     request: Request, body: PlaceResolveRequest
 ) -> dict[str, Any]:
-    result = await run_in_threadpool(
-        resolve_place, body, geocoder=get_geocoder(request)
+    result = await run_with_geocoder(
+        request, lambda geocoder: resolve_place(body, geocoder=geocoder)
     )
     return result.model_dump(mode="json")
 

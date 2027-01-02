@@ -18,11 +18,14 @@ from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any
 from uuid import UUID
 
+import anyio
 from fastapi import Depends, Request
+from fastapi.concurrency import run_in_threadpool
 
 from ghsci.api.analysis_state import AnalysisStateService
 from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.db_gate import DbExecutionGate
+from ghsci.api.errors import GeocoderUnavailableError
 from ghsci.api.openapi import MUTATING_METHODS, answers
 from ghsci.api.project_db import (
     ensure_project_readable,
@@ -156,6 +159,34 @@ def get_geocoder(request: Request) -> GeocodingService:
     geocoder = region_geocoder_from_deployment(get_deployment(request))
     request.app.state.region_geocoder = geocoder
     return geocoder
+
+
+# How long a lookup waits for its turn before it answers "busy, retry".
+GEOCODER_WAIT_S = 2.0
+
+
+async def run_with_geocoder[T](
+    request: Request, fn: Callable[[GeocodingService], T]
+) -> T:
+    """Run ``fn(geocoder)`` on a worker thread, under the geocoder limiter.
+
+    The only way a route reaches the geocoder. The wait for a turn is bounded
+    and happens on the event loop, so waiting lookups hold no thread; the
+    lookup itself is outside that bound, or a slow answer would be thrown away
+    after the work was done.
+    """
+    limiter = request.app.state.geocoder_limiter
+    try:
+        with anyio.fail_after(GEOCODER_WAIT_S):
+            await limiter.acquire()
+    except TimeoutError:
+        raise GeocoderUnavailableError(
+            "Too many place lookups are running. Try again in a moment."
+        ) from None
+    try:
+        return await run_in_threadpool(fn, get_geocoder(request))
+    finally:
+        limiter.release()
 
 
 def get_event_bus(request: Request) -> OrchestrationEventBus:

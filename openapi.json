@@ -14909,6 +14909,7 @@
         "properties": {
           "query": {
             "type": "string",
+            "maxLength": 1000,
             "title": "Query"
           },
           "country_code": {
@@ -15173,6 +15174,7 @@
         "properties": {
           "query": {
             "type": "string",
+            "maxLength": 1000,
             "minLength": 3,
             "title": "Query"
           },
