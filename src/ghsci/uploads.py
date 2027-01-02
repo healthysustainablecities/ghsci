@@ -165,11 +165,24 @@ def _opens_as_expected(path: Path, suffix: str) -> bool:
     import pyogrio
 
     if suffix == ".gpkg":
-        # A view is a query the file brings along, and reading it can take for
-        # ever. SQLite's own list: the type in ``sqlite_master`` can be a lie.
-        views = "SELECT count(*) AS n FROM pragma_table_list WHERE type = 'view'"
-        if pyogrio.read_dataframe(path, sql=views, read_geometry=False)["n"][0]:
-            return False
+        # SQLite's own list: the type in ``sqlite_master`` can be a lie.
+        tables = pyogrio.read_dataframe(
+            path, sql="SELECT name, type FROM pragma_table_list", read_geometry=False
+        )
+        kinds = dict(zip(tables["name"], tables["type"], strict=True))
+        for name, kind in kinds.items():
+            # A view is a query the file brings along, and reading it can take
+            # for ever.
+            if kind == "view":
+                return False
+            # A virtual table's rows come from code, not from the file, and
+            # some of that code reads other files. The one a GeoPackage needs
+            # is its spatial index. That is recognised by what only SQLite can
+            # give it: the index's own tables typed ``shadow``, which a table
+            # merely named like one is not. Its declaration is not read: a
+            # comment or a text in it can say anything.
+            if kind == "virtual" and kinds.get(f"{name}_node") != "shadow":
+                return False
     layers = pyogrio.list_layers(path)
     if not len(layers):
         return False
