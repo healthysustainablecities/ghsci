@@ -307,6 +307,15 @@
 	let searching = $state(false);
 	/** A phone's answer, from the foot of the map up. */
 	let sheetHeight = $state(0);
+	/** That answer lists every walk. */
+	let allWalks = $state(false);
+	/** Between `md` and `lg` an answer's card and the city's leave the map a strip: the
+	 *  city's is its bar, until the reader asks for it back or the answer goes. */
+	let cardBack = $state(false);
+	const aside = $derived(wide.current && !large.current && answered && !cardBack);
+	$effect(() => {
+		if (!answered) cardBack = false;
+	});
 
 	// --- the topics, and the measure on the map ---------------------------------
 
@@ -601,7 +610,8 @@
 					<div class="bg-card absolute inset-0"></div>
 				{:else if mapArea}
 					<!-- Beside the card, room under the city for the closed legend: up to 125 px on touch.
-						 On the left, once an address is answered, its card (w-76, lg:w-82) and 16 px. -->
+						 On the left, once an address is answered, its card (w-76, lg:w-82) and 16 px.
+						 A phone's sheet says its height before the map has the pin: it goes there once. -->
 					<ProfileMap
 						projectId={projectStore.id}
 						name={cfg.name}
@@ -609,18 +619,19 @@
 						measure={measure?.map ?? null}
 						measureName={measure?.name}
 						{raster}
-						{pin}
+						pin={wide.current || sheetHeight ? pin : null}
 						{credits}
 						wide={wide.current}
 						padding={wide.current
 							? {
 									top: 64,
 									left: !answered ? 64 : large.current ? 358 : 334,
-									right: large.current ? 440 : 376,
+									right: aside ? 64 : large.current ? 440 : 376,
 									bottom: 140
 								}
 							: { top: 72, left: 16, right: 56, bottom: answered ? sheetHeight : 24 }}
 						{answered}
+						bare={!wide.current && answered && allWalks}
 					/>
 					<AddressLookup
 						projectId={projectStore.id}
@@ -633,6 +644,7 @@
 						bind:answered
 						bind:searching
 						bind:sheetHeight
+						bind:all={allWalks}
 					/>
 				{:else}
 					<p class="text-muted-foreground p-4 text-sm">
@@ -640,7 +652,16 @@
 					</p>
 				{/if}
 			</div>
-			{#if wide.current}
+			{#if aside}
+				<h1 class="sr-only">{cfg.name || m.project_unnamed()}</h1>
+				<div class="absolute top-3 right-3.5 z-10 max-w-72">
+					<PickerBar onclick={() => (cardBack = true)}>
+						{measure
+							? [measure.name, measure.text].filter(Boolean).join(' · ')
+							: cfg.name || m.project_unnamed()}
+					</PickerBar>
+				</div>
+			{:else if wide.current}
 				{@render profile()}
 			{:else}
 				<!-- Phone, as in Analysis: the figure on the map, which opens the others. -->
@@ -648,7 +669,7 @@
 				<!-- On its right, once there is a map, the button that opens the address search;
 					 the field and the address found go over it. -->
 				<div
-					class={['absolute top-3 left-3 z-20', !holding && mapArea ? 'right-31' : 'right-3']}
+					class={['absolute top-3 left-3 z-20', !holding && mapArea ? 'right-16.5' : 'right-3']}
 					inert={searching || answered}
 				>
 					<PickerBar onclick={() => (figuresOpen = true)}>

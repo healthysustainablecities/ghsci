@@ -22,6 +22,7 @@
 		answered = $bindable(false),
 		searching = $bindable(false),
 		sheetHeight = $bindable(0),
+		all = $bindable(false),
 		measures,
 		chosen,
 		wide,
@@ -37,6 +38,8 @@
 		searching?: boolean;
 		/** What a phone's answer takes of the foot of the map, in px, while there is one. */
 		sheetHeight?: number;
+		/** Every walk is listed, not only the first few. */
+		all?: boolean;
 		/** Every measure of every topic, in the Overview's order. */
 		measures: Measure[];
 		/** The slug of the measure on the map. */
@@ -51,7 +54,6 @@
 	let pending = $state.raw<AbortController | null>(null);
 	let result = $state.raw<AddressLookupResponse | null>(null);
 	let problem = $state('');
-	let all = $state(false);
 	let details = $state(false);
 	let field = $state<HTMLInputElement | null>(null);
 	let heading = $state<HTMLElement | null>(null);
@@ -101,6 +103,8 @@
 		problem = '';
 		pin = null;
 		answered = false;
+		// A sheet that is gone takes no room: the next one says its own height.
+		sheetHeight = 0;
 		all = false;
 		details = false;
 	}
@@ -135,7 +139,10 @@
 
 	/** An address deleted by hand goes as with the button: no pin without its address. */
 	function oninput(event: Event & { currentTarget: HTMLInputElement }): void {
-		if (event.currentTarget.value === '') clear();
+		if (event.currentTarget.value !== '') return;
+		clear();
+		// A lookup given up in the card: no field is open on a phone, should it become one.
+		if (wide) searching = false;
 	}
 
 	function onkeydown(event: KeyboardEvent): void {
@@ -242,9 +249,10 @@
 	>
 		{#if walks.length}
 			{#if wide}
-				<p class="line-clamp-1 border-b px-4 py-1.5 font-medium" title={result?.label}>
-					{result?.label}
-				</p>
+				<!-- Its padding is the box's: in the line's own, the second line shows. -->
+				<div class="border-b px-4 py-1.5">
+					<p class="line-clamp-1 font-medium" title={result?.label}>{result?.label}</p>
+				</div>
 			{/if}
 			<ul>
 				{#each shown as { row, of } (of.slug)}
@@ -364,15 +372,16 @@
 				</Button>
 			</div>
 		{:else}
-			<!-- As wide as the room the page leaves beside its own bar. -->
+			<!-- A square: the page's own bar, beside it, has the figure on the map to say. -->
 			<Button
 				bind:ref={opener}
 				variant="outline"
-				class="bg-card dark:bg-card absolute top-3 right-3 z-20 h-11.5 w-26 rounded-xl shadow-md"
+				size="icon"
+				class="bg-card dark:bg-card absolute top-3 right-3 z-20 size-11.5 rounded-xl shadow-md"
+				aria-label={m.address_search()}
 				onclick={search}
 			>
 				<Search aria-hidden="true" />
-				{m.address_search()}
 			</Button>
 		{/if}
 		{#if open}

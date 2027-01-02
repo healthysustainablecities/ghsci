@@ -993,7 +993,8 @@ test('phone: the bar takes the whole row until there is a map to search on', asy
 	expect(gap('Test City')).toBe('12px');
 	release();
 	await expect.element(opener).toBeVisible();
-	expect(gap(/65%/)).toBe('124px');
+	// The square of the search, and 8 px.
+	expect(gap(/65%/)).toBe('66px');
 });
 
 test('an answer gives the map the room the card leaves', async () => {
@@ -1043,7 +1044,19 @@ test('an answer gives the map the room the card leaves', async () => {
 	const sheet = screen.getByRole('region', { name: FOUND.label! });
 	await expect.element(sheet).toBeVisible();
 	expect(covered()).toBe(true);
+	// The map has the pin only with the room the sheet takes: it goes there once.
+	const rooms: number[] = [];
+	const seen = new MutationObserver(() => {
+		if (map.element().hasAttribute('data-pin')) rooms.push(read('data-padding').bottom);
+	});
+	seen.observe(map.element(), { attributes: true });
+	onTestFinished(() => seen.disconnect());
+	if (map.element().hasAttribute('data-pin')) rooms.push(read('data-padding').bottom);
+	await expect.element(map).toHaveAttribute('data-pin', '7.02,45.05');
 	await expect.poll(() => read('data-padding').bottom).toBe(sheet.element().clientHeight);
+	expect(rooms.every((bottom) => bottom > 24)).toBe(true);
+	// The map keeps its buttons until the whole list is open.
+	expect(read('data-bare')).toBe(false);
 	expect(read('data-padding').bottom).toBeGreaterThan(24);
 	expect(read('data-answered')).toBe(true);
 	await screen.getByRole('button', { name: 'Clear address' }).click();
@@ -1051,6 +1064,39 @@ test('an answer gives the map the room the card leaves', async () => {
 	await expect.poll(() => read('data-padding').bottom).toBe(24);
 	await expect.element(bar).toBeVisible();
 	expect(covered()).toBe(false);
+});
+
+test('between a tablet and a desk, the city card is its bar beside an answer', async () => {
+	await screenPage.viewport(900, 800);
+	onTestFinished(() => screenPage.viewport(1280, 800));
+	wirePublished('current', { results: 'current' });
+	const preview = post.getMockImplementation()!;
+	post.mockImplementation((path: string) =>
+		path.endsWith('/address-lookup')
+			? Promise.resolve({ data: FOUND, error: undefined, response: new Response() })
+			: preview(path)
+	);
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('profile-map');
+	await expect.element(map).toBeInTheDocument();
+	const read = (name: string) => JSON.parse(map.element().getAttribute(name)!);
+	const card = () => document.querySelector('#city-profile-title');
+	expect(read('data-padding').right).toBe(376);
+	expect(card()).not.toBeNull();
+	await screen.getByRole('textbox', { name: 'Search an address' }).fill('Triana 50');
+	await userEvent.keyboard('{Enter}');
+	// The map has the card's room; the page keeps its name.
+	await expect.poll(() => read('data-padding').right).toBe(64);
+	expect(card()).toBeNull();
+	await expect.element(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Test City');
+	// The bar gives the card back, for as long as the answer stands.
+	await screen.getByRole('button', { name: /65%/ }).click();
+	await expect.poll(() => read('data-padding').right).toBe(376);
+	expect(card()).not.toBeNull();
+	await screen.getByRole('button', { name: 'Clear address' }).click();
+	await screen.getByRole('textbox', { name: 'Search an address' }).fill('Triana 50');
+	await userEvent.keyboard('{Enter}');
+	await expect.poll(() => read('data-padding').right).toBe(64);
 });
 
 /** The page's notes are behind the information button. */

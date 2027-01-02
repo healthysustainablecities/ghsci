@@ -97,6 +97,17 @@ test('the browser is asked not to keep or check what is typed', async () => {
 	expect(input.hasAttribute('name')).toBe(false);
 });
 
+test('an address deleted while it is looked up leaves no field open on a phone', async () => {
+	post.mockReturnValue(new Promise(() => {}));
+	const screen = await mount();
+	await look(screen);
+	await field(screen).fill('');
+	// The window narrows to a phone's: at rest, its button.
+	await screen.rerender({ wide: false });
+	await expect.element(screen.getByRole('button', { name: 'Search', exact: true })).toBeVisible();
+	expect(field(screen).query()).toBeNull();
+});
+
 test('a second submit while one is pending sends nothing', async () => {
 	let reply!: (value: unknown) => void;
 	post.mockReturnValue(new Promise((resolve) => (reply = resolve)));
@@ -448,8 +459,24 @@ describe('phone', () => {
 		expect(sheet(screen).getByRole('button').query()).toBeNull();
 	});
 
+	test('the page is told of the whole list, and a sheet that is gone takes no room', async () => {
+		const screen = await phone();
+		const all = () => screen.getByTestId('all').element().textContent;
+		await find(screen);
+		await expect.poll(() => sheetHeight(screen)).toBeGreaterThan(0);
+		expect(all()).toBe('false');
+		await answer(screen).getByRole('button', { name: '6 more' }).click();
+		expect(all()).toBe('true');
+		await screen.getByRole('button', { name: 'Clear address' }).click();
+		expect(all()).toBe('false');
+		expect(sheetHeight(screen)).toBe(0);
+	});
+
 	test('every target is at least 44 px high', async () => {
 		const screen = await phone();
+		// A square with its icon alone: the row is the page's bar's.
+		expect(opener(screen).element().textContent.trim()).toBe('');
+		expect(opener(screen).element().getBoundingClientRect().width).toBeLessThanOrEqual(46);
 		expect(high(opener(screen))).toBeGreaterThanOrEqual(44);
 		await opener(screen).click();
 		expect(high(screen.getByRole('button', { name: 'Clear address' }))).toBeGreaterThanOrEqual(44);
