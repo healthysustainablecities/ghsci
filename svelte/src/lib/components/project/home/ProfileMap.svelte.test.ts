@@ -401,8 +401,8 @@ test('zooms to the pin, with the button of the results map back to the whole are
 	await back.click();
 	await expect.poll(() => map().getZoom(), { timeout: 10_000 }).toBeCloseTo(city);
 	expect(rasters().map(({ opacity }) => opacity)).toEqual([
-		MAP_DEFAULTS.surfaceOpacity,
-		MAP_DEFAULTS.surfaceOpacity
+		MAP_DEFAULTS.layerOpacity,
+		MAP_DEFAULTS.layerOpacity
 	]);
 	await expect.element(back).toBeVisible();
 
