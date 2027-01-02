@@ -40,7 +40,9 @@ router = APIRouter(prefix="/api/v1/projects", tags=["rasters"])
 _log = logging.getLogger(__name__)
 
 _HEADERS = {"Cache-Control": PRIVATE_IMMUTABLE}
-#: Facts by ``{project}:{key}``. A key's files never change, so a tile miss reads them
+#: Facts by ``{project}:{key}``; in the tile cache as ``raster-facts:`` since the
+#: transform follows the client's coordinates (``raster-json:`` held the lattice's).
+#: A key's files never change, so a tile miss reads them
 #: once per process, not from the cache each time. They go when a file is damaged.
 _FACTS: dict[str, RasterFacts] = {}
 _FACTS_MAX = 1024
@@ -99,7 +101,7 @@ async def _forget_facts(request: Request, project_id: UUID, key: str) -> None:
     memo = f"{project_id}:{key}"
     _FACTS.pop(memo, None)
     await anyio.to_thread.run_sync(
-        request.app.state.map_tile_cache.delete, f"raster-json:{memo}"
+        request.app.state.map_tile_cache.delete, f"raster-facts:{memo}"
     )
 
 
@@ -118,7 +120,7 @@ async def _facts(
         return facts
     payload, _ = await cached_or_produced(
         request,
-        f"raster-json:{memo}",
+        f"raster-facts:{memo}",
         lambda: _render(request, project_id, lambda: _read_facts(files)),
     )
     if not payload:

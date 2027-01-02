@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import rasterio
-from pyproj import Transformer
+from pyproj import Proj, Transformer
 from rasterio.enums import Resampling
 from rasterio.transform import Affine, from_bounds
 from rasterio.warp import reproject
@@ -433,6 +433,41 @@ def test_crs_is_a_proj_string(tmp_path: Path) -> None:
     assert facts.transform == list(_lattice())[:6]
     west, south, east, north = facts.bounds
     assert 9.9 < west < east < 10.2 and 41.9 < south < north < 42.1
+
+
+def test_a_client_finds_the_cell_under_a_point_on_a_local_datum(
+    tmp_path: Path,
+) -> None:
+    """The British grid has its own datum, which the PROJ string a client reads
+    cannot carry: read alone it puts a London point about 125 m off, a cell away
+    on a 100 m lattice. ``transform`` makes up for it, so a client that projects
+    with ``crs`` and nothing else lands on the cell the tiles draw."""
+    british, side = "EPSG:27700", 300
+    lattice = Affine(100, 0, 515_000, 0, -100, 195_000)
+    path = tmp_path / "london.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=side,
+        height=side,
+        count=1,
+        dtype="float32",
+        crs=british,
+        transform=lattice,
+    ) as dst:
+        dst.write(np.ones((1, side, side), dtype=np.float32))
+    facts = raster_facts(RasterFiles(path))
+    assert facts is not None
+
+    cols, rows = np.meshgrid(np.arange(0, side, 23), np.arange(0, side, 23))
+    lon, lat = Transformer.from_crs(british, "EPSG:4326", always_xy=True).transform(
+        *(lattice * (cols + 0.5, rows + 0.5))
+    )
+    # a client: the projection's arithmetic on the point, then the transform
+    col, row = ~Affine(*facts.transform) * Proj(facts.crs)(lon, lat)
+    assert np.abs(col - (cols + 0.5)).max() * 100 < 0.01
+    assert np.abs(row - (rows + 0.5)).max() * 100 < 0.01
 
 
 def test_untagged_float64_composite_is_nearest_at_every_zoom(tmp_path: Path) -> None:
