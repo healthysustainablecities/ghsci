@@ -124,7 +124,9 @@ LIVE_DIR="$(readlink -f "$APP_DIR/current" 2>/dev/null || true)"
 PREVIOUS="${LIVE_DIR##*/}"
 OLD_PREVIOUS_RECORD="$(cat "$APP_DIR/.previous-release" 2>/dev/null || true)"
 SWITCHING=0       # 1 from the moment the API is stopped until the new release passes
-NGINX_INSTALLED=0 # 1 while the candidate's ghsci-app.conf is on disk
+NGINX_INSTALLED=0 # 1 while a candidate nginx file is on disk
+NGINX_APP_INSTALLED=0      # 1 when that includes ghsci-app.conf
+NGINX_LIMITS_WAS_ABSENT=0  # 1 when this run put the first ghsci-limits.conf there
 NGINX_RELOADED=0  # 1 once nginx is actually serving it
 BODY=""
 # Root's own scratch folder: `deploy/` as the target's commit has it, and in
@@ -149,12 +151,26 @@ restore_nginx() {
   [ "${NGINX_INSTALLED:-0}" = 1 ] || return 0
   NGINX_INSTALLED=0
   local replaced_conf="$OWN/replaced/ghsci-app.conf"
-  if [ -f "$replaced_conf" ]; then
-    sudo install -m 0644 "$replaced_conf" "$NGINX_DIR/" \
-      || echo "  !! could not restore $NGINX_DIR/ghsci-app.conf" >&2
-  else
-    echo "  !! no previous ghsci-app.conf to restore; the candidate's stays installed" >&2
+  if [ "${NGINX_APP_INSTALLED:-0}" = 1 ]; then
+    NGINX_APP_INSTALLED=0
+    if [ -f "$replaced_conf" ]; then
+      sudo install -m 0644 "$replaced_conf" "$NGINX_DIR/" \
+        || echo "  !! could not restore $NGINX_DIR/ghsci-app.conf" >&2
+    else
+      echo "  !! no previous ghsci-app.conf to restore; the candidate's stays installed" >&2
+    fi
   fi
+  # The limits file, after the app config that names its zones. One that was
+  # there and did not change in this run is left: the restored ghsci-app.conf
+  # names its zones. Only a file this run was the first to install is deleted.
+  local limits="$NGINX_DIR/conf.d/ghsci-limits.conf"
+  if [ -f "$OWN/replaced/ghsci-limits.conf" ]; then
+    sudo install -m 0644 "$OWN/replaced/ghsci-limits.conf" "$NGINX_DIR/conf.d/" \
+      || echo "  !! could not restore $limits" >&2
+  elif [ "${NGINX_LIMITS_WAS_ABSENT:-0}" = 1 ]; then
+    sudo rm -f "$limits" || echo "  !! could not remove $limits" >&2
+  fi
+  NGINX_LIMITS_WAS_ABSENT=0
   if [ "${NGINX_RELOADED:-0}" = 1 ]; then
     { sudo nginx -t >/dev/null 2>&1 && sudo systemctl reload nginx; } \
       || echo "  !! nginx did not reload the restored config — check 'sudo nginx -t'" >&2
@@ -434,23 +450,64 @@ fi
 # frozen at the pre-hardening version, still chaining a client-supplied
 # X-Forwarded-For. So: keep the actual error, and log to journald as well as
 # stderr.
+#
+# Two files, one gate. ghsci-limits.conf (http level, in conf.d/) defines the
+# zones ghsci-app.conf names, so the pair is installed when EITHER differs and
+# checked by one `nginx -t`: the limits file first, and ghsci-app.conf only if
+# that worked, or nginx would be left with a config naming zones it lacks. A
+# release without a limits file (an older one, on a rollback to it) installs
+# ghsci-app.conf alone and leaves the installed zones where they are.
+# conf.d/ is not created here: whether nginx.conf includes it is the host's.
 NGINX_APP_CONF="$OWN/deploy/nginx/ghsci-app.conf"
-if [ -f "$NGINX_APP_CONF" ] && command -v nginx >/dev/null 2>&1 \
-  && ! cmp -s "$NGINX_APP_CONF" "$NGINX_DIR/ghsci-app.conf" 2>/dev/null; then
-  say "installing and validating the nginx app config (changed)"
-  if [ -f "$NGINX_DIR/ghsci-app.conf" ]; then cp "$NGINX_DIR/ghsci-app.conf" "$OWN/replaced/"; fi
-  if install_err="$(sudo install -m 0644 "$NGINX_APP_CONF" "$NGINX_DIR/" 2>&1)"; then
-    NGINX_INSTALLED=1
-    nginx_err="$(sudo nginx -t 2>&1)" || die "nginx rejected the new ghsci-app.conf.
-   Nothing was stopped and the previous file is put back. nginx -t said:
-$nginx_err"
-  else
-    nginx_behind="DEPLOYED NGINX CONFIG IS BEHIND THE REPO: could not install \
-$NGINX_DIR/ghsci-app.conf (${install_err:-no error text}). Fix that and re-run \
+NGINX_LIMITS_CONF="$OWN/deploy/nginx/ghsci-limits.conf"
+NGINX_LIMITS_DEST="$NGINX_DIR/conf.d/ghsci-limits.conf"
+nginx_behind() {
+  local text="DEPLOYED NGINX CONFIG IS BEHIND THE REPO: could not install \
+$1 (${2:-no error text}). Fix that and re-run \
 the deploy; until then production serves the older config."
-    echo "  !! $nginx_behind" >&2
-    if command -v logger >/dev/null 2>&1; then
-      logger -t ghsci-switch -p daemon.err "$nginx_behind" || true
+  echo "  !! $text" >&2
+  if command -v logger >/dev/null 2>&1; then
+    logger -t ghsci-switch -p daemon.err "$text" || true
+  fi
+}
+if [ -f "$NGINX_APP_CONF" ] && command -v nginx >/dev/null 2>&1; then
+  app_differs=0 limits_differ=0
+  cmp -s "$NGINX_APP_CONF" "$NGINX_DIR/ghsci-app.conf" 2>/dev/null || app_differs=1
+  if [ -f "$NGINX_LIMITS_CONF" ]; then
+    cmp -s "$NGINX_LIMITS_CONF" "$NGINX_LIMITS_DEST" 2>/dev/null || limits_differ=1
+  fi
+  if [ "$app_differs" = 1 ] || [ "$limits_differ" = 1 ]; then
+    say "installing and validating the nginx app config (changed)"
+    limits_ok=1
+    if [ "$limits_differ" = 1 ]; then
+      limits_was_absent=1
+      if [ -f "$NGINX_LIMITS_DEST" ]; then
+        cp "$NGINX_LIMITS_DEST" "$OWN/replaced/"
+        limits_was_absent=0
+      fi
+      if install_err="$(sudo install -m 0644 "$NGINX_LIMITS_CONF" "$NGINX_DIR/conf.d/" 2>&1)"; then
+        NGINX_INSTALLED=1
+        NGINX_LIMITS_WAS_ABSENT="$limits_was_absent"
+      else
+        limits_ok=0
+        nginx_behind "$NGINX_LIMITS_DEST" "$install_err"
+      fi
+    fi
+    if [ "$limits_ok" = 1 ] && [ "$app_differs" = 1 ]; then
+      if [ -f "$NGINX_DIR/ghsci-app.conf" ]; then cp "$NGINX_DIR/ghsci-app.conf" "$OWN/replaced/"; fi
+      if install_err="$(sudo install -m 0644 "$NGINX_APP_CONF" "$NGINX_DIR/" 2>&1)"; then
+        NGINX_INSTALLED=1
+        NGINX_APP_INSTALLED=1
+      else
+        nginx_behind "$NGINX_DIR/ghsci-app.conf" "$install_err"
+        # Not the limits file without the config it was written for.
+        restore_nginx
+      fi
+    fi
+    if [ "$NGINX_INSTALLED" = 1 ]; then
+      nginx_err="$(sudo nginx -t 2>&1)" || die "nginx rejected the new ghsci-app.conf or ghsci-limits.conf.
+   Nothing was stopped and the previous files are put back. nginx -t said:
+$nginx_err"
     fi
   fi
 fi
@@ -688,7 +745,7 @@ ASSET="$(grep -oE '/_app/immutable/[A-Za-z0-9./_-]+\.js' \
 # Only now does nginx pick up the config validated before the drain: a reload
 # is the one step that reaches the other sites this host serves.
 if [ "$NGINX_INSTALLED" = 1 ]; then
-  sudo systemctl reload nginx || die "nginx did not reload the new ghsci-app.conf"
+  sudo systemctl reload nginx || die "nginx did not reload the new nginx files"
   NGINX_RELOADED=1
   say "nginx reloaded"
   # Every check above asked the API directly. `nginx -t` passes a config that

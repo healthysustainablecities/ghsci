@@ -498,8 +498,9 @@ jobs:
         run: |
           "$NGINX_BIN" -V 2>&1 | grep -q -- '--with-http_gzip_static_module'
 
-      # The repo owns ONE nginx file — the app config, included from inside a
-      # vhost that certbot manages on the real host. There is therefore no vhost
+      # The repo owns the app config, included from inside a vhost that certbot
+      # manages on the real host, and ghsci-limits.conf, the request-limit zones
+      # the app config names, included at http level (conf.d/ on the box). There is therefore no vhost
       # to copy here, so synthesise the minimal one that ghsci-app.conf expects
       # to be included from. This is deliberately the smallest wrapper that can
       # exist: anything more would be testing a fiction rather than the file.
@@ -516,7 +517,7 @@ jobs:
         run: |
           W="$RUNNER_TEMP/nginx"
           mkdir -p "$W/tmp" "$W/logs"
-          cp deploy/nginx/ghsci-app.conf "$W/"
+          cp deploy/nginx/ghsci-app.conf deploy/nginx/ghsci-limits.conf "$W/"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
             -subj "/CN=ghsci.hpc4ai.unito.it" \
             -keyout "$W/ci-selfsigned.key" -out "$W/ci-selfsigned.pem" 2>/dev/null
@@ -531,6 +532,7 @@ jobs:
               fastcgi_temp_path     $W/tmp/fastcgi;
               uwsgi_temp_path       $W/tmp/uwsgi;
               scgi_temp_path        $W/tmp/scgi;
+              include $W/ghsci-limits.conf;
               server {
                   listen 127.0.0.1:8443 ssl;
                   server_name ghsci.hpc4ai.unito.it;
