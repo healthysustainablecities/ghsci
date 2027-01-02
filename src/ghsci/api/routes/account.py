@@ -3,7 +3,7 @@
 Two data-subject rights the account exercises itself, without writing to an
 administrator (21_MULTI_USER.md §9.4):
 
-- ``GET /me/export`` — what the app holds about the caller, as one JSON file:
+- ``POST /me/export`` — what the app holds about the caller, as one JSON file:
   the account record, sessions (metadata only), sign-in providers, access
   requests and invitations, and a list of their projects and uploads (names,
   sizes and dates, not the files). Nothing secret, hashed or tokenised
@@ -391,7 +391,7 @@ def _identity_export(runtime: AuthRuntime, identity: Identity) -> dict[str, Any]
     }
 
 
-@router.get("/me/export", response_model=DataExport, responses=rate_limited())
+@router.post("/me/export", response_model=DataExport, responses=rate_limited())
 async def export_my_data(request: Request, identity: CurrentUserDep) -> Response:
     """A copy of what the app holds about the caller, as a JSON download.
 

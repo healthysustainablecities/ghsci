@@ -10,6 +10,8 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The account's data export is requested with `POST /api/v1/auth/me/export` (it was `GET`). A script that downloads it needs the new method; the Preferences page already uses it.
+- Sign-in hardening: the address to return to after signing in no longer accepts a backslash or control characters, and the two short-lived sign-in cookies are tied to this host. A sign-in with Google or GitHub that is in progress during the update starts again.
 - The 3D buildings now stand over the coloured layer of a map. In Analysis they were drawn under it, so they showed only where the map had no data.
 - If a release fails after a destructive database migration, the API now stays offline across restarts and reboots until an operator intervenes. A failed recovery keeps the same restore target for the next attempt.
 - Place and address lookups answer "busy, try again" under heavy use instead of slowing the rest of the app. A place query is at most 1000 characters.

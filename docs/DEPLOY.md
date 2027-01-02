@@ -1578,7 +1578,7 @@ receive data). What only the **operator** knows comes from the
 of this deployment has not stated …" — the app never fills one in.
 
 Signed-in people download what the app holds about them and close their own
-account under Preferences → Account (`GET /api/v1/auth/me/export`,
+account under Preferences → Account (`POST /api/v1/auth/me/export`,
 `DELETE /api/v1/auth/me`; [21_MULTI_USER.md](architecture/21_MULTI_USER.md)
 §9.4).
 
