@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Address search on the Overview, five small fixes. On a phone the search button is a magnifier alone, so the name of the figure beside it has more room; an open colour key closes when an answer opens; the map goes to the address in one move; and the map's buttons step out while the whole list of walks is open. On a small tablet the city card becomes a bar beside an answer, so the map is not a strip between two cards; the bar brings the card back.
 - Deploys refuse to run on a server that has no trusted signing keys (`docs/DEPLOY.md`, "Signed deploys"), instead of deploying without checking.
 - PostgreSQL edition: with sign-in on and `GHSCI_STORAGE__RUNTIME_ROLE` left at `owner`, startup writes an error line saying that row security is not in force and how to change it. The server still starts.
 - An uploaded GeoPackage that holds a table supplied by code (a virtual table) other than its spatial index is refused, with the same message as other files the app does not accept.

@@ -32,7 +32,8 @@
 		credits = [],
 		padding,
 		wide = true,
-		answered = false
+		answered = false,
+		bare = false
 	}: {
 		projectId: string;
 		/** The city's. */
@@ -54,6 +55,8 @@
 		/** The address search has an answer over the map, which `padding` leaves room for: on a
 		 *  phone a sheet, over the legend too, as high as `padding.bottom`. */
 		answered?: boolean;
+		/** Without its buttons: a phone's answer has its whole list open over them. */
+		bare?: boolean;
 	} = $props();
 
 	const phone = new MediaQuery(PHONE_LAYOUT, false);
@@ -62,6 +65,11 @@
 	const covered = $derived(answered && !wide);
 	/** The legend's, which is under the map and not part of it. */
 	let legendHeight = $state(0);
+	/** A phone's answer covers the legend: closed, none of it shows over a short one. */
+	let legendOpen = $state(false);
+	$effect(() => {
+		if (covered) legendOpen = false;
+	});
 	const room = $derived(
 		covered && measure
 			? { ...padding, bottom: Math.max((padding.bottom ?? 0) - legendHeight, 0) }
@@ -138,7 +146,10 @@
 <div class="absolute inset-0 flex flex-col">
 	<!-- The map's credit stands over a phone's answer, as its city does. -->
 	<div
-		class="relative min-h-0 flex-1 md:absolute md:inset-0"
+		class={[
+			'relative min-h-0 flex-1 md:absolute md:inset-0',
+			bare && '[&_[data-map-controls]]:hidden'
+		]}
 		style:--map-foot={covered ? `${room.bottom}px` : undefined}
 	>
 		<DeferredComponent
@@ -168,8 +179,8 @@
 	</div>
 	{#if measure}
 		<!-- Under the map on a phone, where it would hide the city; else over its corner, and
-			 under the address search however short the map is. Under a phone's answer it stays as it
-			 is, out of reach: the map keeps its size. -->
+			 under the address search however short the map is. Under a phone's answer it is closed
+			 and out of reach. -->
 		<div
 			bind:offsetHeight={legendHeight}
 			data-testid="profile-legend"
@@ -190,6 +201,8 @@
 					scale={shown.scale}
 					{...counted}
 					layout={row ? 'row' : 'card'}
+					expanded={legendOpen}
+					onExpanded={(open) => (legendOpen = open)}
 				/>
 			{:else if row}
 				<div class="flex h-11 items-center gap-2.5">

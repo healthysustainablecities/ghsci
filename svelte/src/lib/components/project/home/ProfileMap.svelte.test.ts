@@ -471,7 +471,7 @@ for (const [name, size, open] of [
 	['the legend open on a phone', 375, true],
 	['the taller legend of a narrow window with a mouse', 700, false]
 ] as const) {
-	test(`the map keeps its size when an answer opens: ${name}`, async () => {
+	test(`an answer over the legend: ${name}`, async () => {
 		const [width, height] = [window.innerWidth, window.innerHeight];
 		onTestFinished(() => page.viewport(width, height));
 		await page.viewport(size, 812);
@@ -485,12 +485,16 @@ for (const [name, size, open] of [
 		const map = () => layer.mock.contexts[0] as MlMap;
 		await expect.poll(map, { timeout: 10_000 }).toBeTruthy();
 		const before = map().getContainer().clientHeight;
+		const was = high();
 		await screen.rerender({
 			answered: true,
 			padding: { top: 72, left: 16, right: 56, bottom: 300 }
 		});
 		await expect.element(legend).toHaveAttribute('inert');
-		expect(map().getContainer().clientHeight).toBe(before);
+		// Open, it closes: none of it shows over a short answer. The map has what it gives back.
+		if (open) await expect.poll(high).toBeLessThan(62);
+		const kept = () => before + Math.round(was - high());
+		await expect.poll(() => map().getContainer().clientHeight).toBe(kept());
 		// The map's credit stands over what the sheet takes of the map, above the legend.
 		const box = map().getContainer();
 		const corner = box.querySelector('.maplibregl-ctrl-bottom-right')!;
@@ -499,9 +503,21 @@ for (const [name, size, open] of [
 		await screen.rerender({ answered: false, padding: props.padding });
 		await expect.element(legend).not.toHaveAttribute('inert');
 		await expect.poll(lift).toBe(0);
-		expect(map().getContainer().clientHeight).toBe(before);
+		// It stays closed when the answer goes.
+		expect(map().getContainer().clientHeight).toBe(kept());
 	});
 }
+
+test("the map has no buttons while a phone's answer lists every walk", async () => {
+	const screen = await mount({ wide: false });
+	const fit = screen.getByRole('button', { name: 'Fit map to content' });
+	await expect.element(fit, { timeout: 10_000 }).toBeVisible();
+	await screen.rerender({ answered: true, bare: true });
+	// Out of the page for a screen reader too.
+	await expect.element(fit).not.toBeInTheDocument();
+	await screen.rerender({ bare: false });
+	await expect.element(fit).toBeVisible();
+});
 
 test('on a phone the map buttons stand between the top bar and the sheet, however high it is', async () => {
 	const [width, height] = [window.innerWidth, window.innerHeight];

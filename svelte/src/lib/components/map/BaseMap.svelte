@@ -418,6 +418,7 @@
 				controlsSide === 'left' ? 'left-3' : 'right-3'
 			)}
 			style:top={controlsTop === null ? undefined : `${controlsTop}px`}
+			data-map-controls
 			aria-label={m.map_controls()}
 		>
 			<div

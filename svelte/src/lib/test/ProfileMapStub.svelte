@@ -10,7 +10,8 @@
 		pin = null,
 		credits = [],
 		padding,
-		answered = false
+		answered = false,
+		bare = false
 	}: ComponentProps<typeof ProfileMap> = $props();
 </script>
 
@@ -30,4 +31,5 @@
 	data-credits={credits.length}
 	data-padding={JSON.stringify(padding)}
 	data-answered={answered}
+	data-bare={bare}
 ></div>
