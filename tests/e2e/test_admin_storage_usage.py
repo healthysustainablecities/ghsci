@@ -36,8 +36,7 @@ def admin_client(
 
 
 def _sweep(client: TestClient) -> dict:
-    """Start a sweep and wait for it. The lifespan child polls its request event
-    on a 2s tick, so this waits a little longer than that."""
+    """Start a sweep and wait for it to finish."""
 
     started = client.post(_REFRESH)
     assert started.status_code == 202, started.text
