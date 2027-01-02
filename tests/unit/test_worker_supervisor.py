@@ -19,8 +19,9 @@ from ghsci.storage.ids import RunId
 
 
 class _FakeHandle:
-    def __init__(self, run_id: RunId) -> None:
+    def __init__(self, run_id: RunId, project_id: str | None = None) -> None:
         self.run_id = run_id
+        self.project_id = project_id
         self.terminated = 0
         self.killed = 0
         self.stopped = 0
@@ -42,8 +43,9 @@ class _FakeHandle:
 
 
 class _FakeJob:
-    def __init__(self, run_id: RunId) -> None:
+    def __init__(self, run_id: RunId, project_id: str = "p") -> None:
         self.run_id = run_id
+        self.project_id = project_id
 
 
 def _make() -> tuple[WorkerSupervisor, dict[str, Any]]:
@@ -285,3 +287,36 @@ def test_in_flight_counts_an_in_process_phase_that_live_count_leaves_out() -> No
     release.set()
     thread.join(5)
     assert sup.in_flight() == 0
+
+
+@pytest.mark.unit
+def test_live_project_ids_cover_a_reservation_a_worker_and_a_finishing_one() -> None:
+    """One account may run one project at a time: admission asks which projects
+    have a worker. A reserved launch and a worker whose ``on_exit`` is still
+    starting the next phase count, or another project slips in between."""
+    seen: dict[str, frozenset[str]] = {}
+    cap: dict[str, Any] = {}
+
+    def spawn(job: Any, **kwargs: Any) -> _FakeHandle:
+        cap["on_done"] = kwargs["on_done"]
+        return _FakeHandle(job.run_id, job.project_id)
+
+    sup = WorkerSupervisor(spawn=spawn)
+    assert sup.live_project_ids() == frozenset()
+
+    with sup.reserve(RunId(uuid4()), "reserved"):
+        assert sup.live_project_ids() == {"reserved"}
+    assert sup.live_project_ids() == frozenset()
+
+    handle = sup.spawn(
+        _FakeJob(RunId(uuid4()), "working"),
+        backend=None,
+        bus=None,
+        on_exit=lambda _h: seen.update(finishing=sup.live_project_ids()),
+    )
+    assert sup.live_project_ids() == {"working"}
+
+    cap["on_done"](handle)
+
+    assert seen["finishing"] == {"working"}
+    assert sup.live_project_ids() == frozenset()
