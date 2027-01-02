@@ -128,7 +128,12 @@
 
 	function nextTarget(): string {
 		const next = page.url.searchParams.get('next');
-		return next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+		// A browser reads a backslash as a slash and drops control characters, so
+		// `/\\host` leaves the site as `//host` does.
+		// eslint-disable-next-line no-control-regex
+		return next && next.startsWith('/') && !next.startsWith('//') && !/[\\\x00-\x1f]/.test(next)
+			? next
+			: '/';
 	}
 
 	// `goto` rejects an address that matches no route, and `next` is whichever

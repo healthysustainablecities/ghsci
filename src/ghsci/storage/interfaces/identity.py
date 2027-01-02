@@ -918,7 +918,7 @@ class IdentityRepository(Protocol):
 
     # -- what an account can download about itself -----------------------
     #
-    # Read-only and per person, for `GET /auth/me/export`. Every row a list
+    # Read-only and per person, for `POST /auth/me/export`. Every row a list
     # returns is one this store still holds — revoked and spent ones included,
     # until the sweep removes them — because that is what a copy of "what the
     # app holds about me" has to show.

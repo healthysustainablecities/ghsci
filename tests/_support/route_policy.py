@@ -182,7 +182,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     # re-authentication `DELETE /me` needs checked in the handler — it depends on
     # what the account has (a password, an authenticator, or neither), which no
     # single dependency can know before the body is read.
-    ("GET", "/api/v1/auth/me/export", RoutePolicy.AUTHENTICATED),
+    ("POST", "/api/v1/auth/me/export", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/auth/me/deletion", RoutePolicy.AUTHENTICATED),
     ("DELETE", "/api/v1/auth/me", RoutePolicy.AUTHENTICATED),
     ("POST", "/api/v1/auth/invites/probe", RoutePolicy.PUBLIC),
@@ -510,6 +510,9 @@ NO_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
         # The admin router carries no router-level lease, so a POST in neither
         # maintenance set would default to SHARED and fail the structural test.
         ("POST", "/api/v1/admin/users/export"),
+        # The same for the account's own copy. POST so that the origin guard
+        # covers it: each export spends the account's hourly allowance.
+        ("POST", "/api/v1/auth/me/export"),
         # Returns before any work happens; the SWEEP takes the shared lease
         # itself, per account, so a deploy drains between accounts instead of
         # waiting out the whole walk.
