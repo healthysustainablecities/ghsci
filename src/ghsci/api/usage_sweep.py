@@ -220,19 +220,13 @@ async def _measure_with_lease(
 
 
 async def sweep_forever(app: Any, stop: asyncio.Event) -> None:
-    """The lifespan child. Races the stop event rather than parking on the
-    request event: ``TaskGroup.__aexit__`` AWAITS its children, so a task
-    blocked forever on a request that never comes would hang shutdown until
-    systemd's stop timeout kills the process — skipping the worker reap and the
-    control-plane close, and stalling every deploy.
-    """
+    """Lifespan wakes the same event on shutdown. Stop wins over queued work."""
 
     state: SweepState = app.state.usage_sweep
     while not stop.is_set():
-        try:
-            await asyncio.wait_for(state.requested.wait(), timeout=2.0)
-        except TimeoutError:
-            continue
+        await state.requested.wait()
+        if stop.is_set():
+            break
         state.requested.clear()
         try:
             await run_sweep(app, stop)
@@ -247,3 +241,8 @@ async def sweep_forever(app: Any, stop: asyncio.Event) -> None:
             state.status.error = "failed; see the server logs"
         finally:
             state.status.running = False
+
+    state.requested.clear()
+    if state.status.running:
+        state.status.running = False
+        state.status.error = "interrupted by shutdown"
