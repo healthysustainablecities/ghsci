@@ -197,17 +197,21 @@
 		const sync = () => syncBuildings(target, view === 'buildings');
 		sync();
 		target.on('style.load', sync);
-		return () => target.off('style.load', sync);
+		// A page adds its layers when its data arrives, long after the buildings: they
+		// go back on top at each change of the style.
+		const raise = () => raiseBuildings(target);
+		target.on('styledata', raise);
+		return () => {
+			target.off('style.load', sync);
+			target.off('styledata', raise);
+		};
 	});
 
-	// Another page's turn (`mapStage`) comes with another `fitKey`: the buildings go
-	// back over what it draws, and what went wrong on the page before is not said here.
+	// Another page's turn (`mapStage`) comes with another `fitKey`: what went wrong on
+	// the page before is not said here.
 	$effect(() => {
 		void fitKey;
-		const on = map;
 		failure = null;
-		// Once its layers are on the map, which svelte-maplibre-gl adds in a microtask.
-		if (on) void tick().then(() => on.style && raiseBuildings(on));
 	});
 
 	// A basemap that loads again (a style pick, a theme flip) takes its banner away.
