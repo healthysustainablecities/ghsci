@@ -11,6 +11,8 @@ Add the line on the day the build ships, not later.
 ## Unreleased
 
 - Deploys refuse to run on a server that has no trusted signing keys (`docs/DEPLOY.md`, "Signed deploys"), instead of deploying without checking.
+- The account's data export is requested with `POST /api/v1/auth/me/export` (it was `GET`). A script that downloads it needs the new method; the Preferences page already uses it.
+- Sign-in hardening: the address to return to after signing in no longer accepts a backslash or control characters, and the two short-lived sign-in cookies are tied to this host. A sign-in with Google or GitHub that is in progress during the update starts again.
 - The 3D buildings now stand over the coloured layer of a map. In Analysis they were drawn under it, so they showed only where the map had no data.
 - Place and address lookups answer "busy, try again" under heavy use instead of slowing the rest of the app. A place query is at most 1000 characters.
 - Maps open on their 3D buildings, and the layers that paint the whole city are 75 % opaque (85 % before), on the Overview too, where they were fully opaque. An opacity already chosen on a device stays, and the view chosen in the map's menu now stays on the device too. An address found on a tilted Overview map is now in the middle of the free part of the map.

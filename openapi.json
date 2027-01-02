@@ -1118,7 +1118,7 @@
       }
     },
     "/api/v1/auth/me/export": {
-      "get": {
+      "post": {
         "tags": [
           "auth"
         ],
@@ -1146,6 +1146,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

@@ -63,6 +63,17 @@ test('a not_approved refusal explains itself and offers Try again to the same pr
 		.toHaveAttribute('href', '/api/v1/auth/oauth/google/start?next=%2F');
 });
 
+test('a `next` with a backslash or a control character is not followed', async () => {
+	for (const next of ['/%5Cevil.com', '/%09/evil.com', '//evil.com']) {
+		current.url = new URL(`http://localhost/login?error=not_approved&provider=google&next=${next}`);
+		const screen = await render(LoginPage);
+		await expect
+			.element(screen.getByRole('link', { name: 'Try again' }))
+			.toHaveAttribute('href', '/api/v1/auth/oauth/google/start?next=%2F');
+		await screen.unmount();
+	}
+});
+
 test('an unrecognised provider gets the message but no Try again link', async () => {
 	current.url = new URL('http://localhost/login?error=not_approved&provider=evil');
 	const screen = await render(LoginPage);
