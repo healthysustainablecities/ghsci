@@ -458,7 +458,7 @@ def launch_run(
             handoff = _project_handoff(context, project_id)
             spawned = False
             try:
-                with supervisor.reserve(job.run_id):
+                with supervisor.reserve(job.run_id, str(job.project_id)):
                     # Release any cached project-DB handle so the worker can open
                     # the project DB read-write exclusively (single-writer/file).
                     backend.close_project_backend(project_id)

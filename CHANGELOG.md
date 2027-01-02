@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A member's projects take turns on the server: a second project waits, and says so, while the first is preparing data or computing indicators. Reports are not held.
 - Place and address lookups answer "busy, try again" under heavy use instead of slowing the rest of the app. A place query is at most 1000 characters.
 - Maps open on their 3D buildings, and the layers that paint the whole city are 75 % opaque (85 % before), on the Overview too, where they were fully opaque. An opacity already chosen on a device stays, and the view chosen in the map's menu now stays on the device too. An address found on a tilted Overview map is now in the middle of the free part of the map.
 - Pointing at a grid map now reads the square under the pointer when the grid is in a national projection with its own datum. It read a neighbouring square: the pointer was placed about 125 m off in the British National Grid (EPSG:27700) at London, 116 m in the Dutch grid (EPSG:28992). Grids in a UTM zone were not affected. No project needs a new run.

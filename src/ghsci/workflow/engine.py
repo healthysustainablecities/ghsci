@@ -23,6 +23,8 @@ Two claims, at different levels, doing different jobs:
 from __future__ import annotations
 
 import logging
+import threading
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -121,14 +123,22 @@ PhasePublishFn = Callable[[WorkflowRunRow, PhaseRunRow], None]
 # and must not queue behind other projects' workers. Consulted BEFORE a phase
 # is promoted to ``ready``, so a declined phase stays ``pending`` and is retried
 # by the reconciliation sweep — queued, not failed, and no thread parked waiting.
-AdmitPhaseFn = Callable[[str], bool]
+#
+# Arguments: the phase key, the workflow's project id, and the ids of projects
+# this engine is launching a phase for right now. A launch is not yet a worker
+# the supervisor can count, so without the last one two projects started in the
+# same instant would each be admitted as if the other did not exist.
+AdmitPhaseFn = Callable[[str, str, frozenset[str]], bool]
 # Why the box declined, in words a person can act on ("3.2 GB free, each apply
 # worker is budgeted 40.0 GB"). Consulted ONLY when ``admit`` says no, so the
-# cost of composing it never lands on the admitting path.
-AdmitReasonFn = Callable[[], str]
+# cost of composing it never lands on the admitting path. Given what ``admit``
+# was given, so that it explains the same refusal.
+AdmitReasonFn = Callable[[str, str, frozenset[str]], str]
 
 
-def _always_admit(_phase_key: str) -> bool:
+def _always_admit(
+    _phase_key: str, _project_id: str, _launching: frozenset[str]
+) -> bool:
     return True
 
 
@@ -154,6 +164,11 @@ class WorkflowExecutionEngine:
         self._launch = launch
         self._admit = admit if admit is not None else _always_admit
         self._admit_reason = admit_reason
+        self._launching: Counter[str] = Counter()
+        """Project ids with a launch in progress: admitted, not yet handed over
+        to the supervisor. Guarded by ``_admit_lock``, which is held only while
+        ``admit`` is asked: never across a launch or a publication."""
+        self._admit_lock = threading.Lock()
         self._deferrals_reported: set[tuple[str, str]] = set()
         """(phase id, reason) already announced this boot. A deferred phase is
         retried on every sweep, and an unbounded warning per retry would bury
@@ -240,46 +255,53 @@ class WorkflowExecutionEngine:
             if len(ready) != 1:
                 return False
             phase = ready[0]
-            if not self._admit(phase.phase_key):
+            admitted, _ = self._ask_admit(
+                phase.phase_key, workflow.project_id, count_in=True
+            )
+            if not admitted:
                 # At the ceiling. Checked before the attempt counter is
                 # incremented, so a phase waiting for capacity does not spend
                 # its three durable relaunches queueing.
                 return False
-            attempts = self._workflows.increment_relaunch_attempts(phase.id)
-            if attempts > MAX_RELAUNCH_ATTEMPTS:
-                _log.error(
-                    "phase %s could not get an executor after %d relaunches",
-                    phase.phase_key,
-                    attempts - 1,
-                )
-                self._workflows.complete_phase(
-                    phase.id,
-                    status="failed",
-                    now=self._now(),
-                    error=(
-                        f"no executor could be started after {attempts - 1} relaunches"
-                    ),
-                )
-                self._advance_claimed(workflow.id)
-                return False
-            self._launched_phase_ids.add(phase.id)
             try:
-                self._launch(LaunchRequest(workflow=workflow, phase=phase))
-            except Exception as exc:
-                # A failed recovery spawn must not abort startup or leave a
-                # durably-ready phase with no executor. Settle it exactly like
-                # the ordinary launch path, then let the engine close the
-                # workflow from stored state.
-                _log.exception("relaunching phase %s failed", phase.phase_key)
-                self._workflows.complete_phase(
-                    phase.id,
-                    status="failed",
-                    now=self._now(),
-                    error=f"relaunch failed: {type(exc).__name__}: {exc}",
-                )
-                self._advance_claimed(workflow.id)
-                return False
-            return True
+                return self._relaunch_admitted(workflow, phase)
+            finally:
+                self._launch_over(workflow.project_id)
+
+    def _relaunch_admitted(self, workflow: WorkflowRunRow, phase: PhaseRunRow) -> bool:
+        attempts = self._workflows.increment_relaunch_attempts(phase.id)
+        if attempts > MAX_RELAUNCH_ATTEMPTS:
+            _log.error(
+                "phase %s could not get an executor after %d relaunches",
+                phase.phase_key,
+                attempts - 1,
+            )
+            self._workflows.complete_phase(
+                phase.id,
+                status="failed",
+                now=self._now(),
+                error=(f"no executor could be started after {attempts - 1} relaunches"),
+            )
+            self._advance_claimed(workflow.id)
+            return False
+        self._launched_phase_ids.add(phase.id)
+        try:
+            self._launch(LaunchRequest(workflow=workflow, phase=phase))
+        except Exception as exc:
+            # A failed recovery spawn must not abort startup or leave a
+            # durably-ready phase with no executor. Settle it exactly like
+            # the ordinary launch path, then let the engine close the
+            # workflow from stored state.
+            _log.exception("relaunching phase %s failed", phase.phase_key)
+            self._workflows.complete_phase(
+                phase.id,
+                status="failed",
+                now=self._now(),
+                error=f"relaunch failed: {type(exc).__name__}: {exc}",
+            )
+            self._advance_claimed(workflow.id)
+            return False
+        return True
 
     def has_launched(self, phase_run_id: str) -> bool:
         """Whether this boot handed ``phase_run_id`` to a launcher."""
@@ -593,7 +615,29 @@ class WorkflowExecutionEngine:
                 return phase
         return None
 
-    def _resolve_admit_reason(self) -> str:
+    def _ask_admit(
+        self, phase_key: str, project_id: str, *, count_in: bool
+    ) -> tuple[bool, frozenset[str]]:
+        """Ask ``admit``; with ``count_in``, an admitted project is recorded as
+        launching in the same step, and the caller owes :meth:`_launch_over`.
+
+        Also returns the launching set ``admit`` saw, for the reason."""
+        with self._admit_lock:
+            launching = frozenset(self._launching)
+            admitted = self._admit(phase_key, project_id, launching)
+            if admitted and count_in:
+                self._launching[project_id] += 1
+        return admitted, launching
+
+    def _launch_over(self, project_id: str) -> None:
+        with self._admit_lock:
+            self._launching[project_id] -= 1
+            if self._launching[project_id] <= 0:
+                del self._launching[project_id]
+
+    def _resolve_admit_reason(
+        self, phase_key: str, project_id: str, launching: frozenset[str]
+    ) -> str:
         """The configured admission reason, or a usable stand-in.
 
         Shared by the deferral log and by ``capacity_block_reason`` so an
@@ -603,15 +647,18 @@ class WorkflowExecutionEngine:
         """
         try:
             return (
-                self._admit_reason()
+                self._admit_reason(phase_key, project_id, launching)
                 if self._admit_reason is not None
                 else "the apply concurrency ceiling is reached"
             )
         except Exception:  # noqa: BLE001 - a broken reason must not break waiting
             return "capacity unavailable (reason unavailable)"
 
-    def capacity_block_reason(self, phases: list[PhaseRunRow]) -> str | None:
-        """Why this workflow's next phase cannot start right now, or ``None``.
+    def capacity_block_reason(
+        self, project_id: str, phases: list[PhaseRunRow]
+    ) -> str | None:
+        """Why the next phase of this project's workflow cannot start right
+        now, or ``None``.
 
         Asks only about the phase the engine would start next, and only when
         nothing is in flight. A phase queued behind a running one is waiting
@@ -629,11 +676,19 @@ class WorkflowExecutionEngine:
         if any(p.status in _IN_FLIGHT for p in phases):
             return None
         nxt = self._next_pending_phase(phases)
-        if nxt is None or self._admit(nxt.phase_key):
+        if nxt is None:
             return None
-        return self._resolve_admit_reason()
+        admitted, launching = self._ask_admit(nxt.phase_key, project_id, count_in=False)
+        if admitted:
+            return None
+        return self._resolve_admit_reason(nxt.phase_key, project_id, launching)
 
-    def _report_deferral(self, workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
+    def _report_deferral(
+        self,
+        workflow: WorkflowRunRow,
+        phase: PhaseRunRow,
+        launching: frozenset[str],
+    ) -> None:
         """Announce a capacity deferral once per (phase, reason) per boot.
 
         The warning is what someone reading the server log sees; a client
@@ -641,7 +696,9 @@ class WorkflowExecutionEngine:
         fatal — a phase that could not describe why it is waiting is still a
         phase that is waiting.
         """
-        reason = self._resolve_admit_reason()
+        reason = self._resolve_admit_reason(
+            phase.phase_key, workflow.project_id, launching
+        )
         key = (phase.id, reason)
         if key in self._deferrals_reported:
             return
@@ -675,7 +732,10 @@ class WorkflowExecutionEngine:
             self._advance_claimed(workflow.id)
             return
 
-        if not self._admit(phase.phase_key):
+        admitted, launching = self._ask_admit(
+            phase.phase_key, workflow.project_id, count_in=True
+        )
+        if not admitted:
             # The box cannot carry another apply worker. Leave the phase
             # exactly as it is — pending, workflow status untouched — and let
             # the reconciliation sweep promote it when a slot frees.
@@ -690,9 +750,14 @@ class WorkflowExecutionEngine:
             # under one worker's scratch budget refused every promotion for
             # hours and reported nothing (measured: 39.9 GB free against a
             # 40 GB budget => capacity 0).
-            self._report_deferral(workflow, phase)
+            self._report_deferral(workflow, phase, launching)
             return
+        try:
+            self._launch_admitted(workflow, phase)
+        finally:
+            self._launch_over(workflow.project_id)
 
+    def _launch_admitted(self, workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
         if not self._workflows.set_phase_ready(phase.id):
             # A cancel arrived since this pass read the workflow: publishing can
             # wait minutes for the project database. Settle it here. Otherwise
