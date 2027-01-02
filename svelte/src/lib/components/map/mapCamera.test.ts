@@ -16,9 +16,9 @@ describe('mapCamera', () => {
 		expect(bboxKey([1, 2, 1, 4], 'project-a')).toBeNull();
 	});
 
-	it('fits valid bounds with shared defaults and overrides', () => {
+	it('fits valid bounds with shared defaults and overrides, at the bearing the map has', () => {
 		const fitBounds = vi.fn();
-		const fitted = fitMapToBbox({ fitBounds } as never, [1, 2, 3, 4], {
+		const fitted = fitMapToBbox({ fitBounds, getBearing: () => -17 } as never, [1, 2, 3, 4], {
 			maxZoom: 12,
 			duration: 250
 		});
@@ -29,7 +29,7 @@ describe('mapCamera', () => {
 				[1, 2],
 				[3, 4]
 			],
-			{ padding: 40, maxZoom: 12, animate: false, duration: 250 }
+			{ padding: 40, maxZoom: 12, animate: false, bearing: -17, duration: 250 }
 		);
 	});
 

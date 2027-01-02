@@ -20,6 +20,7 @@ import type {
 	ResolvedLayerStyle
 } from './paint';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
+import { MAP_DEFAULTS } from '#lib/components/map/mapDefaults.js';
 import { fmt, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
 import * as m from '#lib/paraglide/messages.js';
 import { formatHeadline, formatNumber } from '#lib/utils.js';
@@ -71,6 +72,9 @@ const PUB_ACCESS = {
 };
 
 /** Ordered by z_index (= the layer-panel order). */
+/** A layer that paints the whole city: the map default, unless the reader set its own. */
+const SURFACE_OPACITY = MAP_DEFAULTS.surfaceOpacity;
+
 export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	{
 		id: 'region',
@@ -88,7 +92,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			]
 		}
 	},
-	// Population is one attribute of the grid, drawn as a value raster: near-opaque, as
+	// Population is one attribute of the grid, drawn as a value raster, as opaque as
 	// every surface is (`SURFACE_OPACITY`). Its card is `rasterTooltip`.
 	{
 		id: 'population',
@@ -97,7 +101,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		},
 		renderAs: 'fill',
 		size: 1,
-		opacity: 0.85
+		opacity: SURFACE_OPACITY
 	},
 	{
 		id: 'open_space',
@@ -176,7 +180,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		},
 		renderAs: 'fill',
 		size: 1,
-		opacity: 0.85
+		opacity: SURFACE_OPACITY
 	}
 ];
 
@@ -197,9 +201,6 @@ export const tooltipFor = (layer: LayerManifestEntry): TooltipDescriptor | null 
  *  undefined. */
 const FALLBACK_SIZE = 2;
 const FALLBACK_OPACITY = 1;
-/** A layer that paints the whole city: near-opaque, as a low opacity would wash its
- *  colour ramp out. */
-const SURFACE_OPACITY = 0.85;
 
 /** Merge a layer's sparse override over its catalog default into a full style.
  *

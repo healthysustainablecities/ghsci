@@ -3,6 +3,8 @@
 // offers the same three views and behaves the same way.
 import type { Map as MlMap } from 'maplibre-gl';
 import * as m from '#lib/paraglide/messages.js';
+import { readJson, writeJson } from '#lib/stores/_localStore.js';
+import { MAP_DEFAULTS } from './mapDefaults';
 
 export type MapView = 'flat' | 'tilted' | 'buildings';
 
@@ -27,6 +29,15 @@ export const MAP_VIEWS: { value: MapView; label: string }[] = [
 		}
 	}
 ];
+
+const VIEW_KEY = 'ghsci_map_view';
+
+/** The view the reader last chose on this device, else `MAP_DEFAULTS`'s. */
+export function savedMapView(): MapView {
+	const saved = readJson<unknown>(VIEW_KEY, null);
+	return MAP_VIEWS.find((option) => option.value === saved)?.value ?? MAP_DEFAULTS.view;
+}
+export const saveMapView = (view: MapView): void => writeJson(VIEW_KEY, view);
 
 const BUILDINGS = 'map-view-buildings';
 

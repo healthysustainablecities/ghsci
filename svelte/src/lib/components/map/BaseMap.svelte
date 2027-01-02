@@ -37,6 +37,8 @@
 		MAP_VIEWS,
 		syncBuildings,
 		raiseBuildings,
+		savedMapView,
+		saveMapView,
 		viewCamera,
 		type MapView
 	} from './mapView';
@@ -175,15 +177,19 @@
 	});
 	$effect(() => () => camera.dispose());
 
-	// The view the user picked (session-local, like the basemap). Without the view
+	// The view the user picked, kept on the device; `MAP_DEFAULTS`'s until they pick. Without the view
 	// control the map is flat, whatever was picked, and eases back when it goes off.
-	let chosenView = $state<MapView>('flat');
+	let chosenView = $state<MapView>(savedMapView());
 	const view = $derived(viewControl ? chosenView : 'flat');
-	let appliedView: MapView = 'flat';
+	let appliedView: MapView | null = null;
 	$effect(() => {
 		if (!map) return;
 		const target = map;
-		if (view !== appliedView) {
+		if (appliedView === null) {
+			// A new map is in its view at once: a first fit would stop an eased move.
+			appliedView = view;
+			target.jumpTo(viewCamera(view));
+		} else if (view !== appliedView) {
 			appliedView = view;
 			applyMapView(target, view);
 		}
@@ -452,11 +458,8 @@
 								<DropdownMenu.Separator />
 							{/if}
 							{#if viewControl}
-								{@render choice(
-									m.map_view(),
-									chosenView,
-									MAP_VIEWS,
-									(picked) => (chosenView = picked as MapView)
+								{@render choice(m.map_view(), chosenView, MAP_VIEWS, (picked) =>
+									saveMapView((chosenView = picked as MapView))
 								)}
 							{/if}
 							{#if viewControl && showStyleControl}

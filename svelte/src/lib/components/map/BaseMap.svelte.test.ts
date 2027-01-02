@@ -25,7 +25,10 @@ import BaseMap from './BaseMap.svelte';
 import BaseMapHarness from './BaseMapHarness.svelte';
 
 let target: HTMLDivElement | undefined;
-afterEach(() => target?.remove());
+afterEach(() => {
+	target?.remove();
+	localStorage.removeItem('ghsci_map_view');
+});
 
 async function mount(props: { viewControl?: boolean }) {
 	target = document.createElement('div');
@@ -53,6 +56,28 @@ test('the menu offers the three views and the basemap', async () => {
 	await expect
 		.element(page.getByRole('group', { name: 'Basemap', exact: true }).first())
 		.toBeVisible();
+});
+
+test('a map opens on its 3D buildings', async () => {
+	const { getMap } = await mount({});
+	const map = await getMap();
+	await vi.waitUntil(() => Math.round(map.getPitch()) === 60, { timeout: 10_000 });
+	await page.getByRole('button', { name: 'Map display' }).click();
+	await expect
+		.element(page.getByRole('menuitemradio', { name: '3D buildings' }))
+		.toHaveAttribute('aria-checked', 'true');
+});
+
+test('a view chosen on this device is the one the next map opens in', async () => {
+	const first = await mount({});
+	await first.getMap();
+	await page.getByRole('button', { name: 'Map display' }).click();
+	await page.getByRole('menuitemradio', { name: '2D' }).click();
+	expect(localStorage.getItem('ghsci_map_view')).toBe('"flat"');
+	target?.remove();
+
+	const map = await (await mount({})).getMap();
+	expect(map.getPitch()).toBe(0);
 });
 
 test('choosing Tilted tilts the map', async () => {
