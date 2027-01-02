@@ -13,6 +13,7 @@ a fake repository would agree with whatever the engine believed about the rows.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,7 +49,9 @@ class _Capacity:
         self.live = 0
         self.asked: list[str] = []
 
-    def __call__(self, phase_key: str) -> bool:
+    def __call__(
+        self, phase_key: str, _project_id: str, _launching: frozenset[str]
+    ) -> bool:
         self.asked.append(phase_key)
         return self.live < self.limit
 
@@ -251,7 +254,7 @@ def test_a_queued_phase_says_why_it_is_waiting(
         plane,
         capacity,
         launcher,
-        lambda: "not enough free disk: 39.9 GB free, worker needs 40.0 GB",
+        lambda *_: "not enough free disk: 39.9 GB free, worker needs 40.0 GB",
     )
     capacity.live = capacity.limit
     workflow_id, phase_id = _workflow_with_phase(plane)
@@ -293,7 +296,7 @@ def test_a_reason_provider_that_raises_still_leaves_a_message(
     assert plane.workflow.get_phase(phase_id).status == "pending"
     # A polling client gets the same answer, not an error.
     assert (
-        engine.capacity_block_reason([_phase(DATA, "pending", 100)])
+        engine.capacity_block_reason("p", [_phase(DATA, "pending", 100)])
         == "capacity unavailable (reason unavailable)"
     )
 
@@ -324,9 +327,9 @@ def test_capacity_block_reason_is_none_while_a_worker_would_fit(
     """No block, no message. A client asks this on every poll, so answering
     with a reason when nothing is actually waiting would park a permanent
     'waiting for capacity' notice on a perfectly healthy run."""
-    engine = _engine_with(plane, capacity, launcher, lambda: "should not be asked")
+    engine = _engine_with(plane, capacity, launcher, lambda *_: "should not be asked")
 
-    assert engine.capacity_block_reason([_phase(DATA, "pending", 100)]) is None
+    assert engine.capacity_block_reason("p", [_phase(DATA, "pending", 100)]) is None
 
 
 def test_a_phase_queued_behind_a_running_one_is_not_waiting_for_capacity(
@@ -335,7 +338,7 @@ def test_a_phase_queued_behind_a_running_one_is_not_waiting_for_capacity(
     """Indicators running, report pending, box full: the report is waiting its
     turn, not for a slot. Asking the box anyway put "Waiting for capacity" over
     a healthy run whenever another project held the other worker slot."""
-    engine = _engine_with(plane, capacity, launcher, lambda: "should not be asked")
+    engine = _engine_with(plane, capacity, launcher, lambda *_: "should not be asked")
     capacity.live = capacity.limit
 
     phases = [
@@ -344,14 +347,14 @@ def test_a_phase_queued_behind_a_running_one_is_not_waiting_for_capacity(
         _phase(REPORT, "pending", 300),
     ]
 
-    assert engine.capacity_block_reason(phases) is None
+    assert engine.capacity_block_reason("p", phases) is None
     assert capacity.asked == []
 
 
 def test_capacity_block_reason_asks_about_the_next_phase(
     plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
 ) -> None:
-    engine = _engine_with(plane, capacity, launcher, lambda: "full")
+    engine = _engine_with(plane, capacity, launcher, lambda *_: "full")
     capacity.live = capacity.limit
 
     phases = [
@@ -360,7 +363,7 @@ def test_capacity_block_reason_asks_about_the_next_phase(
         _phase(INDICATORS, "pending", 200),
     ]
 
-    assert engine.capacity_block_reason(phases) == "full"
+    assert engine.capacity_block_reason("p", phases) == "full"
     assert capacity.asked == [INDICATORS]
 
 
@@ -387,8 +390,8 @@ def test_production_admission_never_holds_the_report_phase(tmp_path: Path) -> No
     app.state.worker_supervisor._spawning = 1  # noqa: SLF001
     engine = app.state.workflow_engine
 
-    assert engine.capacity_block_reason([_phase(REPORT, "pending", 300)]) is None
-    assert engine.capacity_block_reason([_phase(DATA, "pending", 100)]) is not None
+    assert engine.capacity_block_reason("p", [_phase(REPORT, "pending", 300)]) is None
+    assert engine.capacity_block_reason("p", [_phase(DATA, "pending", 100)]) is not None
 
 
 def test_a_deploy_draining_holds_every_next_phase_and_says_so(tmp_path: Path) -> None:
@@ -414,13 +417,13 @@ def test_a_deploy_draining_holds_every_next_phase_and_says_so(tmp_path: Path) ->
     engine = app.state.workflow_engine
     report = [_phase(REPORT, "pending", 300)]
 
-    assert engine.capacity_block_reason(report) is None
+    assert engine.capacity_block_reason("p", report) is None
     marker.touch()
-    reason = engine.capacity_block_reason(report)
+    reason = engine.capacity_block_reason("p", report)
     assert reason is not None and "update" in reason
-    assert engine.capacity_block_reason([_phase(DATA, "pending", 100)]) == reason
+    assert engine.capacity_block_reason("p", [_phase(DATA, "pending", 100)]) == reason
     marker.unlink()
-    assert engine.capacity_block_reason(report) is None
+    assert engine.capacity_block_reason("p", report) is None
 
 
 def test_capacity_block_reason_without_a_provider_still_names_the_ceiling(
@@ -432,6 +435,214 @@ def test_capacity_block_reason_without_a_provider_still_names_the_ceiling(
     capacity.live = capacity.limit
 
     assert (
-        engine.capacity_block_reason([_phase(DATA, "pending", 100)])
+        engine.capacity_block_reason("p", [_phase(DATA, "pending", 100)])
         == "the apply concurrency ceiling is reached"
     )
+
+
+# --- One account, one project at a time ------------------------------------
+
+
+class _OneAtATime:
+    """Refuses a project while another one is launching or was launched."""
+
+    def __init__(self) -> None:
+        self.launched: set[str] = set()
+        self.saw: list[frozenset[str]] = []
+
+    def __call__(
+        self, _phase_key: str, project_id: str, launching: frozenset[str]
+    ) -> bool:
+        self.saw.append(launching)
+        return not ((self.launched | launching) - {project_id})
+
+
+def _engine_for(
+    plane: SqliteControlPlane, admit: Any, launch: Any
+) -> WorkflowExecutionEngine:
+    return WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        launch=launch,
+        boot_id="boot-1",
+        outputs=plane.phase_output,
+        admit=admit,
+        now=lambda: NOW,
+    )
+
+
+def test_two_projects_started_on_two_threads_do_not_both_pass(
+    plane: SqliteControlPlane,
+) -> None:
+    """A launch is not yet a worker the supervisor counts. Admission and
+    "this project is launching" are one step, so the second thread sees the
+    first."""
+    admit = _OneAtATime()
+    started: list[str] = []
+    go = threading.Barrier(2)
+
+    def launch(request: LaunchRequest) -> None:
+        started.append(request.workflow.project_id)
+        admit.launched.add(request.workflow.project_id)
+
+    engine = _engine_for(plane, admit, launch)
+    ids = [_workflow_with_phase(plane)[0] for _ in range(2)]
+
+    def run(workflow_id: str) -> None:
+        go.wait(5)
+        engine.advance(workflow_id)
+
+    threads = [threading.Thread(target=run, args=(wid,)) for wid in ids]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+
+    assert len(started) == 1
+
+
+def test_a_project_is_not_counted_as_launching_after_a_failed_launch(
+    plane: SqliteControlPlane,
+) -> None:
+    admit = _OneAtATime()
+
+    def launch(request: LaunchRequest) -> None:
+        raise RuntimeError("no worker")
+
+    engine = _engine_for(plane, admit, launch)
+    first, _ = _workflow_with_phase(plane)
+    second, _ = _workflow_with_phase(plane)
+
+    engine.advance(first)
+    engine.advance(second)
+
+    assert admit.saw[-1] == frozenset()
+
+
+def test_asking_why_a_phase_waits_while_another_launches_sees_the_launch(
+    plane: SqliteControlPlane,
+) -> None:
+    """The status route asks from a request thread while launches go on. It is
+    answered from the same picture, and the lock is not held across a launch."""
+    admit = _OneAtATime()
+    answers: list[str | None] = []
+
+    def launch(request: LaunchRequest) -> None:
+        answers.append(
+            engine.capacity_block_reason("other", [_phase(DATA, "pending", 100)])
+        )
+
+    engine = _engine_for(plane, admit, launch)
+    workflow_id, _ = _workflow_with_phase(plane)
+    project_id = plane.workflow.get_workflow(workflow_id).project_id  # type: ignore[union-attr]
+
+    engine.advance(workflow_id)
+
+    assert answers == ["the apply concurrency ceiling is reached"]
+    assert admit.saw[-1] == {project_id}
+    assert engine.capacity_block_reason("other", [_phase(DATA, "pending", 100)]) is None
+
+
+def _production_app(tmp_path: Path) -> Any:
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings.deployment import DeploymentConfig
+
+    return create_app_from_deployment(
+        DeploymentConfig.model_validate(
+            {
+                # Room for three workers on any machine the tests run on.
+                "executor": {
+                    "max_concurrent_applies": 3,
+                    "worker_memory_limit_bytes": 0,
+                    "worker_scratch_limit_bytes": 0,
+                    "host_memory_reserve_bytes": 0,
+                },
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "uploads_dir": str(tmp_path / "u"),
+                },
+            }
+        )
+    )
+
+
+def _owned_project(app: Any, owner_id: str | None) -> str:
+    project_id = str(uuid4())
+    app.state.control_plane.project_config.save_draft(
+        project_id,
+        name="P",
+        codename=f"p{project_id[:8]}",
+        config={},
+        create_if_absent=True,
+        owner_id=owner_id,
+    )
+    return project_id
+
+
+def _running(app: Any, project_id: str) -> Any:
+    from ghsci.storage.ids import RunId
+
+    return app.state.worker_supervisor.reserve(RunId(uuid4()), project_id)
+
+
+def _waits(app: Any, project_id: str, phase_key: str = DATA) -> str | None:
+    reason: str | None = app.state.workflow_engine.capacity_block_reason(
+        project_id, [_phase(phase_key, "pending", 100)]
+    )
+    return reason
+
+
+def test_a_second_project_of_the_same_owner_waits(tmp_path: Path) -> None:
+    """One account cannot take every worker slot. Built through
+    ``create_app_from_deployment`` so the check covers the wiring."""
+    app = _production_app(tmp_path)
+    first, second = _owned_project(app, "ann"), _owned_project(app, "ann")
+    other = _owned_project(app, "bob")
+
+    assert _waits(app, second) is None
+    with _running(app, first):
+        reason = _waits(app, second)
+        assert reason is not None and "another of your projects" in reason
+        assert _waits(app, other) is None
+        # Its own next phase, and a report, are never held by it.
+        assert _waits(app, first, INDICATORS) is None
+        assert _waits(app, second, REPORT) is None
+    assert _waits(app, second) is None
+
+
+def test_projects_without_an_owner_have_no_owner_limit(tmp_path: Path) -> None:
+    app = _production_app(tmp_path)
+    first, second = _owned_project(app, None), _owned_project(app, None)
+
+    with _running(app, first):
+        assert _waits(app, second) is None
+
+
+def test_a_running_project_being_deleted_still_counts_and_breaks_nobody(
+    tmp_path: Path,
+) -> None:
+    """A deletion parks behind a running workflow, and hides the project from
+    the ordinary read meanwhile. Its worker still counts for its owner, and
+    nobody else's admission fails over it."""
+    from ghsci.storage.interfaces.deletion import ProjectDeletionOperation
+
+    app = _production_app(tmp_path)
+    first, second = _owned_project(app, "ann"), _owned_project(app, "ann")
+    other = _owned_project(app, "bob")
+    app.state.control_plane.project_deletion.start_deletion(
+        ProjectDeletionOperation(
+            id=str(uuid4()),
+            project_id=first,
+            idempotency_key=f"project-deletion:{first}",
+            requested_by=None,
+            created_at=NOW,
+            updated_at=NOW,
+        )
+    )
+
+    with _running(app, first):
+        assert _waits(app, second) is not None
+        assert _waits(app, other) is None
+        assert _waits(app, first) is None

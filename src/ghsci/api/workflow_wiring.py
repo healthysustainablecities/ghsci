@@ -39,6 +39,7 @@ from ghsci.storage.errors import ProjectDbUnavailableError
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.incident import IncidentWrite
+from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.workflow import PhaseOutputRow
 from ghsci.storage.manager import StorageManager
 from ghsci.storage.project_lifecycle import ProjectLifecycle
@@ -47,6 +48,11 @@ from ghsci.storage.sqlite.auth_store import AuthStore
 # The composition root's logger name, kept from before this module was split
 # out of ``ghsci.api.app`` so operators' log filters keep matching.
 _log = logging.getLogger("ghsci.api.app")
+
+# Projects of one account that may have an apply worker at the same time. A
+# constant, not a setting: the box has few slots, and one account must not hold
+# them all.
+_APPLIES_PER_OWNER = 1
 
 _DESCRIBE_POLICY = RetryPolicy(
     max_attempts=3, initial_delay_seconds=0.2, maximum_delay_seconds=1.0
@@ -192,7 +198,36 @@ def install_workflow(
         ),
     )
 
-    def _admit_phase(phase_key: str) -> bool:
+    def _owner_is_busy(project_id: str, launching: frozenset[str]) -> bool:
+        """Whether this project's owner already has ``_APPLIES_PER_OWNER`` other
+        projects with a worker or a launch in progress.
+
+        Stateless: the owner's projects are read each time, with the ones that
+        are hidden (a deletion in progress, a snapshot's re-run) included, since
+        their workers count too. Without sign-in there is no owner, so no limit.
+        """
+        busy = (app.state.worker_supervisor.live_project_ids() | launching) - {
+            project_id
+        }
+        if not busy:
+            return False
+        projects = control_plane.project_config
+        try:
+            owner_id = projects.get_project(ProjectId(UUID(project_id))).owner_id
+        except UnknownProjectError:
+            # Being deleted: its workflow is settled by the deletion, not here.
+            return False
+        if owner_id is None:
+            return False
+        mine = {
+            str(record.id)
+            for record in projects.list_projects_for_owner(owner_id, visible=False)
+        }
+        return len(busy & mine) >= _APPLIES_PER_OWNER
+
+    def _admit_phase(
+        phase_key: str, project_id: str, launching: frozenset[str]
+    ) -> bool:
         # A deploy is draining: start nothing. The phase stays pending, and the
         # sweep starts it once the marker is gone — in the next process after a
         # switch, in this one if the deploy gave up. Started, a deploy would stop
@@ -201,14 +236,20 @@ def install_workflow(
             return False
         # Only a phase that spawns an apply worker spends a slot; the report
         # phase runs here and never waits on other projects' workers.
-        return (
-            not should_use_worker(deployment, run_kind=phase_key)
-            or admission.available()
-        )
+        if not should_use_worker(deployment, run_kind=phase_key):
+            return True
+        return admission.available() and not _owner_is_busy(project_id, launching)
 
-    def _admit_reason() -> str:
+    def _admit_reason(
+        _phase_key: str, project_id: str, launching: frozenset[str]
+    ) -> str:
         if app.state.maintenance.admission_blocked:
             return "the server is installing an update; this step starts right after"
+        if admission.available() and _owner_is_busy(project_id, launching):
+            return (
+                "another of your projects is running on the server; "
+                "this one starts when it finishes"
+            )
         return admission.reason()
 
     # Every phase is wired, so a `required` workflow runs the whole chain
