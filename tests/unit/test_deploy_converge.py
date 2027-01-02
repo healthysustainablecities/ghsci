@@ -633,3 +633,17 @@ def test_pruning_ignores_names_that_are_not_release_ids(
     assert rc == 0, out
     left = {path.name for path in (box.app / "releases").iterdir()}
     assert {"\n\n", "0 x", "live"} <= left and "1" not in left
+
+
+def test_recovery_hold_precedes_interrupted_switch_cleanup(box: Box) -> None:
+    box.live_on(box.c[0])
+    box.promote(box.c[2])
+    for name in (".switch-in-progress", ".apply-blocked", ".recovery-required"):
+        (box.app / name).touch()
+
+    rc, out = box.run()
+
+    assert rc != 0 and ".recovery-required" in out
+    assert box.live() == box.c[0]
+    assert (box.app / ".apply-blocked").exists()
+    assert "systemctl" not in box.host()

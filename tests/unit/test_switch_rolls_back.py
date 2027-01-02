@@ -383,7 +383,14 @@ def test_a_failed_switch_past_a_destructive_migration_stops_instead_of_rolling_b
     assert _live(p["app"]) == "new"
     host = p["log"].read_text().splitlines()
     after_start = host[len(host) - host[::-1].index("start ghsci-api") :]
-    assert after_start[:2] == ["stop ghsci-api", "mask --runtime ghsci-api"], host
+    assert (p["app"] / ".recovery-required").exists()
+    assert after_start[0] == "stop ghsci-api"
+    assert "enable --now ghsci-watchdog.timer" not in host
+    guard = p["systemd"] / "ghsci-api.service.d/ghsci-recovery.conf"
+    assert (
+        guard.read_text()
+        == "[Unit]\nConditionPathExists=!/opt/ghsci/.recovery-required\n"
+    )
     assert "restart ghsci-api" not in host
 
 
@@ -392,7 +399,8 @@ def test_a_destructive_release_that_comes_up_switches_as_usual(tmp_path: Path) -
 
     assert rc == 0, out
     assert _live(p["app"]) == "new"
-    assert "mask" not in p["log"].read_text()
+    assert not (p["app"] / ".recovery-required").exists()
+    assert "enable --now ghsci-watchdog.timer" in p["log"].read_text()
 
 
 def test_a_rollback_past_a_destructive_migration_is_refused_before_anything_stops(
@@ -495,3 +503,42 @@ def test_a_release_env_that_is_a_link_is_refused(tmp_path: Path) -> None:
     assert rc != 0
     assert "not a regular file" in out
     assert _live(p["app"]) == "old"
+
+
+def test_recovery_hold_blocks_a_named_release_even_with_approval(
+    tmp_path: Path,
+) -> None:
+    app = tmp_path / "app"
+    app.mkdir()
+    hold = app / ".recovery-required"
+    hold.touch()
+    rc, out, paths = _switch(tmp_path, allow_destructive_rollback=True)
+    assert rc != 0 and ".recovery-required" in out
+    assert hold.exists()
+    assert not paths["log"].exists()
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_operator_restore_keeps_the_hold_until_switching_and_rearms_on_failure(
+    tmp_path: Path,
+    failed: bool,
+) -> None:
+    app = tmp_path / "app"
+    app.mkdir()
+    hold = app / ".recovery-required"
+    hold.touch()
+    rc, out, paths = _switch(
+        tmp_path,
+        rollback_to="new",
+        live_destructive=True,
+        allow_destructive_rollback=True,
+        fail_health_for="new" if failed else "",
+    )
+    assert (rc != 0) == failed, out
+    assert hold.exists() == failed
+    assert (paths["systemd"] / "ghsci-api.service.d/ghsci-recovery.conf").is_file()
+    if failed:
+        assert (app / ".previous-release").read_text().strip().startswith("new-")
+    host = paths["log"].read_text()
+    assert "start ghsci-api" in host and "restart ghsci-api" not in host
+    assert ("enable --now ghsci-watchdog.timer" in host) != failed
