@@ -21,8 +21,8 @@
 # until approved), and when the candidate applies ANY migration the serving
 # release has not, pre-switch-snapshot.sh takes the database's way back after
 # the drain and before anything stops. A switch that fails after such a candidate
-# started does not roll back at all: the API stays stopped and masked for a
-# person (rollback()). A switch BACK past one is refused before anything stops,
+# started does not roll back at all: the API stays stopped pending recovery
+# by an operator (rollback()). A switch BACK past one is refused before anything stops,
 # unless GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 says the database is ready for it.
 #
 # Runs as root, and a release is not root's: the service user builds it, running
@@ -71,6 +71,15 @@ fi
 
 say() { echo "==> $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
+
+# Before installing the EXIT trap, which would re-enable the watchdog.
+HOLD="$APP_DIR/.recovery-required"
+RECOVERY=0
+if [ -e "$HOLD" ]; then
+  [ "${1:-}" = --rollback ] && [ "${GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK:-}" = 1 ] \
+    || die "$HOLD exists. See docs/DEPLOY.md, Restoring the database."
+  RECOVERY=1
+fi
 
 # The watchdog sends the box's liveness heartbeat (ghsci-heartbeat.sh) and is
 # stopped from the drain until this script exits — fifteen minutes by default,
@@ -156,16 +165,21 @@ restore_nginx() {
 # dies: it runs inside the EXIT trap, and the original failure is what the
 # deploy must report.
 rollback() {
-  if [ "${DESTRUCTIVE:-0}" = 1 ] && [ "${CANDIDATE_STARTED:-0}" = 1 ]; then
-    # The candidate may have run migrations that drop, rename or rewrite what the
-    # previous release reads, so starting that release could corrupt data. Keep
-    # the API down (masked, so the watchdog cannot restart it) and page.
+  # A failed restore must never restart the release that damaged the schema.
+  if [ "$RECOVERY" = 1 ] || { [ "${DESTRUCTIVE:-0}" = 1 ] && [ "${CANDIDATE_STARTED:-0}" = 1 ]; }; then
+    # A runtime mask loses to the unit installed in /etc. Publish the
+    # persistent start condition before stopping. Reuse the existing file.
+    RECOVERY=1
     local msg
-    msg="SWITCH FAILED after $(basename "$TARGET") ran destructive migrations: NOT rolling back to ${PREVIOUS:-the previous release}. The API is STOPPED and masked. Restore the database to the pre-switch restore point (docs/DEPLOY.md, 'Restoring the database'), then: systemctl unmask ghsci-api && GHSCI_ALLOW_DESTRUCTIVE_ROLLBACK=1 deploy/switch.sh --rollback. Or fix forward: systemctl unmask ghsci-api && systemctl start ghsci-api."
+    msg="SWITCH FAILED during a destructive migration or recovery of $(basename "$TARGET"): NOT rolling back to ${PREVIOUS:-the previous release}. Recovery required ($HOLD). See docs/DEPLOY.md, Restoring the database."
+    if ! mv "$IN_PROGRESS" "$HOLD"; then
+      msg="$msg CRITICAL: could not install recovery hold. Prevent restarts manually."
+    fi
+    if ! sudo systemctl stop ghsci-api || [ "$(systemctl show -p ActiveState --value ghsci-api)" != inactive ]; then
+      msg="$msg CRITICAL: API stop not confirmed. Verify before restore."
+    fi
     echo "  !! $msg" >&2
     logger -t ghsci-switch -p daemon.crit "$msg" 2>/dev/null || true
-    sudo systemctl stop ghsci-api || true
-    sudo systemctl mask --runtime ghsci-api || echo "  !! could not mask ghsci-api; the watchdog may restart it" >&2
     return 0
   fi
   echo "==> SWITCH FAILED after the API was stopped — restoring ${PREVIOUS:-the previous release}" >&2
@@ -211,6 +225,7 @@ cleanup() {
   if [ -n "${BODY:-}" ]; then rm -f "$BODY"; fi
   if [ -n "${OWN:-}" ]; then rm -rf "$OWN"; fi
   stop_keepalive
+  if [ "$RECOVERY" = 1 ]; then return 0; fi
   # `enable --now` rather than `start`: the timer must also survive a reboot, and
   # a watchdog that is merely running is one systemctl daemon-reload from gone.
   #
@@ -595,6 +610,14 @@ for unit in "$OWN"/deploy/systemd/*.service "$OWN"/deploy/systemd/*.timer; do
   if [ -f "$installed" ]; then cp "$installed" "$OWN/replaced/"; fi
 done
 
+# Keep the hold independent of the release's unit, including a restore to
+# an older unit. The normal daemon-reload below picks up this drop-in.
+if [ "$DESTRUCTIVE" = 1 ] || [ "$RECOVERY" = 1 ]; then
+  printf '[Unit]\nConditionPathExists=!/opt/ghsci/.recovery-required\n' > "$OWN/ghsci-recovery.conf"
+  sudo mkdir -p "$SYSTEMD_DIR/ghsci-api.service.d"
+  sudo install -m 0644 "$OWN/ghsci-recovery.conf" "$SYSTEMD_DIR/ghsci-api.service.d/"
+fi
+
 # From the stop on, any failure puts the serving release back (rollback(), via
 # the EXIT trap): before this, a failed health check left a broken release live
 # with the watchdog restarting it forever.
@@ -607,13 +630,18 @@ say "switching current -> $(basename "$TARGET")"
 # non-atomic rm+ln leaves a window in which a starting service resolves nothing.
 ln -sfn "$TARGET" "$APP_DIR/current.tmp"
 mv -T "$APP_DIR/current.tmp" "$APP_DIR/current"
-if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$(basename "$TARGET")" ]; then
+# Keep a failed restore retry pointed at the approved target, never at
+# the destructive release. Retire that pointer only after verification.
+if [ "$RECOVERY" = 0 ] && [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$(basename "$TARGET")" ]; then
   printf '%s\n' "$PREVIOUS" > "$APP_DIR/.previous-release"
 fi
 
 say "installing units and starting"
 install_units "$OWN/deploy/systemd" || die "could not install the release's unit files into $SYSTEMD_DIR"
 sudo systemctl daemon-reload
+# Only release a recovery hold once current and the units point at the
+# operator-approved target. Any failure until verification re-arms it.
+if [ "$RECOVERY" = 1 ]; then rm "$HOLD"; fi
 CANDIDATE_STARTED=1
 sudo systemctl start ghsci-api
 
@@ -675,6 +703,8 @@ fi
 
 # The new release has passed every check: nothing after this point rolls back.
 SWITCHING=0
+if [ "$RECOVERY" = 1 ]; then rm -f "$APP_DIR/.previous-release"; fi
+RECOVERY=0
 NGINX_INSTALLED=0
 
 # The entrypoint ghsci-deploy.service executes is $APP_DIR/deploy/deploy.sh, a
