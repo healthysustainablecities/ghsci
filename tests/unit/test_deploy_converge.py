@@ -141,6 +141,9 @@ class Box:
             text=True,
             timeout=120,
             env={
+                # This box has no trust store; signatures are test_deploy_signatures'
+                # subject. Before os.environ, so that file can turn it off.
+                "GHSCI_DEPLOY_ALLOW_UNSIGNED": "1",
                 **os.environ,
                 "PATH": f"{self.stubs}:{os.environ['PATH']}",
                 "LOG": str(self.log),

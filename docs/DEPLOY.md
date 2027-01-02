@@ -496,8 +496,8 @@ that key covers the normal flow. A push straight to `main` or `production`, or
 one made with CI's token, carries none and is refused before anything is built.
 That closes most of what ADR 0013 left open: pushing is no longer deploying.
 
-Until the trust store exists, deploys go on and each one says `commit
-signatures are NOT verified`. **Turn it on**, as root, once:
+A box without the trust store refuses to deploy and says so. **Provision it**, as
+root, once, before the first deploy:
 
 ```bash
 install -d -m 0700 /etc/ghsci-deploy/trusted-signers/gnupg
@@ -517,7 +517,13 @@ revert) adds a line for it, `<email> <key type> <public key>`, to
 
 When GitHub rotates its key, import the new one the same way. If a commit signed
 with a key the box does not have yet must ship first, `GHSCI_DEPLOY_ALLOW_UNSIGNED=1
-deploy/deploy.sh <sha>` ships it, loudly, in the journal too.
+deploy/deploy.sh <sha>` ships it, loudly, in the journal too. The same override
+ships from a box that has no trust store yet.
+
+Every switch copies the activated release's deploy scripts to `/opt/ghsci/deploy`,
+so `deploy.sh <old sha>` to a release from before 2027-01 also brings back its
+rule for the deploys that follow: deploy without checking when the trust store is
+missing.
 
 ### Who owns `/opt/ghsci`
 

@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Deploys refuse to run on a server that has no trusted signing keys (`docs/DEPLOY.md`, "Signed deploys"), instead of deploying without checking.
 - Maps open on their 3D buildings, and the layers that paint the whole city are 75 % opaque (85 % before), on the Overview too, where they were fully opaque. An opacity already chosen on a device stays, and the view chosen in the map's menu now stays on the device too. An address found on a tilted Overview map is now in the middle of the free part of the map.
 - Pointing at a grid map now reads the square under the pointer when the grid is in a national projection with its own datum. It read a neighbouring square: the pointer was placed about 125 m off in the British National Grid (EPSG:27700) at London, 116 m in the Dutch grid (EPSG:28992). Grids in a UTM zone were not affected. No project needs a new run.
 - Searching an address on the Overview answers in one card: the walk to every category of places the project has, the shortest first, five at first (three on a phone) and the rest on request. On a phone it is a sheet under the map, with the map's credit button over it, and the search is a button beside the category.

@@ -122,8 +122,8 @@ class SignedBox(Box):
         self, *args: str, allow_unsigned: bool = False, switch_rc: int = 0
     ) -> tuple[int, str]:
         os.environ["GHSCI_DEPLOY_TRUST_DIR"] = str(self.trust)
-        if allow_unsigned:
-            os.environ["GHSCI_DEPLOY_ALLOW_UNSIGNED"] = "1"
+        # Always set: the harness this one extends defaults the override to on.
+        os.environ["GHSCI_DEPLOY_ALLOW_UNSIGNED"] = "1" if allow_unsigned else "0"
         try:
             return super().run(*args, switch_rc=switch_rc)
         finally:
@@ -240,18 +240,32 @@ def test_the_operator_can_ship_an_unsigned_commit_knowingly(box: SignedBox) -> N
     assert box.live() == pushed
 
 
-def test_without_trusted_keys_it_deploys_and_says_nothing_was_verified(
-    box: SignedBox,
-) -> None:
-    """Until the keys are provisioned (docs/DEPLOY.md), deploys go on as before,
-    saying so on every deploy."""
+def test_without_trusted_keys_it_refuses_and_says_how_to_fix(box: SignedBox) -> None:
+    """A box whose trust store is missing (never provisioned, or removed) must
+    not fall back to shipping whatever the ref points at."""
     box.live_on(box.c[0])
     box.promote(box.c[2])
 
     rc, out = box.run()
 
+    assert rc != 0, out
+    assert f"no trusted keys in {box.trust}" in out
+    assert "docs/DEPLOY.md" in out
+    assert "build " not in box.log.read_text()
+    assert box.live() == box.c[0]
+
+
+def test_without_trusted_keys_the_operator_can_still_ship_knowingly(
+    box: SignedBox,
+) -> None:
+    box.live_on(box.c[0])
+    box.promote(box.c[2])
+
+    rc, out = box.run(allow_unsigned=True)
+
     assert rc == 0, out
     assert "commit signatures are NOT verified" in out
+    assert "GHSCI_DEPLOY_ALLOW_UNSIGNED=1" in out
     assert box.live() == box.c[2]
 
 
