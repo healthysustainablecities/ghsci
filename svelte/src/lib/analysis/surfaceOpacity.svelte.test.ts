@@ -5,7 +5,7 @@ import { SurfaceOpacity } from './surfaceOpacity.svelte';
 beforeEach(() => localStorage.removeItem('ghsci_surface_opacity'));
 
 test('opens at the map default', () => {
-	expect(new SurfaceOpacity().value).toBe(MAP_DEFAULTS.surfaceOpacity);
+	expect(new SurfaceOpacity().value).toBe(MAP_DEFAULTS.layerOpacity);
 });
 
 test('clamps to 0.1–1 and persists', () => {
@@ -21,5 +21,5 @@ test('clamps to 0.1–1 and persists', () => {
 
 test('ignores a junk saved value', () => {
 	localStorage.setItem('ghsci_surface_opacity', '"abc"');
-	expect(new SurfaceOpacity().value).toBe(MAP_DEFAULTS.surfaceOpacity);
+	expect(new SurfaceOpacity().value).toBe(MAP_DEFAULTS.layerOpacity);
 });

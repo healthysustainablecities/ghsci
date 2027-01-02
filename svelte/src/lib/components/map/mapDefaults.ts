@@ -9,10 +9,11 @@ export const MAP_DEFAULTS = {
 	view: 'buildings',
 	/** The basemap under each app theme. */
 	basemap: { light: 'positron', dark: 'dark' },
-	/** How opaque a layer that paints the whole city is, 0.1 to 1. */
-	surfaceOpacity: 0.75
+	/** How opaque a data layer is, 0.1 to 1: the surfaces that paint the whole city
+	 *  and the points (stops, places, sample points). Lines stay fully opaque. */
+	layerOpacity: 0.75
 } as const satisfies {
 	view: MapView;
 	basemap: Record<'light' | 'dark', BasemapStyleId>;
-	surfaceOpacity: number;
+	layerOpacity: number;
 };

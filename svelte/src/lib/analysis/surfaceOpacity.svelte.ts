@@ -7,7 +7,7 @@ const KEY = 'ghsci_surface_opacity';
 const clamp = (v: number) => Math.min(1, Math.max(0.1, v));
 
 export class SurfaceOpacity {
-	#value = $state<number>(MAP_DEFAULTS.surfaceOpacity);
+	#value = $state<number>(MAP_DEFAULTS.layerOpacity);
 	constructor() {
 		const saved = readJson<unknown>(KEY, null);
 		if (typeof saved === 'number' && Number.isFinite(saved)) this.#value = clamp(saved);

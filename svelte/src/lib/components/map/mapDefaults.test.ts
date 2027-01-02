@@ -6,7 +6,7 @@ import { defaultBasemapStyleFor } from './basemap';
 describe('MAP_DEFAULTS', () => {
 	it('opens a map on its 3D buildings, with the surface at 75%', () => {
 		expect(MAP_DEFAULTS.view).toBe('buildings');
-		expect(MAP_DEFAULTS.surfaceOpacity).toBe(0.75);
+		expect(MAP_DEFAULTS.layerOpacity).toBe(0.75);
 	});
 
 	it('names the basemap of each theme', () => {

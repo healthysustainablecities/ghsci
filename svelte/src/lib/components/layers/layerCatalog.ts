@@ -72,8 +72,8 @@ const PUB_ACCESS = {
 };
 
 /** Ordered by z_index (= the layer-panel order). */
-/** A layer that paints the whole city: the map default, unless the reader set its own. */
-const SURFACE_OPACITY = MAP_DEFAULTS.surfaceOpacity;
+/** A surface or a point layer: the map default, unless the reader set its own. */
+const SURFACE_OPACITY = MAP_DEFAULTS.layerOpacity;
 
 export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	{
@@ -136,7 +136,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		},
 		renderAs: 'circle',
 		size: 5,
-		opacity: 0.85,
+		opacity: MAP_DEFAULTS.layerOpacity,
 		tooltip: {
 			title: m.map_tooltip_transit_stop,
 			fields: [
@@ -154,7 +154,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		},
 		renderAs: 'circle',
 		size: 5,
-		opacity: 0.85,
+		opacity: MAP_DEFAULTS.layerOpacity,
 		tooltip: {
 			title: (p) => (p.name as string) || m.map_tooltip_point_of_interest(),
 			fields: [
@@ -171,7 +171,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		},
 		renderAs: 'circle',
 		size: 4,
-		opacity: 0.85
+		opacity: MAP_DEFAULTS.layerOpacity
 	},
 	{
 		id: 'ndvi_year',

@@ -148,12 +148,12 @@ describe('resolveLayerStyle', () => {
 		expect(resolveLayerStyle('population', '#6366f1', prefs())).toEqual({
 			color: '#6366f1',
 			size: 1,
-			opacity: MAP_DEFAULTS.surfaceOpacity // a surface: the map default
+			opacity: MAP_DEFAULTS.layerOpacity // a surface: the map default
 		});
 		expect(resolveLayerStyle('poi', '#e15759', prefs())).toEqual({
 			color: '#e15759',
 			size: 5,
-			opacity: 0.85
+			opacity: MAP_DEFAULTS.layerOpacity // points too
 		});
 	});
 
@@ -161,7 +161,7 @@ describe('resolveLayerStyle', () => {
 		const s = resolveLayerStyle('poi', '#e15759', prefs({ poi: { size: 9 } }));
 		expect(s.size).toBe(9); // overridden
 		expect(s.color).toBe('#e15759'); // the layer's own
-		expect(s.opacity).toBe(0.85); // catalog default
+		expect(s.opacity).toBe(MAP_DEFAULTS.layerOpacity); // catalog default
 	});
 
 	it('takes the colour the reader chose, else the one the layer comes with', () => {
@@ -178,7 +178,7 @@ describe('resolveLayerStyle', () => {
 		expect(s).toEqual({ color: '#020202', size: 2, opacity: 1 });
 		// One that paints the whole city has the map default, as Population has.
 		expect(resolveLayerStyle('heat_lst', '#020202', prefs(), true).opacity).toBe(
-			MAP_DEFAULTS.surfaceOpacity
+			MAP_DEFAULTS.layerOpacity
 		);
 	});
 });
