@@ -126,7 +126,7 @@
 	/** The map is at the pin, not at the whole study area. */
 	let near = $state(false);
 	let atStreets = $state(false);
-	const opacity = $derived(near && atStreets ? PIN_OPACITY : MAP_DEFAULTS.surfaceOpacity);
+	const opacity = $derived(near && atStreets ? PIN_OPACITY : MAP_DEFAULTS.layerOpacity);
 	/** The reader moved the map since it was last framed: a resize leaves it there. */
 	let moved = false;
 	/** The whole area was last framed in the room an answer left. */
