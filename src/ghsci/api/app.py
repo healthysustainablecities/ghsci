@@ -297,6 +297,10 @@ def create_app(
     # Raster value tiles render on threads under a limit of their own, so a burst
     # of tiles leaves the rest of the API responsive (ADR 0027).
     app.state.raster_render_limiter = anyio.CapacityLimiter(4)
+    # Place and address lookups can hold a thread for a long time (a slow
+    # provider, its one-request-a-second lock). Bounded here, they cannot take
+    # every thread of the default pool (dependencies.run_with_geocoder).
+    app.state.geocoder_limiter = anyio.CapacityLimiter(8)
     # Its own threads, which stay: anyio drops one idle for 10 s, and a new one
     # builds its projections again (about 100 ms on the server, with the GIL held),
     # so the first tiles after every pause waited for them.

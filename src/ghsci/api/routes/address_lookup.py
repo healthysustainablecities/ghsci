@@ -20,7 +20,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from ghsci.api.attribution import require_published_generation
-from ghsci.api.dependencies import get_db_gate, get_geocoder
+from ghsci.api.dependencies import get_db_gate, run_with_geocoder
 from ghsci.api.errors import GeocoderUnavailableError
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import ensure_project_readable, open_project_backend_or_404
@@ -143,10 +143,11 @@ async def lookup_address(
     )
 
     try:
-        found: AddressPoint | None = await run_in_threadpool(
-            get_geocoder(request).locate_address,
-            body.address,
-            viewbox=tuple(region.bounds),
+        found: AddressPoint | None = await run_with_geocoder(
+            request,
+            lambda geocoder: geocoder.locate_address(
+                body.address, viewbox=tuple(region.bounds)
+            ),
         )
     except GeocodingUnavailable:
         raise GeocoderUnavailableError(

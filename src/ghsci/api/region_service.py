@@ -15,7 +15,7 @@ from typing import Any, Literal
 import pyogrio  # noqa: F401
 import shapely.geometry
 import shapely.wkb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pyproj import Geod
 
 from ghsci._hashing import canonical_digest
@@ -73,6 +73,11 @@ from ghsci.storage.interfaces.feature import FeatureRow
 _GEOD = Geod(ellps="WGS84")
 
 
+# A picked candidate's full display name is stored as the query, so well above
+# any name; bounded so a request cannot hand the provider an arbitrary text.
+PLACE_QUERY_MAX_LENGTH = 1000
+
+
 class RegionPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -95,11 +100,20 @@ class RegionPreviewRequest(BaseModel):
     estimate matches what data preparation will actually build. ``None`` uses
     the aggregation default (100 m)."""
 
+    @model_validator(mode="after")
+    def _place_query_is_bounded(self) -> RegionPreviewRequest:
+        region = self.region
+        if region.kind == "place" and len(region.query) > PLACE_QUERY_MAX_LENGTH:
+            raise ValueError(
+                f"a place query is at most {PLACE_QUERY_MAX_LENGTH} characters"
+            )
+        return self
+
 
 class PlaceResolveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: str
+    query: str = Field(max_length=PLACE_QUERY_MAX_LENGTH)
     country_code: str | None = None
     which_result: int | None = None
     osm_type: Literal["node", "way", "relation"] | None = None
@@ -119,7 +133,7 @@ class PlaceSearchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(min_length=3)
+    query: str = Field(min_length=3, max_length=PLACE_QUERY_MAX_LENGTH)
     """Three characters minimum: shorter prefixes match half a continent and
     spend the shared 1 req/s geocoder budget for a list nobody can choose from."""
     country_code: str | None = None
