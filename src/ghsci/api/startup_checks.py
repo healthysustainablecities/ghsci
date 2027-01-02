@@ -9,6 +9,7 @@ tests can compose freely; the production composition root
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 
 from ghsci.auth.activation import check_startup_invariants
@@ -40,6 +41,34 @@ def reject_names_that_set_nothing(names: Iterable[str]) -> None:
                     f"{name} sets nothing: a section and its field are "
                     f"joined by two underscores (GHSCI_{known.upper()}__...)"
                 )
+
+
+_log = logging.getLogger("ghsci.api.startup")
+
+
+def warn_if_row_security_is_inert(deployment: DeploymentConfig) -> None:
+    """Say so, at error level, when PostgreSQL row security is not in force.
+
+    The policies are enabled but not forced, so the login that owns the tables
+    is exempt from them: projects are then kept apart by the application's own
+    checks alone. Not a refusal: ``owner`` is the default role, and a refusal
+    would stop every such deployment at its next upgrade.
+    """
+    storage = deployment.storage
+    if (
+        storage.backend == "duckdb"
+        or deployment.auth.mode == "disabled"
+        or storage.runtime_role != "owner"
+        or storage.app_dsn is not None  # requests use the restricted login
+    ):
+        return
+    _log.error(
+        "PostgreSQL row security is not in force: GHSCI_STORAGE__RUNTIME_ROLE "
+        "is 'owner', and the login that owns the tables is exempt from the "
+        "row security policies. With sign-in on, members' projects are kept "
+        "apart only by the application's own checks. Set it to 'application' "
+        "with a restricted login: docs/architecture/POSTGRES_RUNTIME_ROLES.md."
+    )
 
 
 def validate_deployment(deployment: DeploymentConfig) -> None:
@@ -89,6 +118,7 @@ def validate_deployment(deployment: DeploymentConfig) -> None:
     # cross-field requirements (secret ≥32 bytes, TOTP key ring) are
     # startup failures, not silent downgrades.
     auth_settings = deployment.auth
+    warn_if_row_security_is_inert(deployment)
     check_startup_invariants(auth_settings)
     validate_auth_deployment(auth_settings, deployment.mail)
     if auth_settings.mode != "disabled":

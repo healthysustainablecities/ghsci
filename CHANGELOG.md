@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- PostgreSQL edition: with sign-in on and `GHSCI_STORAGE__RUNTIME_ROLE` left at `owner`, startup writes an error line saying that row security is not in force and how to change it. The server still starts.
 - An uploaded GeoPackage that holds a table supplied by code (a virtual table) other than its spatial index is refused, with the same message as other files the app does not accept.
 - A member's projects take turns on the server: a second project waits, and says so, while the first is preparing data or computing indicators. Reports are not held.
 - The account's data export is requested with `POST /api/v1/auth/me/export` (it was `GET`). A script that downloads it needs the new method; the Preferences page already uses it.
